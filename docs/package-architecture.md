@@ -312,6 +312,31 @@ C++は単一ライブラリではなく、公開範囲が明確なコンポー�
 
 推定値と測定値は別フィールドに分離する。
 
+Evidence Ledger固有のストレージを持つ。
+
+```text
+evidence/
+  evidence_store.cpp
+  evidence_schema.rs
+  adapters/
+    clang_diagnostics/
+    linker_map/
+    call_graph/
+    coverage/
+    runtime_measurement/
+    sarif/
+```
+
+アダプターは次の共通契約を実装する。
+
+```text
+detect()
+parse()
+normalize()
+attach_source_range()
+return Evidence[]
+```
+
 ### lcm_ffi
 
 責務:

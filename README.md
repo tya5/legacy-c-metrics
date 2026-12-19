@@ -16,6 +16,7 @@
 フェーズ別の実装順序は [実装ロードマップ](docs/roadmap.md) を参照してください。
 Rust/C++パッケージ境界は [パッケージ構成](docs/package-architecture.md)、
 製品化までのマイルストーンは [製品化ロードマップ](docs/product-milestones.md) を参照してください。
+競合製品との比較・差別化方針は [競合比較と差別化](docs/competitive-analysis.md) を参照してください。
 
 ## 想定構成
 

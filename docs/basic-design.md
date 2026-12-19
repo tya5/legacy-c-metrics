@@ -476,3 +476,87 @@ AIクレートは解析結果のみを入力として文章を生成する。
 - 実行時メモリ・スタック測定
 
 P4メトリクスは証跡フォーマットごとのアダプターで取り込み、推定値と測定値を分離する。
+
+## 13. 差別化設計モジュール
+
+### Evidence Ledger
+
+全メトリクス値はEvidence Ledgerへ証拠を記録する。
+
+```text
+evidence_id
+metric_id
+scope
+formula_version
+profile_id
+source_range
+tool
+tool_version
+input_hash
+measured_or_estimated
+unresolved_reason
+```
+
+Evidence Ledgerは、値の再計算とスナップショット監査を可能にする。
+証拠がない値は推定値へ変換せず、unknownまたはunresolvedとして保持する。
+
+### Build Variant Matrix
+
+ビルド構成ごとの解析結果はVariant Matrixへ格納する。
+
+```text
+variant_id
+target_triple
+compiler
+command_hash
+define_set_hash
+include_set_hash
+S_record
+P_record
+E_record
+D_record
+```
+
+Variant MatrixはE-range、D-range、worst-profileを計算し、
+構成間差分を単一複雑度へ潰さない。
+
+### Macro Provenance Graph
+
+マクロ展開の対応関係を有向グラフとして保持する。
+
+```text
+macro_definition -> macro_expansion -> generated_token -> AST_node
+```
+
+展開元を追跡できない辺は推定しない。
+グラフにはresolved/unresolved件数とカバレッジを保持する。
+
+### Compatibility Gate
+
+スナップショット比較前に次の互換性を検証する。
+
+- schema_version
+- catalog_version
+- formula_version
+- counting_profile_id
+- build_profile正規化方式
+- tool_version
+
+互換性がない場合は比較を拒否するか、明示的な警告付き比較を選択する。
+
+### External Evidence Adapters
+
+既存ツールを置換せず、次の証拠を統合する。
+
+```text
+clang_diagnostics
+misra_plugin
+cert_plugin
+linker_map
+call_graph
+coverage
+runtime_measurement
+sarif_import
+```
+
+各アダプターはEvidence Ledger共通スキーマへ変換する。
