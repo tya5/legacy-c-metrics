@@ -241,6 +241,8 @@ MI = clamp(0, 100,
 
 - 物理行はLFで区切り、CRLFをLFとして正規化する。末尾改行の有無で空の追加行を作らない。
 - 空白文字だけの行はblank。コメントのみの行はcomment-only。コードトークンが一つでもある行はSLOCに含める。コードとコメントの混在行はSLOCへ一度だけ含める。
+- 行の分類はトークンが覆う物理行で決める。複数行にまたがるブロックコメントは、覆う全行をコメント行にする（コメント内の空白だけの行もblankではなくコメント行）。複数行にまたがるコードトークン（行継続を含む文字列リテラル等）は覆う全行をコード行にする。blankはどのトークンにも覆われず空白文字だけの行。
+- 改行はLFとCRLFだけ。単独のCRは改行ではなく行内の空白として扱う。空ファイルのLOCは0。プリプロセッサディレクティブのトークンはコードトークンとする。（2026-12-19明確化）
 - `LOC`は物理行数、`BLOC=LOC-blank_lines`、`CLOC`はコメントを含む行数、`SLOC`はコードトークンを含む行数。これらは排他的分類ではなく、合計一致を要求しない。
 - 関数LOCは関数の開始宣言トークンから対応する終端`}`までの物理行範囲のinclusive行数。マクロ展開後LOCは別のE値。
 - `STATEMENT_COUNT`は明示された非implicit Clang statementノードの数。ただし`CompoundStmt`とimplicit nodeを除外する。
@@ -407,3 +409,16 @@ void lcm_free_string(char *value);
 - Clang診断はC++エンジンが解析中に取得し、`result_json`の証跡として返す。
 - Evidence型は`lcm-core`、Evidence Ledgerの保存は`lcm-storage`が持つ。
 - 旧記述のC++`lcm_evidence`コンポーネント（`evidence_store.cpp`、C++ツリー内の`evidence_schema.rs`）は廃止する。
+
+## ADR-012: C++エンジンのビルドとLLVMの入手
+
+### 決定
+
+- C++エンジンはCMakeプロジェクト（`cpp/`）で、C ABI（ADR-010）だけを公開する共有ライブラリ`lcm_engine`としてビルドする。Rustは`lcm-cpp-bridge`から`lcm_engine`だけをリンクし、Clang/LLVMのライブラリを直接リンクしない。
+- `lcm-cpp-bridge`のbuild scriptがCMakeを呼び、`lcm_engine`をビルドする。`cargo build`/`cargo test`以外の手順を要求しない。
+- CMakeは`find_package(Clang 18.1.8 EXACT CONFIG)`でLLVM/Clangを探す。LLVMの場所は`CMAKE_PREFIX_PATH`で与える。
+- C++はC++17、ジェネレータはNinjaとする。JSONの読み書きはLLVM Supportの`llvm::json`を使い、追加のC++依存を持たない。
+- 開発機（macOS）はHomebrewの`llvm@18`（18.1.8）、`cmake`、`ninja`を使う。
+- CIは4ホストともconda-forgeの`clangdev`/`llvmdev` 18.1.8、`cmake`、`ninja`をmicromambaで入れる。4ホストで同じ入手経路・同じ版を使うため。Windowsの公式LLVM配布はClangのC++ライブラリ（LibTooling等）を含まないため使わない。
+- テスト実行時に`PATH`、`DYLD_LIBRARY_PATH`、`LD_LIBRARY_PATH`等の環境変数を設定しない。`lcm`実行ファイルから`lcm_engine`を見つける方法は、配布時の配置（実行ファイルと同じ場所、またはrpath）と同じ形にする。
+- 配布物へのLLVM同梱・リンク方式の最終決定とライセンス監査はIssue #6とADR-005に従う。

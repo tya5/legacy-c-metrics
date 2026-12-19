@@ -340,47 +340,43 @@ Rust側はC文字列を検証し、`result_json`の所有権を`lcm_free_string`
 
 ## 6. データモデル
 
-関数レベルの出力表現は次の通り。展開前・プリプロセッサ・展開後を別フィールドに分け、展開後はprofileごとに分ける。
+スナップショットのJSON出力は次の形とする（`lcm analyze`の封筒の`result`）。
 
 ```json
 {
-  "file": "src/control.c",
-  "name": "control_update",
-  "source_range": {
-    "start": [142, 1],
-    "end": [210, 1]
-  },
-  "source": {
-    "S_COMPLEXITY": 8,
-    "FUNCTION_LOC": 68,
-    "NESTING_DEPTH": 3
-  },
-  "preprocessor": {
-    "P_COMPLEXITY": 2,
-    "PP_BRANCH_COUNT": 3,
-    "PP_DEPTH": 2
-  },
-  "effective": [
+  "snapshot_schema_version": 1,
+  "tool": {"lcm_version": "0.1.0", "engine_abi_version": 1, "clang_version": "18.1.8"},
+  "files": [
     {
-      "build_profile_id": "target-a",
-      "E_COMPLEXITY": 11,
-      "E_SOURCE": 8,
-      "E_MACRO_BODY": 3,
-      "E_BUILTIN_OR_GENERATED": 0,
-      "E_UNRESOLVED": 0,
-      "E_CONDITIONAL_ACTIVE_COUNT": 2,
-      "D_COMPLEXITY": 3
+      "path": "src/control.c",
+      "input_hash": "sha256:...",
+      "analysis_status": "complete",
+      "values": [
+        {"metric_id": "SLOC", "scope": "S", "entity_kind": "file", "entity_id": "src/control.c",
+         "build_profile_id": null, "value": 120, "formula_version": "SLOC/v1",
+         "availability": "available", "unavailable_reason": null}
+      ],
+      "functions": [
+        {
+          "name": "control_update",
+          "source_range": {"start": [142, 1], "end": [210, 1]},
+          "values": [
+            {"metric_id": "S_COMPLEXITY", "scope": "S", "build_profile_id": null, "value": 8, "...": "..."},
+            {"metric_id": "E_COMPLEXITY", "scope": "E", "build_profile_id": "target-a", "value": 11, "...": "..."},
+            {"metric_id": "E_COMPLEXITY", "scope": "E", "build_profile_id": "target-b",
+             "value": null, "availability": "not_available", "unavailable_reason": "missing_header"}
+          ]
+        }
+      ]
     }
-  ],
-  "macro_resolutions": {
-    "resolved": 12,
-    "unresolved": 1
-  }
+  ]
 }
 ```
 
-キーはカタログのmetric IDとし、フィールド名はバージョン付きスキーマとして管理する。
-値がavailableでないmetricは数値を出さず、下記`MetricValue`のavailabilityと理由を出す。
+- `path`はルートからの相対パス（POSIX区切り）。`input_hash`は入力ファイル内容のSHA-256。
+- 展開前・プリプロセッサ・展開後の分離は各値の`scope`と`build_profile_id`で表す（README 原則2・3）。同じmetric IDでもprofileごとに別の値になる。
+- `values`には`catalog_status=implemented`のmetricだけを出す（FR-011）。`functions`は関数単位metricの実装時に追加する。
+- 値がavailableでないmetricは`value`をnullにし、`availability`と`unavailable_reason`で理由を示す。0で代用しない。
 
 値レコードはスコープに依存しない一つの型とする。スコープはmetric IDのカタログ定義と`scope`フィールドで区別し、
 E起源内訳（E_SOURCE等）は独立したmetric IDとして保持する（サブフィールドにしない）。
