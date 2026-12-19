@@ -2,7 +2,19 @@ name: CI
 
 on:
   push:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!README.md'
+      # Read by the catalog doc-sync test (crates/lcm-core/tests/catalog_contract.rs).
+      - 'docs/metric-catalog.md'
   pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!README.md'
+      # Read by the catalog doc-sync test (crates/lcm-core/tests/catalog_contract.rs).
+      - 'docs/metric-catalog.md'
 
 env:
   CARGO_TERM_COLOR: always
