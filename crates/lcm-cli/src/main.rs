@@ -36,9 +36,18 @@ fn main() -> ExitCode {
     }
 }
 
+/// FR-036 の封筒（`docs/agent-integration.md` §2.2）。カタログ表示は常に完全・診断なし。
 fn print_catalog() -> ExitCode {
+    let envelope = serde_json::json!({
+        "lcm_output_version": 1,
+        "command": "catalog",
+        "status": "complete",
+        "result": lcm_core::catalog(),
+        "diagnostics": [],
+        "error": null,
+    });
     let mut stdout = std::io::stdout().lock();
-    let result = serde_json::to_writer_pretty(&mut stdout, lcm_core::catalog())
+    let result = serde_json::to_writer_pretty(&mut stdout, &envelope)
         .map_err(std::io::Error::from)
         .and_then(|()| writeln!(stdout));
     match result {

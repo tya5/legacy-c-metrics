@@ -75,6 +75,7 @@ fn parse_doc() -> Vec<DocMetric> {
         let class = match cells[0] {
             "unique-source additive" => "unique_source_additive",
             "function distribution" => "function_distribution",
+            "type distribution" => "type_distribution",
             "defined max/mean" => "defined_max_mean",
             "profile statistic" => "profile_statistic",
             "ratios" => "ratio",

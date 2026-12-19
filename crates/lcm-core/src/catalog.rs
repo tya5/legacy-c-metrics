@@ -51,6 +51,7 @@ pub enum Phase {
 pub enum AggregationClass {
     UniqueSourceAdditive,
     FunctionDistribution,
+    TypeDistribution,
     DefinedMaxMean,
     ProfileStatistic,
     Ratio,

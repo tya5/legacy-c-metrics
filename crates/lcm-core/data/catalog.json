@@ -1118,6 +1118,115 @@
       "catalog_status": "planned"
     },
     {
+      "id": "RECORD_TYPE_COUNT",
+      "name": "record型定義数",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "struct/union定義数。匿名定義を含む。typedef aliasは数えない",
+      "formula_version": "RECORD_TYPE_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TYPE_MEMBER_COUNT",
+      "name": "member数",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "recordの直接member宣言数。匿名入れ子aggregateは1 memberとし、その中身は入れ子recordに帰属",
+      "formula_version": "TYPE_MEMBER_COUNT/v1",
+      "aggregation_class": "type_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TYPE_NESTING_DEPTH",
+      "name": "by-value入れ子深度",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "depth",
+      "phase": "P2",
+      "definition": "1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない",
+      "formula_version": "TYPE_NESTING_DEPTH/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TYPE_POINTER_INDIRECTION_MAX",
+      "name": "最大pointer段数",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "depth",
+      "phase": "P2",
+      "definition": "member宣言子の最大pointer段数",
+      "formula_version": "TYPE_POINTER_INDIRECTION_MAX/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TYPE_ARRAY_DIMENSION_MAX",
+      "name": "最大配列次元",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "depth",
+      "phase": "P2",
+      "definition": "member宣言子の最大配列次元数",
+      "formula_version": "TYPE_ARRAY_DIMENSION_MAX/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TYPE_FAN_OUT",
+      "name": "型ファンアウト",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持",
+      "formula_version": "TYPE_FAN_OUT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TYPE_FAN_IN",
+      "name": "型ファンイン",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "当該recordをmemberで参照する異なるrecord型数",
+      "formula_version": "TYPE_FAN_IN/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TYPE_CYCLE_COUNT",
+      "name": "型依存循環数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "型依存グラフの非自明SCC数と自己参照record数の和",
+      "formula_version": "TYPE_CYCLE_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
       "id": "ISR_COUNT",
       "name": "割込みハンドラ数",
       "scopes": [
