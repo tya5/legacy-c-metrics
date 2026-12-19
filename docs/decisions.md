@@ -302,6 +302,7 @@ MI = clamp(0, 100,
 - missing header、unknown define、unsupported flag/extensionは影響範囲と理由を出す。
 - missing licensed toolを理由にその実行を試みたり、解析全体を失敗させたりしない。
 - ソースのみから有効ビルド構成やE値を推測しない。
+- source-only解析の字句規則はGNU C17（`gnu17`）に固定する。profileがないため言語モードを推測せず、常にこの規則で字句解析する。profile解析ではprofileの言語モードを使う。（2026-12-19追加）
 - 任意の`--require-complete`は指定profile/metric全体がcompleteでない場合に非0終了する。通常モードはpartial結果を保存し、warning付きで終了する。
 - JSON/SQLiteにmetricごとのavailabilityを保存する。レポートはunknown/not_availableを明示し、ゼロ表示へ変換しない。
 
