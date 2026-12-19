@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Catalog",
+  "description": "`lcm catalog` の出力、およびデータファイルと同形のカタログ全体。",
+  "type": "object",
+  "properties": {
+    "catalog_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MetricSpec"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "catalog_version",
+    "metrics"
+  ],
+  "$defs": {
+    "AggregationClass": {
+      "description": "集約分類（`docs/metric-catalog.md` §11）。",
+      "type": "string",
+      "enum": [
+        "unique_source_additive",
+        "function_distribution",
+        "defined_max_mean",
+        "profile_statistic",
+        "ratio",
+        "graph_derived",
+        "distinct_set",
+        "extrema",
+        "derived_formula",
+        "boolean_evidence",
+        "artifact_size"
+      ]
+    },
+    "CatalogStatus": {
+      "description": "実装状態（FR-011）。スナップショットへは `Implemented` だけを出力する。",
+      "type": "string",
+      "enum": [
+        "implemented",
+        "planned"
+      ]
+    },
+    "MetricSpec": {
+      "description": "カタログの1メトリクス。\n\n`build_profile_required` はデータファイルに持たず、`scopes` から導出する。",
+      "type": "object",
+      "properties": {
+        "aggregation_class": {
+          "$ref": "#/$defs/AggregationClass"
+        },
+        "build_profile_required": {
+          "type": "boolean",
+          "default": false,
+          "readOnly": true
+        },
+        "catalog_status": {
+          "$ref": "#/$defs/CatalogStatus"
+        },
+        "definition": {
+          "type": "string"
+        },
+        "formula_version": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Scope"
+          }
+        },
+        "unit": {
+          "$ref": "#/$defs/Unit"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "scopes",
+        "unit",
+        "phase",
+        "definition",
+        "formula_version",
+        "aggregation_class",
+        "catalog_status",
+        "build_profile_required"
+      ]
+    },
+    "Phase": {
+      "description": "実装フェーズ（`docs/metric-catalog.md` §2）。",
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3",
+        "P4"
+      ]
+    },
+    "Scope": {
+      "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
+      "type": "string",
+      "enum": [
+        "S",
+        "P",
+        "M",
+        "E",
+        "D",
+        "I",
+        "C",
+        "EMB",
+        "EXT"
+      ]
+    },
+    "Unit": {
+      "description": "値の単位。",
+      "type": "string",
+      "enum": [
+        "lines",
+        "count",
+        "points",
+        "ratio",
+        "depth",
+        "score",
+        "index_0_100",
+        "bytes",
+        "boolean"
+      ]
+    }
+  }
+}

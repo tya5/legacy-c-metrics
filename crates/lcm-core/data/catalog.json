@@ -1,0 +1,1403 @@
+{
+  "catalog_version": 1,
+  "metrics": [
+    {
+      "id": "LOC",
+      "name": "総行数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "lines",
+      "phase": "P1",
+      "definition": "ファイルの物理行数",
+      "formula_version": "LOC/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "BLOC",
+      "name": "空行を除く行数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "lines",
+      "phase": "P1",
+      "definition": "空行以外の行数",
+      "formula_version": "BLOC/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "CLOC",
+      "name": "コメント行数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "lines",
+      "phase": "P1",
+      "definition": "コメントとして認識した行数",
+      "formula_version": "CLOC/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "SLOC",
+      "name": "ソース行数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "lines",
+      "phase": "P1",
+      "definition": "LOCから空行・コメント行を除く",
+      "formula_version": "SLOC/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "STATEMENT_COUNT",
+      "name": "文数",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "解析対象スコープの文数",
+      "formula_version": "STATEMENT_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "FUNCTION_COUNT",
+      "name": "関数数",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "定義を検出した関数数",
+      "formula_version": "FUNCTION_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "AVG_FUNCTION_LOC",
+      "name": "平均関数LOC",
+      "scopes": [
+        "S"
+      ],
+      "unit": "lines",
+      "phase": "P1",
+      "definition": "関数LOC合計 / 関数数",
+      "formula_version": "AVG_FUNCTION_LOC/v1",
+      "aggregation_class": "defined_max_mean",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "MAX_FUNCTION_LOC",
+      "name": "最大関数LOC",
+      "scopes": [
+        "S"
+      ],
+      "unit": "lines",
+      "phase": "P1",
+      "definition": "最大関数LOC",
+      "formula_version": "MAX_FUNCTION_LOC/v1",
+      "aggregation_class": "defined_max_mean",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "FUNCTION_LOC",
+      "name": "関数LOC",
+      "scopes": [
+        "S"
+      ],
+      "unit": "lines",
+      "phase": "P1",
+      "definition": "関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004）",
+      "formula_version": "FUNCTION_LOC/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "S_COMPLEXITY",
+      "name": "展開前分岐複雑度",
+      "scopes": [
+        "S"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "全条件アームの直接記述を`LCM-BC-v1`で計数",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "S_MAX",
+      "name": "最大展開前複雑度",
+      "scopes": [
+        "S"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "関数Sの最大値",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "defined_max_mean",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "S_AVERAGE",
+      "name": "平均展開前複雑度",
+      "scopes": [
+        "S"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "関数Sの算術平均",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "defined_max_mean",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "S_TOTAL",
+      "name": "展開前複雑度合計",
+      "scopes": [
+        "S"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "関数Sの合計",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "S_BRANCH_COUNT",
+      "name": "展開前分岐数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "if、三項、論理演算等の分岐数",
+      "formula_version": "S_BRANCH_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "S_LOOP_COUNT",
+      "name": "展開前ループ数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "while、do、for数",
+      "formula_version": "S_LOOP_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "S_CONDITION_COUNT",
+      "name": "展開前条件数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "制御式の条件数",
+      "formula_version": "S_CONDITION_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_COMPLEXITY",
+      "name": "展開後実効分岐複雑度",
+      "scopes": [
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_SOURCE",
+      "name": "ソース記述トークン由来分岐",
+      "scopes": [
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "判定トークンが入力ソースに記述されている",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_MACRO_BODY",
+      "name": "マクロ置換リスト由来分岐",
+      "scopes": [
+        "E",
+        "M"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "判定トークンがマクロ置換リストから生成",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_BUILTIN_OR_GENERATED",
+      "name": "組み込み/生成起源分岐",
+      "scopes": [
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "コンパイラ組み込み等から生成され、別起源へ分類不能",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_UNRESOLVED",
+      "name": "起源未解決分岐",
+      "scopes": [
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "判定トークンの起源を確定できない",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_CONDITIONAL_ACTIVE_COUNT",
+      "name": "条件アーム内の実効分岐",
+      "scopes": [
+        "E",
+        "P"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "選択された条件アーム内の分岐。E加算内訳ではない",
+      "formula_version": "E_CONDITIONAL_ACTIVE_COUNT/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_MAX",
+      "name": "最大実効複雑度",
+      "scopes": [
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "構成間の最大値",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "profile_statistic",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_MIN",
+      "name": "最小実効複雑度",
+      "scopes": [
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "構成間の最小値",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "profile_statistic",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_AVERAGE",
+      "name": "平均実効複雑度",
+      "scopes": [
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "構成間の算術平均",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "profile_statistic",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_RANGE",
+      "name": "実効複雑度幅",
+      "scopes": [
+        "D"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "E_MAX - E_MIN",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "profile_statistic",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "E_CONFIG_COUNT",
+      "name": "差がある構成数",
+      "scopes": [
+        "D"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "異なるE値を持つ構成数",
+      "formula_version": "E_CONFIG_COUNT/v1",
+      "aggregation_class": "profile_statistic",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "D_COMPLEXITY",
+      "name": "展開差分",
+      "scopes": [
+        "D"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "E_COMPLEXITY - S_COMPLEXITY",
+      "formula_version": "LCM-BC-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "D_POSITIVE_COUNT",
+      "name": "増加構成数",
+      "scopes": [
+        "D"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "D > 0の構成数",
+      "formula_version": "D_POSITIVE_COUNT/v1",
+      "aggregation_class": "profile_statistic",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "D_NEGATIVE_COUNT",
+      "name": "減少構成数",
+      "scopes": [
+        "D"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "D < 0の構成数",
+      "formula_version": "D_NEGATIVE_COUNT/v1",
+      "aggregation_class": "profile_statistic",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "D_MACRO_SHARE",
+      "name": "マクロ由来比率",
+      "scopes": [
+        "D",
+        "M"
+      ],
+      "unit": "ratio",
+      "phase": "P2",
+      "definition": "E_MACRO_BODY / E_COMPLEXITY",
+      "formula_version": "D_MACRO_SHARE/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "D_CONDITION_SHARE",
+      "name": "条件選択比率",
+      "scopes": [
+        "D",
+        "P"
+      ],
+      "unit": "ratio",
+      "phase": "P2",
+      "definition": "条件アーム内実効点数 / E_COMPLEXITY。起源別内訳と重複するため加算不可",
+      "formula_version": "D_CONDITION_SHARE/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "COGNITIVE_COMPLEXITY",
+      "name": "認知複雑度",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P2",
+      "definition": "`LCM-COG-v1`。制御ネストと論理演算列を加味",
+      "formula_version": "LCM-COG-v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "NESTING_DEPTH",
+      "name": "最大ネスト深度",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "depth",
+      "phase": "P1",
+      "definition": "制御構造の最大ネスト",
+      "formula_version": "NESTING_DEPTH/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PARAMETER_COUNT",
+      "name": "引数数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "関数宣言の引数数",
+      "formula_version": "PARAMETER_COUNT/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "LOCAL_VARIABLE_COUNT",
+      "name": "ローカル変数数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "スコープ内のローカル宣言数",
+      "formula_version": "LOCAL_VARIABLE_COUNT/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "GLOBAL_ACCESS_COUNT",
+      "name": "グローバル参照数",
+      "scopes": [
+        "S",
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "グローバルシンボル参照数",
+      "formula_version": "GLOBAL_ACCESS_COUNT/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "STATE_MUTATION_COUNT",
+      "name": "状態変更数",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "代入・インクリメント・ポインタ更新数",
+      "formula_version": "STATE_MUTATION_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "RETURN_COUNT",
+      "name": "return数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "関数内return文数",
+      "formula_version": "RETURN_COUNT/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "EXIT_POINT_COUNT",
+      "name": "終了地点数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "return、break等を含む実効終了地点",
+      "formula_version": "EXIT_POINT_COUNT/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "CONTINUATION_COUNT",
+      "name": "継続制御数",
+      "scopes": [
+        "S"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "return、break、continue、goto数",
+      "formula_version": "CONTINUATION_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "POINTER_DEREFERENCE_COUNT",
+      "name": "ポインタ間接参照数",
+      "scopes": [
+        "S",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "間接参照式数",
+      "formula_version": "POINTER_DEREFERENCE_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "FAN_OUT",
+      "name": "ファンアウト",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "呼び出し先関数・参照シンボル数",
+      "formula_version": "FAN_OUT/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "FAN_IN",
+      "name": "ファンイン",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "呼び出し元箇所数",
+      "formula_version": "FAN_IN/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "HALSTEAD_VOLUME",
+      "name": "Halstead量",
+      "scopes": [
+        "S"
+      ],
+      "unit": "score",
+      "phase": "P2",
+      "definition": "ISO Cトークンから標準volume式。集約時は基礎カウントから再計算",
+      "formula_version": "HALSTEAD_VOLUME/v1",
+      "aggregation_class": "derived_formula",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "MAINTAINABILITY_INDEX",
+      "name": "保守性指数",
+      "scopes": [
+        "C"
+      ],
+      "unit": "index_0_100",
+      "phase": "P2",
+      "definition": "`MAINTAINABILITY_INDEX_V1`。group集約時は入力要素から再計算",
+      "formula_version": "MAINTAINABILITY_INDEX_V1",
+      "aggregation_class": "derived_formula",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "P_COMPLEXITY",
+      "name": "プリプロセッサ複雑度",
+      "scopes": [
+        "P"
+      ],
+      "unit": "points",
+      "phase": "P1",
+      "definition": "`LCM-PC-v1`で条件ディレクティブと論理演算子を算出",
+      "formula_version": "LCM-PC-v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_BRANCH_COUNT",
+      "name": "プリプロセッサ分岐数",
+      "scopes": [
+        "P"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "if/ifdef/ifndef数",
+      "formula_version": "PP_BRANCH_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_ELIF_COUNT",
+      "name": "elif数",
+      "scopes": [
+        "P"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "#elifディレクティブ数",
+      "formula_version": "PP_ELIF_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_DEPENDENCY_COUNT",
+      "name": "条件依存マクロ数",
+      "scopes": [
+        "P",
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "条件式に現れるマクロ名数",
+      "formula_version": "PP_DEPENDENCY_COUNT/v1",
+      "aggregation_class": "distinct_set",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_DEPTH",
+      "name": "プリプロセッサネスト深度",
+      "scopes": [
+        "P"
+      ],
+      "unit": "depth",
+      "phase": "P1",
+      "definition": "最大ネスト",
+      "formula_version": "PP_DEPTH/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_ACTIVE_BRANCH_COUNT",
+      "name": "有効分岐数",
+      "scopes": [
+        "P",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "特定構成で選択された分岐数",
+      "formula_version": "PP_ACTIVE_BRANCH_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_VARIANT_COUNT",
+      "name": "プリプロセッサバリアント数",
+      "scopes": [
+        "P",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "定義集合から生成可能な有効バリアント数",
+      "formula_version": "PP_VARIANT_COUNT/v1",
+      "aggregation_class": "distinct_set",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_UNDEFINED_MACRO_COUNT",
+      "name": "未定義参照数",
+      "scopes": [
+        "P",
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "展開または条件式で未解決となるマクロ数",
+      "formula_version": "PP_UNDEFINED_MACRO_COUNT/v1",
+      "aggregation_class": "distinct_set",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_DIRECTIVE_DENSITY",
+      "name": "ディレクティブ密度",
+      "scopes": [
+        "P"
+      ],
+      "unit": "ratio",
+      "phase": "P1",
+      "definition": "ディレクティブ数 / SLOC",
+      "formula_version": "PP_DIRECTIVE_DENSITY/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_REFERENCE_COUNT",
+      "name": "マクロ参照数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "展開前呼び出し回数",
+      "formula_version": "M_REFERENCE_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_DEFINITION_COUNT",
+      "name": "マクロ定義数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "同名再定義を含む",
+      "formula_version": "M_DEFINITION_COUNT/v1",
+      "aggregation_class": "distinct_set",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_REDEFINITION_COUNT",
+      "name": "再定義数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "同一スコープでの再定義回数",
+      "formula_version": "M_REDEFINITION_COUNT/v1",
+      "aggregation_class": "distinct_set",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_PARAMETER_COUNT",
+      "name": "マクロ引数数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "function-likeマクロ引数数",
+      "formula_version": "M_PARAMETER_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_EXPANSION_TOKENS",
+      "name": "展開トークン数",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "展開後トークン数",
+      "formula_version": "M_EXPANSION_TOKENS/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_EXPANSION_DEPTH",
+      "name": "展開ネスト深度",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "depth",
+      "phase": "P1",
+      "definition": "最大マクロ展開ネスト",
+      "formula_version": "M_EXPANSION_DEPTH/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_CONTROL_CONTRIBUTION",
+      "name": "制御寄与数",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "展開後に生成された制御構造数",
+      "formula_version": "M_CONTROL_CONTRIBUTION/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_EXPRESSION_CONTRIBUTION",
+      "name": "式寄与数",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "展開後式・演算子数",
+      "formula_version": "M_EXPRESSION_CONTRIBUTION/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_STATEMENT_CONTRIBUTION",
+      "name": "文寄与数",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "展開後文数",
+      "formula_version": "M_STATEMENT_CONTRIBUTION/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_SOURCE_EXPANSION_RATIO",
+      "name": "展開比率",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "ratio",
+      "phase": "P1",
+      "definition": "展開後トークン数 / 展開前トークン数",
+      "formula_version": "M_SOURCE_EXPANSION_RATIO/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_UNRESOLVED_EXPANSION_COUNT",
+      "name": "未解決展開数",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P1",
+      "definition": "展開元・展開先のソース位置対応を確定できないマクロ展開数",
+      "formula_version": "M_UNRESOLVED_EXPANSION_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "MACRO_TRACE_COVERAGE",
+      "name": "マクロ起源追跡率",
+      "scopes": [
+        "M",
+        "E"
+      ],
+      "unit": "ratio",
+      "phase": "P1",
+      "definition": "resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002）",
+      "formula_version": "MACRO_TRACE_COVERAGE/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_UNUSED_COUNT",
+      "name": "未使用マクロ数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "定義後に参照されないマクロ数",
+      "formula_version": "M_UNUSED_COUNT/v1",
+      "aggregation_class": "distinct_set",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_SIDE_EFFECT_COUNT",
+      "name": "副作用疑い数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "引数の複数評価等を検出",
+      "formula_version": "M_SIDE_EFFECT_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "M_MULTIPLE_EVALUATION_COUNT",
+      "name": "多重評価数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "引数が複数回展開される箇所数",
+      "formula_version": "M_MULTIPLE_EVALUATION_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PP_CONDITIONAL_RATIO",
+      "name": "条件付き行比率",
+      "scopes": [
+        "P"
+      ],
+      "unit": "ratio",
+      "phase": "P2",
+      "definition": "条件付きソース行数 / 線形ソース行数",
+      "formula_version": "PP_CONDITIONAL_RATIO/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "INCLUDE_COUNT",
+      "name": "直接include数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "直接includeディレクティブ数",
+      "formula_version": "INCLUDE_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "RECURSIVE_INCLUDE_COUNT",
+      "name": "再帰到達ヘッダー数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "再帰的に到達するヘッダー数",
+      "formula_version": "RECURSIVE_INCLUDE_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "INCLUDE_FAN_OUT",
+      "name": "includeファンアウト",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "ファイルの直接・間接ヘッダー数",
+      "formula_version": "INCLUDE_FAN_OUT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "INCLUDE_FAN_IN",
+      "name": "includeファンイン",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "同一ヘッダーを参照するファイル数",
+      "formula_version": "INCLUDE_FAN_IN/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "EXTERNAL_SYMBOL_COUNT",
+      "name": "外部シンボル数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "定義外シンボル参照数",
+      "formula_version": "EXTERNAL_SYMBOL_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "HEADER_COUPLING",
+      "name": "ヘッダー結合数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "共通ヘッダー依存数",
+      "formula_version": "HEADER_COUPLING/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "DATA_COUPLING",
+      "name": "データ結合数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "共通グローバル経由の依存数",
+      "formula_version": "DATA_COUPLING/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "CONTROL_COUPLING",
+      "name": "制御結合数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "関数ポインタ等を介する依存数",
+      "formula_version": "CONTROL_COUPLING/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "MACRO_COUPLING",
+      "name": "マクロ結合数",
+      "scopes": [
+        "I",
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "共通マクロ参照数",
+      "formula_version": "MACRO_COUPLING/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "CIRCULAR_INCLUDE_COUNT",
+      "name": "include循環数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "include依存で検出した循環数",
+      "formula_version": "CIRCULAR_INCLUDE_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "CIRCULAR_DEPENDENCY_COUNT",
+      "name": "モジュール循環数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "モジュール依存で検出した循環数",
+      "formula_version": "CIRCULAR_DEPENDENCY_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "PUBLIC_API_COUNT",
+      "name": "公開API数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "`static`でない関数・公開シンボル数",
+      "formula_version": "PUBLIC_API_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "STATIC_FUNCTION_RATIO",
+      "name": "static関数比率",
+      "scopes": [
+        "I"
+      ],
+      "unit": "ratio",
+      "phase": "P2",
+      "definition": "static関数数 / 関数総数",
+      "formula_version": "STATIC_FUNCTION_RATIO/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "ISR_COUNT",
+      "name": "割込みハンドラ数",
+      "scopes": [
+        "EMB"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "属性・命名・設定で判定したISR数",
+      "formula_version": "ISR_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "ISR_COMPLEXITY",
+      "name": "ISR複雑度",
+      "scopes": [
+        "EMB",
+        "E"
+      ],
+      "unit": "points",
+      "phase": "P3",
+      "definition": "ISRの展開後複雑度",
+      "formula_version": "ISR_COMPLEXITY/v1",
+      "aggregation_class": "function_distribution",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "VOLATILE_ACCESS_COUNT",
+      "name": "volatile参照数",
+      "scopes": [
+        "EMB",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "volatile変数への読み書き数",
+      "formula_version": "VOLATILE_ACCESS_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "REGISTER_ACCESS_COUNT",
+      "name": "レジスタ操作数",
+      "scopes": [
+        "EMB",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "レジスタ型・MMIO参照数",
+      "formula_version": "REGISTER_ACCESS_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "BIT_FIELD_COUNT",
+      "name": "ビットフィールド数",
+      "scopes": [
+        "EMB"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "ビットフィールド宣言数",
+      "formula_version": "BIT_FIELD_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "BITWISE_EXPRESSION_COUNT",
+      "name": "ビット演算式数",
+      "scopes": [
+        "EMB",
+        "E"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "ビット演算式数",
+      "formula_version": "BITWISE_EXPRESSION_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "FIXED_WIDTH_TYPE_RATIO",
+      "name": "固定幅型比率",
+      "scopes": [
+        "EMB"
+      ],
+      "unit": "ratio",
+      "phase": "P3",
+      "definition": "固定幅型宣言数 / 整数型宣言数",
+      "formula_version": "FIXED_WIDTH_TYPE_RATIO/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "HEAP_API_COUNT",
+      "name": "heap API使用数",
+      "scopes": [
+        "EMB"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "malloc/free等の検出数",
+      "formula_version": "HEAP_API_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "RECURSIVE_CALL_COUNT",
+      "name": "再帰呼び出し数",
+      "scopes": [
+        "EMB",
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "直接・間接再帰の検出数",
+      "formula_version": "RECURSIVE_CALL_COUNT/v1",
+      "aggregation_class": "graph_derived",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "BLOCKING_CALL_COUNT",
+      "name": "ブロッキング呼び出し数",
+      "scopes": [
+        "EMB",
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P3",
+      "definition": "プロファイル登録APIの使用数",
+      "formula_version": "BLOCKING_CALL_COUNT/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "CALL_CHAIN_DEPTH",
+      "name": "コールチェーン深度",
+      "scopes": [
+        "I",
+        "EXT"
+      ],
+      "unit": "depth",
+      "phase": "P4",
+      "definition": "コールグラフ上の最大深度",
+      "formula_version": "CALL_CHAIN_DEPTH/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "REALTIME_PATH_DEPTH",
+      "name": "リアルタイム経路深度",
+      "scopes": [
+        "EMB",
+        "I"
+      ],
+      "unit": "depth",
+      "phase": "P4",
+      "definition": "ISR等から到達する最大経路",
+      "formula_version": "REALTIME_PATH_DEPTH/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "STACK_ALLOCATION_ESTIMATE",
+      "name": "推定スタック量",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "bytes",
+      "phase": "P4",
+      "definition": "コンパイラスタック情報またはプロファイル",
+      "formula_version": "STACK_ALLOCATION_ESTIMATE/v1",
+      "aggregation_class": "artifact_size",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "STACK_ALLOCATION_MEASURED",
+      "name": "測定スタック量",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "bytes",
+      "phase": "P4",
+      "definition": "実行時計測",
+      "formula_version": "STACK_ALLOCATION_MEASURED/v1",
+      "aggregation_class": "artifact_size",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "RECURSIVE_CALL_FEASIBLE",
+      "name": "再帰実行可能性",
+      "scopes": [
+        "EXT",
+        "I"
+      ],
+      "unit": "boolean",
+      "phase": "P4",
+      "definition": "コールグラフ",
+      "formula_version": "RECURSIVE_CALL_FEASIBLE/v1",
+      "aggregation_class": "boolean_evidence",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "BINARY_SIZE",
+      "name": "バイナリサイズ",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "bytes",
+      "phase": "P4",
+      "definition": "リンカ成果物",
+      "formula_version": "BINARY_SIZE/v1",
+      "aggregation_class": "artifact_size",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "TEXT_SIZE",
+      "name": "text領域サイズ",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "bytes",
+      "phase": "P4",
+      "definition": "リンカマップ",
+      "formula_version": "TEXT_SIZE/v1",
+      "aggregation_class": "artifact_size",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "BSS_SIZE",
+      "name": "BSS領域サイズ",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "bytes",
+      "phase": "P4",
+      "definition": "リンカマップ",
+      "formula_version": "BSS_SIZE/v1",
+      "aggregation_class": "artifact_size",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "DATA_SIZE",
+      "name": "data領域サイズ",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "bytes",
+      "phase": "P4",
+      "definition": "リンカマップ",
+      "formula_version": "DATA_SIZE/v1",
+      "aggregation_class": "artifact_size",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "COVERAGE_LINES",
+      "name": "行カバレッジ",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "ratio",
+      "phase": "P4",
+      "definition": "gcov等",
+      "formula_version": "COVERAGE_LINES/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    },
+    {
+      "id": "COVERAGE_BRANCHES",
+      "name": "分岐カバレッジ",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "ratio",
+      "phase": "P4",
+      "definition": "gcov等",
+      "formula_version": "COVERAGE_BRANCHES/v1",
+      "aggregation_class": "ratio",
+      "catalog_status": "planned"
+    }
+  ]
+}

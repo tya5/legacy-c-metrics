@@ -1,0 +1,116 @@
+use std::sync::OnceLock;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+const CATALOG_JSON: &str = include_str!("../data/catalog.json");
+
+/// 計測スコープ（`docs/metric-catalog.md` §1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Scope {
+    S,
+    P,
+    M,
+    E,
+    D,
+    I,
+    C,
+    Emb,
+    Ext,
+}
+
+/// 値の単位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    Lines,
+    Count,
+    Points,
+    Ratio,
+    Depth,
+    Score,
+    #[serde(rename = "index_0_100")]
+    Index0To100,
+    Bytes,
+    Boolean,
+}
+
+/// 実装フェーズ（`docs/metric-catalog.md` §2）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Phase {
+    P1,
+    P2,
+    P3,
+    P4,
+}
+
+/// 集約分類（`docs/metric-catalog.md` §11）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AggregationClass {
+    UniqueSourceAdditive,
+    FunctionDistribution,
+    DefinedMaxMean,
+    ProfileStatistic,
+    Ratio,
+    GraphDerived,
+    DistinctSet,
+    Extrema,
+    DerivedFormula,
+    BooleanEvidence,
+    ArtifactSize,
+}
+
+/// 実装状態（FR-011）。スナップショットへは `Implemented` だけを出力する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogStatus {
+    Implemented,
+    Planned,
+}
+
+/// カタログの1メトリクス。
+///
+/// `build_profile_required` はデータファイルに持たず、`scopes` から導出する。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MetricSpec {
+    pub id: String,
+    pub name: String,
+    pub scopes: Vec<Scope>,
+    pub unit: Unit,
+    pub phase: Phase,
+    pub definition: String,
+    pub formula_version: String,
+    pub aggregation_class: AggregationClass,
+    pub catalog_status: CatalogStatus,
+    #[serde(skip_deserializing)]
+    pub build_profile_required: bool,
+}
+
+/// `lcm catalog` の出力、およびデータファイルと同形のカタログ全体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    pub catalog_version: u32,
+    pub metrics: Vec<MetricSpec>,
+}
+
+/// 組み込みカタログ。初回参照時に一度だけ解析する。
+///
+/// 埋め込みデータの不正はテストで検出する不変条件違反であり、実行時の代替経路は持たない。
+pub fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut catalog: Catalog =
+            serde_json::from_str(CATALOG_JSON).expect("embedded catalog.json must be valid");
+        for metric in &mut catalog.metrics {
+            metric.build_profile_required = metric
+                .scopes
+                .iter()
+                .any(|scope| matches!(scope, Scope::E | Scope::D));
+        }
+        catalog
+    })
+}

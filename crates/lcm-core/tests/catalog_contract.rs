@@ -1,0 +1,224 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+
+use lcm_core::{CatalogStatus, Scope, catalog};
+use schemars::SchemaGenerator;
+use schemars::generate::SchemaSettings;
+use serde::Serialize;
+
+fn repo_file(relative: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(relative)
+}
+
+fn json_name<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value).unwrap() {
+        serde_json::Value::String(name) => name,
+        other => panic!("expected a string, got {other}"),
+    }
+}
+
+#[test]
+fn metric_ids_are_unique() {
+    let mut seen = HashSet::new();
+    for metric in &catalog().metrics {
+        assert!(seen.insert(&metric.id), "duplicate id {}", metric.id);
+    }
+}
+
+/// `docs/metric-catalog.md` の§3-§9の指標表と§11の集約分類表から取り出した行。
+struct DocMetric {
+    id: String,
+    name: String,
+    scopes: Vec<String>,
+    unit: String,
+    phase: String,
+    definition: String,
+    aggregation_class: String,
+}
+
+fn table_cells(line: &str) -> Option<Vec<&str>> {
+    let line = line.trim();
+    let inner = line.strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(str::trim).collect())
+}
+
+fn is_metric_id(cell: &str) -> bool {
+    cell != "ID"
+        && cell.starts_with(|c: char| c.is_ascii_uppercase())
+        && cell
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn parse_doc() -> Vec<DocMetric> {
+    let doc = fs::read_to_string(repo_file("docs/metric-catalog.md")).unwrap();
+    let lines: Vec<&str> = doc.lines().collect();
+    let heading = |prefix: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("heading {prefix} not found"))
+    };
+    let (first, diagnostics, aggregation) =
+        (heading("## 3."), heading("## 10."), heading("## 11."));
+
+    // 集約分類名 -> 対象ID。メトリクス行を持たない `diagnostic` と
+    // `no group aggregate` はカタログに含めない。
+    let mut class_of = std::collections::HashMap::new();
+    for line in &lines[aggregation..] {
+        let Some(cells) = table_cells(line) else {
+            continue;
+        };
+        let class = match cells[0] {
+            "unique-source additive" => "unique_source_additive",
+            "function distribution" => "function_distribution",
+            "defined max/mean" => "defined_max_mean",
+            "profile statistic" => "profile_statistic",
+            "ratios" => "ratio",
+            "graph-derived" => "graph_derived",
+            "distinct set" => "distinct_set",
+            "extrema" => "extrema",
+            "derived formula" => "derived_formula",
+            "boolean/evidence" => "boolean_evidence",
+            "artifact size" => "artifact_size",
+            _ => continue,
+        };
+        for id in cells[1].split(',').map(str::trim) {
+            assert!(
+                class_of.insert(id.to_string(), class).is_none(),
+                "{id} is in more than one aggregation row"
+            );
+        }
+    }
+
+    let mut metrics = Vec::new();
+    for line in &lines[first..diagnostics] {
+        let Some(cells) = table_cells(line) else {
+            continue;
+        };
+        if !is_metric_id(cells[0]) {
+            continue;
+        }
+        assert_eq!(cells.len(), 6, "unexpected column count in `{line}`");
+        let aggregation_class = class_of
+            .remove(cells[0])
+            .unwrap_or_else(|| panic!("{} has no aggregation row", cells[0]));
+        metrics.push(DocMetric {
+            id: cells[0].to_string(),
+            name: cells[1].to_string(),
+            scopes: cells[2].split('/').map(str::to_string).collect(),
+            unit: match cells[3] {
+                "0-100" => "index_0_100",
+                unit => unit,
+            }
+            .to_string(),
+            phase: cells[4].to_string(),
+            definition: cells[5].to_string(),
+            aggregation_class: aggregation_class.to_string(),
+        });
+    }
+    assert!(
+        class_of.is_empty(),
+        "aggregation rows name IDs absent from §3-§9: {:?}",
+        class_of.keys().collect::<Vec<_>>()
+    );
+    metrics
+}
+
+#[test]
+fn catalog_matches_metric_catalog_doc() {
+    let doc = parse_doc();
+    let data = &catalog().metrics;
+    assert_eq!(
+        data.iter().map(|m| &m.id).collect::<Vec<_>>(),
+        doc.iter().map(|m| &m.id).collect::<Vec<_>>(),
+        "ID set or order differs from docs/metric-catalog.md"
+    );
+    for (data, doc) in data.iter().zip(&doc) {
+        let id = &doc.id;
+        assert_eq!(data.name, doc.name, "{id}: name");
+        assert_eq!(
+            data.scopes.iter().map(json_name).collect::<Vec<_>>(),
+            doc.scopes,
+            "{id}: scopes"
+        );
+        assert_eq!(json_name(&data.unit), doc.unit, "{id}: unit");
+        assert_eq!(json_name(&data.phase), doc.phase, "{id}: phase");
+        assert_eq!(data.definition, doc.definition, "{id}: definition");
+        assert_eq!(
+            json_name(&data.aggregation_class),
+            doc.aggregation_class,
+            "{id}: aggregation_class"
+        );
+    }
+}
+
+fn expected_formula_version(id: &str) -> String {
+    match id {
+        "S_COMPLEXITY"
+        | "S_MAX"
+        | "S_AVERAGE"
+        | "S_TOTAL"
+        | "E_COMPLEXITY"
+        | "E_SOURCE"
+        | "E_MACRO_BODY"
+        | "E_BUILTIN_OR_GENERATED"
+        | "E_UNRESOLVED"
+        | "E_MAX"
+        | "E_MIN"
+        | "E_AVERAGE"
+        | "E_RANGE"
+        | "D_COMPLEXITY" => "LCM-BC-v1".to_string(),
+        "P_COMPLEXITY" => "LCM-PC-v1".to_string(),
+        "COGNITIVE_COMPLEXITY" => "LCM-COG-v1".to_string(),
+        "MAINTAINABILITY_INDEX" => "MAINTAINABILITY_INDEX_V1".to_string(),
+        other => format!("{other}/v1"),
+    }
+}
+
+#[test]
+fn formula_versions_and_derived_fields() {
+    for metric in &catalog().metrics {
+        assert_eq!(
+            metric.formula_version,
+            expected_formula_version(&metric.id),
+            "{}",
+            metric.id
+        );
+        assert_eq!(
+            metric.build_profile_required,
+            metric
+                .scopes
+                .iter()
+                .any(|s| matches!(s, Scope::E | Scope::D)),
+            "{}",
+            metric.id
+        );
+        assert_eq!(
+            metric.catalog_status,
+            CatalogStatus::Planned,
+            "{}",
+            metric.id
+        );
+    }
+}
+
+#[test]
+fn schema_file_matches_generated_schema() {
+    // `lcm catalog` の出力（直列化側）の契約を表す。
+    let generator = SchemaGenerator::new(SchemaSettings::default().for_serialize());
+    let schema = generator.into_root_schema_for::<lcm_core::Catalog>();
+    let generated = format!("{}\n", serde_json::to_string_pretty(&schema).unwrap());
+    let path = repo_file("schemas/catalog.schema.json");
+    if std::env::var_os("LCM_UPDATE_SCHEMA").is_some() {
+        fs::write(&path, &generated).unwrap();
+    }
+    let committed = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        committed, generated,
+        "schemas/catalog.schema.json is stale; rerun with LCM_UPDATE_SCHEMA=1"
+    );
+}
