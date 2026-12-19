@@ -1,0 +1,6 @@
+/target/
+cpp/build/
+build/
+*.sqlite
+*.sqlite3
+*.log

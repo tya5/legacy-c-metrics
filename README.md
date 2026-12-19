@@ -1,2 +1,34 @@
 # legacy-c-metrics
-Rust + C++ tool for stable legacy C metrics with preprocessor-aware source/effective complexity
+
+組み込みレガシーCコード向けの、プリプロセッサ対応メトリクス解析ツール。
+
+展開前ソース、プリプロセッサ構造、ビルド構成ごとの展開後ソースを分離して計測し、コードの変化を追跡します。
+
+## 主なメトリクス
+
+- `S-complexity`: 展開前ソースに直接記述された循環的複雑度
+- `P-complexity`: `#if` 系プリプロセッサ分岐の複雑度
+- `E-complexity`: 指定ビルド構成で展開後に実効となる循環的複雑度
+- `D-complexity`: 展開前後の差分
+
+詳細は [仕様書](docs/requirements.md) と [基本設計書](docs/basic-design.md) を参照してください。
+
+## 想定構成
+
+```text
+Rust
+  CLI / スキーマ / SQLite / レポート
+       |
+      C ABI
+       |
+C++
+  Clang AST / プリプロセッサ / ソース位置対応
+```
+
+## 証跡と計測の原則
+
+1. メトリクス算出は決定的なパーサー・AST処理で行う
+2. 展開前、プリプロセッサ、展開後の結果を別フィールドで保持する
+3. ビルド構成ごとにメトリクスを分離する
+4. マクロ展開元と展開先の対応をソース位置で保持する
+5. AIは要約・説明・閾値提案にのみ使用する
