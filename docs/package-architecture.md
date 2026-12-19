@@ -59,6 +59,7 @@ members = [
   "crates/lcm-config",
   "crates/lcm-storage",
   "crates/lcm-report",
+  "crates/lcm-diff",
 ]
 resolver = "2"
 ```
@@ -69,6 +70,7 @@ resolver = "2"
 lcm-cli
   -> lcm-config
   -> lcm-cpp-bridge
+  -> lcm-diff
   -> lcm-storage
   -> lcm-report
   -> lcm-core
@@ -77,6 +79,7 @@ lcm-cpp-bridge -> lcm-core
 lcm-storage -> lcm-core
 lcm-report -> lcm-core
 lcm-config -> lcm-core
+lcm-diff -> lcm-core
 ```
 
 `lcm-core`はCLI、解析エンジン、ストレージ双方から参照されるが、外部ツールへ依存しない。
@@ -157,6 +160,27 @@ void lcm_free_string(char *value);
 エンジンライブラリは共有ライブラリまたは静的ライブラリとしてビルドし、
 配布時はインポートライブラリとヘッダーの世代を固定する。
 
+### lcm-diff
+
+責務:
+
+- unified diff・Git diff・パッチ正規化
+- GitHub/GitLab PR差分の取得インターフェース
+- ベーススナップショット互換性検証
+- 影響範囲プランニング
+- 増分キャッシュキー
+- base/headメトリクス照合
+- fast/verified/fullモード
+
+外部PR取得は認証済みHTTPクライアントで行い、取得済み差分を正規化モデルへ変換する。
+ソース全文を外部AIへ送信しない。
+
+推奨ライブラリ:
+
+- `git2`またはGit CLIラップ
+- `patch`/unified diff解析ライブラリ
+- `reqwest`はPR APIアダプターでのみ使用
+
 ### lcm-storage
 
 責務:
@@ -197,6 +221,8 @@ void lcm_free_string(char *value);
 - `profiles`
 - `validate`
 - 結果の終了コード判定
+- `analyze-diff`差分解析
+- PR/パッチ入力正規化
 
 推奨ライブラリ:
 
@@ -404,3 +430,22 @@ tests/
 5. 100万LOC相当ベンチマーク
 6. ABI互換テスト
 7. スキーマ互換テスト
+
+差分解析専用テスト:
+
+```text
+unified_diff/
+git_diff/
+git_format_patch/
+github_pr/
+gitlab_merge_request/
+renamed_file/
+deleted_file/
+macro_changed/
+header_changed/
+preprocessor_changed/
+signature_changed/
+cache_hit/
+cache_miss/
+verified_mismatch/
+```

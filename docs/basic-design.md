@@ -560,3 +560,172 @@ sarif_import
 ```
 
 各アダプターはEvidence Ledger共通スキーマへ変換する。
+
+## 14. 差分解析モジュール
+
+差分解析は既存スナップショットを再利用し、完全解析を避ける。
+
+```text
+Diff Ingest
+  -> Unified Diff / Git / PR Adapter
+  -> Base Snapshot Compatibility Check
+  -> Change Impact Planner
+  -> Incremental C++ Reanalysis
+  -> Metric Delta Engine
+  -> Verification / Cache Stats
+  -> JSON / SARIF / SQLite
+```
+
+### Diff Input Adapters
+
+入力アダプターは外部差分形式を正規化する。
+
+```text
+NormalizedChange {
+  repository
+  base_commit
+  head_commit
+  file_path
+  status (added/modified/deleted/renamed)
+  old_path
+  new_path
+  old_range
+  new_range
+  old_hash
+  new_hash
+  patch
+}
+```
+
+対応ソース:
+
+- unified diff
+- git diffまたはgit format-patch
+- GitHub/GitLab PR差分API
+- base/headコミット間比較
+- 明示的な変更ファイル一覧
+
+PR入力は可能な場合、コミット単位ではなくベースコミットからヘッドコミットまでの最終差分へ正規化する。
+
+### Snapshot Compatibility Gate
+
+差分解析前にベーススナップショットを検証する。
+
+- リポジトリ識別子
+- ベースコミットハッシュまたはベーススナップショットID
+- ソースファイルハッシュ
+- ビルド構成ハッシュ
+- スキーマ・カタログ・式バージョン
+- 計数プロファイル
+
+検証後、変更ファイルごとにベース状態とヘッド状態のハッシュを保持する。
+互換性がない差分は完全解析モードへフォールバックするか、エラーとして返す。
+
+### Change Impact Planner
+
+影響範囲を次のインデックスから導出する。
+
+```text
+MacroReverseIndex
+IncludeReverseIndex
+FunctionRangeIndex
+CallGraphIndex
+SymbolReferenceIndex
+PreprocessorVariantIndex
+SourceHashIndex
+```
+
+影響規則:
+
+| 変更 | 再解析対象 |
+|---|---|
+| 関数本文 | 該当関数、同一ビルドプロファイル |
+| 関数シグネチャ | 関数本体、呼び出し側、型依存 |
+| マクロ定義 | マクロ逆参照から到達する関数・ファイル |
+| include変更 | include逆参照から到達する翻訳単位 |
+| `#if`変更 | 該当ファイルと関連ビルドプロファイル |
+| グローバル/staticシンボル | シンボル参照関数 |
+| 依存ヘッダー | fan-in翻訳単位 |
+| ファイル追加/削除 | 新旧モジュール依存グラフ |
+
+影響判定は保守的に行い、確認不能な依存は再解析対象へ含める。
+
+### Incremental Cache
+
+C++解析エンジンは次のキャッシュを保持する。
+
+```text
+file_hash
+preexpansion_tokens
+preprocessor_result
+ast_digest
+source_range_index
+macro_resolution_graph
+function_metrics
+dependency_edges
+build_profile_hash
+formula_version
+```
+
+キャッシュキーにはソースハッシュだけでなく、ビルドプロファイル正規化ハッシュを含める。
+キャッシュ値はソース範囲と式バージョンへ紐付ける。
+
+再利用した値には次を付ける。
+
+```text
+cache_status=hit
+cache_snapshot_id
+cache_key
+dependency_hash
+```
+
+再解析不能な値はベース値へフォールバックせず、unknownまたはstaleとして返す。
+
+### Metric Delta Engine
+
+ベースとヘッドのメトリクスレコードをキーで照合する。
+
+照合キー:
+
+```text
+metric_id
+source_file
+function_id
+scope
+build_profile_id
+formula_version
+```
+
+関数の移動・リネームだけでIDが変わる場合は、シグネチャ、スコープ、ソース差分証拠で対応候補を提示する。
+自動名称推定は行わず、`matched_as`または`ambiguous`を記録する。
+
+出力:
+
+```text
+added
+removed
+modified
+unchanged
+ambiguous
+```
+
+### Verification Modes
+
+| モード | 動作 | 用途 |
+|---|---|---|
+| `fast` | 差分影響範囲とキャッシュのみ再解析 | PRフィードバック、開発者向け |
+| `verified` | fast結果を完全再解析で検証 | 品質ゲート、リリース |
+| `full` | ベースとヘッドを完全再解析 | キャッシュ無効時、監査 |
+
+`verified`は差分結果と完全再解析結果が一致しない場合に、`verification_mismatch`を返す。
+
+### Parallel Flow
+
+1. Rust CLIが差分入力を正規化する
+2. Rustがベーススナップショットの互換性を検証する
+3. Rustが変更ファイルと逆参照インデックスを取得する
+4. 影響翻訳単位を並列ジョブへ分割する
+5. C++が展開前・プリプロセッサ・展開後解析を再実行する
+6. Rustがベース値とヘッド値を照合する
+7. `verified`または`full`の場合、完全再解析と比較する
+8. 差分レポートとキャッシュ統計を保存する
