@@ -1,0 +1,381 @@
+# パッケージ構成
+
+文書番号: LCM-PKG-001
+状態: Draft
+
+## 1. リポジトリ全体
+
+```text
+legacy-c-metrics/
+  Cargo.toml
+  rust-toolchain.toml
+  CMakePresets.json
+  crates/
+    lcm-core/
+    lcm-cli/
+    lcm-cpp-bridge/
+    lcm-storage/
+    lcm-report/
+    lcm-config/
+  cpp/
+    CMakeLists.txt
+    include/lcm/
+    src/
+      build_profile/
+      source_index/
+      preprocessor/
+      effective_ast/
+      metrics/
+      dependencies/
+      embedded/
+      evidence/
+      ffi/
+  schemas/
+    snapshot.schema.json
+    catalog.schema.json
+  tests/
+    cpp/
+    rust/
+    fixtures/c/
+    fixtures/profiles/
+    golden/
+  docs/
+  examples/
+  integrations/
+    github-actions/
+    gitlab-ci/
+  benches/
+  scripts/
+```
+
+## 2. Cargoワークスペース
+
+```text
+[workspace]
+members = [
+  "crates/lcm-core",
+  "crates/lcm-cli",
+  "crates/lcm-cpp-bridge",
+  "crates/lcm-config",
+  "crates/lcm-storage",
+  "crates/lcm-report",
+]
+resolver = "2"
+```
+
+推奨する依存方向は次の通り。
+
+```text
+lcm-cli
+  -> lcm-config
+  -> lcm-cpp-bridge
+  -> lcm-storage
+  -> lcm-report
+  -> lcm-core
+
+lcm-cpp-bridge -> lcm-core
+lcm-storage -> lcm-core
+lcm-report -> lcm-core
+lcm-config -> lcm-core
+```
+
+`lcm-core`はCLI、解析エンジン、ストレージ双方から参照されるが、外部ツールへ依存しない。
+
+## 3. Rustパッケージ
+
+### lcm-core
+
+責務:
+
+- スナップショット型
+- メトリクスカタログ型
+- ソース位置・範囲型
+- ビルドプロファイル型
+- 証跡・不確実性型
+- スキーマバージョン
+- シリアライズ
+
+許可する依存:
+
+- `serde`
+- `serde_json`
+- `schemars`
+- `thiserror`
+
+禁止事項:
+
+- Clang型の直接保持
+- C ABIポインタの保持
+- ソース解析ライブラリへの直接依存
+
+### lcm-config
+
+責務:
+
+- CLI設定
+- 品質プロファイル
+- 計数プロファイル
+- 除外パターン
+- 必須ビルド構成
+- 閾値
+
+設定ファイル形式は初期版でTOMLとし、リポジトリ固有設定を次の一つに集約する。
+
+```text
+lcm.toml
+```
+
+### lcm-cpp-bridge
+
+責務:
+
+- C ABIセッション生成
+- JSON入力・出力
+- C++エンジンのライフサイクル
+- ABIバージョン検証
+- エラー変換
+- 所有権解放
+
+個別メトリクスごとにFFI呼び出しをしない。
+
+推奨インターフェース:
+
+```c
+typedef struct lcm_status {
+    int32_t code;
+    const char *message;
+} lcm_status;
+
+lcm_status lcm_analyze_file(
+    const char *engine_json,
+    char **snapshot_json
+);
+
+void lcm_free_string(char *value);
+```
+
+エンジンライブラリは共有ライブラリまたは静的ライブラリとしてビルドし、
+配布時はインポートライブラリとヘッダーの世代を固定する。
+
+### lcm-storage
+
+責務:
+
+- スナップショット保存
+- メトリクス履歴
+- スキーマ移行
+- 比較対象検索
+- 原子的コミット
+
+推奨ライブラリ:
+
+- `rusqlite`
+- `r2d2` は初期版では不要
+
+スキーマ移行はバージョン番号付きで管理し、読み取り互換性を優先する。
+
+### lcm-report
+
+責務:
+
+- JSON
+- CSV
+- SARIF
+- HTML
+- テンプレートレンダリング
+
+レポート生成は解析結果を変更しない純粋変換とする。
+
+### lcm-cli
+
+責務:
+
+- `analyze`
+- `compare`
+- `export`
+- `catalog`
+- `profiles`
+- `validate`
+- 結果の終了コード判定
+
+推奨ライブラリ:
+
+- `clap`
+- `tracing`
+- `indicatif`
+- `miette`
+
+初期版の終了コード例:
+
+| コード | 意味 |
+|---|---|
+| 0 | 成功 |
+| 10 | 入力または設定エラー |
+| 20 | 解析エラー |
+| 30 | 品質ゲート違反 |
+| 40 | 保存・出力エラー |
+
+## 4. C++パッケージ
+
+C++は単一ライブラリではなく、公開範囲が明確なコンポーネントに分割する。
+
+### lcm_build_profile
+
+責務:
+
+- `compile_commands.json`
+- コマンド正規化
+- define/include抽出
+- ターゲットトリプル
+- プロファイル識別子
+
+出力は解析エンジン共通の `BuildProfile`になる。
+
+### lcm_source_index
+
+責務:
+
+- 展開前Lexer
+- 関数・文・制御構造検出
+- LOC/CLOC/SLOC
+- 展開前ソース位置
+
+展開後Clang ASTを直接混入しない。
+
+### lcm_preprocessor
+
+責務:
+
+- マクロ定義・展開
+- 展開ネスト
+- `PPCallbacks`
+- マクロ展開元・展開先対応
+- `#if/#ifdef/#ifndef/#elif`
+
+対応不能箇所は推定せず、未解決数へ記録する。
+
+### lcm_effective_ast
+
+責務:
+
+- ビルド構成ごとの展開後AST
+- native/macro/conditional分類
+- E-complexity計算の入力生成
+
+### lcm_metrics
+
+責務:
+
+- カタログメトリクスレジストリ
+- S/P/E/D計算
+- 認知・保守性
+- 差分集約
+- プロファイル式バージョン管理
+
+メトリクス計算は純粋関数または明確な入力から出力を生成する。
+
+### lcm_dependencies
+
+責務:
+
+- include依存
+- シンボル依存
+- コールグラフ
+- モジュール循環
+- ファンイン・ファンアウト
+
+初期版は静的依存、P4以降はリンカ・コンパイラ証跡を統合する。
+
+### lcm_embedded
+
+責務:
+
+- ISR判定
+- volatile/MMIO
+- ビットフィールド・ビット演算
+- 固定幅型
+- heap/再帰/ブロッキングAPI
+- 診断ルール登録
+
+ターゲット固有規則はコンパイルプロファイルと品質プロファイルで注入する。
+
+### lcm_evidence
+
+責務:
+
+- コンパイラ診断
+- リンカマップ
+- コールグラフ
+- カバレッジ
+- 実行時測定
+- 証跡ハッシュ・ツールバージョン管理
+
+推定値と測定値は別フィールドに分離する。
+
+### lcm_ffi
+
+責務:
+
+- C ABI
+- バージョンネゴシエーション
+- JSONシリアライズ
+- 例外の捕捉
+- メモリ所有権
+
+例外をABI境界へ漏らさず、ステータスコードへ変換する。
+
+## 5. 外部ライブラリ
+
+| パッケージ | ライブラリ | 用途 | 代替・分離方針 |
+|---|---|---|---|
+| source_index | Clang Lexer / Tree-sitter-C | 展開前構文 | Clangを主、補助構文に限定 |
+| preprocessor | LLVM/Clang PPCallbacks | マクロ・条件分岐 | simplecppはフォールバック |
+| effective_ast | libclang/Clang LibTooling | 展開後AST | 解析モードを抽象化 |
+| build_profile | 独自実装 | compile_commands正規化 | JSONSchemaで検証 |
+| storage | SQLite/rusqlite | 履歴・スナップショット | ストレージ差し替え可能 |
+| report | Serde/SARIFライブラリ等 | レポート | 出力アダプターで分離 |
+| cli | clap | CLI | ライブラリ化し独立テスト |
+
+LLMライブラリは解析パッケージへ追加しない。
+
+## 6. ビルド成果物
+
+| 成果物 | 内容 |
+|---|---|
+| `lcm` | Rust CLI実行ファイル |
+| `liblcm_core` | C++解析エンジン共有ライブラリ |
+| `lcm_core.h` | C ABIヘッダー |
+| `catalog.json` | メトリクスカタログ |
+| `snapshot.schema.json` | JSONスキーマ |
+| `lcm.toml.example` | 設定例 |
+| Debian/RPM/MSIパッケージ | 配布パッケージ |
+
+配布形式はOSごとにClangランタイムとライブラリの互換性を検証する。
+
+## 7. テストパッケージ
+
+```text
+tests/
+  fixtures/
+    macro/
+    conditional/
+    function/
+    include/
+    embedded/
+    callgraph/
+  golden/
+  rust/
+  cpp/
+  integration/
+  benchmarks/
+```
+
+テストレベル:
+
+1. メトリクス式の単体テスト
+2. 展開前・プリプロセッサ・展開後ASTの単体テスト
+3. マクロ追跡の黄金テスト
+4. 複数ビルド構成の統合テスト
+5. 100万LOC相当ベンチマーク
+6. ABI互換テスト
+7. スキーマ互換テスト
