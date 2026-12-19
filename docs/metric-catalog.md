@@ -26,15 +26,16 @@ id
 name
 scope
 unit
-formula_or_algorithm
-formula_version
 phase
-applies_to
+definition
+formula_version
+aggregation_policy
 catalog_status
 build_profile_required
-uncertainty
-aggregation_policy
 ```
+
+`build_profile_required`はscopeから導出する（EまたはDを含む場合true）。
+不確実性・未解決数は定義ではなく値レコードに持つ。
 
 `catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
 解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
