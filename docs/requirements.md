@@ -439,6 +439,41 @@ analyze-diff --base-snapshot <id> --pull-request <url-or-id>
 
 PR差分では、関数・ファイル・ディレクトリ・モジュール単位のグループ差分を出力できる。
 
+### FR-033 3 OS CLI配布
+
+システムはネイティブCLIと解析エンジンを次のhost architectureでビルド・配布・テストする。
+
+- Windows x86_64
+- Linux x86_64
+- macOS x86_64
+- macOS arm64
+
+各リリースは対応OSバージョン、必要ランタイム、Clang/LLVMバージョン、既知制限を公開する。
+
+### FR-034 有償ビルド環境なしの部分解析
+
+システムは有償compiler、license server、独自SDKが利用できない場合も、入力済みソースから解析可能なS/P指標を計算する。
+
+- 商用コンパイラのコマンドを暗黙に起動しない
+- `compile_commands.json`を引数データとして解釈する
+- Clang-compatible profileと必要ヘッダーがある場合、ClangによるE解析を試みる
+- 不足依存の影響を受けないファイル・metricは継続して計算する
+- Eなど計算不能なmetricはunknown/not_availableと理由を返す
+- 構成や定義を推測して数値を生成しない
+
+### FR-035 解析能力・結果完全性
+
+各snapshot、profile、file、metricは可用性を持つ。
+
+```text
+analysis_status: complete | partial | not_analyzed
+availability: available | not_available | unknown | not_applicable
+unavailable_reason: enum or null
+```
+
+システムは部分結果を保存・出力し、`--require-complete`指定時のみ必要範囲の未完了を非0終了とする。
+availabilityが異なるbase/head metricは数値差分を算出せず、availability transitionとして表示する。
+
 ## 4. 非機能要件
 
 ### NFR-001 再現性
@@ -461,6 +496,15 @@ LLMを複雑度算出、分岐計数、ソース位置対応へ使用しない�
 ### NFR-005 プライバシー
 
 ソースコードを外部AIへ送信しない構成をデフォルトとする。
+
+### NFR-006 ホストOS対応
+
+CIはWindows x86_64、Linux x86_64、macOS x86_64/arm64でCLI、C ABI、Clangエンジン、SQLiteを検証する。
+
+### NFR-007 商用ツール非依存
+
+S/P解析、CLI起動、基本レポート出力は有償compiler、license server、独自SDKを必要としない。
+Eおよび外部証跡metricは必要なprofile/evidenceがある場合のみ算出する。
 
 ## 5. メトリクス定義
 
@@ -521,7 +565,7 @@ Eが複数ある場合は構成ごとのDを保持し、集約値としてE-max�
 
 - 言語モードはClangの`c89/c99/c11/c17`および対応GNU方言
 - MVPのClang baselineはLLVM/Clang 18.1.x。別majorはunsupported
-- MVPホスト配布はLinux x86_64。解析ターゲットは利用可能なClang target/backendとsysrootの範囲
+- MVPホスト配布はWindows x86_64、Linux x86_64、macOS x86_64/arm64。解析ターゲットは利用可能なClang target/backendと利用者提供sysrootの範囲
 - C23、C++、独自ベンダーフロントエンドの意味保証は対象外
 - 未対応フラグや構文で結果が不完全な場合、profileをincompleteとし成功扱いしない
 - 孤立ヘッダーのマクロ展開は呼び出し側コンテキストが必要となる

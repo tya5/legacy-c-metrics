@@ -154,7 +154,7 @@ int check(int x) {
 - `compile_commands.json`を第一のビルド入力とする。明示的な`lcm.toml` profileは補助入力とする。
 - Clang/Clang-clコマンドは対応対象。GCC等のコマンドはClangへ安全に変換できる既知フラグ範囲に限りbest-effortで受け付け、GCC本体との意味同等性は保証しない。
 - 未対応フラグ、ターゲット、属性、組み込み関数は黙って無視せず、具体的なdiagnosticとして報告する。解析結果に影響する不明フラグがある場合、該当profileをincompleteとする。
-- MVPのホスト配布対象はLinux x86_64。解析ターゲットはClangのtarget/backendと利用者提供sysrootが揃う場合のARM Cortex-M/AArch64を優先する。
+- MVP/1.0ホスト配布対象はWindows x86_64、Linux x86_64、macOS x86_64/arm64とする。解析ターゲットはClangのtarget/backendと利用者提供sysrootが揃う場合のARM Cortex-M/AArch64を優先する。
 - LLVM/Clangはビルド時に単一のmajor versionへ固定し、そのmajorのみを公式CIで検証する。製品マトリクスにない他majorはunsupportedとする。
 
 ### 非対象
@@ -162,7 +162,7 @@ int check(int x) {
 - IAR/Keil等の独自フロントエンドの完全互換
 - Clangが解釈できない独自組み込み型/pragmaの意味解析
 - コンパイラが出力する全フラグの自動翻訳
-- Windows/macOSホスト配布のMVP保証
+- 記載したhost OS/architecture以外のMVP保証（例: Windows ARM64、Linux arm64）
 
 ## ADR-004: 計数式と統計量
 
@@ -268,11 +268,64 @@ MI = clamp(0, 100,
 ### 決定
 
 - 1.0の必須機能はS/P/E/Dの基礎解析、`compile_commands.json`、マクロ起源追跡と未解決率、ディレクトリ/モジュール/profile集計、fast/verified/full差分、JSON/SQLite/CSV/SARIF、CI終了コードとする。
-- MISRA/CERT完全準拠、独自コンパイラフロントエンド、実行時測定、全OS配布は1.0の保証範囲外。
-- 必須ホストはLinux x86_64。macOS/Windowsは別途検証完了までunsupported。
+- 1.0ホスト対応はWindows x86_64、Linux x86_64、macOS x86_64/arm64とし、各ホストでネイティブCLIとClang解析エンジンを配布・検証する。
+- MISRA/CERT完全準拠、独自コンパイラフロントエンド、実行時測定、上記以外のhost architectureは1.0の保証範囲外。
+- 商用コンパイラやライセンスサーバーは実行時依存にしない。`compile_commands.json`のコマンド文字列は入力データとして読むだけで、そのcompiler executableを暗黙に起動しない。
+- 有償のbuild environment/SDK/compilerが利用できなくても、ソースファイルを走査し計算可能な指標を返すcapability-based partial analysisを必須にする。
+- ビルド構成・SDK・ヘッダーがない場合でも、source metrics S、directive metrics P、ソース上のmacro定義/参照等を解析する。ビルド構成が必要なE値や展開依存M値は`not_available`とする。
+- 利用者がprofile、define、include、target/sysrootを提供し、Clangが対象ソースを解釈できる場合に限り、ライセンス不要のClang frontendでEを解析する。欠落header、非対応flag、拡張がある場合は影響するmetric/profileだけをpartial/incompleteとし、unknownを0にしない。
+- 不足要件があっても他の独立ファイル・指標の解析を続ける。`--require-complete`が指定されていない限り、部分結果を保存・出力する。
+- `analysis_status`は`complete`、`partial`、`not_analyzed`のいずれか。値ごとに`availability`と`unavailable_reason`を持つ。
 - ソースリポジトリはライセンス決定までprivateとし、製品バイナリ・ソースを第三者へ配布しない。
 - OSS/商用ライセンスの選択はプロダクトオーナー/法務判断として保留し、公開・顧客配布のリリースゲートにする。
 - LLVM/Clangおよび全依存についてSBOMとライセンス/再配布条件を監査する。監査承認まではLLVM同梱バイナリを配布しない。
 - 通常解析はオフライン動作を基本とし、PR API連携以外の外部送信をしない。PR連携でもソース全文は外へ送らない。
 
 この決定は実装作業を進めるための暫定製品範囲である。公開ライセンスを確定したことを意味しない。
+
+## ADR-006: 部分解析と能力ベース結果
+
+### 解析層
+
+| 層 | 必要な入力 | 利用可能な結果 |
+|---|---|---|
+| source-only | ソース/ヘッダーの実ファイル | LOC、S、directive P、macro definition/reference等の字句メトリクス |
+| profile analysis | `lcm.toml`または`compile_commands.json`、Clang互換flags、利用可能headers/sysroot | 上記に加え、profileで解決可能なEと展開メトリクス |
+| evidence import | 任意のコンパイラ/リンカ/coverage出力 | 対応アダプターで解析可能なEXT指標 |
+
+### 必須動作
+
+- 解析可能なファイル・metricは、別ファイルや別metricの失敗に関わらず出力する。
+- missing profileはEを0にせず`not_available/missing_build_profile`とする。
+- missing header、unknown define、unsupported flag/extensionは影響範囲と理由を出す。
+- missing licensed toolを理由にその実行を試みたり、解析全体を失敗させたりしない。
+- ソースのみから有効ビルド構成やE値を推測しない。
+- 任意の`--require-complete`は指定profile/metric全体がcompleteでない場合に非0終了する。通常モードはpartial結果を保存し、warning付きで終了する。
+- JSON/SQLiteにmetricごとのavailabilityを保存する。レポートはunknown/not_availableを明示し、ゼロ表示へ変換しない。
+
+### 可用性理由のenum
+
+```text
+missing_build_profile
+missing_header
+missing_sysroot
+unsupported_compiler_flag
+unsupported_language_extension
+ambiguous_source_range
+missing_external_evidence
+tool_not_installed
+not_applicable
+```
+
+### ホストOSの保証
+
+MVPの公式CI・配布ターゲット:
+
+```text
+Windows x86_64
+Linux x86_64
+macOS x86_64
+macOS arm64
+```
+
+公式サポートOSバージョンは各製品リリースのsupport matrixに明記する。

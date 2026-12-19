@@ -19,6 +19,7 @@ legacy-c-metrics/
     lcm-aggregate/
     lcm-config/
     lcm-diff/
+    lcm-capability/
   cpp/
     CMakeLists.txt
     include/lcm/
@@ -46,6 +47,10 @@ legacy-c-metrics/
   integrations/
     github-actions/
     gitlab-ci/
+  packaging/
+    windows/
+    linux/
+    macos/
   benches/
   scripts/
 ```
@@ -63,6 +68,7 @@ members = [
   "crates/lcm-report",
   "crates/lcm-aggregate",
   "crates/lcm-diff",
+  "crates/lcm-capability",
 ]
 resolver = "2"
 ```
@@ -75,6 +81,7 @@ lcm-cli
   -> lcm-cpp-bridge
   -> lcm-diff
   -> lcm-aggregate
+  -> lcm-capability
   -> lcm-storage
   -> lcm-report
   -> lcm-core
@@ -85,6 +92,7 @@ lcm-report -> lcm-core
 lcm-config -> lcm-core
 lcm-diff -> lcm-core
 lcm-aggregate -> lcm-core
+lcm-capability -> lcm-core
 ```
 
 `lcm-core`はCLI、解析エンジン、ストレージ双方から参照されるが、外部ツールへ依存しない。
@@ -100,6 +108,7 @@ lcm-aggregate -> lcm-core
 - ソース位置・範囲型
 - ビルドプロファイル型
 - 証跡・不確実性型
+- `AnalysisStatus`、`MetricAvailability`、`UnavailableReason`
 - スキーマバージョン
 - シリアライズ
 
@@ -115,6 +124,7 @@ lcm-aggregate -> lcm-core
 - Clang型の直接保持
 - C ABIポインタの保持
 - ソース解析ライブラリへの直接依存
+- host OS固有パスやprocess APIの保持
 
 ### lcm-config
 
@@ -248,6 +258,30 @@ void lcm_free_string(char *value);
 - `tracing`
 - `indicatif`
 - `miette`
+
+host-specific package:
+
+| Host | Architecture | Packaging target |
+|---|---|---|
+| Windows | x86_64 | MSI/ZIP |
+| Linux | x86_64 | tar.gz、Debian/RPM |
+| macOS | x86_64 | signed/notarized pkg or tar.gz |
+| macOS | arm64 | signed/notarized pkg or tar.gz |
+
+各packageは同じCLI機能とschemaを提供する。OS release、署名、notarizationはリリースsupport matrixで管理する。
+
+### lcm-capability
+
+責務:
+
+- MetricSpecと必要入力の依存判定
+- source-only/profile/evidenceの解析能力分類
+- partial結果の組み立て
+- availability reason付与
+- `--require-complete`の品質ゲート
+
+解析を一括成功/失敗にせず、file/profile/metric単位で状態を保持する。
+source-only解析は商用compilerやlicense serverを起動せず、組み込みのdirective-aware scannerだけで実行できる。
 
 初期版の終了コード例:
 

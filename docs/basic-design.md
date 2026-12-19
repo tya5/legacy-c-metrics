@@ -51,6 +51,18 @@ legacy-c-metrics/
   docs/
 ```
 
+host対応は次のネイティブビルドを対象とする。
+
+```text
+Windows x86_64
+Linux x86_64
+macOS x86_64
+macOS arm64
+```
+
+OS固有処理はRust CLI/packaging adapterに閉じ込め、解析スキーマとClang分析契約は共通にする。
+商用compilerを実行するOS依存adapterは実装せず、コマンド引数の正規化と診断だけを共通処理する。
+
 ## 3. Rustクレート
 
 ### core
@@ -111,6 +123,7 @@ JSON、CSV、SARIF、HTMLへ変換する。
 - プリプロセッサ定義
 - ターゲットトリプル
 - コンパイラモード
+- 欠落したprofile情報とunsupported flagの診断
 
 ### source_index
 
@@ -191,6 +204,37 @@ Uncertainty
 - pivot可能なJSON/CSV/SQLite出力
 
 集約器は個別メトリクス値を直接解釈せず、カタログの集約ポリシーを参照する。
+
+### capability_planner
+
+責務:
+
+- 入力ファイル・profile・利用可能evidenceの能力判定
+- metric単位の依存判定
+- 解析可能範囲の計画と部分実行
+- `analysis_status`/`availability`/`unavailable_reason`の設定
+- `--require-complete`時の終了判定
+
+依存モデル:
+
+```text
+MetricSpec -> RequiredCapabilities -> AvailableInputs -> MetricAvailability
+```
+
+例:
+
+```text
+S_COMPLEXITY:
+  requires source_file + directive_aware_scanner
+E_COMPLEXITY:
+  requires build_profile + clang_frontend + required_headers + target
+STACK_ALLOCATION_MEASURED:
+  requires runtime_measurement_evidence
+```
+
+欠落したE依存があってもS/P解析は継続する。
+商用compilerを実行せず、Clang profileへ安全に変換できないcompile commandはunsupported診断にする。
+ソースからbuild defineやprofileを推測しない。
 
 ### source_metrics
 
@@ -359,6 +403,12 @@ Evidence {
   measured_or_estimated
   unavailable_reason
 }
+
+MetricAvailability {
+  analysis_status
+  availability
+  unavailable_reason
+}
 ```
 
 SQLiteには通常メトリクスを正規化して保存する。
@@ -379,7 +429,10 @@ metric_value(
   metric_id,
   value,
   uncertainty,
-  evidence_json
+  evidence_json,
+  analysis_status,
+  availability,
+  unavailable_reason
 )
 
 metric_aggregate(
@@ -432,6 +485,8 @@ metric_aggregate(
 | 解析結果のスキーマ不一致 | Error |
 
 解析不能箇所を推定値で埋めず、警告と未解決件数を保持する。
+profileやmetric単位の非対応はpartial結果として保存し、独立して解析できる他範囲を停止しない。
+`--require-complete`のみ、必須metric/profileの欠落を非0終了へ昇格する。
 
 ## 10. AIの位置付け
 

@@ -29,12 +29,12 @@
 
 ### 1.0の確定対象
 
-- 必須ホスト: Linux x86_64
+- 必須ホスト: Windows x86_64、Linux x86_64、macOS x86_64/arm64
 - 解析言語: Clang `c89/c99/c11/c17`および対応GNU方言
 - 解析基盤: LLVM/Clang 18.1.x、`compile_commands.json`
 - メトリクス: P1のS/P/E/D、マクロ起源追跡、未解決率
 - 品質機能: グルーピング、差分解析、fast/verified/full、JSON/SQLite/CSV/SARIF、CIゲート
-- 対象外: 独自ベンダーフロントエンド、完全MISRA/CERT、P4実測証跡、macOS/Windows保証
+- 対象外: 独自ベンダーフロントエンド、完全MISRA/CERT、P4実測証跡、上記以外のhost architecture
 - ライセンス: 公開ライセンス決定までprivate・非配布。依存ライセンス監査承認後に配布可否を判断
 
 ## 3. M0: 要件確定
@@ -66,6 +66,8 @@
 - 展開前・プリプロセッサ・展開後の識別
 - マクロ追跡
 - 単一ビルド構成解析
+- profileがない状態でのsource-only S/P部分解析
+- metric単位availabilityと未解決理由
 - 関数単位S/P/E/D出力
 - 黄金サンプル
 
@@ -97,15 +99,20 @@
 - 設定ファイル
 - 基本レポート
 - ABI版管理
+- Linux/Windows/macOSのネイティブCLI配布
+- `--require-complete`を含むpartial analysis mode
 
 完了条件:
 
 - 対象レガシープロジェクトで解析完走
 - 対象プロジェクトが同一入力で再現可能
 - 解析不能箇所を件数・割合で出力
+- 商用compiler/SDKなしでsource-only解析が完走し、Eをunknown/not_availableとして出力
 - ビルド構成ごとのE/Dを保存
 - スキーマバージョンを結果に付与
 - 100万LOC相当のベンチマークが完了
+- host OS CI matrixが成功
+- OS間で同じ入力fixtureのS/P結果が一致
 
 推奨検証対象:
 

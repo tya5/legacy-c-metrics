@@ -244,3 +244,34 @@ unavailable_reason
 - build profileを暗黙に混ぜない
 - 比率を分子・分母から再計算する
 - 複数module一致を検出する
+
+## 11. クロスプラットフォーム・部分解析
+
+### Host support
+
+- Windows x86_64
+- Linux x86_64
+- macOS x86_64
+- macOS arm64
+
+完了条件:
+
+- CLI/Clang engine/SQLiteを各hostでビルド・起動できる
+- CIで共通golden testsとOS固有integration testsを実行
+- native packageのインストール/更新/削除を検証
+- OS間で同一入力のS/P結果が一致
+
+### Capability-based partial analysis
+
+- compiler/licenseを起動せずcompile commandを入力データとして読む
+- source-onlyでS/P・利用可能な字句M指標を計算
+- profile/headers/sysrootが揃うときClang E解析を追加
+- file/profile/metricごとのavailabilityとreason
+- `--require-complete`
+
+完了条件:
+
+- 商用compiler/license serverなしでもS/Pを出力
+- Eに必要なheader/profileがない場合、Eをunknown/not_availableとする
+- 独立したファイル・指標の解析を継続
+- 部分解析と完全解析のavailability差分をレポート

@@ -174,6 +174,9 @@ cache_hit_ratio
 - 影響範囲が完全再解析と一致
 - `verified`で不一致がない
 - 閾値超過時の終了コード
+- base/head双方のmetric availability
+
+一方のみavailable、または両方not_availableの場合は数値deltaを生成せず、availability transitionを返す。
 
 推奨終了コード:
 
