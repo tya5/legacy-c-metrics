@@ -20,6 +20,7 @@ fn json_name<T: Serialize>(value: &T) -> String {
     }
 }
 
+/// 契約: FR-011「安定したメトリクス識別子」。IDが重複すると他のテストの照合が曖昧になる。
 #[test]
 fn metric_ids_are_unique() {
     let mut seen = HashSet::new();
@@ -129,6 +130,8 @@ fn parse_doc() -> Vec<DocMetric> {
     metrics
 }
 
+/// 契約: 文書同期（docs/testing.md §5）。catalog.jsonはdocs/metric-catalog.md §3-§9と§11の
+/// 表と、ID集合・順序・name/scopes/unit/phase/definition/aggregation_classまで一致する。
 #[test]
 fn catalog_matches_metric_catalog_doc() {
     let doc = parse_doc();
@@ -180,6 +183,8 @@ fn expected_formula_version(id: &str) -> String {
     }
 }
 
+/// 契約: metric-catalog §1。formula_versionの命名規則、`build_profile_required`のscope導出、
+/// 実装前のmetricが全て`planned`であること（FR-011）。
 #[test]
 fn formula_versions_and_derived_fields() {
     for metric in &catalog().metrics {
@@ -207,6 +212,7 @@ fn formula_versions_and_derived_fields() {
     }
 }
 
+/// 契約: 互換（docs/testing.md §5）。コミット済みのスキーマファイルは型から生成したものと一致する。
 #[test]
 fn schema_file_matches_generated_schema() {
     // `lcm catalog` の出力（直列化側）の契約を表す。

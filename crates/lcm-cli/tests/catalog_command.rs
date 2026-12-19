@@ -7,6 +7,7 @@ fn lcm(args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+/// 契約: FR-036（docs/agent-integration.md §2.2）の封筒で、`result`がカタログそのもの。
 #[test]
 fn catalog_prints_envelope_with_catalog_result() {
     let output = lcm(&["catalog"]);
@@ -23,6 +24,7 @@ fn catalog_prints_envelope_with_catalog_result() {
     );
 }
 
+/// 契約: 終了コード10は入力・使用法エラー（docs/agent-integration.md §2.3）。
 #[test]
 fn usage_error_exits_with_10() {
     let output = lcm(&["no-such-command"]);
