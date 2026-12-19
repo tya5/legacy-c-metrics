@@ -8,7 +8,7 @@ fn lcm(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn catalog_prints_all_metrics_as_planned() {
+fn catalog_prints_envelope_with_catalog_result() {
     let output = lcm(&["catalog"]);
     assert_eq!(output.status.code(), Some(0));
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -17,11 +17,10 @@ fn catalog_prints_all_metrics_as_planned() {
     assert_eq!(json["status"], "complete");
     assert_eq!(json["diagnostics"], serde_json::json!([]));
     assert!(json["error"].is_null());
-    assert_eq!(json["result"]["catalog_version"], 1);
-    let metrics = json["result"]["metrics"].as_array().unwrap();
-    assert_eq!(metrics.len(), lcm_core::catalog().metrics.len());
-    assert!(!metrics.is_empty());
-    assert!(metrics.iter().all(|m| m["catalog_status"] == "planned"));
+    assert_eq!(
+        json["result"],
+        serde_json::to_value(lcm_core::catalog()).unwrap()
+    );
 }
 
 #[test]
