@@ -6,9 +6,9 @@
 
 ## 主なメトリクス
 
-- `S-complexity`: 展開前ソースに直接記述された循環的複雑度
+- `S-complexity`: 条件分岐の全アームを含む展開前ソース分岐複雑度
 - `P-complexity`: `#if` 系プリプロセッサ分岐の複雑度
-- `E-complexity`: 指定ビルド構成で展開後に実効となる循環的複雑度
+- `E-complexity`: 指定ビルド構成で展開後に実効となる分岐複雑度
 - `D-complexity`: 展開前後の差分
 
 詳細は [仕様書](docs/requirements.md) と [基本設計書](docs/basic-design.md) を参照してください。
@@ -19,6 +19,7 @@ Rust/C++パッケージ境界は [パッケージ構成](docs/package-architectu
 競合製品との比較・差別化方針は [競合比較と差別化](docs/competitive-analysis.md) を参照してください。
 Git diff、パッチファイル、PR差分からメトリクス変化を高速導出する方式は [差分解析仕様](docs/diff-analysis.md) を参照してください。
 関数・ファイル・フォルダ・ビルド構成をまたぐ集計は [グルーピング・集計仕様](docs/aggregation.md) を参照してください。
+採択した設計判断・MVP範囲は [設計決定記録](docs/decisions.md) を参照してください。
 
 ## 想定構成
 

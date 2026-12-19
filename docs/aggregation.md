@@ -19,7 +19,8 @@
 | metric | S_COMPLEXITY、PP_BRANCH_COUNT等 | 指標 |
 | source path | `src/driver/spi.c` | 正規化リポジトリ相対パス |
 | module | `hal`、`bootloader` | ユーザー定義論理コンポーネント |
-| provenance | native/macro/conditional | 構造の起源 |
+| spelling origin | source_file/macro_replacement/builtin_or_generated/unresolved | 構造の起源 |
+| activation | unconditional/selected_conditional_arm/condition_unknown | 条件選択の根拠 |
 | evidence status | measured/estimated/unknown | 証拠状態 |
 
 複数の次元を同時に指定し、pivot可能な集計結果を生成する。
@@ -221,3 +222,17 @@ group_delta = aggregate(head entities) - aggregate(base entities)
 - 追加・削除・移動を含むdiff集計
 - 比率の加重集計
 - 構成を跨ぐ誤集計が起きないこと
+
+## 12. 規範的な集計例
+
+対象関数値が`[1, 4, 9]`の場合:
+
+```text
+sum=14, min=1, max=9, mean=14/3
+median=4, p90=9, p95=9 (nearest-rank)
+```
+
+coverage分子/分母がそれぞれ`1/2`と`1/8`の場合、group coverageは`2/10=0.2`。
+子比率`0.5`と`0.125`の算術平均`0.3125`は採用しない。
+
+分母が0、または対象集合が空なら`null`とし、0へ置換しない。

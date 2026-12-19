@@ -93,11 +93,10 @@ includeパス
 - E-complexity
 - 展開後LOC相当値
 - 展開後ネスト深度
-- マクロ由来分岐数
-- ネイティブ記述分岐数
-- `#if`選択分岐数
+- E_SOURCE、E_MACRO_BODY、E_UNRESOLVEDの加算内訳
+- E_CONDITIONAL_ACTIVE_COUNT（起源とは独立する属性カウント）
 
-展開後構造は、元ソースの展開前メトリクスへ上書きしない。
+展開後構造は、元ソースの展開前メトリクスへ上書きしない。条件選択数を複雑度内訳へ二重計上しない。
 
 ### FR-007 差分メトリクス
 
@@ -289,7 +288,7 @@ profiles
 - define集合ハッシュ
 - include集合ハッシュ
 - S/P/E/D
-- ネイティブ・マクロ・条件由来値
+- E_SOURCE/E_MACRO_BODY/E_UNRESOLVED内訳とE_CONDITIONAL_ACTIVE_COUNT
 
 各構成間でE-range、D-range、worst-profileを算出する。
 
@@ -468,30 +467,28 @@ LLMを複雑度算出、分岐計数、ソース位置対応へ使用しない�
 ### 5.1 展開前 S-complexity
 
 ```text
-S = 1
+LCM-BC-v1 = 1
   + if文数
-  + while文数
-  + do文数
-  + for文数
-  + case数
-  + default数
+  + for/while/do文数
+  + case/defaultラベル数
   + 三項演算子数
   + &&/||演算子数
-  + goto文数
 ```
 
-計数プロファイルは設定で固定し、デフォルトプロファイルと同じ値を出力に記録する。
+`else`と`goto/break/continue/return`は加点せず、別指標で数える。
+全`#if`アームのテキスト上の構造を各1回数え、構成に依存させない。
+計算例と関数同定規則は[設計決定記録](decisions.md)に従う。
 
 ### 5.2 プリプロセッサ P-complexity
 
 ```text
 P = 1
-  + #if数
-  + #ifdef数
-  + #ifndef数
+  + #if/#ifdef/#ifndefの開始ディレクティブ数
   + #elif数
-  + 条件式内の&&/||数
+  + 各#if/#elif式の&&/||演算子数
 ```
+
+`#else/#endif`は加点しない。
 
 ### 5.3 展開後 E-complexity
 
@@ -507,7 +504,10 @@ E = 1
   + 展開後の&&/||数
 ```
 
-Eはビルドプロファイルごとに算出し、E-native、E-macro、E-conditionを分離する。
+Eはビルドプロファイルごとに算出し、E_SOURCE、E_MACRO_BODY、E_BUILTIN_OR_GENERATED、E_UNRESOLVEDへ分離する。
+起源と条件選択は直交属性とし、conditionalはE合計の加算内訳にしない。
+E_CONDITIONAL_ACTIVE_COUNTは別属性集計として出力する。
+正確な加算規則は[設計決定記録](decisions.md)に従う。
 
 ### 5.4 差分 D-complexity
 
@@ -519,8 +519,14 @@ Eが複数ある場合は構成ごとのDを保持し、集約値としてE-max�
 
 ## 6. 制約
 
-- プリプロセッサ展開前ソース解析はC標準構文を対象とする
-- コンパイラ固有拡張はプロファイルまたはClang対応範囲に限定する
+- 言語モードはClangの`c89/c99/c11/c17`および対応GNU方言
+- MVPのClang baselineはLLVM/Clang 18.1.x。別majorはunsupported
+- MVPホスト配布はLinux x86_64。解析ターゲットは利用可能なClang target/backendとsysrootの範囲
+- C23、C++、独自ベンダーフロントエンドの意味保証は対象外
+- 未対応フラグや構文で結果が不完全な場合、profileをincompleteとし成功扱いしない
 - 孤立ヘッダーのマクロ展開は呼び出し側コンテキストが必要となる
 - バイナリ解析は対象外
 - 実行時カバレッジは対象外
+
+式・集約定義は[設計決定記録](decisions.md)を規範とする。競合する旧式の記述がある場合、
+本書の式を採用し、metric-catalogとgolden fixturesを同期する。

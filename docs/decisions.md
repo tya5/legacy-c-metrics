@@ -1,0 +1,278 @@
+# 設計決定記録
+
+文書番号: LCM-ADR-001
+状態: Accepted (MVP scope)
+
+## ADR-001: 展開前S-complexityと条件付きコンパイル
+
+### 決定
+
+Sはビルド構成に依存しない、元ソースに物理的に記述された制御構造の複雑度とする。
+`#if/#elif/#else`の全アームをソース上の別々の記述として走査し、各テキスト上の構造を一度だけ数える。
+どのアームがビルドで有効かはSに影響させず、Pに条件構造、Eに有効な構成別構造を記録する。
+
+Sは展開後複雑度や実行可能な経路数ではなく、ソースに記述された複雑度の在庫値である。
+相互排他的アームの複雑度を同じ関数の実行可能複雑度として解釈してはならない。
+
+### 関数同定
+
+- 関数定義の物理的な開始位置、正規化シグネチャ、条件分岐パスをsource-function IDの基礎とする。
+- 共通の関数本体内にある条件分岐は、全アームのテキスト上の制御構造を関数Sへ一度ずつ含める。
+- 互いに排他的なアーム内に別々に記述された関数定義は、同じ関数名であっても異なるsource-functionとして保持する。
+- プリプロセッサ境界で関数構文が分断され、S関数範囲を一意に決められない場合、該当関数Sはunknownとする。ファイル全体の字句カウントは別途保持できる。
+- 関数名だけによる統合や対応付けはしない。
+
+### パーサー規則
+
+- 条件付きコンパイルをchoiceノードとして保持するdirective-awareトークン解析を使う。
+- 各アームを独立に解析可能なら全アームを数える。
+- C構文が複数アームを組み合わせて初めて成立する場合、確実に対応できる共通制御構造だけ数え、曖昧な範囲をunknownとして記録する。
+- Sの正確性を損なう「適当なアーム選択」は行わない。
+
+### 例
+
+```c
+void update(void) {
+#if TARGET_A
+    if (a) { run_a(); }
+#else
+    if (b) { run_b(); }
+#endif
+}
+```
+
+この関数のSにはソース上の両方の`if`を数える。Pには条件分岐を記録する。
+EはTARGET_A構成では`if (a)`、それ以外の構成では`if (b)`のみを数える。
+
+## ADR-002: 展開後複雑度の起源と条件選択
+
+### 決定
+
+構文の起源とプリプロセッサによる有効化理由を直交属性として保持する。
+`conditional`をEの加算内訳カテゴリにしない。
+
+各E複雑度ポイントには次を保持する。
+
+```text
+spelling_origin:
+  source_file
+  macro_replacement
+  builtin_or_generated
+  unresolved
+
+activation:
+  unconditional
+  selected_conditional_arm
+  condition_unknown
+
+macro_expansion_stack[]
+source_range
+```
+
+### 加算規則
+
+- 制御構造を導入する判定トークンのspelling locationで起源を分類する。
+- `source_file`は`E_SOURCE`、`macro_replacement`は`E_MACRO_BODY`へ計数する。
+- `builtin_or_generated`と`unresolved`は別の内訳として記録し、合計値に含まれるかどうかを信頼度フラグで明示する。
+- ソース上のマクロ呼び出し引数に記述された判定トークンは`source_file`とする。展開スタックは別途保持する。
+- `activation=selected_conditional_arm`は属性であり、複雑度へ追加計上しない。
+- ASTの各判定点はE合計へ最大一度だけ加える。
+
+```text
+E_TOTAL = E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED + E_UNRESOLVED
+```
+
+ここで`E_UNRESOLVED`は標準品質ゲートでは0を要求可能にし、非0なら解析完全性を示すwarningを出す。
+`E_CONDITIONAL_ACTIVE_COUNT`は別指標として出し、E_TOTALへ加算しない。
+
+### 追跡率
+
+```text
+macro_trace_coverage =
+  resolved_macro_origin_points
+  / (resolved_macro_origin_points + unresolved_macro_origin_points)
+```
+
+分母が0ならnullとする。non-macro由来点を分母へ含めない。
+
+各関数の基準点`1`も必ず一つの起源へ帰属させる。関数宣言の起源を解決できればその起源、解決できなければ`E_UNRESOLVED`へ置く。
+
+### 検証例
+
+```c
+void update(void) {
+    if (common()) {}
+#if TARGET_A
+    if (a) {}
+#else
+    for (int i = 0; i < n; ++i) {}
+#endif
+}
+```
+
+期待値:
+
+| 指標 | 値 |
+|---|---:|
+| S_COMPLEXITY | 4 |
+| P_COMPLEXITY | 2 |
+| TARGET_AのE_COMPLEXITY | 3 |
+| TARGET_AのE_CONDITIONAL_ACTIVE_COUNT | 1 |
+| TARGET_AのD_COMPLEXITY | -1 |
+| TARGET_BのE_COMPLEXITY | 3 |
+| TARGET_BのE_CONDITIONAL_ACTIVE_COUNT | 1 |
+
+`S_COMPLEXITY`は全アームに記述された`if`二つと`for`一つを含む。Eは選択されたアームだけを含む。
+
+関数定義そのものが条件分岐内に重複している場合、各定義は開始位置・正規化シグネチャ・条件パスで別source-functionとする。
+条件構文により関数範囲を解析できない場合、該当関数Sはunknownとし、別関数との統合を推定しない。
+
+マクロ起源の検証例:
+
+```c
+#define CHECK(p) if (!(p)) return 0
+int check(int x) {
+#if ENABLE_EXTRA
+    if (x > 5) return 1;
+#endif
+    CHECK(x);
+    return 0;
+}
+```
+
+`ENABLE_EXTRA=1`の場合、`E_COMPLEXITY=3`、`E_SOURCE=2`（関数基準点と直接記述if）、`E_MACRO_BODY=1`、`E_UNRESOLVED=0`、`E_CONDITIONAL_ACTIVE_COUNT=1`とする。
+`E_CONDITIONAL_ACTIVE_COUNT`は内訳合計に加えない。マクロ展開元が追跡可能な制御点は`macro_trace_coverage=1.0`とする。
+
+## ADR-003: MVPのフロントエンドとC標準
+
+### 決定
+
+- ASTとプリプロセッサの唯一の意味解釈フロントエンドはClang/LLVMとする。
+- MVPで使用するClangはLLVM 18.1.8に固定する。後続の18.1.xパッチはセキュリティ/バグ修正としてCI検証後に更新できる。別majorはunsupported。
+- MVPで受け入れる言語モードは`c89`、`c99`、`c11`、`c17`および対応する`gnu89`、`gnu99`、`gnu11`、`gnu17`とする。
+- C23、C++、独自ベンダー拡張の意味保証はMVP対象外。
+- `compile_commands.json`を第一のビルド入力とする。明示的な`lcm.toml` profileは補助入力とする。
+- Clang/Clang-clコマンドは対応対象。GCC等のコマンドはClangへ安全に変換できる既知フラグ範囲に限りbest-effortで受け付け、GCC本体との意味同等性は保証しない。
+- 未対応フラグ、ターゲット、属性、組み込み関数は黙って無視せず、具体的なdiagnosticとして報告する。解析結果に影響する不明フラグがある場合、該当profileをincompleteとする。
+- MVPのホスト配布対象はLinux x86_64。解析ターゲットはClangのtarget/backendと利用者提供sysrootが揃う場合のARM Cortex-M/AArch64を優先する。
+- LLVM/Clangはビルド時に単一のmajor versionへ固定し、そのmajorのみを公式CIで検証する。製品マトリクスにない他majorはunsupportedとする。
+
+### 非対象
+
+- IAR/Keil等の独自フロントエンドの完全互換
+- Clangが解釈できない独自組み込み型/pragmaの意味解析
+- コンパイラが出力する全フラグの自動翻訳
+- Windows/macOSホスト配布のMVP保証
+
+## ADR-004: 計数式と統計量
+
+### LCM Branch Complexity v1
+
+プロジェクト固有式として`LCM-BC-v1`を定義する。標準McCabe実装との数値一致は主張しない。
+
+```text
+BC = 1
+   + if文数
+   + for/while/do文数
+   + switch内case/defaultラベル数
+   + 三項演算子数
+   + &&/||演算子数
+```
+
+- `else`自体は加点しない。
+- `goto`、`break`、`continue`、`return`は分岐点として加点しない。別のカウント指標として保持する。
+- switchに属する`case`と`default`ラベルを各1点とする。
+- マクロ内の同一物理記述はSで一度、各ビルドで展開された実効構造はEで構成ごとに計数する。
+- 関数Sにはマクロ呼び出しを展開せず、その関数本体に直接書かれた制御構造だけを数える。マクロ定義内の制御構造はM指標とE起源追跡で扱う。
+
+### P-complexity v1
+
+```text
+P = 1
+  + #if/#ifdef/#ifndefの開始ディレクティブ数
+  + #elif数
+  + 各#if/#elif式の&&/||演算子数
+```
+
+`#else/#endif`は加点しない。条件式が存在しない`#ifdef/#ifndef`の式演算子数は0。
+
+### LCM Cognitive Complexity v1
+
+本指標を`LCM-COG-v1`とし、外部製品のCognitive Complexityとの数値互換性を主張しない。
+
+- `if`、`else if`、`for`、`while`、`do`、`switch`それぞれに`1 + 制御ネスト深度`を加算。
+- `else`（`else if`のelse部分を除く）に1を加算。
+- 一つの条件式内の連続した論理演算子列は、演算子種が直前から変化するたびに1を加算。最初の論理演算子列も1。
+- goto等の非構造的ジャンプは別カウンターとし、LCM-COGには加算しない。
+
+### Halstead・Maintainability Index
+
+`HALSTEAD_VOLUME`はISO Cトークン列から演算子・オペランドを分類し、次で計算する。
+
+```text
+N1 = 演算子総出現数       n1 = 異なる演算子数
+N2 = オペランド総出現数   n2 = 異なるオペランド数
+N = N1 + N2                n = n1 + n2
+Volume = N * log2(n)
+```
+
+演算子はCの演算子・代入・インクリメント・比較・論理・ビット演算トークン、メンバー/添字/関数呼び出し演算子、`sizeof`、`_Alignof`とする。制御キーワード、型キーワード、宣言キーワードは演算子に含めない。
+オペランドは識別子、列挙定数、数値・文字・文字列リテラルとする。識別子はspelling単位でdistinct判定し、リテラルは型と正規化値でdistinct判定する。コメント、空白、プリプロセッサディレクティブはSのHalstead値に含めない。マクロ展開後値はEとして別計算する。
+`n=0`はnullとする。
+
+`MAINTAINABILITY_INDEX_V1`はLCM固定式とし、他製品との同等性は主張しない。
+
+```text
+MI = clamp(0, 100,
+     100 * (171 - 5.2*ln(Volume) - 0.23*BC - 16.2*ln(SLOC)) / 171)
+```
+
+`Volume<=0`または`SLOC<=0`の場合null。実装は倍精度を保持し、表示時のみ小数点以下2桁へ丸める。
+
+### 統計・丸め
+
+- percentilesはnearest-rank: `rank=ceil(p*n)`、1始まり、入力値を昇順に並べる。
+- カウント・複雑度は整数。mean/ratio/indexは倍精度で保存し、表示時のみ丸める。
+- 空集合の統計と分母0の比率はnull。
+- unknown、unresolved、not_applicableを0として扱わない。
+- 計数式変更時にformula versionを上げ、異なるformula versionは標準比較を拒否する。
+
+### 基本行・関数カウント
+
+- 物理行はLFで区切り、CRLFをLFとして正規化する。末尾改行の有無で空の追加行を作らない。
+- 空白文字だけの行はblank。コメントのみの行はcomment-only。コードトークンが一つでもある行はSLOCに含める。コードとコメントの混在行はSLOCへ一度だけ含める。
+- `LOC`は物理行数、`BLOC=LOC-blank_lines`、`CLOC`はコメントを含む行数、`SLOC`はコードトークンを含む行数。これらは排他的分類ではなく、合計一致を要求しない。
+- 関数LOCは関数の開始宣言トークンから対応する終端`}`までの物理行範囲のinclusive行数。マクロ展開後LOCは別のE値。
+- `STATEMENT_COUNT`は明示された非implicit Clang statementノードの数。ただし`CompoundStmt`とimplicit nodeを除外する。
+- ファイル/リポジトリ関数数はsource-function IDでdistinct。翻訳単位の展開後関数数はtranslation-unit/profileごとのdistinct。
+- `RETURN_COUNT`等の関数指標は関数ごとのsource rangeに帰属する。マクロ定義中の文はM/Eに帰属し、呼び出し元関数のSへ加算しない。
+
+### 集約ポリシー
+
+| 指標型 | group集約 |
+|---|---|
+| 原始カウント、LOC、複雑度ポイント | sum。関数値の分布としてmin/max/mean/median/p90/p95も許可 |
+| `_MAX`、深度、worst値 | max。定義に従いminも可。sumは禁止 |
+| `_AVERAGE`、ratio、density、coverage | 原始分子・分母から再計算。子比率の単純平均は禁止 |
+| `*_COUNT`、診断件数 | 件数のsum。重複IDはdistinct件数を別フィールドにする |
+| boolean/feasibility | true/false/unknown件数。算術平均・sumは禁止 |
+| グラフ依存・循環・fan-in/out | 集約グラフを構築して再計数。ノード値の単純sumは禁止 |
+| スタック/バイナリサイズ/カバレッジ | profile/artifactを分け、証拠単位に再計算。異なるprofileをsumしない |
+| 診断のseverity/ルールID | ルール・severity別件数と一意issue数 |
+| 根拠を定義できない指標 | `none`。集約要求をエラーにする |
+
+全メトリクスIDごとの具体的なpolicyはMetric Catalogへ記載する。
+
+## ADR-005: MVP範囲・配布・ライセンス
+
+### 決定
+
+- 1.0の必須機能はS/P/E/Dの基礎解析、`compile_commands.json`、マクロ起源追跡と未解決率、ディレクトリ/モジュール/profile集計、fast/verified/full差分、JSON/SQLite/CSV/SARIF、CI終了コードとする。
+- MISRA/CERT完全準拠、独自コンパイラフロントエンド、実行時測定、全OS配布は1.0の保証範囲外。
+- 必須ホストはLinux x86_64。macOS/Windowsは別途検証完了までunsupported。
+- ソースリポジトリはライセンス決定までprivateとし、製品バイナリ・ソースを第三者へ配布しない。
+- OSS/商用ライセンスの選択はプロダクトオーナー/法務判断として保留し、公開・顧客配布のリリースゲートにする。
+- LLVM/Clangおよび全依存についてSBOMとライセンス/再配布条件を監査する。監査承認まではLLVM同梱バイナリを配布しない。
+- 通常解析はオフライン動作を基本とし、PR API連携以外の外部送信をしない。PR連携でもソース全文は外へ送らない。
+
+この決定は実装作業を進めるための暫定製品範囲である。公開ライセンスを確定したことを意味しない。

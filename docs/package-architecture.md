@@ -303,7 +303,7 @@ C++は単一ライブラリではなく、公開範囲が明確なコンポー�
 責務:
 
 - ビルド構成ごとの展開後AST
-- native/macro/conditional分類
+- spelling-origin分類とconditional activation属性
 - E-complexity計算の入力生成
 
 ### lcm_metrics
@@ -397,7 +397,7 @@ return Evidence[]
 
 | パッケージ | ライブラリ | 用途 | 代替・分離方針 |
 |---|---|---|---|
-| source_index | Clang Lexer / Tree-sitter-C | 展開前構文 | Clangを主、補助構文に限定 |
+| source_index | Clang Lexer / directive-aware scanner | 展開前構文 | `#if` choice parsingを含むscannerをsource-of-truthとする |
 | preprocessor | LLVM/Clang PPCallbacks | マクロ・条件分岐 | simplecppはフォールバック |
 | effective_ast | libclang/Clang LibTooling | 展開後AST | 解析モードを抽象化 |
 | build_profile | 独自実装 | compile_commands正規化 | JSONSchemaで検証 |

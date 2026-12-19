@@ -141,13 +141,12 @@ Clang `PPCallbacks`と`SourceManager`を使用する。
 
 ビルド構成ごとに展開後ASTを構築する。
 
-ASTノードは次のカテゴリへ分類する。
+AST判定点は起源と有効化理由を直交属性で分類する。
 
-- native
-- macro
-- conditional
+- spelling origin: `source_file` / `macro_replacement` / `builtin_or_generated` / `unresolved`
+- activation: `unconditional` / `selected_conditional_arm` / `condition_unknown`
 
-分類は同じソース範囲をもつノードへトラッキング情報を付与する。
+activationをEの加算カテゴリに使わず、各AST判定点をE合計へ一度だけ加える。
 
 ### metrics
 
@@ -307,9 +306,10 @@ Rust側はC文字列を検証し、所有権を返却後に解放する。
     {
       "profile": "target-a",
       "complexity": 11,
-      "native": 8,
-      "macro": 3,
-      "conditional": 0
+      "source_origin": 8,
+      "macro_replacement_origin": 3,
+      "unresolved_origin": 0,
+      "conditional_active_count": 2
     }
   ],
   "macro_resolutions": {

@@ -66,17 +66,19 @@ aggregation_policy
 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
 |---|---|---|---|---|---|
-| S_COMPLEXITY | 展開前循環的複雑度 | S | points | P1 | 基準式で直接記述された分岐を計数 |
+| S_COMPLEXITY | 展開前分岐複雑度 | S | points | P1 | 全条件アームの直接記述を`LCM-BC-v1`で計数 |
 | S_MAX | 最大展開前複雑度 | S | points | P1 | 関数Sの最大値 |
 | S_AVERAGE | 平均展開前複雑度 | S | points | P1 | 関数Sの算術平均 |
 | S_TOTAL | 展開前複雑度合計 | S | points | P1 | 関数Sの合計 |
 | S_BRANCH_COUNT | 展開前分岐数 | S | count | P1 | if、三項、論理演算等の分岐数 |
 | S_LOOP_COUNT | 展開前ループ数 | S | count | P1 | while、do、for数 |
 | S_CONDITION_COUNT | 展開前条件数 | S | count | P1 | 制御式の条件数 |
-| E_COMPLEXITY | 展開後実効複雑度 | E | points | P1 | ビルド構成ごとに展開後ASTを計数 |
-| E_NATIVE | ネイティブ由来分岐 | E | points | P1 | 展開前ソース由来 |
-| E_MACRO | マクロ由来分岐 | E/M | points | P1 | 展開で生成された制御構造 |
-| E_CONDITION | 条件選択由来分岐 | E/P | points | P1 | プリプロセッサ選択により有効となる分岐 |
+| E_COMPLEXITY | 展開後実効分岐複雑度 | E | points | P1 | ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数 |
+| E_SOURCE | ソース記述トークン由来分岐 | E | points | P1 | 判定トークンが入力ソースに記述されている |
+| E_MACRO_BODY | マクロ置換リスト由来分岐 | E/M | points | P1 | 判定トークンがマクロ置換リストから生成 |
+| E_BUILTIN_OR_GENERATED | 組み込み/生成起源分岐 | E | points | P1 | コンパイラ組み込み等から生成され、別起源へ分類不能 |
+| E_UNRESOLVED | 起源未解決分岐 | E | points | P1 | 判定トークンの起源を確定できない |
+| E_CONDITIONAL_ACTIVE_COUNT | 条件アーム内の実効分岐 | E/P | count | P1 | 選択された条件アーム内の分岐。E加算内訳ではない |
 | E_MAX | 最大実効複雑度 | E | points | P1 | 構成間の最大値 |
 | E_MIN | 最小実効複雑度 | E | points | P1 | 構成間の最小値 |
 | E_AVERAGE | 平均実効複雑度 | E | points | P1 | 構成間の算術平均 |
@@ -85,16 +87,17 @@ aggregation_policy
 | D_COMPLEXITY | 展開差分 | D | points | P1 | E_COMPLEXITY - S_COMPLEXITY |
 | D_POSITIVE_COUNT | 増加構成数 | D | count | P1 | D > 0の構成数 |
 | D_NEGATIVE_COUNT | 減少構成数 | D | count | P1 | D < 0の構成数 |
-| D_MACRO_SHARE | マクロ由来比率 | D/M | ratio | P2 | E_MACRO / E_COMPLEXITY |
-| D_CONDITION_SHARE | 条件選択比率 | D/P | ratio | P2 | E_CONDITION / E_COMPLEXITY |
+| D_MACRO_SHARE | マクロ由来比率 | D/M | ratio | P2 | E_MACRO_BODY / E_COMPLEXITY |
+| D_CONDITION_SHARE | 条件選択比率 | D/P | ratio | P2 | 条件アーム内実効点数 / E_COMPLEXITY。起源別内訳と重複するため加算不可 |
 
 基準式は要件仕様書で固定し、プロファイル名と式バージョンをスナップショットへ保存する。
+基本式は`LCM-BC-v1`であり、標準McCabe式との数値互換性を主張しない。
 
 ## 5. 認知・保守性
 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
 |---|---|---|---|---|---|
-| COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | P2 | ネスト、線形分岐、再帰構造を加味 |
+| COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | P2 | `LCM-COG-v1`。制御ネストと論理演算列を加味 |
 | NESTING_DEPTH | 最大ネスト深度 | S/E | depth | P1 | 制御構造の最大ネスト |
 | PARAMETER_COUNT | 引数数 | S | count | P1 | 関数宣言の引数数 |
 | LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | P2 | スコープ内のローカル宣言数 |
@@ -106,14 +109,14 @@ aggregation_policy
 | POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | S/E | count | P2 | 間接参照式数 |
 | FAN_OUT | ファンアウト | I | count | P2 | 呼び出し先関数・参照シンボル数 |
 | FAN_IN | ファンイン | I | count | P2 | 呼び出し元箇所数 |
-| HALSTEAD_VOLUME | Halstead量 | S | score | P2 | 演算子・オペランド集合から算出 |
-| MAINTAINABILITY_INDEX | 保守性指数 | C | 0-100 | P2 | LOC、複雑度、Halstead量の合成 |
+| HALSTEAD_VOLUME | Halstead量 | S | score | P2 | ISO Cトークンから標準volume式。集約時は基礎カウントから再計算 |
+| MAINTAINABILITY_INDEX | 保守性指数 | C | 0-100 | P2 | `MAINTAINABILITY_INDEX_V1`。group集約時は入力要素から再計算 |
 
 ## 6. プリプロセッサ・マクロ
 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
 |---|---|---|---|---|---|
-| P_COMPLEXITY | プリプロセッサ複雑度 | P | points | P1 | 条件ディレクティブと論理演算子で算出 |
+| P_COMPLEXITY | プリプロセッサ複雑度 | P | points | P1 | `LCM-PC-v1`で条件ディレクティブと論理演算子を算出 |
 | PP_BRANCH_COUNT | プリプロセッサ分岐数 | P | count | P1 | if/ifdef/ifndef数 |
 | PP_ELIF_COUNT | elif数 | P | count | P1 | #elifディレクティブ数 |
 | PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P/M | count | P1 | 条件式に現れるマクロ名数 |
@@ -202,3 +205,36 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | 禁止API | P3 | 品質プロファイル |
 
 診断ルールには規格名、エディション、ルールID、severity、除外理由を保持する。
+
+## 11. 式・集約ポリシー
+
+式の規範的定義は[設計決定記録](decisions.md)とする。ここに記載する各IDの集約分類は
+実装者が個別に判断しない。
+
+| 集約分類 | 対象ID | 集約方法 |
+|---|---|---|
+| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, MACRO_COUNT, MACRO_CALL_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_PARAMETER_COUNT, M_EXPANSION_TOKENS, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, CONTINUATION_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
+| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, RETURN_COUNT, EXIT_POINT_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION LOC | 対象関数の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
+| defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
+| profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |
+| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, macro_trace_coverage | numerator/denominatorを合算後に再計算。各metricは内部countを保存 |
+| depth/size extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, STACK_ALLOCATION_ESTIMATE, STACK_ALLOCATION_MEASURED | 原則max/min distribution。異なるprofile/artifactは統合しない |
+| graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, RECURSIVE_CALL_COUNT, PUBLIC_API_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
+| distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT, E_CONFIG_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
+| extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH | group内のmax/min。異なるbuild profileは分離 |
+| derived formula | HALSTEAD_VOLUME, MAINTAINABILITY_INDEX | group raw operator/operand counts、SLOC、complexityから式を再実行。関数スコアのsum/meanを代用しない |
+| boolean/evidence | RECURSIVE_CALL_FEASIBLE | true/false/unknown件数と一意対象数。算術平均禁止 |
+| artifact size | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE, STACK_ALLOCATION_ESTIMATE, STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |
+| diagnostic | MISRA/CERT/clang diagnostics | ルールID/severity別count、重複抑制後unique finding count |
+| no group aggregate | 指標に必要な根拠が欠落、または意味のあるgroup operationが定義されない値 | `aggregation_policy=none`; 要求時は明示エラー |
+
+`S_COMPLEXITY`や`E_COMPLEXITY`のgroup sumは関数の点数の合計であり、
+グループ全体の制御フローグラフのMcCabe複雑度を意味しない。
+比率は子要素比率の算術平均を取らない。
+`E_CONDITIONAL_ACTIVE_COUNT`は属性カウントとして集計し、Eの起源内訳へ加算しない。
+`COVERAGE_LINES/BRANCHES`はcovered/total件数、`M_SOURCE_EXPANSION_RATIO`はexpanded/source token数、
+`PP_DIRECTIVE_DENSITY`はdirective/SLOCを保存して再計算する。
+
+`UNKNOWN`/`UNRESOLVED`/`NOT_APPLICABLE`はそれぞれ別状態であり、0として集約しない。
+`E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED + E_UNRESOLVED = E_COMPLEXITY`を同一profile・entity内の不変条件とする。
+`E_CONDITIONAL_ACTIVE_COUNT`はこの和に含まれない。
