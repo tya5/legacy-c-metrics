@@ -73,7 +73,7 @@ source_range
 
 - 制御構造を導入する判定トークンのspelling locationで起源を分類する。
 - `source_file`は`E_SOURCE`、`macro_replacement`は`E_MACRO_BODY`へ計数する。
-- `builtin_or_generated`と`unresolved`は別の内訳として記録し、合計値に含まれるかどうかを信頼度フラグで明示する。
+- `builtin_or_generated`は`E_BUILTIN_OR_GENERATED`、`unresolved`は`E_UNRESOLVED`へ計数し、どちらも常にE合計へ含める（2026-12-19明確化: 旧記述の「合計に含むかを信頼度フラグで明示」は下記の合計式・カタログ不変条件と矛盾するため削除）。
 - ソース上のマクロ呼び出し引数に記述された判定トークンは`source_file`とする。展開スタックは別途保持する。
 - `activation=selected_conditional_arm`は属性であり、複雑度へ追加計上しない。
 - ASTの各判定点はE合計へ最大一度だけ加える。
@@ -329,3 +329,38 @@ macOS arm64
 ```
 
 公式サポートOSバージョンは各製品リリースのsupport matrixに明記する。
+
+## ADR-010: C ABI v1
+
+### 決定
+
+Rust/C++境界は次のC ABIだけとする（基本設計書・パッケージ構成の旧記述`lcm_analyze(profile_json, sources_json, ...)`と`lcm_analyze_file(engine_json, snapshot_json)`の不一致をこれに統一）。
+
+```c
+#define LCM_ABI_VERSION 1u
+
+typedef struct lcm_status {
+    int32_t code;          /* 0 = 成功 */
+    const char *message;   /* 静的寿命。解放しない */
+} lcm_status;
+
+uint32_t lcm_abi_version(void);
+lcm_status lcm_analyze_file(const char *request_json, char **result_json);
+void lcm_free_string(char *value);
+```
+
+- 1回の`lcm_analyze_file`は1翻訳単位（1ソースファイル × 1ビルドプロファイル、またはprofileなしのsource-only解析）を解析する。並列化とスナップショットの組み立てはRustが行う（基本設計書 §8）。
+- `request_json`/`result_json`はバージョン付きJSONスキーマで定義する。`result_json`はメトリクス値・診断・ソース位置対応を含み、所有権は`lcm_free_string`でC++側へ返す。
+- 詳細な診断は`result_json`に含め、`lcm_status.message`は概要のみとする。
+- C++例外はABI境界を越えさせず、非0の`code`へ変換する。
+- ブリッジは起動時に`lcm_abi_version()`とビルド時の`LCM_ABI_VERSION`を比較し、不一致なら解析せずエラーにする。
+- ABIの変更は`LCM_ABI_VERSION`を上げる。1.0以降の非互換変更はメジャーバージョン変更とする（製品化マイルストーン §11）。
+
+## ADR-011: 外部証跡アダプターの配置
+
+### 決定
+
+- リンカマップ、コールグラフ、カバレッジ、実行時測定、コンパイラスタック情報、SARIF importのアダプターはRustクレート`lcm-evidence`に置く。これらはClang AST・プリプロセッサ・ソース位置対応ではないため、C++エンジンの責務（パッケージ構成 §4）に含めない。
+- Clang診断はC++エンジンが解析中に取得し、`result_json`の証跡として返す。
+- Evidence型は`lcm-core`、Evidence Ledgerの保存は`lcm-storage`が持つ。
+- 旧記述のC++`lcm_evidence`コンポーネント（`evidence_store.cpp`、C++ツリー内の`evidence_schema.rs`）は廃止する。

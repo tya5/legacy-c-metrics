@@ -63,13 +63,15 @@ D: SとEの差分
 
 展開後の制御構造を、展開元マクロの位置へ可能な範囲でトレースする。
 
-分類は次で固定する。
+分類は[設計決定記録](decisions.md) ADR-002に従い、起源と条件選択を直交属性として固定する。
 
 ```text
-native: 元ソースに直接記述
-macro: マクロ展開で生成
-conditional: プリプロセッサ選択で有効
+spelling_origin: source_file | macro_replacement | builtin_or_generated | unresolved
+activation:      unconditional | selected_conditional_arm | condition_unknown
 ```
+
+起源はE合計の加算内訳（E_SOURCE/E_MACRO_BODY/E_BUILTIN_OR_GENERATED/E_UNRESOLVED）であり、
+条件選択は加算内訳ではない属性カウント（E_CONDITIONAL_ACTIVE_COUNT）である。
 
 対応不能箇所は推定せず、次を出力する。
 
@@ -99,9 +101,11 @@ define_set_hash
 include_set_hash
 S
 P
-E_native
-E_macro
-E_conditional
+E_SOURCE
+E_MACRO_BODY
+E_BUILTIN_OR_GENERATED
+E_UNRESOLVED
+E_CONDITIONAL_ACTIVE_COUNT  # 属性カウント。E内訳の和に含めない
 D
 ```
 
@@ -215,7 +219,7 @@ Eや外部証跡は必要入力がないと明示する。商用toolを起動せ
 
 ### DR-003 バリアント差分
 
-ビルド構成ごとのEとDを保存し、worst-profile、E-range、D-rangeを算出する。
+ビルド構成ごとのEとDを保存し、worst-profile、E-rangeを算出する（D-rangeはE-rangeと等しい）。
 
 ### DR-004 互換性拒否
 

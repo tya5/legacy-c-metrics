@@ -27,12 +27,17 @@ name
 scope
 unit
 formula_or_algorithm
+formula_version
+phase
 applies_to
-availability
+catalog_status
 build_profile_required
 uncertainty
 aggregation_policy
 ```
+
+`catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
+解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
 
 未算定の場合は推定値ではなく `unknown` と未解決理由を返す。
 集約ポリシーは、sum/distribution/ratio/max-min/evidence-count/noneのいずれかを
@@ -57,10 +62,9 @@ aggregation_policy
 | SLOC | ソース行数 | S | lines | P1 | LOCから空行・コメント行を除く |
 | STATEMENT_COUNT | 文数 | S/E | count | P1 | 解析対象スコープの文数 |
 | FUNCTION_COUNT | 関数数 | S/E | count | P1 | 定義を検出した関数数 |
-| MACRO_COUNT | マクロ定義数 | P/M | count | P1 | 同名再定義を含む定義数 |
-| MACRO_CALL_COUNT | マクロ呼び出し数 | M/E | count | P1 | 展開前に記述された呼び出し数 |
 | AVG_FUNCTION_LOC | 平均関数LOC | S | lines | P1 | 関数LOC合計 / 関数数 |
 | MAX_FUNCTION_LOC | 最大関数LOC | S | lines | P1 | 最大関数LOC |
+| FUNCTION_LOC | 関数LOC | S | lines | P1 | 関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004） |
 
 ## 4. 展開前・展開後複雑度
 
@@ -135,6 +139,8 @@ aggregation_policy
 | M_EXPRESSION_CONTRIBUTION | 式寄与数 | M/E | count | P1 | 展開後式・演算子数 |
 | M_STATEMENT_CONTRIBUTION | 文寄与数 | M/E | count | P1 | 展開後文数 |
 | M_SOURCE_EXPANSION_RATIO | 展開比率 | M/E | ratio | P1 | 展開後トークン数 / 展開前トークン数 |
+| M_UNRESOLVED_EXPANSION_COUNT | 未解決展開数 | M/E | count | P1 | 展開元・展開先のソース位置対応を確定できないマクロ展開数 |
+| MACRO_TRACE_COVERAGE | マクロ起源追跡率 | M/E | ratio | P1 | resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002） |
 | M_UNUSED_COUNT | 未使用マクロ数 | M | count | P2 | 定義後に参照されないマクロ数 |
 | M_SIDE_EFFECT_COUNT | 副作用疑い数 | M | count | P2 | 引数の複数評価等を検出 |
 | M_MULTIPLE_EVALUATION_COUNT | 多重評価数 | M | count | P2 | 引数が複数回展開される箇所数 |
@@ -213,14 +219,13 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 
 | 集約分類 | 対象ID | 集約方法 |
 |---|---|---|
-| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, MACRO_COUNT, MACRO_CALL_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_PARAMETER_COUNT, M_EXPANSION_TOKENS, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, CONTINUATION_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
-| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, RETURN_COUNT, EXIT_POINT_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION LOC | 対象関数の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
+| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_PARAMETER_COUNT, M_EXPANSION_TOKENS, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, CONTINUATION_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
+| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, RETURN_COUNT, EXIT_POINT_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
 | profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |
-| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, macro_trace_coverage | numerator/denominatorを合算後に再計算。各metricは内部countを保存 |
-| depth/size extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, STACK_ALLOCATION_ESTIMATE, STACK_ALLOCATION_MEASURED | 原則max/min distribution。異なるprofile/artifactは統合しない |
+| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存 |
 | graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, RECURSIVE_CALL_COUNT, PUBLIC_API_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
-| distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT, E_CONFIG_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
+| distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
 | extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH | group内のmax/min。異なるbuild profileは分離 |
 | derived formula | HALSTEAD_VOLUME, MAINTAINABILITY_INDEX | group raw operator/operand counts、SLOC、complexityから式を再実行。関数スコアのsum/meanを代用しない |
 | boolean/evidence | RECURSIVE_CALL_FEASIBLE | true/false/unknown件数と一意対象数。算術平均禁止 |
@@ -234,6 +239,9 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 `E_CONDITIONAL_ACTIVE_COUNT`は属性カウントとして集計し、Eの起源内訳へ加算しない。
 `COVERAGE_LINES/BRANCHES`はcovered/total件数、`M_SOURCE_EXPANSION_RATIO`はexpanded/source token数、
 `PP_DIRECTIVE_DENSITY`はdirective/SLOCを保存して再計算する。
+
+各metric IDは上表のちょうど一つの集約分類に属する。
+`MACRO_TRACE_COVERAGE`はresolved/unresolved点数を保存して再計算する。
 
 `UNKNOWN`/`UNRESOLVED`/`NOT_APPLICABLE`はそれぞれ別状態であり、0として集約しない。
 `E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED + E_UNRESOLVED = E_COMPLEXITY`を同一profile・entity内の不変条件とする。

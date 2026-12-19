@@ -27,28 +27,27 @@
 
 ## 2. ワークスペース構成
 
+リポジトリ・クレート・C++コンポーネントの構成と依存方向は[パッケージ構成](package-architecture.md)を規範とする。
+本書はその各パッケージの責務と処理の流れを記述する。
+
 ```text
-legacy-c-metrics/
-  Cargo.toml
-  crates/
-    core/
-    cli/
-    cpp-bridge/
-    storage/
-    report/
-  cpp/
-    CMakeLists.txt
-    include/
-    src/
-      build_profile.cpp
-      source_index.cpp
-      preprocessor.cpp
-      effective_ast.cpp
-      metrics.cpp
-      ffi.cpp
-  schemas/
-  tests/
-  docs/
+Rust (crates/lcm-*)
+  lcm-cli          引数解析、設定ロード、並列解析制御、終了コード
+  lcm-config       lcm.toml、品質・計数プロファイル
+  lcm-cpp-bridge   C ABI呼び出し
+  lcm-capability   能力判定と部分解析
+  lcm-aggregate    グルーピング・集約
+  lcm-diff         差分解析
+  lcm-evidence     外部証跡アダプター（P4）
+  lcm-storage      SQLite
+  lcm-report       JSON/CSV/SARIF/HTML
+  lcm-core         スキーマ型
+       |
+      C ABI
+       |
+C++ (cpp/src/*)
+  build_profile / source_index / preprocessor / effective_ast /
+  metrics / dependencies / embedded / ffi
 ```
 
 host対応は次のネイティブビルドを対象とする。
@@ -65,7 +64,7 @@ OS固有処理はRust CLI/packaging adapterに閉じ込め、解析スキーマ�
 
 ## 3. Rustクレート
 
-### core
+### lcm-core
 
 解析結果と設定のスキーマを保持する。
 
@@ -73,14 +72,14 @@ OS固有処理はRust CLI/packaging adapterに閉じ込め、解析スキーマ�
 - `SourceLocation`
 - `SourceRange`
 - `FunctionRecord`
-- `SourceMetrics`
-- `PreprocessorMetrics`
-- `EffectiveMetrics`
+- `MetricDefinition`（カタログ）
+- `MetricValue`
+- `Evidence`
 - `AnalysisSnapshot`
 
 Clang固有型をこのクレートに直接持ち込まない。
 
-### cli
+### lcm-cli
 
 - 引数解析
 - 設定ロード
@@ -88,28 +87,96 @@ Clang固有型をこのクレートに直接持ち込まない。
 - 並列解析制御
 - 終了コード判定
 
-### cpp-bridge
+### lcm-cpp-bridge
 
 C ABIでC++解析エンジンを呼び出す。
 
-### storage
+### lcm-config
 
-SQLiteへスナップショットを保存する。
+`lcm.toml`、品質プロファイル、計数プロファイル、モジュール規則を読み込む。
+
+### lcm-diff
+
+差分入力の正規化、ベーススナップショット照合、影響範囲計画、base/head照合を行う（§14）。
+
+### lcm-storage
+
+SQLiteへスナップショットとEvidence Ledgerを保存する。テーブルは§6に従う。
 
 ```sql
 snapshot
 build_profile
 source_file
 function_record
-source_metrics
-preprocessor_metrics
-effective_metrics
+metric_catalog
+metric_value
+metric_aggregate
 macro_resolution
+evidence
 ```
 
-### report
+### lcm-report
 
 JSON、CSV、SARIF、HTMLへ変換する。
+
+### lcm-aggregate
+
+責務:
+
+- 関数/ファイル/ディレクトリ/モジュール/リポジトリの階層集約
+- ビルド構成とS/P/E/Dを独立した次元として保持
+- metric catalogに登録されたaggregation policyの適用
+- 比率の分子・分母による再計算
+- header source-owner / translation-unitビューの分離
+- pivot可能なJSON/CSV/SQLite出力
+
+集約器は個別メトリクス値を直接解釈せず、カタログの集約ポリシーを参照する。
+
+### lcm-capability
+
+責務:
+
+- 入力ファイル・profile・利用可能evidenceの能力判定
+- metric単位の依存判定
+- 解析可能範囲の計画と部分実行
+- `analysis_status`/`availability`/`unavailable_reason`の設定
+- `--require-complete`時の終了判定
+
+依存モデル:
+
+```text
+MetricSpec -> RequiredCapabilities -> AvailableInputs -> MetricAvailability
+```
+
+例:
+
+```text
+S_COMPLEXITY:
+  requires source_file + directive_aware_scanner
+E_COMPLEXITY:
+  requires build_profile + clang_frontend + required_headers + target
+STACK_ALLOCATION_MEASURED:
+  requires runtime_measurement_evidence
+```
+
+欠落したE依存があってもS/P解析は継続する。
+商用compilerを実行せず、Clang profileへ安全に変換できないcompile commandはunsupported診断にする。
+ソースからbuild defineやprofileを推測しない。
+
+### lcm-evidence
+
+コンパイラ・リンカ・実行時の外部証跡を取り込む（P4、ADR-011）。
+
+- コンパイラスタック使用量
+- リンカマップ
+- コールグラフ
+- バイナリセクション
+- gcov等のカバレッジ
+- 実行時メモリ測定
+- SARIF import
+
+証跡がない指標は生成しないか、推定であることを明示する。
+Clang診断はC++エンジンが解析中に取得し、解析結果JSONの証跡として返す。
 
 ## 4. C++解析エンジン
 
@@ -148,7 +215,7 @@ Clang `PPCallbacks`と`SourceManager`を使用する。
 - 展開ネスト深度
 - 未解決展開
 
-対応不能箇所は推定せず、`unresolved_expansion_count`へ記録する。
+対応不能箇所は推定せず、`M_UNRESOLVED_EXPANSION_COUNT`へ記録する。
 
 ### effective_ast
 
@@ -163,7 +230,7 @@ activationをEの加算カテゴリに使わず、各AST判定点をE合計へ�
 
 ### metrics
 
-メトリクス式を集約する。
+メトリクス式を計算する。
 
 ```text
 S-complexity
@@ -189,56 +256,12 @@ FormulaVersion
 Uncertainty
 ```
 
-未実装メトリクスはレジストリに登録せず、品質プロファイルから参照されてもエラーではなく
-`unsupported`として扱う。算出可能なメトリクスのみスナップショットへ保存する。
+未実装メトリクス（カタログ上`catalog_status=planned`）はレジストリに登録せず、品質プロファイルから参照されてもエラーではなく
+`unsupported`として扱う。カタログに存在しないmetric IDはエラーとする。算出可能なメトリクスのみスナップショットへ保存する。
 
-### aggregation
+スコープ別の責務は次の通り。
 
-責務:
-
-- 関数/ファイル/ディレクトリ/モジュール/リポジトリの階層集約
-- ビルド構成とS/P/E/Dを独立した次元として保持
-- metric catalogに登録されたaggregation policyの適用
-- 比率の分子・分母による再計算
-- header source-owner / translation-unitビューの分離
-- pivot可能なJSON/CSV/SQLite出力
-
-集約器は個別メトリクス値を直接解釈せず、カタログの集約ポリシーを参照する。
-
-### capability_planner
-
-責務:
-
-- 入力ファイル・profile・利用可能evidenceの能力判定
-- metric単位の依存判定
-- 解析可能範囲の計画と部分実行
-- `analysis_status`/`availability`/`unavailable_reason`の設定
-- `--require-complete`時の終了判定
-
-依存モデル:
-
-```text
-MetricSpec -> RequiredCapabilities -> AvailableInputs -> MetricAvailability
-```
-
-例:
-
-```text
-S_COMPLEXITY:
-  requires source_file + directive_aware_scanner
-E_COMPLEXITY:
-  requires build_profile + clang_frontend + required_headers + target
-STACK_ALLOCATION_MEASURED:
-  requires runtime_measurement_evidence
-```
-
-欠落したE依存があってもS/P解析は継続する。
-商用compilerを実行せず、Clang profileへ安全に変換できないcompile commandはunsupported診断にする。
-ソースからbuild defineやprofileを推測しない。
-
-### source_metrics
-
-展開前ソース指標を責務とする。
+#### 展開前ソース指標
 
 - LOC・コメント・関数境界
 - S-complexity・ネスト
@@ -248,9 +271,7 @@ STACK_ALLOCATION_MEASURED:
 
 展開後ASTから得た制御構造を、ソース指標へ暗黙的に加算しない。
 
-### preprocessor_metrics
-
-プリプロセッサ指標を責務とする。
+#### プリプロセッサ指標
 
 - P-complexity
 - 条件ディレクティブ
@@ -261,7 +282,7 @@ STACK_ALLOCATION_MEASURED:
 
 副作用疑いは定義的な診断ではなく、追加の静的診断としてヒューリスティック名を付ける。
 
-### dependency_metrics
+### dependencies
 
 includeとシンボル依存を責務とする。
 
@@ -274,7 +295,7 @@ includeとシンボル依存を責務とする。
 解析対象に含まれないヘッダーは依存グラフへノードを作るが、メトリクス算出証跡へ
 `not_analyzed`を記録する。
 
-### embedded_metrics
+### embedded
 
 組み込み固有のソース指標を責務とする。
 
@@ -287,73 +308,67 @@ includeとシンボル依存を責務とする。
 ISR判定はコンパイラ属性、ターゲット設定、品質プロファイルの優先順で行う。
 判定根拠を記録し、推測だけでISR扱いしない。
 
-### external_evidence
-
-コンパイラ・リンカ・実行時証跡を統合する。
-
-- コンパイラスタック使用量
-- リンカマップ
-- コールグラフ
-- バイナリセクション
-- gcov等のカバレッジ
-- 実行時メモリ測定
-
-証跡がない指標は生成しないか、推定であることを明示する。
-
 ## 5. Rust/C++ C ABI
 
-FFIは不変のバージョン付きC ABIとする。
+C ABIは[設計決定記録](decisions.md) ADR-010に従う。
 
 ```c
+#define LCM_ABI_VERSION 1u
+
 typedef struct lcm_status {
     int32_t code;
     const char *message;
 } lcm_status;
 
-lcm_status lcm_analyze(
-    const char *profile_json,
-    const char *sources_json,
+uint32_t lcm_abi_version(void);
+
+lcm_status lcm_analyze_file(
+    const char *request_json,
     char **result_json
 );
 
 void lcm_free_string(char *value);
 ```
 
-大量の個別FFI呼び出しを避け、解析完了後に1スナップショットまたはファイル単位でJSONを返す。
+1回の呼び出しは1翻訳単位（1ソースファイル × 1ビルドプロファイル、またはprofileなしのsource-only解析）を解析し、
+そのファイルの全メトリクスと診断をJSONで返す。大量の個別FFI呼び出しを避ける。
+並列化はRustがファイル・profile単位のジョブとして行う。
 
-Rust側はC文字列を検証し、所有権を返却後に解放する。
+Rust側はC文字列を検証し、`result_json`の所有権を`lcm_free_string`で返却する。
+`lcm_status.message`は静的寿命の文字列とし、解放しない。詳細な診断は`result_json`に含める。
 
 ## 6. データモデル
 
-関数レベルの代表構造は次の通り。
+関数レベルの出力表現は次の通り。展開前・プリプロセッサ・展開後を別フィールドに分け、展開後はprofileごとに分ける。
 
 ```json
 {
-  "source": "src/control.c",
+  "file": "src/control.c",
   "name": "control_update",
   "source_range": {
     "start": [142, 1],
     "end": [210, 1]
   },
   "source": {
-    "loc": 68,
-    "complexity": 8,
-    "cognitive": 11,
-    "nesting": 3
+    "S_COMPLEXITY": 8,
+    "FUNCTION_LOC": 68,
+    "NESTING_DEPTH": 3
   },
   "preprocessor": {
-    "complexity": 2,
-    "branch_count": 3,
-    "max_depth": 2
+    "P_COMPLEXITY": 2,
+    "PP_BRANCH_COUNT": 3,
+    "PP_DEPTH": 2
   },
   "effective": [
     {
-      "profile": "target-a",
-      "complexity": 11,
-      "source_origin": 8,
-      "macro_replacement_origin": 3,
-      "unresolved_origin": 0,
-      "conditional_active_count": 2
+      "build_profile_id": "target-a",
+      "E_COMPLEXITY": 11,
+      "E_SOURCE": 8,
+      "E_MACRO_BODY": 3,
+      "E_BUILTIN_OR_GENERATED": 0,
+      "E_UNRESOLVED": 0,
+      "E_CONDITIONAL_ACTIVE_COUNT": 2,
+      "D_COMPLEXITY": 3
     }
   ],
   "macro_resolutions": {
@@ -363,39 +378,32 @@ Rust側はC文字列を検証し、所有権を返却後に解放する。
 }
 ```
 
-フィールド名は初期実装と互換性維持のため、バージョン付きスキーマとして管理する。
+キーはカタログのmetric IDとし、フィールド名はバージョン付きスキーマとして管理する。
+値がavailableでないmetricは数値を出さず、下記`MetricValue`のavailabilityと理由を出す。
 
-スキーマはスコープごとに分離する。
+値レコードはスコープに依存しない一つの型とする。スコープはmetric IDのカタログ定義と`scope`フィールドで区別し、
+E起源内訳（E_SOURCE等）は独立したmetric IDとして保持する（サブフィールドにしない）。
 
 ```text
-SourceMetric {
+MetricValue {
   metric_id
   scope
-  value
+  entity_kind        # function / file / macro / translation_unit / repository
+  entity_id
+  build_profile_id   # E/Dおよびprofile依存M/P値では必須、S値ではnull
+  value              # availability=available の場合のみ
+  numerator          # ratioのみ
+  denominator        # ratioのみ
   formula_version
   source_range
-  evidence
-}
-
-PreprocessorMetric {
-  metric_id
-  scope
-  value
-  source_range
-  macro_resolution
-  uncertainty
-}
-
-EffectiveMetric {
-  metric_id
-  build_profile_id
-  value
-  native_value
-  macro_value
-  conditional_value
+  analysis_status
+  availability
+  unavailable_reason
+  evidence_id
 }
 
 Evidence {
+  evidence_id
   kind
   tool
   tool_version
@@ -403,15 +411,9 @@ Evidence {
   measured_or_estimated
   unavailable_reason
 }
-
-MetricAvailability {
-  analysis_status
-  availability
-  unavailable_reason
-}
 ```
 
-SQLiteには通常メトリクスを正規化して保存する。
+SQLiteには値を正規化して保存する。
 
 ```sql
 metric_catalog(
@@ -419,20 +421,23 @@ metric_catalog(
   scope,
   unit,
   formula_version,
-  availability
+  catalog_status
 )
 
 metric_value(
   snapshot_id,
-  function_id,
+  entity_kind,
+  entity_id,
   build_profile_id,
   metric_id,
   value,
-  uncertainty,
-  evidence_json,
+  numerator,
+  denominator,
+  formula_version,
   analysis_status,
   availability,
-  unavailable_reason
+  unavailable_reason,
+  evidence_id
 )
 
 metric_aggregate(
@@ -509,16 +514,9 @@ AIクレートは解析結果のみを入力として文章を生成する。
 
 ## 11. 初期段階
 
-初期リリースは次を対象とする。
-
-- 機能要件 FR-001からFR-008
-- JSON出力
-- SQLite保存
-- `compile_commands.json`
-- 関数単位のS/P/E/D
-- マクロ展開追跡と未解決件数
-
-履歴比較、SARIF、HTML、AI連携は後続フェーズとする。
+初期リリースは[実装ロードマップ](roadmap.md)のP1と、メトリクスカタログのP1メトリクスを対象とする。
+出力はJSONとSQLite。履歴比較、SARIF、CSV、HTML、AI連携は後続フェーズとする。
+要件のうちP2以降に分類されたメトリクス（例: 認知複雑度、条件付き行比率）はカタログのフェーズに従う。
 
 ## 12. メトリクス実装フェーズ
 
@@ -600,7 +598,7 @@ E_record
 D_record
 ```
 
-Variant MatrixはE-range、D-range、worst-profileを計算し、
+Variant MatrixはE-range、worst-profileを計算し（D-rangeはE-rangeと常に等しいため算出しない）、
 構成間差分を単一複雑度へ潰さない。
 
 ### Macro Provenance Graph
@@ -642,7 +640,8 @@ runtime_measurement
 sarif_import
 ```
 
-各アダプターはEvidence Ledger共通スキーマへ変換する。
+各アダプターはEvidence Ledger共通スキーマへ変換する。`clang_diagnostics`はC++エンジンが解析結果JSONに含め、
+それ以外はRustの`lcm-evidence`が取り込む（ADR-011）。MISRA/CERTプラグインはP3の診断プラグインとして扱う。
 
 ## 14. 差分解析モジュール
 
@@ -702,7 +701,7 @@ PR入力は可能な場合、コミット単位ではなくベースコミット
 - 計数プロファイル
 
 検証後、変更ファイルごとにベース状態とヘッド状態のハッシュを保持する。
-互換性がない差分は完全解析モードへフォールバックするか、エラーとして返す。
+互換性がない差分はエラーとして返し、自動で完全解析へ切り替えない（[差分解析仕様](diff-analysis.md) §3）。
 
 ### Change Impact Planner
 

@@ -20,6 +20,7 @@ legacy-c-metrics/
     lcm-config/
     lcm-diff/
     lcm-capability/
+    lcm-evidence/
   cpp/
     CMakeLists.txt
     include/lcm/
@@ -31,7 +32,6 @@ legacy-c-metrics/
       metrics/
       dependencies/
       embedded/
-      evidence/
       ffi/
   schemas/
     snapshot.schema.json
@@ -69,6 +69,7 @@ members = [
   "crates/lcm-aggregate",
   "crates/lcm-diff",
   "crates/lcm-capability",
+  "crates/lcm-evidence",
 ]
 resolver = "2"
 ```
@@ -82,6 +83,7 @@ lcm-cli
   -> lcm-diff
   -> lcm-aggregate
   -> lcm-capability
+  -> lcm-evidence
   -> lcm-storage
   -> lcm-report
   -> lcm-core
@@ -93,7 +95,10 @@ lcm-config -> lcm-core
 lcm-diff -> lcm-core
 lcm-aggregate -> lcm-core
 lcm-capability -> lcm-core
+lcm-evidence -> lcm-core
 ```
+
+ワークスペースmemberは、そのクレートの責務を実装するタスクで追加する。空のクレートを先行作成しない。
 
 `lcm-core`はCLI、解析エンジン、ストレージ双方から参照されるが、外部ツールへ依存しない。
 
@@ -156,21 +161,15 @@ lcm.toml
 
 個別メトリクスごとにFFI呼び出しをしない。
 
-推奨インターフェース:
+インターフェースは[設計決定記録](decisions.md) ADR-010と[基本設計書](basic-design.md) §5に従う。
 
 ```c
-typedef struct lcm_status {
-    int32_t code;
-    const char *message;
-} lcm_status;
-
-lcm_status lcm_analyze_file(
-    const char *engine_json,
-    char **snapshot_json
-);
-
+uint32_t lcm_abi_version(void);
+lcm_status lcm_analyze_file(const char *request_json, char **result_json);
 void lcm_free_string(char *value);
 ```
+
+起動時に`lcm_abi_version()`がブリッジのビルド時`LCM_ABI_VERSION`と一致しない場合、解析せずエラーにする。
 
 エンジンライブラリは共有ライブラリまたは静的ライブラリとしてビルドし、
 配布時はインポートライブラリとヘッダーの世代を固定する。
@@ -195,6 +194,26 @@ void lcm_free_string(char *value);
 - `git2`またはGit CLIラップ
 - `patch`/unified diff解析ライブラリ
 - `reqwest`はPR APIアダプターでのみ使用
+
+### lcm-evidence
+
+責務（P4、ADR-011）:
+
+- リンカマップ、コールグラフ、カバレッジ、実行時測定、コンパイラスタック情報、SARIF importのアダプター
+- 証跡ハッシュ・ツールバージョン管理
+- 推定値と測定値の分離
+
+アダプターは次の共通契約を実装し、`lcm-core`のEvidence型を返す。Evidence Ledgerの保存は`lcm-storage`が行う。
+
+```text
+detect()
+parse()
+normalize()
+attach_source_range()
+return Evidence[]
+```
+
+Clang診断は外部証跡ではなく、C++エンジンが解析中に取得して解析結果JSONに含める。
 
 ### lcm-storage
 
@@ -362,7 +381,7 @@ C++は単一ライブラリではなく、公開範囲が明確なコンポー�
 - モジュール循環
 - ファンイン・ファンアウト
 
-初期版は静的依存、P4以降はリンカ・コンパイラ証跡を統合する。
+初期版は静的依存。P4のリンカ・コンパイラ証跡はRustの`lcm-evidence`が取り込む。
 
 ### lcm_embedded
 
@@ -376,44 +395,6 @@ C++は単一ライブラリではなく、公開範囲が明確なコンポー�
 - 診断ルール登録
 
 ターゲット固有規則はコンパイルプロファイルと品質プロファイルで注入する。
-
-### lcm_evidence
-
-責務:
-
-- コンパイラ診断
-- リンカマップ
-- コールグラフ
-- カバレッジ
-- 実行時測定
-- 証跡ハッシュ・ツールバージョン管理
-
-推定値と測定値は別フィールドに分離する。
-
-Evidence Ledger固有のストレージを持つ。
-
-```text
-evidence/
-  evidence_store.cpp
-  evidence_schema.rs
-  adapters/
-    clang_diagnostics/
-    linker_map/
-    call_graph/
-    coverage/
-    runtime_measurement/
-    sarif/
-```
-
-アダプターは次の共通契約を実装する。
-
-```text
-detect()
-parse()
-normalize()
-attach_source_range()
-return Evidence[]
-```
 
 ### lcm_ffi
 
@@ -432,7 +413,7 @@ return Evidence[]
 | パッケージ | ライブラリ | 用途 | 代替・分離方針 |
 |---|---|---|---|
 | source_index | Clang Lexer / directive-aware scanner | 展開前構文 | `#if` choice parsingを含むscannerをsource-of-truthとする |
-| preprocessor | LLVM/Clang PPCallbacks | マクロ・条件分岐 | simplecppはフォールバック |
+| preprocessor | LLVM/Clang PPCallbacks | マクロ・条件分岐 | 意味解釈フロントエンドはClangのみ（ADR-003）。代替プリプロセッサを持たない |
 | effective_ast | libclang/Clang LibTooling | 展開後AST | 解析モードを抽象化 |
 | build_profile | 独自実装 | compile_commands正規化 | JSONSchemaで検証 |
 | storage | SQLite/rusqlite | 履歴・スナップショット | ストレージ差し替え可能 |
@@ -446,8 +427,8 @@ LLMライブラリは解析パッケージへ追加しない。
 | 成果物 | 内容 |
 |---|---|
 | `lcm` | Rust CLI実行ファイル |
-| `liblcm_core` | C++解析エンジン共有ライブラリ |
-| `lcm_core.h` | C ABIヘッダー |
+| `liblcm_engine` | C++解析エンジンライブラリ |
+| `lcm_engine.h` | C ABIヘッダー |
 | `catalog.json` | メトリクスカタログ |
 | `snapshot.schema.json` | JSONスキーマ |
 | `lcm.toml.example` | 設定例 |

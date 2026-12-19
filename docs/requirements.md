@@ -93,7 +93,7 @@ includeパス
 - E-complexity
 - 展開後LOC相当値
 - 展開後ネスト深度
-- E_SOURCE、E_MACRO_BODY、E_UNRESOLVEDの加算内訳
+- E_SOURCE、E_MACRO_BODY、E_BUILTIN_OR_GENERATED、E_UNRESOLVEDの加算内訳
 - E_CONDITIONAL_ACTIVE_COUNT（起源とは独立する属性カウント）
 
 展開後構造は、元ソースの展開前メトリクスへ上書きしない。条件選択数を複雑度内訳へ二重計上しない。
@@ -139,7 +139,10 @@ analyze
 compare
 export
 profiles
+catalog
 ```
+
+`catalog`はメトリクスカタログ（実装状態を含む）を出力する。
 
 ### FR-011 メトリクスカタログの完全提供
 
@@ -268,14 +271,14 @@ profiles
 
 ### FR-020 マクロ起源カバレッジ
 
-システムは展開後制御構造を次に分類する。
+システムは展開後制御構造へ、直交する次の2属性を付与する（[設計決定記録](decisions.md) ADR-002）。
 
-- ネイティブ記述
-- マクロ展開生成
-- プリプロセッサ条件選択
+- 起源（加算内訳）: ソース記述、マクロ置換リスト、組み込み/生成、未解決
+- 条件選択（属性）: 無条件、選択された条件アーム、条件不明
 
+条件選択はE合計の内訳へ加算しない。
 マクロ起源を追跡できない箇所は推定せず、
-未解決件数と起源カバレッジを返す。
+未解決件数と起源カバレッジ（`MACRO_TRACE_COVERAGE`）を返す。
 
 ### FR-021 ビルドバリアント証拠
 
@@ -288,9 +291,10 @@ profiles
 - define集合ハッシュ
 - include集合ハッシュ
 - S/P/E/D
-- E_SOURCE/E_MACRO_BODY/E_UNRESOLVED内訳とE_CONDITIONAL_ACTIVE_COUNT
+- E_SOURCE/E_MACRO_BODY/E_BUILTIN_OR_GENERATED/E_UNRESOLVED内訳とE_CONDITIONAL_ACTIVE_COUNT
 
-各構成間でE-range、D-range、worst-profileを算出する。
+各構成間でE-range、worst-profileを算出する。
+Sはビルド構成に依存しないため、同一entityのD-rangeはE-rangeと常に等しい。D-rangeを別指標として算出しない。
 
 ### FR-022 非侵入連携
 

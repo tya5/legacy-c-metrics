@@ -16,7 +16,8 @@
 | 変更ファイル一覧 | ファイルハッシュ、ヘッド内容 | ベーススナップショットとの整合性検証必須 |
 
 パッチファイルだけではプリプロセッサやinclude変更のヘッド状態が不足する場合がある。
-不足情報は解析不能として返し、推定せず完全解析へ切り替える。
+不足情報は推定せず、`insufficient_diff_input`エラーとして返す。
+自動で完全解析へ切り替えない。利用者はGit base/head入力または`--mode full`を明示して再実行する。
 
 ## 2. 正規化モデル
 
@@ -57,8 +58,14 @@
 - メトリクス値
 - 式・カタログ・スキーマバージョン
 
-ベーススナップショットのソースハッシュと差分適用後のベースハッシュが一致しない場合、
-解析は失敗するか、明示的な`incompatible_base`警告を付ける。
+ベーススナップショットの照合結果は次のとおり扱う（FR-024）。
+
+| 不一致 | 既定 | `--allow-incompatible`指定時 |
+|---|---|---|
+| リポジトリ識別子、ベースコミット/スナップショットID、ソースファイルハッシュ、ビルド構成ハッシュ | エラー（終了コード32） | エラー（終了コード32） |
+| カタログ・式・スキーマ・計数プロファイルのバージョン | エラー（終了コード32） | 実行し、`incompatible_base`警告を結果へ保持 |
+
+どちらの場合も自動で完全解析へ切り替えない。
 
 ## 4. 影響範囲
 
@@ -113,15 +120,16 @@ unknown
 ```json
 {
   "metric_id": "S_COMPLEXITY",
-  "scope": "function",
+  "scope": "S",
+  "entity": "function",
   "source": "src/control.c",
   "symbol": "control_update",
   "base_value": 8,
   "head_value": 11,
   "delta": 3,
   "delta_type": "modified",
-  "base_formula_version": "s-cc-v1",
-  "head_formula_version": "s-cc-v1",
+  "base_formula_version": "LCM-BC-v1",
+  "head_formula_version": "LCM-BC-v1",
   "base_profile_id": "target-a",
   "head_profile_id": "target-a",
   "cache_status": "mixed",

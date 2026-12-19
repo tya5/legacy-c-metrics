@@ -12,7 +12,7 @@
 
 | 次元 | 値の例 | 説明 |
 |---|---|---|
-| scope | S/P/M/E/D/I/EMB/EXT | メトリクスが測った層 |
+| scope | S/P/M/E/D/I/C/EMB/EXT | メトリクスが測った層 |
 | entity | function/file/directory/module/repository | 集約対象単位 |
 | build profile | target-a/debug/arm-none-eabi | コンパイル構成 |
 | snapshot | commit、タグ、スナップショットID | 時系列点 |
