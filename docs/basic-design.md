@@ -164,6 +164,86 @@ LOC
 Macro expansion ratio
 ```
 
+メトリクス計算はカタログ上のメトリクスIDをキーとして登録する。
+各計算器は次のインターフェースを持つ。
+
+```text
+MetricId
+Scope (S/P/M/E/D/I/C/EMB/EXT)
+RequiredEvidence
+Input
+Output
+FormulaVersion
+Uncertainty
+```
+
+未実装メトリクスはレジストリに登録せず、品質プロファイルから参照されてもエラーではなく
+`unsupported`として扱う。算出可能なメトリクスのみスナップショットへ保存する。
+
+### source_metrics
+
+展開前ソース指標を責務とする。
+
+- LOC・コメント・関数境界
+- S-complexity・ネスト
+- 認知複雑度
+- ポインタ参照・グローバル参照
+- 関数引数・ローカル変数
+
+展開後ASTから得た制御構造を、ソース指標へ暗黙的に加算しない。
+
+### preprocessor_metrics
+
+プリプロセッサ指標を責務とする。
+
+- P-complexity
+- 条件ディレクティブ
+- マクロ定義・参照
+- 展開サイズ・ネスト
+- マクロ副作用疑い
+- 展開追跡率
+
+副作用疑いは定義的な診断ではなく、追加の静的診断としてヒューリスティック名を付ける。
+
+### dependency_metrics
+
+includeとシンボル依存を責務とする。
+
+- includeファンイン・ファンアウト
+- include循環
+- モジュール循環
+- 外部シンボル
+- ヘッダー・データ・制御・マクロ結合
+
+解析対象に含まれないヘッダーは依存グラフへノードを作るが、メトリクス算出証跡へ
+`not_analyzed`を記録する。
+
+### embedded_metrics
+
+組み込み固有のソース指標を責務とする。
+
+- ISR属性・割込みハンドラ
+- volatile・レジスタ・ビットフィールド・ビット演算
+- 固定幅型比率
+- heap API・再帰・ブロッキング呼び出し
+- 禁止APIと規格診断
+
+ISR判定はコンパイラ属性、ターゲット設定、品質プロファイルの優先順で行う。
+判定根拠を記録し、推測だけでISR扱いしない。
+
+### external_evidence
+
+コンパイラ・リンカ・実行時証跡を統合する。
+
+- コンパイラスタック使用量
+- リンカマップ
+- コールグラフ
+- バイナリセクション
+- gcov等のカバレッジ
+- 実行時メモリ測定
+
+証跡がない指標は生成しないか、推定であることを明示する。
+
 ## 5. Rust/C++ C ABI
 
 FFIは不変のバージョン付きC ABIとする。
@@ -227,6 +307,70 @@ Rust側はC文字列を検証し、所有権を返却後に解放する。
 ```
 
 フィールド名は初期実装と互換性維持のため、バージョン付きスキーマとして管理する。
+
+スキーマはスコープごとに分離する。
+
+```text
+SourceMetric {
+  metric_id
+  scope
+  value
+  formula_version
+  source_range
+  evidence
+}
+
+PreprocessorMetric {
+  metric_id
+  scope
+  value
+  source_range
+  macro_resolution
+  uncertainty
+}
+
+EffectiveMetric {
+  metric_id
+  build_profile_id
+  value
+  native_value
+  macro_value
+  conditional_value
+}
+
+Evidence {
+  kind
+  tool
+  tool_version
+  input_hash
+  measured_or_estimated
+  unavailable_reason
+}
+```
+
+SQLiteには通常メトリクスを正規化して保存する。
+
+```sql
+metric_catalog(
+  metric_id,
+  scope,
+  unit,
+  formula_version,
+  availability
+)
+
+metric_value(
+  snapshot_id,
+  function_id,
+  build_profile_id,
+  metric_id,
+  value,
+  uncertainty,
+  evidence_json
+)
+```
+
+スキーマのメジャーバージョンをスナップショットに記録し、異なる式バージョンの値を直接比較しない。
 
 ## 7. 解析フロー
 
@@ -292,3 +436,43 @@ AIクレートは解析結果のみを入力として文章を生成する。
 - マクロ展開追跡と未解決件数
 
 履歴比較、SARIF、HTML、AI連携は後続フェーズとする。
+
+## 12. メトリクス実装フェーズ
+
+### P1: 展開前・プリプロセッサ・展開後の基礎
+
+- LOC、BLOC、CLOC、SLOC
+- S-complexity、P-complexity、E-complexity、D-complexity
+- 関数・分岐・ループ・ネスト
+- マクロ定義・展開・展開追跡
+- `compile_commands.json`
+- JSON、SQLite
+
+### P2: 保守性・依存・履歴
+
+- 認知複雑度
+- Halstead量、保守性指数
+- ファンイン・ファンアウト
+- include依存・循環
+- マクロ品質
+- スナップショット比較
+- SARIF、CSV、HTML
+
+### P3: 組み込み固有解析
+
+- ISR属性・ISR複雑度
+- volatile・レジスタ・ビットフィールド
+- 固定幅型・heap・再帰・ブロッキングAPI
+- 禁止API
+- Clang CFGベースの未初期化・境界候補
+- 規格別診断プラグイン
+
+### P4: 外部証跡統合
+
+- コンパイラスタック情報
+- コールグラフ・コールチェーン
+- リンカマップ・セクションサイズ
+- gcov等のカバレッジ
+- 実行時メモリ・スタック測定
+
+P4メトリクスは証跡フォーマットごとのアダプターで取り込み、推定値と測定値を分離する。

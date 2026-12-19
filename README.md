@@ -12,6 +12,8 @@
 - `D-complexity`: 展開前後の差分
 
 詳細は [仕様書](docs/requirements.md) と [基本設計書](docs/basic-design.md) を参照してください。
+全メトリクスの定義・優先度・依存関係は [メトリクスカタログ](docs/metric-catalog.md) を参照してください。
+フェーズ別の実装順序は [実装ロードマップ](docs/roadmap.md) を参照してください。
 
 ## 想定構成
 
