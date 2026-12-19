@@ -31,9 +31,12 @@ applies_to
 availability
 build_profile_required
 uncertainty
+aggregation_policy
 ```
 
 未算定の場合は推定値ではなく `unknown` と未解決理由を返す。
+集約ポリシーは、sum/distribution/ratio/max-min/evidence-count/noneのいずれかを
+各metric IDへ明示する。異なるビルド構成間の暗黙の集約は禁止する。
 
 ## 2. 実装フェーズ
 

@@ -112,9 +112,11 @@
 - 閾値・除外・品質プロファイル
 - GitHub Actions/GitLab CI例
 - 差分レポート
+- profile別・module別グルーピング
 - ゲート終了コード
 - パッチ・Git diff・PR差分解析
 - fast/verified差分検証モード
+- 関数・ファイル・ディレクトリ・リポジトリ集計
 
 完了条件:
 

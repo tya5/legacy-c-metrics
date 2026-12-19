@@ -18,6 +18,7 @@ Rust/C++パッケージ境界は [パッケージ構成](docs/package-architectu
 製品化までのマイルストーンは [製品化ロードマップ](docs/product-milestones.md) を参照してください。
 競合製品との比較・差別化方針は [競合比較と差別化](docs/competitive-analysis.md) を参照してください。
 Git diff、パッチファイル、PR差分からメトリクス変化を高速導出する方式は [差分解析仕様](docs/diff-analysis.md) を参照してください。
+関数・ファイル・フォルダ・ビルド構成をまたぐ集計は [グルーピング・集計仕様](docs/aggregation.md) を参照してください。
 
 ## 想定構成
 

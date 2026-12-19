@@ -216,3 +216,31 @@ unavailable_reason
 - fastとfullの不一致を検出できる
 - PRサマリーとSARIFへ結果を出せる
 - ベーススナップショット不一致を検出できる
+
+## 10. グルーピング・集計フェーズ
+
+### G1: 基本階層
+
+- 関数・ファイル・ディレクトリ・リポジトリ
+- S/P/E/D・build profile別パーティション
+- sum/min/max/mean
+
+### G2: 比率・分布・モジュール
+
+- 加重比率
+- median/p90/p95/top-N
+- 設定ファイルのmodule mapping
+- ヘッダーsource-owner/translation-unitビュー
+
+### G3: 差分集約
+
+- base/headグループ比較
+- PR差分のディレクトリ・モジュール要約
+- profile別のworst-group
+
+完了条件:
+
+- unknownを0として扱わない
+- build profileを暗黙に混ぜない
+- 比率を分子・分母から再計算する
+- 複数module一致を検出する

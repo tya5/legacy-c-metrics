@@ -180,6 +180,19 @@ Uncertainty
 未実装メトリクスはレジストリに登録せず、品質プロファイルから参照されてもエラーではなく
 `unsupported`として扱う。算出可能なメトリクスのみスナップショットへ保存する。
 
+### aggregation
+
+責務:
+
+- 関数/ファイル/ディレクトリ/モジュール/リポジトリの階層集約
+- ビルド構成とS/P/E/Dを独立した次元として保持
+- metric catalogに登録されたaggregation policyの適用
+- 比率の分子・分母による再計算
+- header source-owner / translation-unitビューの分離
+- pivot可能なJSON/CSV/SQLite出力
+
+集約器は個別メトリクス値を直接解釈せず、カタログの集約ポリシーを参照する。
+
 ### source_metrics
 
 展開前ソース指標を責務とする。
@@ -366,6 +379,21 @@ metric_value(
   metric_id,
   value,
   uncertainty,
+  evidence_json
+)
+
+metric_aggregate(
+  snapshot_id,
+  group_dimension,
+  group_key,
+  build_profile_id,
+  scope,
+  metric_id,
+  statistic,
+  value,
+  numerator,
+  denominator,
+  entity_count,
   evidence_json
 )
 ```
@@ -729,3 +757,64 @@ ambiguous
 6. Rustがベース値とヘッド値を照合する
 7. `verified`または`full`の場合、完全再解析と比較する
 8. 差分レポートとキャッシュ統計を保存する
+
+## 15. グルーピング・集約モジュール
+
+Aggregation ServiceはMetric Catalogに登録された集約規則を読み、解析済みレコードを
+次元ごとにまとめる。
+
+```text
+MetricRecord
+  -> ScopePartitioner
+  -> EntityHierarchy
+  -> BuildProfilePartitioner
+  -> AggregationPolicy
+  -> AggregateRecord
+```
+
+グループ次元:
+
+```text
+function
+file
+directory
+module
+repository
+scope
+build_profile
+snapshot
+provenance
+evidence_status
+```
+
+集約規則:
+
+- 加算指標は合計
+- 分布指標はsum/min/max/mean/median/percentile
+- 比率は分子・分母を合算後に再計算
+- unknownを0へ変換しない
+- 異なるビルド構成を既定でまとめない
+- header source-ownerとtranslation-unitビューを分離
+
+### Path and Module Resolver
+
+パスをリポジトリ相対POSIX形式へ正規化し、ディレクトリ階層とユーザー定義モジュールへ割り当てる。
+複数モジュール一致は既定で設定エラーとする。
+
+### Aggregation Query
+
+Rust側の集約クエリは次を保持する。
+
+```text
+snapshot selector
+base/head selector
+group dimensions
+metric IDs
+build profiles
+scope filters
+statistics
+path filters
+ownership view
+```
+
+結果はJSON/CSV/SQLite/HTMLへ同一意味で出力する。

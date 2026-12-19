@@ -16,7 +16,9 @@ legacy-c-metrics/
     lcm-cpp-bridge/
     lcm-storage/
     lcm-report/
+    lcm-aggregate/
     lcm-config/
+    lcm-diff/
   cpp/
     CMakeLists.txt
     include/lcm/
@@ -59,6 +61,7 @@ members = [
   "crates/lcm-config",
   "crates/lcm-storage",
   "crates/lcm-report",
+  "crates/lcm-aggregate",
   "crates/lcm-diff",
 ]
 resolver = "2"
@@ -71,6 +74,7 @@ lcm-cli
   -> lcm-config
   -> lcm-cpp-bridge
   -> lcm-diff
+  -> lcm-aggregate
   -> lcm-storage
   -> lcm-report
   -> lcm-core
@@ -80,6 +84,7 @@ lcm-storage -> lcm-core
 lcm-report -> lcm-core
 lcm-config -> lcm-core
 lcm-diff -> lcm-core
+lcm-aggregate -> lcm-core
 ```
 
 `lcm-core`はCLI、解析エンジン、ストレージ双方から参照されるが、外部ツールへ依存しない。
@@ -198,6 +203,18 @@ void lcm_free_string(char *value);
 
 スキーマ移行はバージョン番号付きで管理し、読み取り互換性を優先する。
 
+### lcm-aggregate
+
+責務:
+
+- グループ階層とモジュール解決
+- メトリクス別sum/distribution/ratio集約
+- ビルド構成、スコープ、証拠状態でのpartition
+- header source-owner/translation-unitビューの分離
+- base/head集計差分
+
+`lcm-core`のMetric Catalogに登録されたaggregation policyを利用し、独自の計数式を持たない。
+
 ### lcm-report
 
 責務:
@@ -223,6 +240,7 @@ void lcm_free_string(char *value);
 - 結果の終了コード判定
 - `analyze-diff`差分解析
 - PR/パッチ入力正規化
+- group-by/reportクエリの受付
 
 推奨ライブラリ:
 
