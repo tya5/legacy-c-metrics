@@ -12,7 +12,7 @@
       "definition": "ファイルの物理行数",
       "formula_version": "LOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "BLOC",
@@ -25,7 +25,7 @@
       "definition": "空行以外の行数",
       "formula_version": "BLOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "CLOC",
@@ -38,7 +38,7 @@
       "definition": "コメントとして認識した行数",
       "formula_version": "CLOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "SLOC",
@@ -51,7 +51,7 @@
       "definition": "LOCから空行・コメント行を除く",
       "formula_version": "SLOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "STATEMENT_COUNT",

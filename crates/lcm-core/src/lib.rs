@@ -1,7 +1,12 @@
-//! legacy-c-metrics のコア型。現在はメトリクスカタログのみを持つ。
+//! legacy-c-metrics のコア型。メトリクスカタログとスナップショット。
 
 mod catalog;
+mod snapshot;
 
 pub use catalog::{
     AggregationClass, Catalog, CatalogStatus, MetricSpec, Phase, Scope, Unit, catalog,
+};
+pub use snapshot::{
+    AnalysisStatus, Availability, EntityKind, FileSnapshot, MetricValue, Snapshot, ToolInfo,
+    UnavailableReason,
 };

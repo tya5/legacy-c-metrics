@@ -1,0 +1,114 @@
+#include "lcm/lcm_engine.h"
+
+#include "source_index/line_metrics.h"
+
+#include "clang/Basic/Version.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/JSON.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/SHA256.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <string>
+
+namespace {
+
+constexpr int64_t kRequestVersion = 1;
+constexpr int64_t kResultVersion = 1;
+
+// lcm_status.code values.
+constexpr int32_t kOk = 0;
+constexpr int32_t kInvalidRequest = 1;
+constexpr int32_t kUnreadableFile = 2;
+constexpr int32_t kInternalError = 3;
+
+lcm_status makeStatus(int32_t code, const char *message) {
+  return lcm_status{code, message};
+}
+
+// Source-only analysis computes S-scope values only (ADR-006 "source-only").
+llvm::json::Object sourceMetricValue(llvm::StringRef id, int64_t value) {
+  llvm::json::Object entry;
+  entry["metric_id"] = id;
+  entry["scope"] = "S";
+  entry["value"] = value;
+  return entry;
+}
+
+lcm_status analyze(const char *requestJson, char **resultJson) {
+  if (requestJson == nullptr || resultJson == nullptr)
+    return makeStatus(kInvalidRequest, "null argument");
+  *resultJson = nullptr;
+
+  llvm::Expected<llvm::json::Value> parsed = llvm::json::parse(requestJson);
+  if (!parsed) {
+    llvm::consumeError(parsed.takeError());
+    return makeStatus(kInvalidRequest, "request is not valid JSON");
+  }
+  const llvm::json::Object *request = parsed->getAsObject();
+  if (request == nullptr)
+    return makeStatus(kInvalidRequest, "request must be a JSON object");
+  if (request->getInteger("request_version") != kRequestVersion)
+    return makeStatus(kInvalidRequest, "unsupported request_version");
+  if (request->getString("mode") != llvm::StringRef("source_only"))
+    return makeStatus(kInvalidRequest, "unsupported mode");
+  std::optional<llvm::StringRef> path = request->getString("path");
+  if (!path || path->empty())
+    return makeStatus(kInvalidRequest, "path must be a non-empty string");
+
+  // The file is read once; the hash and the lexer see the same bytes.
+  llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> file =
+      llvm::MemoryBuffer::getFile(*path, /*IsText=*/false,
+                                  /*RequiresNullTerminator=*/false);
+  if (!file)
+    return makeStatus(kUnreadableFile, "cannot read the source file");
+  llvm::StringRef text = (*file)->getBuffer();
+
+  auto digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(text));
+  lcm::LineMetrics lines = lcm::countLines(text);
+
+  llvm::json::Array values;
+  values.push_back(sourceMetricValue("LOC", lines.loc));
+  values.push_back(sourceMetricValue("BLOC", lines.bloc));
+  values.push_back(sourceMetricValue("CLOC", lines.cloc));
+  values.push_back(sourceMetricValue("SLOC", lines.sloc));
+
+  llvm::json::Object result;
+  result["result_version"] = kResultVersion;
+  result["clang_version"] = CLANG_VERSION_STRING;
+  result["input_hash"] = "sha256:" + llvm::toHex(digest, /*LowerCase=*/true);
+  result["values"] = std::move(values);
+
+  std::string serialized =
+      llvm::formatv("{0}", llvm::json::Value(std::move(result))).str();
+  char *copy = static_cast<char *>(std::malloc(serialized.size() + 1));
+  if (copy == nullptr)
+    return makeStatus(kInternalError, "out of memory");
+  std::memcpy(copy, serialized.c_str(), serialized.size() + 1);
+  *resultJson = copy;
+  return makeStatus(kOk, "ok");
+}
+
+} // namespace
+
+extern "C" {
+
+uint32_t lcm_abi_version(void) { return LCM_ABI_VERSION; }
+
+lcm_status lcm_analyze_file(const char *request_json, char **result_json) {
+  // C++ exceptions must not cross the ABI boundary.
+  try {
+    return analyze(request_json, result_json);
+  } catch (const std::exception &) {
+    return makeStatus(kInternalError, "internal error");
+  } catch (...) {
+    return makeStatus(kInternalError, "internal error");
+  }
+}
+
+void lcm_free_string(char *value) { std::free(value); }
+
+} // extern "C"

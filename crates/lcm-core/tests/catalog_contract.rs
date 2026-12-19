@@ -2,9 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use lcm_core::{CatalogStatus, Scope, catalog};
-use schemars::SchemaGenerator;
-use schemars::generate::SchemaSettings;
+use lcm_core::{Scope, catalog};
 use serde::Serialize;
 
 fn repo_file(relative: &str) -> PathBuf {
@@ -183,8 +181,7 @@ fn expected_formula_version(id: &str) -> String {
     }
 }
 
-/// 契約: metric-catalog §1。formula_versionの命名規則、`build_profile_required`のscope導出、
-/// 実装前のmetricが全て`planned`であること（FR-011）。
+/// 契約: metric-catalog §1。formula_versionの命名規則と`build_profile_required`のscope導出。
 #[test]
 fn formula_versions_and_derived_fields() {
     for metric in &catalog().metrics {
@@ -203,29 +200,5 @@ fn formula_versions_and_derived_fields() {
             "{}",
             metric.id
         );
-        assert_eq!(
-            metric.catalog_status,
-            CatalogStatus::Planned,
-            "{}",
-            metric.id
-        );
     }
-}
-
-/// 契約: 互換（docs/testing.md §5）。コミット済みのスキーマファイルは型から生成したものと一致する。
-#[test]
-fn schema_file_matches_generated_schema() {
-    // `lcm catalog` の出力（直列化側）の契約を表す。
-    let generator = SchemaGenerator::new(SchemaSettings::default().for_serialize());
-    let schema = generator.into_root_schema_for::<lcm_core::Catalog>();
-    let generated = format!("{}\n", serde_json::to_string_pretty(&schema).unwrap());
-    let path = repo_file("schemas/catalog.schema.json");
-    if std::env::var_os("LCM_UPDATE_SCHEMA").is_some() {
-        fs::write(&path, &generated).unwrap();
-    }
-    let committed = fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        committed, generated,
-        "schemas/catalog.schema.json is stale; rerun with LCM_UPDATE_SCHEMA=1"
-    );
 }

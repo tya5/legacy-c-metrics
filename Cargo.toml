@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lcm-core", "crates/lcm-cli"]
+members = ["crates/lcm-core", "crates/lcm-cli", "crates/lcm-cpp-bridge"]
 resolver = "2"
 
 [workspace.package]
@@ -10,6 +10,8 @@ publish = false
 
 [workspace.dependencies]
 clap = { version = "4", features = ["derive"] }
+cmake = "0.1"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2"

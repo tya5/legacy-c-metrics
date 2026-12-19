@@ -1,0 +1,96 @@
+#include "source_index/line_metrics.h"
+
+#include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticIDs.h"
+#include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/FileManager.h"
+#include "clang/Basic/LangOptions.h"
+#include "clang/Basic/LangStandard.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TokenKinds.h"
+#include "clang/Lex/Lexer.h"
+#include "clang/Lex/Token.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/TargetParser/Triple.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace lcm {
+
+LineMetrics countLines(llvm::StringRef text) {
+  LineMetrics metrics;
+  if (text.empty())
+    return metrics;
+
+  // Newlines are LF and CRLF only; a lone CR is whitespace inside a line.
+  // Clang would end a line at a lone CR, so it is replaced by a space (same
+  // length, offsets are preserved).
+  std::string buffer = text.str();
+  for (size_t i = 0; i < buffer.size(); ++i) {
+    if (buffer[i] == '\r' && !(i + 1 < buffer.size() && buffer[i + 1] == '\n'))
+      buffer[i] = ' ';
+  }
+
+  // Offsets of the first byte of each physical line. A trailing newline does
+  // not start an extra line.
+  std::vector<size_t> lineStarts{0};
+  for (size_t i = 0; i + 1 < buffer.size(); ++i) {
+    if (buffer[i] == '\n')
+      lineStarts.push_back(i + 1);
+  }
+  metrics.loc = static_cast<int64_t>(lineStarts.size());
+  auto lineOf = [&](size_t offset) {
+    return static_cast<size_t>(
+        std::upper_bound(lineStarts.begin(), lineStarts.end(), offset) -
+        lineStarts.begin() - 1);
+  };
+
+  clang::LangOptions langOptions;
+  std::vector<std::string> includes;
+  clang::LangOptions::setLangDefaults(langOptions, clang::Language::C,
+                                      llvm::Triple(), includes,
+                                      clang::LangStandard::lang_gnu17);
+
+  clang::DiagnosticsEngine diagnostics(
+      llvm::IntrusiveRefCntPtr<clang::DiagnosticIDs>(new clang::DiagnosticIDs),
+      llvm::IntrusiveRefCntPtr<clang::DiagnosticOptions>(
+          new clang::DiagnosticOptions),
+      new clang::IgnoringDiagConsumer);
+  clang::FileManager fileManager{clang::FileSystemOptions{}};
+  clang::SourceManager sourceManager(diagnostics, fileManager);
+  clang::FileID fileId = sourceManager.createFileID(
+      llvm::MemoryBuffer::getMemBufferCopy(buffer, "input"));
+
+  clang::Lexer lexer(fileId, sourceManager.getBufferOrFake(fileId),
+                     sourceManager, langOptions);
+  lexer.SetCommentRetentionState(true);
+
+  std::vector<bool> hasCode(lineStarts.size(), false);
+  std::vector<bool> hasComment(lineStarts.size(), false);
+  clang::Token token;
+  while (true) {
+    lexer.LexFromRawLexer(token);
+    if (token.is(clang::tok::eof))
+      break;
+    size_t start = sourceManager.getFileOffset(token.getLocation());
+    size_t last = start + token.getLength() - 1;
+    std::vector<bool> &covered =
+        token.is(clang::tok::comment) ? hasComment : hasCode;
+    for (size_t line = lineOf(start); line <= lineOf(last); ++line)
+      covered[line] = true;
+  }
+
+  for (size_t line = 0; line < lineStarts.size(); ++line) {
+    if (hasCode[line] || hasComment[line])
+      ++metrics.bloc;
+    if (hasComment[line])
+      ++metrics.cloc;
+    if (hasCode[line])
+      ++metrics.sloc;
+  }
+  return metrics;
+}
+
+} // namespace lcm

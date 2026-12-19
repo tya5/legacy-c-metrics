@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EngineRequest",
+  "description": "Request of `lcm_analyze_file` (`schemas/engine-request.schema.json`).",
+  "type": "object",
+  "properties": {
+    "mode": {
+      "$ref": "#/$defs/Mode"
+    },
+    "path": {
+      "description": "Absolute path of the source file.",
+      "type": "string"
+    },
+    "request_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "request_version",
+    "mode",
+    "path"
+  ],
+  "$defs": {
+    "Mode": {
+      "type": "string",
+      "enum": [
+        "source_only"
+      ]
+    }
+  }
+}

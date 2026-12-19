@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# The bytes of this fixture (CRLF and a lone CR) are the test input.
+tests/fixtures/c/lines/crlf.c -text

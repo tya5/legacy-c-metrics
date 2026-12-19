@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SourceOnlyResult",
+  "description": "Result of a source-only `lcm_analyze_file` (`schemas/engine-result.schema.json`).",
+  "type": "object",
+  "properties": {
+    "clang_version": {
+      "type": "string"
+    },
+    "input_hash": {
+      "description": "`sha256:<hex>` of the file content.",
+      "type": "string"
+    },
+    "result_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "values": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EngineValue"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "result_version",
+    "clang_version",
+    "input_hash",
+    "values"
+  ],
+  "$defs": {
+    "EngineValue": {
+      "type": "object",
+      "properties": {
+        "metric_id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "value": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "metric_id",
+        "scope",
+        "value"
+      ]
+    },
+    "Scope": {
+      "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
+      "type": "string",
+      "enum": [
+        "S",
+        "P",
+        "M",
+        "E",
+        "D",
+        "I",
+        "C",
+        "EMB",
+        "EXT"
+      ]
+    }
+  }
+}

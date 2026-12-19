@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Snapshot",
+  "description": "`lcm analyze` の封筒の `result`。",
+  "type": "object",
+  "properties": {
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileSnapshot"
+      }
+    },
+    "snapshot_schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "tool": {
+      "$ref": "#/$defs/ToolInfo"
+    }
+  },
+  "required": [
+    "snapshot_schema_version",
+    "tool",
+    "files"
+  ],
+  "$defs": {
+    "AnalysisStatus": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial",
+        "not_analyzed"
+      ]
+    },
+    "Availability": {
+      "description": "FR-035。",
+      "type": "string",
+      "enum": [
+        "available",
+        "not_available",
+        "unknown",
+        "not_applicable"
+      ]
+    },
+    "EntityKind": {
+      "description": "値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。",
+      "type": "string",
+      "enum": [
+        "file"
+      ]
+    },
+    "FileSnapshot": {
+      "type": "object",
+      "properties": {
+        "analysis_status": {
+          "$ref": "#/$defs/AnalysisStatus"
+        },
+        "input_hash": {
+          "description": "入力ファイル内容のSHA-256（`sha256:<hex>`）。",
+          "type": "string"
+        },
+        "path": {
+          "description": "ルートからの相対パス（POSIX区切り）。",
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricValue"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "input_hash",
+        "analysis_status",
+        "values"
+      ]
+    },
+    "MetricValue": {
+      "description": "値レコード。スコープに依存しない一つの型とする（`docs/basic-design.md` §6）。",
+      "type": "object",
+      "properties": {
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        },
+        "build_profile_id": {
+          "description": "E/Dおよびprofile依存のM/P値では必須、S値ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entity_id": {
+          "type": "string"
+        },
+        "entity_kind": {
+          "$ref": "#/$defs/EntityKind"
+        },
+        "formula_version": {
+          "type": "string"
+        },
+        "metric_id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "description": "`availability=available` の場合だけ数値を持つ。",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "metric_id",
+        "scope",
+        "entity_kind",
+        "entity_id",
+        "build_profile_id",
+        "value",
+        "formula_version",
+        "availability",
+        "unavailable_reason"
+      ]
+    },
+    "Scope": {
+      "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
+      "type": "string",
+      "enum": [
+        "S",
+        "P",
+        "M",
+        "E",
+        "D",
+        "I",
+        "C",
+        "EMB",
+        "EXT"
+      ]
+    },
+    "ToolInfo": {
+      "type": "object",
+      "properties": {
+        "clang_version": {
+          "type": "string"
+        },
+        "engine_abi_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "lcm_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lcm_version",
+        "engine_abi_version",
+        "clang_version"
+      ]
+    },
+    "UnavailableReason": {
+      "description": "ADR-006「可用性理由のenum」。",
+      "type": "string",
+      "enum": [
+        "missing_build_profile",
+        "missing_header",
+        "missing_sysroot",
+        "unsupported_compiler_flag",
+        "unsupported_language_extension",
+        "ambiguous_source_range",
+        "missing_external_evidence",
+        "tool_not_installed",
+        "not_applicable"
+      ]
+    }
+  }
+}
