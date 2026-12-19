@@ -146,16 +146,19 @@ unknown
 
 ## 7. キャッシュ
 
-キャッシュキー:
+キャッシュは`lcm-cache`の永続stage cacheをfull解析と共有する（[設計決定記録](decisions.md) ADR-009）。
+`effective` stageのキー:
 
 ```text
 source_hash
-build_profile_hash
-tool_version
-formula_version
+build_profile_hash        # 正規化profile
+tool_version              # エンジン版
+formula_version           # 式バージョン集合
 schema_version
-dependency_hash
+dependency_hash           # プリプロセッサが読んだ全ファイルの(パス, 内容ハッシュ)集合
 ```
+
+`source` stageのキーは`build_profile_hash`と`dependency_hash`を含まない。
 
 キャッシュミス時は再解析する。
 キャッシュエントリが古い式・ツール・スキーマを参照する場合は再利用しない。

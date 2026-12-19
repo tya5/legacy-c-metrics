@@ -478,6 +478,54 @@ unavailable_reason: enum or null
 システムは部分結果を保存・出力し、`--require-complete`指定時のみ必要範囲の未完了を非0終了とする。
 availabilityが異なるbase/head metricは数値差分を算出せず、availability transitionとして表示する。
 
+### FR-036 AIエージェント向けCLI契約
+
+システムは、AIエージェントやCIがshellから解析結果を安全・決定的に利用できるCLI契約を提供する（[AIエージェント連携仕様](agent-integration.md)、ADR-007）。
+
+- 全コマンドは非対話で動作し、入力を待たない
+- stdoutにはバージョン付きJSON文書だけを出力し、ログ・進捗はstderrへ出す
+- エラーもstdoutの同じJSON封筒で構造化して返し、安定した終了コードを付ける
+- 結果は`complete`/`partial`/`error`を必ず明示し、partialをcompleteと誤認させない
+- `--summary`、`--changed-only`、`--metric`で結果サイズを制御できる
+- unknown/not_available/nullを0へ変換しない
+
+### FR-037 エージェントSkill
+
+システムは`.github/skills/legacy-c-metrics/SKILL.md`に、エージェント向けの利用手順を同梱する。
+Skillに記載したコマンド例はCIで実際のCLIに対して実行し、helpと挙動の一致を検証する。
+
+### FR-038 拡張境界
+
+システムはInput、Frontend、Metric、Evidence、Reporterの内部インターフェースをバージョン付きで定義し、
+各実装は対応能力（capability）を宣言する。
+
+- 1.0の拡張はコンパイル時登録のbuilt-in実装と、カタログ上の限定的な宣言型derived metricに限る
+- 任意native plugin読み込み、任意コード評価、MCP server、remote実行、LLM APIは提供しない
+- 未知metric ID、インターフェース/スキーマ版の不一致、不正な拡張出力は黙って無視せず明示エラーにする
+
+### FR-039 struct/unionデータ構造メトリクス
+
+システムはCのstruct/union定義を型entity（`entity_kind=record`）として解析し、
+カタログ§7.1のデータ構造メトリクスを提供する（ADR-008）。
+
+- 単一の総合スコアは提供しない
+- Sでは全条件アームのmemberを、Eではprofileで有効なmemberを計測する
+- typedef aliasは同一record entityへ紐付ける
+- by-value/pointerを区別した型依存グラフを保持する
+- size/alignment/member offsetはClang target layoutの証跡として出力し、商用コンパイラABIとの一致を主張しない
+- layoutを決定できない場合は推定せずavailability reasonを返す
+
+### FR-040 永続stage cache
+
+システムはfull解析と差分解析で共有するローカル永続キャッシュを持ち、
+変更のない解析stageの結果を次回実行で再利用する（ADR-009）。
+
+- キャッシュはスナップショットの正本ではない。正本はSQLiteスナップショットである
+- 既定の上限は2 GiB、LRUで追い出す。`--cache-max-size`、`--cache-dir`、`--no-cache`を提供する
+- `lcm cache info|verify|clean`を提供する
+- 破損・古いエントリは正本として返さず、diagnostic付きのmissとして再解析する
+- cache hit/miss/再解析範囲を結果と統計へ出力する
+
 ## 4. 非機能要件
 
 ### NFR-001 再現性
@@ -509,6 +557,11 @@ CIはWindows x86_64、Linux x86_64、macOS x86_64/arm64でCLI、C ABI、Clangエ
 
 S/P解析、CLI起動、基本レポート出力は有償compiler、license server、独自SDKを必要としない。
 Eおよび外部証跡metricは必要なprofile/evidenceがある場合のみ算出する。
+
+### NFR-008 キャッシュ透過性
+
+キャッシュの有無（`--no-cache`を含む）で、メトリクス値、availability、unavailable_reason、解析diagnosticsが一致する。
+差はcache_status等のキャッシュ証跡に限る。キャッシュはネットワークへ送信せず、remote cacheを持たない。
 
 ## 5. メトリクス定義
 

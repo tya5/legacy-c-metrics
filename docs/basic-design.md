@@ -39,6 +39,7 @@ Rust (crates/lcm-*)
   lcm-aggregate    グルーピング・集約
   lcm-diff         差分解析
   lcm-evidence     外部証跡アダプター（P4）
+  lcm-cache        永続stage cache
   lcm-storage      SQLite
   lcm-report       JSON/CSV/SARIF/HTML
   lcm-core         スキーマ型
@@ -734,33 +735,19 @@ SourceHashIndex
 
 ### Incremental Cache
 
-C++解析エンジンは次のキャッシュを保持する。
-
-```text
-file_hash
-preexpansion_tokens
-preprocessor_result
-ast_digest
-source_range_index
-macro_resolution_graph
-function_metrics
-dependency_edges
-build_profile_hash
-formula_version
-```
-
-キャッシュキーにはソースハッシュだけでなく、ビルドプロファイル正規化ハッシュを含める。
-キャッシュ値はソース範囲と式バージョンへ紐付ける。
+増分再解析とfull解析は`lcm-cache`の永続stage cacheを共有する（ADR-009）。
+キャッシュ単位はC ABIの1呼び出し結果で、stageは`source`と`effective`の二つ。
+`effective`のキーには正規化build profileハッシュと、プリプロセッサが読んだ全ファイルの内容ハッシュを含める。
+エンジン内部のASTやトークン列はキャッシュしない。
 
 再利用した値には次を付ける。
 
 ```text
 cache_status=hit
-cache_snapshot_id
 cache_key
-dependency_hash
 ```
 
+キャッシュの破損・不一致はdiagnostic付きのmissとして再解析する。
 再解析不能な値はベース値へフォールバックせず、unknownまたはstaleとして返す。
 
 ### Metric Delta Engine

@@ -330,6 +330,49 @@ macOS arm64
 
 公式サポートOSバージョンは各製品リリースのsupport matrixに明記する。
 
+## ADR-007: AIエージェント連携はCLI契約とSkillで行う
+
+### 決定
+
+- AIエージェント連携は、shellから呼ぶ`lcm` CLIの出力契約（[AIエージェント連携仕様](agent-integration.md)）と同梱Skillで提供する。MCP serverは実装しない。
+- 製品はLLM APIを呼ばない。AIの利用は利用者側エージェントが`lcm`の出力を読む形に限り、メトリクス算出・分類・ソース位置対応には関与しない（NFR-002）。
+- stdoutは1コマンド1つのバージョン付きJSON封筒、stderrはログとする。`status`（`complete`/`partial`/`error`）を必須とし、終了コードは連携仕様 §2.3に統一する。
+- 拡張はInput/Frontend/Metric/Evidence/Reporterのバージョン付き内部インターフェースで行い、1.0ではコンパイル時登録と宣言型derived metricに限る。任意native pluginの読み込みと任意コード評価はしない。外部plugin transport/sandboxは必要になった時点で別ADRで決める。
+
+### 理由
+
+MCP serverやplugin hostは、決定的なCLI契約に対して追加の状態とセキュリティ境界を持ち込む。
+shell CLIはCI・人間・エージェントで同じ契約を共有でき、3 OSで同じcontract testを実行できる。
+
+## ADR-008: struct/unionデータ構造メトリクス
+
+### 決定
+
+- struct/union定義を型entity（`entity_kind=record`）とし、カタログ§7.1の複数指標で計測する。単一の総合Data Structure Complexity Scoreは定義しない。
+- union固有の選択肢数は別指標にしない。`TYPE_MEMBER_COUNT`をrecord種別（struct/union）で分けて集計すれば得られるため。
+- entity IDはrecord定義の物理位置と条件分岐パスで決める（ADR-001の関数同定と同じ規則）。typedef aliasは同じrecord entityへの別名として記録し、別entityにしない。匿名入れ子aggregateは親のmemberかつ独立entityとする。
+- Sは全条件アームに記述されたmemberを一度ずつ数え、EはClang ASTでprofileに有効なmemberを数える。
+- 型依存グラフの辺はmemberごとに`by_value`（配列を含む）と`pointer`を区別する。`TYPE_NESTING_DEPTH`は`by_value`辺だけを辿る。
+- size/alignment/member offsetはprofileのClang target layoutから`clang_record_layout`証跡として出力する。商用コンパイラのABIとの一致は、別途検証しない限り主張しない。profile・header不足でlayoutを決定できない場合は`not_available`と理由を返し、推定しない。
+- 異なるprofileのlayout値を暗黙に比較・集約しない。
+- 対象外: enumの形状指標、ABIを確認できない場合のlayout推定。
+
+## ADR-009: 永続stage cache
+
+### 決定
+
+- 中間結果キャッシュは新しいRustクレート`lcm-cache`が持ち、スナップショットの正本を持つ`lcm-storage`と分離する。キャッシュの追い出し・削除はスナップショットに影響しない。
+- キャッシュ単位はC ABI（ADR-010）の1呼び出し結果とする。stageは次の二つ。
+  - `source`: source-only解析結果（S、P、字句M）。キー = ソース内容ハッシュ、エンジン版、式バージョン集合、スキーマ版
+  - `effective`: profile解析結果（E、展開M、型グラフ等）。キー = ソース内容ハッシュ、プリプロセッサが実際に読んだ全ファイルの(パス, 内容ハッシュ)集合、正規化build profileハッシュ、エンジン版、式バージョン集合、スキーマ版
+- Clang ASTやトークン列などエンジン内部表現はキャッシュしない。ABIを越えて安定に直列化できず、内部表現の版管理が新たな互換性境界になるため。集約などRust側の計算は再実行する。
+- 依存を考慮した無効化は、`effective`キーに読み込みファイル集合のハッシュを含めることで行う。header・マクロ定義・profile・toolchain・式・スキーマのどれが変わってもキーが変わる。
+- 格納: OSのユーザーキャッシュディレクトリ（macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`、Windows `%LOCALAPPDATA%\lcm\cache`）に、内容アドレス（SHA-256）の不変artifactファイルとSQLite索引を置く。artifactは一時ファイルへ書いてからrenameで公開する。
+- 既定上限2 GiB、最終アクセス時刻によるLRU。`--cache-max-size`、`--cache-dir`、`--no-cache`、`lcm cache info|verify|clean`を提供する。
+- 読み出し時にchecksumとスキーマ版を検証する。不一致・破損は`cache_corrupt`または`cache_stale` diagnostic付きのmissとして再解析し、正本として返さない。
+- 再利用した値には`cache_status=hit`とcache keyを証跡として付ける（FR-025）。cache有無で値・availability・diagnosticsが一致すること（NFR-008）をテストで保証する。
+- remote cacheとネットワーク送信は持たない。
+
 ## ADR-010: C ABI v1
 
 ### 決定

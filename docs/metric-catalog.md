@@ -165,6 +165,22 @@ build_profile_required
 | PUBLIC_API_COUNT | 公開API数 | I | count | P2 | `static`でない関数・公開シンボル数 |
 | STATIC_FUNCTION_RATIO | static関数比率 | I | ratio | P2 | static関数数 / 関数総数 |
 
+### 7.1 データ構造
+
+struct/union定義を型entity（`entity_kind=record`）として計測する（FR-039、ADR-008）。
+Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
+
+| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
+|---|---|---|---|---|---|
+| RECORD_TYPE_COUNT | record型定義数 | S/E | count | P2 | struct/union定義数。匿名定義を含む。typedef aliasは数えない |
+| TYPE_MEMBER_COUNT | member数 | S/E | count | P2 | recordの直接member宣言数。匿名入れ子aggregateは1 memberとし、その中身は入れ子recordに帰属 |
+| TYPE_NESTING_DEPTH | by-value入れ子深度 | S/E | depth | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない |
+| TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S/E | depth | P2 | member宣言子の最大pointer段数 |
+| TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S/E | depth | P2 | member宣言子の最大配列次元数 |
+| TYPE_FAN_OUT | 型ファンアウト | I | count | P2 | memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持 |
+| TYPE_FAN_IN | 型ファンイン | I | count | P2 | 当該recordをmemberで参照する異なるrecord型数 |
+| TYPE_CYCLE_COUNT | 型依存循環数 | I | count | P2 | 型依存グラフの非自明SCC数と自己参照record数の和 |
+
 ## 8. 組み込み固有
 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
@@ -220,14 +236,15 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 
 | 集約分類 | 対象ID | 集約方法 |
 |---|---|---|
-| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_PARAMETER_COUNT, M_EXPANSION_TOKENS, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, CONTINUATION_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
+| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_PARAMETER_COUNT, M_EXPANSION_TOKENS, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, CONTINUATION_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
 | function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, RETURN_COUNT, EXIT_POINT_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
+| type distribution | TYPE_MEMBER_COUNT | 対象record型の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
 | profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |
 | ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存 |
-| graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, RECURSIVE_CALL_COUNT, PUBLIC_API_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
+| graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, RECURSIVE_CALL_COUNT, PUBLIC_API_COUNT, TYPE_FAN_IN, TYPE_FAN_OUT, TYPE_CYCLE_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
 | distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
-| extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH | group内のmax/min。異なるbuild profileは分離 |
+| extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |
 | derived formula | HALSTEAD_VOLUME, MAINTAINABILITY_INDEX | group raw operator/operand counts、SLOC、complexityから式を再実行。関数スコアのsum/meanを代用しない |
 | boolean/evidence | RECURSIVE_CALL_FEASIBLE | true/false/unknown件数と一意対象数。算術平均禁止 |
 | artifact size | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE, STACK_ALLOCATION_ESTIMATE, STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |

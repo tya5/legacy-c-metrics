@@ -21,6 +21,7 @@ Rust/C++パッケージ境界は [パッケージ構成](docs/package-architectu
 Git diff、パッチファイル、PR差分からメトリクス変化を高速導出する方式は [差分解析仕様](docs/diff-analysis.md) を参照してください。
 関数・ファイル・フォルダ・ビルド構成をまたぐ集計は [グルーピング・集計仕様](docs/aggregation.md) を参照してください。
 採択した設計判断・MVP範囲は [設計決定記録](docs/decisions.md) を参照してください。
+AIエージェント・CIからのCLI利用契約は [AIエージェント連携仕様](docs/agent-integration.md) を参照してください。
 
 ## 想定構成
 

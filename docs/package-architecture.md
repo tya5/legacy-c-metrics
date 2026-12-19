@@ -21,6 +21,7 @@ legacy-c-metrics/
     lcm-diff/
     lcm-capability/
     lcm-evidence/
+    lcm-cache/
   cpp/
     CMakeLists.txt
     include/lcm/
@@ -70,6 +71,7 @@ members = [
   "crates/lcm-diff",
   "crates/lcm-capability",
   "crates/lcm-evidence",
+  "crates/lcm-cache",
 ]
 resolver = "2"
 ```
@@ -84,6 +86,7 @@ lcm-cli
   -> lcm-aggregate
   -> lcm-capability
   -> lcm-evidence
+  -> lcm-cache
   -> lcm-storage
   -> lcm-report
   -> lcm-core
@@ -96,6 +99,7 @@ lcm-diff -> lcm-core
 lcm-aggregate -> lcm-core
 lcm-capability -> lcm-core
 lcm-evidence -> lcm-core
+lcm-cache -> lcm-core
 ```
 
 ワークスペースmemberは、そのクレートの責務を実装するタスクで追加する。空のクレートを先行作成しない。
@@ -214,6 +218,17 @@ return Evidence[]
 ```
 
 Clang診断は外部証跡ではなく、C++エンジンが解析中に取得して解析結果JSONに含める。
+
+### lcm-cache
+
+責務（ADR-009）:
+
+- full解析・差分解析で共有する永続stage cache（`source`/`effective`）
+- 内容アドレスの不変artifactとSQLite索引
+- LRU追い出し、`lcm cache info|verify|clean`
+- checksum・スキーマ版検証、atomic publish、並行実行
+
+スナップショットの正本は持たない。正本は`lcm-storage`。
 
 ### lcm-storage
 
