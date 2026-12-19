@@ -29,20 +29,23 @@ unit
 phase
 definition
 formula_version
-aggregation_policy
+aggregation_class
 catalog_status
 build_profile_required
 ```
 
 `build_profile_required`はscopeから導出する（EまたはDを含む場合true）。
+`formula_version`は、ADR-004が名前を付けた式を使うmetricではその名前（S_COMPLEXITY、S_MAX、S_AVERAGE、S_TOTAL、
+E_COMPLEXITY、E_SOURCE、E_MACRO_BODY、E_BUILTIN_OR_GENERATED、E_UNRESOLVED、E_MAX、E_MIN、E_AVERAGE、E_RANGE、
+D_COMPLEXITYは`LCM-BC-v1`、P_COMPLEXITYは`LCM-PC-v1`、COGNITIVE_COMPLEXITYは`LCM-COG-v1`、
+MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric ID>/v1`とする。定義を変更したら版を上げる。
 不確実性・未解決数は定義ではなく値レコードに持つ。
 
 `catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
 解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
 
 未算定の場合は推定値ではなく `unknown` と未解決理由を返す。
-集約ポリシーは、sum/distribution/ratio/max-min/evidence-count/noneのいずれかを
-各metric IDへ明示する。異なるビルド構成間の暗黙の集約は禁止する。
+`aggregation_class`は§11の集約分類のいずれか一つを各metric IDへ明示する。異なるビルド構成間の暗黙の集約は禁止する。
 
 ## 2. 実装フェーズ
 
