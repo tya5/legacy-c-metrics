@@ -92,7 +92,8 @@ if(LCM_BUILD_SOURCE_TESTS)
   add_test(NAME closed_profile_replay COMMAND lcm_closed_profile_replay_test
     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/combined"
     "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/pragma"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/next")
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/next"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/source-location")
 endif()
 
 option(LCM_BUILD_EFFECTIVE_AST_TESTS "Build native AST evaluation contract tests" OFF)

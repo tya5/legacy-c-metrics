@@ -3,6 +3,7 @@
 #include "preprocessor/profile_trace.h"
 #include "preprocessor/replay_evidence.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -599,11 +600,122 @@ void nextHeaderEvidence(const std::filesystem::path &root) {
           "an unresolved next directive retains the proved directive kind");
 }
 
+void sourceLocationBuiltinEvidence(const std::filesystem::path &root) {
+  // #37: token starts and retained Sema nodes have different guarantees.
+  using Kind = ReplaySourceLocationBuiltin;
+  using Walk = ReplaySourceLocationWalk;
+  const auto bytes = readFixture(root / "main.c");
+  const auto header = readFixture(root / "header.h");
+  const IndexedMain main(bytes);
+  const auto input = profile(main.bytes(), header);
+  ProfileReplayEvidence replay;
+  ProfileComplexity complexity, ordinary;
+  const auto trace = traceProfile(input, main, complexity, replay);
+  checkClean(trace, replay);
+  require(trace == traceProfile(input, main, ordinary) &&
+              complexity.astObserved && complexity.effective.size() == 3 &&
+              complexity.effective[0].evidence.exact() == 1 &&
+              complexity.effective[0].evidence.exact() ==
+                  ordinary.effective.at(0).evidence.exact() &&
+              complexity.source.at(0).difference.value ==
+                  ordinary.source.at(0).difference.value,
+          "opt-in does not change the usual JSON or internal complexity");
+  const auto &evidence = replay.sourceLocation;
+  const StringRef src = "/project/src/main.c";
+  const StringRef hdr = "/project/inc/h.h";
+  const auto contains = [](const auto &events, Kind kind, StringRef file,
+                           std::size_t offset) {
+    return std::any_of(events.begin(), events.end(), [&](const auto &event) {
+      return event.kind == kind && at(event.invocation.expansion, file, offset);
+    });
+  };
+  require(evidence.tokenWatcherInstalled &&
+              evidence.astWalk == Walk::VisitedRetainedAst &&
+              replay.fileBuiltins.empty() &&
+              evidence.tokenCandidates.size() == 25 &&
+              evidence.astExpressions.size() == 24,
+          "typed observations are distinct from PP FILE macro expansion");
+  for (const auto *events :
+       {&evidence.tokenCandidates, &evidence.astExpressions}) {
+    require(
+        contains(*events, Kind::FileName, src,
+                 bytes.find("__builtin_FILE_NAME")) &&
+            contains(*events, Kind::File, src,
+                     bytes.find("__builtin_FILE()")) &&
+            contains(
+                *events, Kind::FileName, src,
+                bytes.find("__builtin_FILE_NAME()", bytes.find("#line"))) &&
+            contains(*events, Kind::File, src,
+                     bytes.find("__builtin_FILE()",
+                                bytes.find("_Static_assert(sizeof"))) &&
+            contains(*events, Kind::FileName, hdr,
+                     header.find("__builtin_FILE_NAME")) &&
+            contains(*events, Kind::File, src,
+                     bytes.find("__builtin_FILE()", bytes.find("typedef"))) &&
+            contains(
+                *events, Kind::FileName, src,
+                bytes.find("__builtin_FILE_NAME()", bytes.find("default:"))),
+        "direct, alias, header, type bound and unevaluated Generic are "
+        "observed");
+    bool pasted = false, wrapped = false;
+    for (const auto &event : *events) {
+      if (event.kind == Kind::FileName &&
+          at(event.invocation.expansion, src, bytes.find("JOIN(__builtin_")))
+        pasted = !event.invocation.spelling;
+      if (event.kind == Kind::File &&
+          at(event.invocation.expansion, hdr, header.rfind("HEADER_FILE()")))
+        wrapped =
+            at(event.invocation.spelling, hdr, header.find("__builtin_FILE()"));
+    }
+    require(pasted && wrapped,
+            "physical macro spelling/expansion, unknown pasted spelling");
+  }
+  const auto folded = bytes.find("__builtin_FILE()", bytes.find("constructor"));
+  require(
+      contains(evidence.tokenCandidates, Kind::File, src, folded) &&
+          !contains(evidence.astExpressions, Kind::File, src, folded),
+      "constructor attribute erases the expression but not its token evidence");
+
+  for (const auto suffix :
+       {StringRef("#error stopped\n"),
+        StringRef("const char *bad = __builtin_FILE(1);\n")}) {
+    const auto broken = bytes + suffix.str();
+    const auto invalid = profile(broken, header);
+    const auto failed = traceProfile(invalid, replay);
+    require(failed == traceProfile(invalid) &&
+                replay.run == ReplayRun::EndedWithError &&
+                evidence.tokenWatcherInstalled &&
+                evidence.astWalk == Walk::NotRun &&
+                evidence.astExpressions.empty() &&
+                contains(evidence.tokenCandidates, Kind::File, src, folded),
+            "failed frontends retain token prefix without claiming a retained "
+            "AST walk");
+    if (!suffix.starts_with("#"))
+      require(contains(evidence.tokenCandidates, Kind::File, src,
+                       bytes.size() + suffix.find("__builtin_FILE")),
+              "a malformed call may have a keyword candidate without a Sema "
+              "expression");
+  }
+  auto empty = profile("");
+  checkClean(traceProfile(empty, replay), replay);
+  require(evidence.tokenWatcherInstalled &&
+              evidence.astWalk == Walk::VisitedRetainedAst &&
+              evidence.tokenCandidates.empty() &&
+              evidence.astExpressions.empty(),
+          "empty observations still distinguish an executed collector");
+  empty.target = "unknown-unknown-unknown";
+  traceProfile(empty, replay);
+  require(replay.run == ReplayRun::NotRun && !evidence.tokenWatcherInstalled &&
+              evidence.astWalk == Walk::NotRun,
+          "target initialization failure leaves both collectors unstarted");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
-  require(argc == 4,
-          "pass combined, pragma and next profile fixture directories");
+  require(
+      argc == 5,
+      "pass combined, pragma, next and source location fixture directories");
   fixedTime();
   lookups();
   pathShapesAndProbeOnly();
@@ -613,4 +725,5 @@ int main(int argc, char **argv) {
   combinedChannelsStayIndependent();
   activePragmaStarts(argv[2]);
   nextHeaderEvidence(argv[3]);
+  sourceLocationBuiltinEvidence(argv[4]);
 }

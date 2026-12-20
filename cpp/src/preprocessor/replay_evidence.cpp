@@ -2,9 +2,11 @@
 
 #include "preprocessor/profile_location.h"
 
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringSwitch.h"
 
 namespace lcm {
@@ -48,6 +50,38 @@ ReplayLocations locations(const SourceManager &sm, SourceLocation loc) {
   return {physical(sm, sm.getSpellingLoc(loc)),
           physical(sm, sm.getExpansionLoc(loc))};
 }
+
+using SourceBuiltin = ReplaySourceLocationBuiltin;
+
+class SourceLocationVisitor
+    : public RecursiveASTVisitor<SourceLocationVisitor> {
+public:
+  SourceLocationVisitor(const SourceManager &sm,
+                        ReplaySourceLocationEvidence &out)
+      : sm(sm), out(out) {}
+
+  bool VisitSourceLocExpr(const SourceLocExpr *expr) {
+    std::optional<SourceBuiltin> kind;
+    switch (expr->getIdentKind()) {
+    case SourceLocIdentKind::File:
+      kind = SourceBuiltin::File;
+      break;
+    case SourceLocIdentKind::FileName:
+      kind = SourceBuiltin::FileName;
+      break;
+    default:
+      break;
+    }
+    if (kind && visited.insert(expr).second)
+      out.astExpressions.push_back({*kind, locations(sm, expr->getLocation())});
+    return true;
+  }
+
+private:
+  const SourceManager &sm;
+  ReplaySourceLocationEvidence &out;
+  llvm::SmallPtrSet<const SourceLocExpr *, 16> visited;
+};
 
 class ReplayCallbacks final : public PPCallbacks {
 public:
@@ -156,8 +190,28 @@ private:
 
 void registerReplayCallbacks(Preprocessor &pp,
                              ProfileReplayEvidence &evidence) {
-  pp.addPPCallbacks(
-      std::make_unique<ReplayCallbacks>(pp.getSourceManager(), evidence));
+  const auto &sm = pp.getSourceManager();
+  pp.addPPCallbacks(std::make_unique<ReplayCallbacks>(sm, evidence));
+  auto &out = evidence.sourceLocation;
+  // Observe Clang's final token stream; do not enable additional lex modes
+  // or inspect raw spelling to guess whether a token reached Sema.
+  pp.setTokenWatcher([&sm, &out](const Token &token) {
+    if (token.is(tok::kw___builtin_FILE))
+      out.tokenCandidates.push_back(
+          {SourceBuiltin::File, locations(sm, token.getLocation())});
+    else if (token.is(tok::kw___builtin_FILE_NAME))
+      out.tokenCandidates.push_back(
+          {SourceBuiltin::FileName, locations(sm, token.getLocation())});
+  });
+  out.tokenWatcherInstalled = true;
+}
+
+void collectReplaySourceLocationExpressions(
+    ASTContext &context, ReplaySourceLocationEvidence &evidence) {
+  SourceLocationVisitor visitor(context.getSourceManager(), evidence);
+  evidence.astWalk = visitor.TraverseDecl(context.getTranslationUnitDecl())
+                         ? ReplaySourceLocationWalk::VisitedRetainedAst
+                         : ReplaySourceLocationWalk::Interrupted;
 }
 
 } // namespace lcm

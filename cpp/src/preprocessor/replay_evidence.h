@@ -7,8 +7,9 @@
 #include <vector>
 
 namespace clang {
+class ASTContext;
 class Preprocessor;
-}
+} // namespace clang
 
 namespace lcm {
 
@@ -64,6 +65,21 @@ template <typename Kind> struct ReplayBuiltinUse {
   ReplayLocations invocation;
 };
 
+// GNU C17 source-location expressions, distinct from the PP FILE macros.
+enum class ReplaySourceLocationBuiltin { File, FileName };
+
+enum class ReplaySourceLocationWalk { NotRun, Interrupted, VisitedRetainedAst };
+
+struct ReplaySourceLocationEvidence {
+  bool tokenWatcherInstalled = false;
+  ReplaySourceLocationWalk astWalk = ReplaySourceLocationWalk::NotRun;
+  // Independent collections: do not join by location or order. Token evidence
+  // is a candidate only; an AST node proves construction, not evaluation.
+  // Neither an empty stream nor a finished walk proves absence or eligibility.
+  std::vector<ReplayBuiltinUse<ReplaySourceLocationBuiltin>> tokenCandidates;
+  std::vector<ReplayBuiltinUse<ReplaySourceLocationBuiltin>> astExpressions;
+};
+
 // The introducer only, not a handler name, dispatch, effect or lookup result.
 enum class ReplayPragmaIntroducer {
   HashPragma,
@@ -90,10 +106,16 @@ struct ProfileReplayEvidence {
   std::vector<ReplayPragmaStart> pragmaStarts;
   std::vector<ReplayBuiltinUse<ReplayTimeBuiltin>> timeBuiltins;
   std::vector<ReplayBuiltinUse<ReplayFileBuiltin>> fileBuiltins;
+  ReplaySourceLocationEvidence sourceLocation;
 };
 
 void registerReplayCallbacks(clang::Preprocessor &pp,
                              ProfileReplayEvidence &evidence);
+
+// Walk only the retained AST of a successful parse, once and without
+// evaluation.
+void collectReplaySourceLocationExpressions(
+    clang::ASTContext &context, ReplaySourceLocationEvidence &evidence);
 
 } // namespace lcm
 #endif

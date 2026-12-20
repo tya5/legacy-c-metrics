@@ -316,6 +316,9 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
       replay->run = frontendError ? ReplayRun::EndedWithError
                                   : ReplayRun::EndedWithoutError;
     if (!frontendError) {
+      if (replay)
+        collectReplaySourceLocationExpressions(compiler.getASTContext(),
+                                               replay->sourceLocation);
       if (output && output->complexity) {
         collectComplexity(compiler.getASTContext(), std::move(conditions),
                           astDiagnostics, functions, definitionMacros,
