@@ -2,6 +2,7 @@
 #include "function_correspondence/correspondence.h"
 #include "preprocessor/profile_trace.h"
 #include "preprocessor/replay_evidence.h"
+#include "preprocessor/replay_qualification.h"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +22,18 @@ void require(bool ok, const char *message) {
     std::exit(1);
   }
 }
+
+template <typename Reason>
+std::size_t countFindings(const std::vector<ReplayFinding<Reason>> &findings,
+                          Reason reason) {
+  return std::count_if(
+      findings.begin(), findings.end(),
+      [reason](const auto &finding) { return finding.reason == reason; });
+}
+
+using Exclusion = ReplayExclusion;
+using Gap = ReplayProofGap;
+using State = ReplayQualificationState;
 
 BuildProfile profile(StringRef source, StringRef header = "") {
   BuildProfile result;
@@ -371,6 +384,20 @@ void combinedChannelsStayIndependent() {
               separateComplexity.effective.at(0).evidence.exact(),
       "confirmed internal values survive independent lookup and name evidence");
 
+  // #38: do not feed this judgment back into the same session's results.
+  const auto excluded = assessClosedReplay(replay);
+  require(
+      excluded.state() == State::Excluded && excluded.exclusions.size() == 2 &&
+          countFindings(excluded.exclusions, Exclusion::NonportableLookup) ==
+              1 &&
+          countFindings(excluded.exclusions, Exclusion::FileMacroExpansion) ==
+              1 &&
+          countFindings(excluded.proofGaps, Gap::CapabilityAuditMissing) == 1 &&
+          complexity.effective[0].evidence.exact() == 2 &&
+          complexity.source[0].difference.value == 1,
+      "absolute success and FILE expansion exclude independently of exact E/D "
+      "and false probe");
+
   // Reuse both outputs: a late PP error retains only the new observed prefix
   // and known S, never the prior session's E, pair, or D.
   const IndexedMain broken(prefix + "#include \"absent.h\"\n");
@@ -397,6 +424,15 @@ void combinedChannelsStayIndependent() {
               !complexity.source[0].difference.value,
           "the PP error suppresses the healthy prefix function's E and D only");
 
+  const auto ppFailure = assessClosedReplay(replay);
+  require(
+      countFindings(ppFailure.exclusions, Exclusion::FrontendError) == 1 &&
+          countFindings(ppFailure.exclusions, Exclusion::NonportableLookup) ==
+              1 &&
+          countFindings(ppFailure.proofGaps, Gap::RetainedAstWalkNotRun) == 1,
+      "PP failure, proven prefix, and unstarted AST walk keep separate "
+      "findings");
+
   const IndexedMain illFormed(prefix + "int broken = ;\n");
   auto invalid =
       profile(illFormed.bytes(), "#define STEP(x) if (x) return 1\n");
@@ -412,6 +448,12 @@ void combinedChannelsStayIndependent() {
               !complexity.source[0].difference.value,
           "a late AST error keeps PP observations, but cannot certify E/D");
 
+  const auto astFailure = assessClosedReplay(replay);
+  require(countFindings(astFailure.exclusions, Exclusion::FrontendError) == 1 &&
+              countFindings(astFailure.exclusions,
+                            Exclusion::NonportableLookup) == 1,
+          "AST errors exclude without decoding JSON diagnostic categories");
+
   invalid.target = "unknown-unknown-unknown";
   const auto noTarget = traceProfile(invalid, illFormed, complexity, replay);
   require(noTarget == traceProfile(invalid) &&
@@ -420,6 +462,11 @@ void combinedChannelsStayIndependent() {
               complexity.source.at(0).source.value == 1 &&
               !complexity.source[0].difference.value,
           "frontend initialization failure is unobserved, not a zero result");
+  const auto notRun = assessClosedReplay(replay);
+  require(
+      notRun.state() == State::Unproven && notRun.exclusions.empty() &&
+          countFindings(notRun.proofGaps, Gap::FrontendNotRun) == 1,
+      "frontend initialization failure cannot prove a target-policy decision");
 }
 
 void activePragmaStarts(const std::filesystem::path &root) {
@@ -479,6 +526,13 @@ void activePragmaStarts(const std::filesystem::path &root) {
           !starts[4].location.spelling &&
           at(starts[4].location.expansion, main, bytes.find("JOIN(_Pr, agma)")),
       "macro spelling and outer expansion differ; pasted spelling is unknown");
+
+  const auto unproven = assessClosedReplay(replay);
+  require(unproven.state() == State::Unproven && unproven.exclusions.empty() &&
+              countFindings(unproven.proofGaps, Gap::PragmaHandlerUnproven) ==
+                  starts.size(),
+          "pragma starts are unknown handlers, not exclusions or evidence of "
+          "eligibility");
 
   const auto checkError = [&](const char *suffix, std::size_t expectedStarts) {
     const IndexedMain broken(bytes + suffix);
@@ -574,6 +628,16 @@ void nextHeaderEvidence(const std::filesystem::path &root) {
                  first.find("NEXT(OPERAND)")),
           "actual builtin expansion distinguishes operators, including wrapper "
           "positions");
+
+  const auto excluded = assessClosedReplay(replay);
+  require(excluded.state() == State::Excluded &&
+              excluded.exclusions.size() == 4 &&
+              countFindings(excluded.exclusions,
+                            Exclusion::IncludeNextDirective) == 1 &&
+              countFindings(excluded.exclusions,
+                            Exclusion::HasIncludeNextExpansion) == 3,
+          "exclude only proven next directive and builtin uses, without "
+          "labeling probe rows");
 
   const auto checkError = [&](StringRef flag, std::size_t builtinCount) {
     input.macros = {{flag, "1"}};
@@ -676,6 +740,17 @@ void sourceLocationBuiltinEvidence(const std::filesystem::path &root) {
           !contains(evidence.astExpressions, Kind::File, src, folded),
       "constructor attribute erases the expression but not its token evidence");
 
+  const auto excluded = assessClosedReplay(replay);
+  require(excluded.state() == State::Excluded &&
+              countFindings(excluded.exclusions,
+                            Exclusion::SourceLocationExpression) ==
+                  evidence.astExpressions.size() &&
+              countFindings(excluded.proofGaps,
+                            Gap::SourceLocationTokenCandidate) ==
+                  evidence.tokenCandidates.size(),
+          "tokens and Sema expressions give independent findings without "
+          "matching them");
+
   for (const auto suffix :
        {StringRef("#error stopped\n"),
         StringRef("const char *bad = __builtin_FILE(1);\n")}) {
@@ -710,6 +785,111 @@ void sourceLocationBuiltinEvidence(const std::filesystem::path &root) {
           "target initialization failure leaves both collectors unstarted");
 }
 
+void negativeQualification() {
+  // #38: a real clean session with an ordinary false probe, a line alias,
+  // and inactive next/FILE text is neither excluded nor proved eligible.
+  const auto ordinary = profile(R"c(#if __has_include("absent.h")
+#error unexpected file
+#endif
+#if 0
+#include_next "/ignored.h"
+const char *ignored = __FILE__;
+#endif
+#line 23 "a/display/name.c"
+int f(void) { return 0; }
+)c");
+  ProfileReplayEvidence evidence;
+  checkClean(traceProfile(ordinary, evidence), evidence);
+  require(evidence.lookups.size() == 1 && !evidence.lookups[0].resolvedPath,
+          "the ordinary probe actually ran and was false");
+  const auto normal = assessClosedReplay(evidence);
+  require(normal.state() == State::Unproven && normal.exclusions.empty() &&
+              normal.proofGaps.size() == 1 &&
+              normal.proofGaps[0].reason == Gap::CapabilityAuditMissing,
+          "ordinary false and a display alias do not add spurious reasons");
+  checkClean(traceProfile(profile(""), evidence), evidence);
+  const auto empty = assessClosedReplay(evidence);
+  require(empty.state() == State::Unproven && empty.proofGaps.size() == 1 &&
+              empty.proofGaps[0].reason == Gap::CapabilityAuditMissing,
+          "even a successful empty observation does not prove eligibility");
+
+  // The real normalized-attribute form supplies a token candidate alone.
+  const auto folded = profile(R"c(static void f(void)
+    __attribute__((constructor(128 + sizeof(__builtin_FILE()))));
+static void f(void) {}
+)c");
+  checkClean(traceProfile(folded, evidence), evidence);
+  const auto candidate = assessClosedReplay(evidence);
+  require(candidate.state() == State::Unproven &&
+              candidate.exclusions.empty() &&
+              countFindings(candidate.proofGaps,
+                            Gap::SourceLocationTokenCandidate) == 1,
+          "a token candidate without a retained expression is unproven, not "
+          "excluded");
+
+  // Pure contrasts for observation states/locations not generally inducible
+  // from Clang. Default evidence must not be read as a target refusal.
+  const auto unstarted = assessClosedReplay({});
+  require(unstarted.exclusions.empty() &&
+              countFindings(unstarted.proofGaps, Gap::FrontendNotRun) == 1 &&
+              countFindings(unstarted.proofGaps,
+                            Gap::SourceLocationWatcherNotInstalled) == 1 &&
+              countFindings(unstarted.proofGaps, Gap::RetainedAstWalkNotRun) ==
+                  1,
+          "unstarted collectors and frontend give separate gaps without target "
+          "inference");
+  evidence.sourceLocation.astWalk = ReplaySourceLocationWalk::Interrupted;
+  evidence.sourceLocation.astExpressions.push_back(
+      {ReplaySourceLocationBuiltin::File, {}});
+  const auto interrupted = assessClosedReplay(evidence);
+  require(interrupted.state() == State::Excluded &&
+              interrupted.exclusions.size() == 1 &&
+              interrupted.exclusions[0].reason ==
+                  Exclusion::SourceLocationExpression &&
+              !interrupted.exclusions[0].location.spelling &&
+              !interrupted.exclusions[0].location.expansion &&
+              !interrupted.exclusions[0].directive &&
+              countFindings(interrupted.proofGaps,
+                            Gap::RetainedAstWalkInterrupted) == 1 &&
+              countFindings(interrupted.proofGaps,
+                            Gap::SourceLocationTokenCandidate) == 1,
+          "confirmed evidence can coexist with unknown coordinates and an "
+          "incomplete walk");
+
+  // The classifier consumes frontend flags, not a new lexical path policy.
+  for (auto flag : {&ReplayLookupPath::rooted, &ReplayLookupPath::drivePrefixed,
+                    &ReplayLookupPath::uncLike, &ReplayLookupPath::backslash,
+                    &ReplayLookupPath::parentComponent}) {
+    ProfileReplayEvidence pathEvidence;
+    ReplayLookupPath shape{};
+    shape.*flag = true;
+    const ReplayPhysicalPoint hash{"/project/src/main.c", 7};
+    pathEvidence.lookups.push_back({ReplayLookupKind::Include,
+                                    ReplayLookupForm::IncludeNext,
+                                    "reported-name",
+                                    false,
+                                    hash,
+                                    {},
+                                    std::nullopt,
+                                    shape});
+    const auto result = assessClosedReplay(pathEvidence);
+    require(result.exclusions.size() == 2 &&
+                countFindings(result.exclusions,
+                              Exclusion::NonportableLookup) == 1 &&
+                countFindings(result.exclusions,
+                              Exclusion::IncludeNextDirective) == 1 &&
+                std::all_of(result.exclusions.begin(), result.exclusions.end(),
+                            [](const auto &finding) {
+                              return at(finding.directive,
+                                        "/project/src/main.c", 7) &&
+                                     !finding.location.spelling &&
+                                     !finding.location.expansion;
+                            }),
+            "independent findings preserve the reported hash but not unknown "
+            "operands");
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -726,4 +906,5 @@ int main(int argc, char **argv) {
   activePragmaStarts(argv[2]);
   nextHeaderEvidence(argv[3]);
   sourceLocationBuiltinEvidence(argv[4]);
+  negativeQualification();
 }

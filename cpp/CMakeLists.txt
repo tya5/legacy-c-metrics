@@ -26,6 +26,7 @@ add_library(lcm_engine SHARED
   src/preprocessor/profile_trace.cpp
   src/preprocessor/profile_location.cpp
   src/preprocessor/replay_evidence.cpp
+  src/preprocessor/replay_qualification.cpp
   src/effective_ast/evidence.cpp
   src/effective_ast/evaluation.cpp
   src/effective_ast/complexity.cpp
