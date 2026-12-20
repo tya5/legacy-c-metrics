@@ -163,6 +163,14 @@ fn prepare_reader(
                 InputError::invalid(Some(line), "source list display path is not UTF-8")
             })?
             .join("/");
+        // The v2 bridge serializes the full path as UTF-8. A valid relative
+        // display name does not prove that the resolved root is representable.
+        if canonical.to_str().is_none() {
+            return Err(InputError::invalid(
+                Some(line),
+                "source list canonical absolute path is not UTF-8",
+            ));
+        }
         if let Some(first) = canonical_keys.get(display.as_str()) {
             return Err(InputError::duplicate(line, *first, "canonical"));
         }

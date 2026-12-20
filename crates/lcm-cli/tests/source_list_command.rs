@@ -207,3 +207,37 @@ fn real_aliases_are_checked_after_resolution_but_hardlinks_are_distinct_paths() 
         fs::remove_dir(path).unwrap();
     }
 }
+
+// Linux CI's filesystem admits raw byte paths; the macOS APFS fixture
+// cannot create this non-UTF-8 directory (EILSEQ).
+#[cfg(target_os = "linux")]
+#[test]
+fn non_utf8_canonical_absolute_source_path_is_rejected_during_list_preflight() {
+    use std::ffi::OsStr;
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+    let tree = Fixture::new();
+    let root = tree.0.join(OsStr::from_bytes(b"source-\xff"));
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("a.c"), b"int kept(void) { return 0; }").unwrap();
+    symlink(&root, tree.0.join("alias")).unwrap();
+    tree.write("list.txt", b"a.c\n");
+
+    let canonical = tree.0.join("alias/a.c").canonicalize().unwrap();
+    assert!(canonical.to_str().is_none());
+    assert_eq!(
+        canonical
+            .strip_prefix(root.canonicalize().unwrap())
+            .unwrap()
+            .to_str(),
+        Some("a.c")
+    );
+    let legacy = data(&run(&tree.0, &["--root", "alias", "alias/a.c"]), 0);
+    assert_eq!(legacy["result"]["files"][0]["path"], "a.c");
+    assert_error(
+        run(&tree.0, &["--root", "alias", "--source-list", "list.txt"]),
+        "invalid_source_list",
+        Some(1),
+        None,
+    );
+}
