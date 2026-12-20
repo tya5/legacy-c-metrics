@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    EXIT_ANALYSIS, EXIT_OUTPUT, EXIT_USAGE, capture_fixture::Fixture, error_envelope,
+    EXIT_ANALYSIS, EXIT_OUTPUT, EXIT_USAGE, capture_fixture::Fixture,
     profile_input::replay::AttemptError, success_envelope, write_document,
 };
 
