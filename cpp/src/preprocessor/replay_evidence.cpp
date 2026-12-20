@@ -1,6 +1,7 @@
 #include "preprocessor/replay_evidence.h"
 
 #include "preprocessor/profile_location.h"
+#include "preprocessor/restricted_profile.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Basic/SourceManager.h"
@@ -85,8 +86,9 @@ private:
 
 class ReplayCallbacks final : public PPCallbacks {
 public:
-  ReplayCallbacks(const SourceManager &sm, ProfileReplayEvidence &evidence)
-      : sm(sm), evidence(evidence) {}
+  ReplayCallbacks(const SourceManager &sm, ProfileReplayEvidence &evidence,
+                  RestrictedIncludeEvidence *restricted)
+      : sm(sm), evidence(evidence), restricted(restricted) {}
 
   void InclusionDirective(SourceLocation hash, const Token &directive,
                           llvm::StringRef name, bool angled,
@@ -101,6 +103,14 @@ public:
         break;
       case tok::pp_include_next:
         form = ReplayLookupForm::IncludeNext;
+        if (restricted)
+          ++restricted->includeNextNotifications;
+        break;
+      case tok::pp_import:
+        // Keep the preexisting lookup form (Unknown) and ordinary replay
+        // qualification unchanged. This is not a module import event.
+        if (restricted)
+          ++restricted->importNotifications;
         break;
       default:
         break;
@@ -147,9 +157,12 @@ public:
                            .Case("__has_include", Probe::HasInclude)
                            .Case("__has_include_next", Probe::HasIncludeNext)
                            .Default(std::nullopt);
-    if (probe)
+    if (probe) {
+      if (restricted && *probe == Probe::HasIncludeNext)
+        ++restricted->hasIncludeNextExpansions;
       evidence.probeBuiltins.push_back(
           {*probe, locations(sm, name.getLocation())});
+    }
     using Time = ReplayTimeBuiltin;
     const auto time = llvm::StringSwitch<std::optional<Time>>(identifier)
                           .Case("__DATE__", Time::Date)
@@ -184,14 +197,16 @@ private:
 
   const SourceManager &sm;
   ProfileReplayEvidence &evidence;
+  RestrictedIncludeEvidence *restricted;
 };
 
 } // namespace
 
-void registerReplayCallbacks(Preprocessor &pp,
-                             ProfileReplayEvidence &evidence) {
+void registerReplayCallbacks(Preprocessor &pp, ProfileReplayEvidence &evidence,
+                             RestrictedIncludeEvidence *restricted) {
   const auto &sm = pp.getSourceManager();
-  pp.addPPCallbacks(std::make_unique<ReplayCallbacks>(sm, evidence));
+  pp.addPPCallbacks(
+      std::make_unique<ReplayCallbacks>(sm, evidence, restricted));
   auto &out = evidence.sourceLocation;
   // Observe Clang's final token stream; do not enable additional lex modes
   // or inspect raw spelling to guess whether a token reached Sema.

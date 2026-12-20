@@ -4,6 +4,8 @@
 #include "function_correspondence/complexity.h"
 #include "preprocessor/replay_evidence.h"
 
+#include <cstddef>
+
 namespace lcm {
 
 class IndexedMain;
@@ -25,9 +27,19 @@ enum class RestrictedProfileState {
   CompletedForEvidence
 };
 
+// Reached callbacks only. In particular, a malformed directive can return
+// before InclusionDirective. Neither zero counts nor an error-free frontend
+// are a capability/qualification verdict. These channels are not joined.
+struct RestrictedIncludeEvidence {
+  std::size_t includeNextNotifications = 0;
+  std::size_t importNotifications = 0;
+  std::size_t hasIncludeNextExpansions = 0;
+};
+
 struct RestrictedProfileResult {
   RestrictedProfileState state = RestrictedProfileState::InvalidSnapshot;
   ProfileReplayEvidence replay;
+  RestrictedIncludeEvidence includeEvidence;
   // The caller still owns the unchanged S/P index. Computed E/D and AST
   // evidence are withheld if an active pragma makes this trial non-equivalent.
   ProfileComplexity complexity;

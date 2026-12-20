@@ -112,8 +112,10 @@ struct ProfileReplayEvidence {
   ReplayEffectiveSettings settings;
 };
 
+struct RestrictedIncludeEvidence;
 void registerReplayCallbacks(clang::Preprocessor &pp,
-                             ProfileReplayEvidence &evidence);
+                             ProfileReplayEvidence &evidence,
+                             RestrictedIncludeEvidence *restricted = nullptr);
 
 // Walk only the retained AST of a successful parse, once and without
 // evaluation.

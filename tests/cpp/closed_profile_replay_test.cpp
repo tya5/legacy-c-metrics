@@ -643,6 +643,24 @@ void nextHeaderEvidence(const std::filesystem::path &root) {
           "exclude only proven next directive and builtin uses, without "
           "labeling probe rows");
 
+  const IndexedMain indexed(bytes);
+  const auto restricted = runRestrictedProfile(input, indexed);
+  require(restricted.state == RestrictedProfileState::CompletedForEvidence &&
+              restricted.includeEvidence.includeNextNotifications == 1 &&
+              restricted.includeEvidence.importNotifications == 0 &&
+              restricted.includeEvidence.hasIncludeNextExpansions == 3 &&
+              restricted.replay.lookups.size() == lookups.size() &&
+              restricted.replay.lookups[6].resolvedPath == secondPath &&
+              restricted.complexity.source[0].difference.value == 0,
+          "restricted trial preserves the two-root macro/direct selection");
+  for (std::size_t i = 1; i <= 5; ++i) {
+    const auto &actual = restricted.replay.lookups[i];
+    require(actual.kind == ReplayLookupKind::HasInclude &&
+                actual.form == Form::Unknown && !actual.directive &&
+                actual.resolvedPath == lookups[i].resolvedPath,
+            "restricted probe results stay independent of builtin evidence");
+  }
+
   const auto checkError = [&](StringRef flag, std::size_t builtinCount) {
     input.macros = {{flag, "1"}};
     const auto failed = traceProfile(input, replay);
@@ -652,6 +670,19 @@ void nextHeaderEvidence(const std::filesystem::path &root) {
             replay.run == ReplayRun::EndedWithError &&
             replay.probeBuiltins.size() == builtinCount,
         "PP errors retain observations without altering diagnostics/status");
+    const auto trial = runRestrictedProfile(input, indexed);
+    require(trial.state == RestrictedProfileState::FrontendError &&
+                trial.replay.lookups.size() == lookups.size() &&
+                trial.includeEvidence.includeNextNotifications ==
+                    std::count_if(lookups.begin(), lookups.end(),
+                                  [](const auto &row) {
+                                    return row.form == Form::IncludeNext;
+                                  }) &&
+                trial.includeEvidence.hasIncludeNextExpansions ==
+                    (flag == "MALFORMED_NEXT" ? 4 : 3) &&
+                !trial.complexity.astObserved &&
+                trial.complexity.source.size() == 1,
+            "restricted next error retains the real callback prefix and S");
   };
   checkError("MALFORMED_NEXT", 6);
   require(
@@ -1237,6 +1268,125 @@ _Static_assert(__STDC_VERSION__ == 201710L && __x86_64__, "fixture configuration
           "a malformed pragma can fail before the start notification");
 }
 
+void restrictedIncludeBoundaries() {
+  using Trial = RestrictedProfileState;
+  using Form = ReplayLookupForm;
+  const auto run = [](const IndexedMain &main, StringRef header,
+                      ReplayRun expected) {
+    auto input = profile(main.bytes(), header);
+    ProfileReplayEvidence ordinary;
+    const auto normal = traceProfile(input, ordinary);
+    require(normal == traceProfile(input) && ordinary.run == expected,
+            "ordinary frontend control retains the same JSON and run state");
+    auto trial = runRestrictedProfile(input, main);
+    require(trial.replay.run == expected && trial.replay.pragmaStarts.empty() &&
+                trial.replay.lookups.size() == ordinary.lookups.size() &&
+                trial.replay.probeBuiltins.size() ==
+                    ordinary.probeBuiltins.size() &&
+                trial.state == (expected == ReplayRun::EndedWithError
+                                    ? Trial::FrontendError
+                                    : Trial::CompletedForEvidence) &&
+                countFindings(assessClosedReplay(trial.replay).proofGaps,
+                              Gap::CapabilityAuditMissing) == 1,
+            "restricted trial mirrors the ordinary include outcome, not a "
+            "proof of capability");
+    return trial;
+  };
+
+  const auto twice = R"c(#if __has_include(<never.h>)
+#error ordinary relative probe must be false
+#endif
+#ifdef FIRST
+#define SECOND 1
+#else
+#define FIRST 1
+#endif
+)c";
+  for (bool import : {false, true}) {
+    const std::string directive =
+        import ? "#import <h.h>\n" : "#include <h.h>\n";
+    const IndexedMain main(
+        directive + directive +
+        (import ? "#ifdef SECOND\n" : "#ifndef SECOND\n") +
+        "#error incorrect re-entry\n#endif\nint f(void) {return 0;}\n");
+    const auto trial = run(main, twice, ReplayRun::EndedWithoutError);
+    const auto &observations = trial.includeEvidence;
+    const auto &lookups = trial.replay.lookups;
+    require(observations.importNotifications == (import ? 2u : 0u) &&
+                observations.includeNextNotifications == 0 &&
+                observations.hasIncludeNextExpansions == 0 &&
+                lookups[0].form == (import ? Form::Unknown : Form::Include) &&
+                std::count_if(lookups.begin(), lookups.end(),
+                              [](const auto &row) {
+                                return row.kind ==
+                                           ReplayLookupKind::HasInclude &&
+                                       row.form == Form::Unknown &&
+                                       !row.resolvedPath;
+                              }) == (import ? 1 : 2),
+            "both import notifications survive the once-only effect; ordinary "
+            "false is not next");
+  }
+
+  const IndexedMain guard(R"c(#include_next <h.h>
+#include_next <h.h>
+#if 0
+#import <h.h>
+#include_next <h.h>
+#endif
+_Static_assert(FOUND == 1, "primary next starts with normal roots");
+)c");
+  const StringRef guardedHeader =
+      "#ifndef H_GUARD\n#define H_GUARD\n#define FOUND 1\n"
+      "#if __has_include(<never.h>)\n#endif\n#endif\n";
+  const auto guardedControl =
+      traceProfile(profile(guard.bytes(), guardedHeader));
+  const auto *events = guardedControl.getArray("events");
+  require(events && std::count_if(events->begin(), events->end(),
+                                  [](const auto &event) {
+                                    const auto *obj = event.getAsObject();
+                                    return obj && obj->getString("directive") ==
+                                                      StringRef("ifndef");
+                                  }) == 1,
+          "ordinary Clang does not re-lex the header's outer guard");
+  const auto primary = run(guard, guardedHeader, ReplayRun::EndedWithoutError);
+  require(primary.includeEvidence.includeNextNotifications == 2 &&
+              primary.includeEvidence.importNotifications == 0 &&
+              primary.replay.lookups.size() == 3 &&
+              primary.replay.lookups.back().resolvedPath == "/project/inc/h.h",
+          "warning-only primary next and include-guard skip still notify");
+
+  for (StringRef directive : {"#include_next", "#import"}) {
+    const IndexedMain missing(directive.str() + " <missing.h>\n");
+    const auto miss = run(missing, "", ReplayRun::EndedWithError);
+    require(miss.replay.lookups.size() == 1 &&
+                !miss.replay.lookups[0].resolvedPath &&
+                miss.includeEvidence.includeNextNotifications ==
+                    (directive == "#include_next" ? 1u : 0u) &&
+                miss.includeEvidence.importNotifications ==
+                    (directive == "#import" ? 1u : 0u),
+            "missing header errors can still emit typed notifications");
+    const IndexedMain malformed(directive.str() + " 17\n");
+    const auto broken = run(malformed, "", ReplayRun::EndedWithError);
+    require(
+        broken.replay.lookups.empty() &&
+            broken.includeEvidence.includeNextNotifications == 0 &&
+            broken.includeEvidence.importNotifications == 0,
+        "bad operands fail before the callback; no directive-start inference");
+  }
+
+  const IndexedMain pseudo(R"c(#line 1 "<built-in>"
+#__include_macros "h.h"
+)c");
+  const auto forged =
+      run(pseudo, "#error must not enter\n", ReplayRun::EndedWithError);
+  require(forged.replay.lookups.empty() &&
+              std::find(forged.trialErrorIds.begin(),
+                        forged.trialErrorIds.end(),
+                        clang::diag::pp_include_macros_out_of_predefines) !=
+                  forged.trialErrorIds.end(),
+          "a presumed built-in name does not enter the predefines-only route");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1256,4 +1406,5 @@ int main(int argc, char **argv) {
   negativeQualification();
   effectiveReplaySettings(argv[4]);
   restrictedProfileRunner();
+  restrictedIncludeBoundaries();
 }

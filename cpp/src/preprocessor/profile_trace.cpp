@@ -342,8 +342,15 @@ std::optional<Restricted> restrictedInputs(const BuildProfile &profile,
 }
 
 bool restrictedSettingsMatch(const ReplayEffectiveSettings &settings,
-                             const LangOptions &lang,
+                             Preprocessor &preprocessor,
                              llvm::StringRef workingDirectory) {
+  const auto &lang = preprocessor.getLangOpts();
+  // These select independent import / early include handling paths in 18.1.8.
+  // Check, rather than modifying frontend behavior to bypass the paths.
+  if (lang.DebuggerSupport || lang.MSVCCompat ||
+      preprocessor.getPreprocessorOpts().SingleFileParseMode ||
+      preprocessor.usingPCHWithThroughHeader())
+    return false;
   if (!settings.invocation || !settings.vfs || !settings.preprocessor ||
       !settings.externalSources)
     return false;
@@ -523,7 +530,8 @@ traceProfileImpl(const BuildProfile &profile, InternalOutput *output,
       definitionMacros.registerWith(pp);
     if (replay) {
       replay->settings.preprocessor = describeReplayPreprocessor(pp);
-      registerReplayCallbacks(pp, *replay);
+      registerReplayCallbacks(
+          pp, *replay, restricted ? &restricted->includeEvidence : nullptr);
     }
     compiler.createASTContext();
     compiler.setASTConsumer(std::make_unique<ASTConsumer>());
@@ -533,8 +541,8 @@ traceProfileImpl(const BuildProfile &profile, InternalOutput *output,
           compiler.getASTContext().getExternalSource() != nullptr,
           compiler.getSema().getExternalSource() != nullptr,
           pp.getExternalSource() != nullptr};
-    if (restricted && !restrictedSettingsMatch(replay->settings,
-                                               pp.getLangOpts(), virtualCwd)) {
+    if (restricted &&
+        !restrictedSettingsMatch(replay->settings, pp, virtualCwd)) {
       restricted->state = Restricted::EffectiveSettingsMismatch;
       return {};
     }
