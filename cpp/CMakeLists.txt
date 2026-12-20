@@ -22,6 +22,7 @@ set(LCM_FUNCTION_CORRESPONDENCE_SOURCE src/function_correspondence/correspondenc
 
 add_library(lcm_engine SHARED
   src/ffi/lcm_engine.cpp
+  src/ffi/profile_replay_wire.cpp
   src/build_profile/build_profile.cpp
   src/preprocessor/profile_trace.cpp
   src/preprocessor/profile_location.cpp
@@ -76,7 +77,7 @@ if(LCM_BUILD_SOURCE_TESTS)
   # Reuse the frontend's own sources, including independent AST evaluation
   # additions, without exporting its internal functions or linking the FFI.
   get_target_property(LCM_PROFILE_TEST_SOURCES lcm_engine SOURCES)
-  list(REMOVE_ITEM LCM_PROFILE_TEST_SOURCES src/ffi/lcm_engine.cpp ${LCM_SOURCE_INDEX_SOURCES})
+  list(REMOVE_ITEM LCM_PROFILE_TEST_SOURCES src/ffi/lcm_engine.cpp src/ffi/profile_replay_wire.cpp ${LCM_SOURCE_INDEX_SOURCES})
   lcm_source_test(lcm_ast_function_correspondence_test ../tests/cpp/ast_function_correspondence_test.cpp
     ${LCM_PROFILE_TEST_SOURCES})
   target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangParse clangSema clangAST)

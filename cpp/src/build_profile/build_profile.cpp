@@ -43,7 +43,8 @@ bool macroDefinition(llvm::StringRef definition) {
 } // namespace
 
 std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
-                                                llvm::StringRef main) {
+                                                llvm::StringRef main,
+                                                TargetCheck check) {
   const auto language = data.getString("language");
   const auto target = data.getString("target");
   const auto directory = data.getString("directory");
@@ -57,7 +58,8 @@ std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
     return std::nullopt;
   BuildProfile profile;
   profile.target = llvm::Triple::normalize(*target);
-  if (llvm::Triple(profile.target).getArch() == llvm::Triple::UnknownArch)
+  if (check == TargetCheck::KnownArchitecture &&
+      llvm::Triple(profile.target).getArch() == llvm::Triple::UnknownArch)
     return std::nullopt;
   profile.directory = *directory;
   profile.mainPath = main;

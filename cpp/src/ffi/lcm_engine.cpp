@@ -1,5 +1,6 @@
 #include "lcm/lcm_engine.h"
 
+#include "ffi/profile_replay_wire.h"
 #include "preprocessor/profile_trace.h"
 #include "source_index/source_index.h"
 
@@ -23,6 +24,8 @@ constexpr int64_t kPathRequestVersion = 2;
 constexpr int64_t kSourceSnapshotRequestVersion = 3;
 constexpr size_t kSourceSnapshotMaxBytes = 32 * 1024 * 1024;
 constexpr int64_t kResultVersion = 6;
+constexpr int64_t kReplayRequestVersion = 4;
+constexpr int64_t kReplayResultVersion = 7;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -156,13 +159,20 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     return makeStatus(kInvalidRequest, "request must be a JSON object");
   const auto version = request->getInteger("request_version");
   if (version != kPathRequestVersion &&
-      version != kSourceSnapshotRequestVersion)
+      version != kSourceSnapshotRequestVersion &&
+      version != kReplayRequestVersion)
     return makeStatus(kInvalidRequest, "unsupported request_version");
   const auto mode = request->getString("mode");
   std::unique_ptr<llvm::MemoryBuffer> disk;
   std::optional<lcm::BuildProfile> profile;
   llvm::StringRef text;
-  if (version == kSourceSnapshotRequestVersion) {
+  const bool replay = version == kReplayRequestVersion;
+  if (replay) {
+    profile = lcm::parseProfileReplay(requestJson, *request);
+    if (!profile)
+      return makeStatus(kInvalidRequest, "invalid profile replay request");
+    text = profile->mainContent;
+  } else if (version == kSourceSnapshotRequestVersion) {
     const auto content = request->getString("content");
     if (mode != llvm::StringRef("source_snapshot") || request->size() != 3 ||
         !content)
@@ -202,7 +212,10 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   }
 
   auto digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(text));
-  auto source = lcm::indexSource(text);
+  std::optional<lcm::IndexedMain> indexed;
+  if (replay)
+    indexed.emplace(text.str());
+  auto source = replay ? indexed->index() : lcm::indexSource(text);
   const auto &lines = source.lines;
 
   llvm::json::Array values;
@@ -254,14 +267,17 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
                            {"source_range", range(diagnostic.range)}});
 
   llvm::json::Object result;
-  result["result_version"] = kResultVersion;
+  result["result_version"] = replay ? kReplayResultVersion : kResultVersion;
   result["clang_version"] = CLANG_VERSION_STRING;
   result["input_hash"] = "sha256:" + llvm::toHex(digest, /*LowerCase=*/true);
   result["values"] = std::move(values);
   result["functions"] = std::move(functions);
   result["diagnostics"] = std::move(diagnostics);
-  result["profile"] = profile ? llvm::json::Value(lcm::traceProfile(*profile))
-                              : llvm::json::Value(nullptr);
+  if (replay)
+    result["replay"] = lcm::profileReplayRecord(*profile, *indexed);
+  else
+    result["profile"] = profile ? llvm::json::Value(lcm::traceProfile(*profile))
+                                : llvm::json::Value(nullptr);
 
   std::string serialized =
       llvm::formatv("{0}", llvm::json::Value(std::move(result))).str();

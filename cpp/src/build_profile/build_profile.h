@@ -26,8 +26,10 @@ struct BuildProfile {
   llvm::StringRef mainPath;
   llvm::StringRef mainContent;
 
-  static std::optional<BuildProfile> parse(const llvm::json::Object &data,
-                                           llvm::StringRef mainPath);
+  enum class TargetCheck { KnownArchitecture, InitializeInFrontend };
+  static std::optional<BuildProfile>
+  parse(const llvm::json::Object &data, llvm::StringRef mainPath,
+        TargetCheck check = TargetCheck::KnownArchitecture);
   // Internal direct callers may not have passed through parse().
   bool hasValidSnapshotInputs() const;
   static bool isValidIncludeRoot(llvm::StringRef root);

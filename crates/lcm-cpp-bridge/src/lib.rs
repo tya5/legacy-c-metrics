@@ -13,6 +13,7 @@ pub const ABI_VERSION: u32 = match u32::from_str_radix(env!("LCM_ABI_VERSION"), 
     Err(_) => panic!("LCM_ABI_VERSION is not a number"),
 };
 
+mod internal_replay;
 mod profile;
 pub use profile::*;
 
@@ -227,6 +228,14 @@ impl Engine {
     }
 
     fn call_abi(json: &str) -> Result<String, BridgeError> {
+        Self::copy_abi_result(json, |raw| raw.to_string_lossy().into_owned())
+    }
+
+    fn call_abi_bytes(json: &str) -> Result<Vec<u8>, BridgeError> {
+        Self::copy_abi_result(json, |raw| raw.to_bytes().to_vec())
+    }
+
+    fn copy_abi_result<T>(json: &str, copy: impl FnOnce(&CStr) -> T) -> Result<T, BridgeError> {
         let request =
             CString::new(json).map_err(|err| BridgeError::InvalidResult(err.to_string()))?;
         let mut result_json: *mut c_char = std::ptr::null_mut();
@@ -237,12 +246,10 @@ impl Engine {
             None
         } else {
             // SAFETY: a non-null result is a NUL-terminated string owned by the engine.
-            let text = unsafe { CStr::from_ptr(result_json) }
-                .to_string_lossy()
-                .into_owned();
+            let copied = copy(unsafe { CStr::from_ptr(result_json) });
             // SAFETY: `result_json` came from `lcm_analyze_file` and is freed exactly once.
             unsafe { lcm_free_string(result_json) };
-            Some(text)
+            Some(copied)
         };
 
         if status.code != 0 {
