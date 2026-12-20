@@ -325,13 +325,9 @@ public:
 
   void run() {
     for (size_t i = 0; i < tokens.size() && !limited;) {
-      if (tokens[i].kind == tok::hash && tokens[i].startOfLine) {
-        size_t following = i + 1;
-        while (following < tokens.size() && !tokens[following].startOfLine)
-          ++following;
-        if (i + 1 < following)
-          directive(i, tokens[i + 1].spelling);
-        i = following;
+      if (const auto pp = directiveAt(tokens.drop_front(i))) {
+        directive(i, pp->kind);
+        i += pp->tokens.size();
       } else {
         if (!choices.empty())
           choices.back().hasSyntax = true;
@@ -339,8 +335,6 @@ public:
       }
     }
     if (!limited) {
-      if (!choices.empty())
-        ambiguous(choices.front().start, tokens.size() - 1);
       for (const auto &state : states) {
         if (state.body) {
           auto &body = candidates[*state.body];
@@ -393,22 +387,20 @@ private:
     set.push_back(std::move(incoming));
   }
 
-  void directive(size_t i, llvm::StringRef word) {
-    if (word == "if" || word == "ifdef" || word == "ifndef") {
+  void directive(size_t i, DirectiveKind kind) {
+    if (kind == DirectiveKind::If || kind == DirectiveKind::Ifdef ||
+        kind == DirectiveKind::Ifndef) {
       choices.push_back({i, states, {}, false, false});
       path.push_back(i);
-    } else if (word == "elif" || word == "else" || word == "endif") {
-      if (choices.empty()) {
-        ambiguous(i, i);
-        return;
-      }
+    } else if (kind == DirectiveKind::Elif || kind == DirectiveKind::Else ||
+               kind == DirectiveKind::Endif) {
+      if (choices.empty())
+        return; // P owns malformed directive diagnostics.
       auto &choice = choices.back();
       if (!mergeExits(choice, states, i))
         return;
-      if (word != "endif") {
-        if (choice.hasElse)
-          ambiguous(choice.start, i);
-        choice.hasElse |= word == "else";
+      if (kind != DirectiveKind::Endif) {
+        choice.hasElse |= kind == DirectiveKind::Else;
         states = choice.entry;
         path.back() = i;
       } else {
@@ -697,8 +689,6 @@ private:
       return a.range.start < b.range.start;
     };
     std::stable_sort(result.functions.begin(), result.functions.end(), byStart);
-    std::stable_sort(result.diagnostics.begin(), result.diagnostics.end(),
-                     byStart);
   }
 
   Tokens tokens;

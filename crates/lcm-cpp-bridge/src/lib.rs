@@ -3,7 +3,7 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
-use lcm_core::{Scope, SourceRange};
+use lcm_core::{Scope, SourceRange, UnavailableReason};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ pub const ABI_VERSION: u32 = match u32::from_str_radix(env!("LCM_ABI_VERSION"), 
 };
 
 const REQUEST_VERSION: u32 = 1;
-const RESULT_VERSION: u32 = 2;
+const RESULT_VERSION: u32 = 3;
 
 #[repr(C)]
 struct LcmStatus {
@@ -91,6 +91,8 @@ pub enum DiagnosticCode {
     AmbiguousSourceRange,
     UnsupportedSourceFunctionDeclarator,
     SourceStructureStateLimit,
+    MalformedPpConditional,
+    UnsupportedPpConditional,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -98,7 +100,15 @@ pub enum DiagnosticCode {
 pub struct EngineValue {
     pub metric_id: String,
     pub scope: Scope,
-    pub value: i64,
+    pub measurement: Measurement,
+}
+
+/// Source-only result v3 cannot encode an unknown measurement with a numeric value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Measurement {
+    Available { value: i64 },
+    Unknown { reason: UnavailableReason },
 }
 
 /// A loaded engine whose ABI version has been verified.

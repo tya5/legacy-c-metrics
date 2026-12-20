@@ -130,7 +130,18 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             .collect()
     };
     let file_ids = ids(&file["values"]);
-    let expected_file = ["LOC", "BLOC", "CLOC", "SLOC"].map(str::to_owned).into();
+    let expected_file = [
+        "LOC",
+        "BLOC",
+        "CLOC",
+        "SLOC",
+        "PP_BRANCH_COUNT",
+        "PP_ELIF_COUNT",
+        "PP_DEPTH",
+        "P_COMPLEXITY",
+    ]
+    .map(str::to_owned)
+    .into();
     assert_eq!(file_ids, expected_file);
     let functions = file["functions"].as_array().unwrap();
     assert!(!functions.is_empty());

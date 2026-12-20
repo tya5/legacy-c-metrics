@@ -123,6 +123,7 @@ fn partial_results_preserve_independent_functions_and_files() {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|v| v["scope"] == "S")
         .map(|v| {
             (
                 v["metric_id"].as_str().unwrap(),
@@ -205,6 +206,29 @@ fn choice_limit_counts_only_distinct_structure_states() {
     assert_eq!(files[1]["analysis_status"], "partial");
     assert_eq!(files[1]["values"][0]["metric_id"], "LOC");
     assert_eq!(files[1]["values"][0]["value"], 73);
+    // #13: six additional opening directives follow the function-state limit.
+    let pp: Vec<_> = files[1]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["scope"] == "P")
+        .map(|v| {
+            (
+                v["metric_id"].as_str().unwrap(),
+                v["value"].as_i64().unwrap(),
+                v["availability"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pp,
+        [
+            ("PP_BRANCH_COUNT", 13, "available"),
+            ("PP_ELIF_COUNT", 0, "available"),
+            ("PP_DEPTH", 1, "available"),
+            ("P_COMPLEXITY", 14, "available")
+        ]
+    );
     assert_eq!(functions(&files[1]).len(), 1);
     assert_eq!(functions(&files[1])[0]["name"], "kept");
     assert_eq!(files[2]["analysis_status"], "complete");

@@ -6,7 +6,7 @@ use lcm_core::{
     AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue, Scope,
     Snapshot, SourceRange, ToolInfo,
 };
-use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine};
+use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine, Measurement};
 
 const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
@@ -68,7 +68,7 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
                     value.scope,
                     EntityKind::File,
                     relative.clone(),
-                    value.value,
+                    value.measurement,
                 )
             })
             .collect::<Result<Vec<_>, AnalyzeError>>()?;
@@ -101,7 +101,9 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
                         Scope::S,
                         EntityKind::Function,
                         id.clone(),
-                        i64::from(loc) + 1,
+                        Measurement::Available {
+                            value: i64::from(loc) + 1,
+                        },
                     )?],
                     id,
                     name: function.name,
@@ -150,7 +152,7 @@ fn metric(
     scope: Scope,
     entity_kind: EntityKind,
     entity_id: String,
-    value: i64,
+    measurement: Measurement,
 ) -> Result<MetricValue, AnalyzeError> {
     let spec = lcm_core::catalog()
         .metrics
@@ -159,16 +161,20 @@ fn metric(
         .ok_or_else(|| {
             AnalyzeError::Analysis(format!("engine returned unknown metric {metric_id}"))
         })?;
+    let (value, availability, unavailable_reason) = match measurement {
+        Measurement::Available { value } => (Some(value.into()), Availability::Available, None),
+        Measurement::Unknown { reason } => (None, Availability::Unknown, Some(reason)),
+    };
     Ok(MetricValue {
         metric_id,
         scope,
         entity_kind,
         entity_id,
         build_profile_id: None,
-        value: Some(value.into()),
+        value,
         formula_version: spec.formula_version.clone(),
-        availability: Availability::Available,
-        unavailable_reason: None,
+        availability,
+        unavailable_reason,
     })
 }
 

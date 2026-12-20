@@ -17,6 +17,15 @@ struct LineMetrics {
   int64_t sloc = 0;
 };
 
+struct PreprocessorMetrics {
+  int64_t branches = 0;
+  int64_t elifs = 0;
+  int64_t depth = 0;
+  int64_t complexity = 1;
+  const char *depthReason = nullptr;
+  const char *complexityReason = nullptr;
+};
+
 using Position = std::array<uint32_t, 2>;
 struct SourceRange {
   Position start;
@@ -35,13 +44,14 @@ struct SourceDiagnostic {
 };
 struct SourceIndex {
   LineMetrics lines;
+  PreprocessorMetrics pp;
   std::vector<SourceFunction> functions;
   std::vector<SourceDiagnostic> diagnostics;
 };
 
 /// Classifies the physical lines of `text` (ADR-004 "基本行・関数カウント") by
 /// raw-lexing it as GNU C17 with comments retained (ADR-006).
-/// The same unexpanded token stream is used for function boundaries (ADR-001).
+/// The same unexpanded token stream is used for P and function boundaries.
 SourceIndex indexSource(llvm::StringRef text);
 
 } // namespace lcm

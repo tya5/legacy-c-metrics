@@ -17,7 +17,7 @@
 namespace {
 
 constexpr int64_t kRequestVersion = 1;
-constexpr int64_t kResultVersion = 2;
+constexpr int64_t kResultVersion = 3;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -29,13 +29,22 @@ lcm_status makeStatus(int32_t code, const char *message) {
   return lcm_status{code, message};
 }
 
-// Source-only analysis computes S-scope values only (ADR-006 "source-only").
-llvm::json::Object sourceMetricValue(llvm::StringRef id, int64_t value) {
-  llvm::json::Object entry;
-  entry["metric_id"] = id;
-  entry["scope"] = "S";
-  entry["value"] = value;
-  return entry;
+// v3 carries either a numeric result or an explicit reason, never a
+// placeholder count for a metric that could not be determined.
+llvm::json::Object sourceMetricValue(llvm::StringRef id, llvm::StringRef scope,
+                                     int64_t value,
+                                     const char *reason = nullptr) {
+  llvm::json::Object measurement;
+  if (reason) {
+    measurement["status"] = "unknown";
+    measurement["reason"] = reason;
+  } else {
+    measurement["status"] = "available";
+    measurement["value"] = value;
+  }
+  return llvm::json::Object{{"metric_id", id},
+                            {"scope", scope},
+                            {"measurement", std::move(measurement)}};
 }
 
 lcm_status analyze(const char *requestJson, char **resultJson) {
@@ -72,10 +81,18 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   const auto &lines = source.lines;
 
   llvm::json::Array values;
-  values.push_back(sourceMetricValue("LOC", lines.loc));
-  values.push_back(sourceMetricValue("BLOC", lines.bloc));
-  values.push_back(sourceMetricValue("CLOC", lines.cloc));
-  values.push_back(sourceMetricValue("SLOC", lines.sloc));
+  values.push_back(sourceMetricValue("LOC", "S", lines.loc));
+  values.push_back(sourceMetricValue("BLOC", "S", lines.bloc));
+  values.push_back(sourceMetricValue("CLOC", "S", lines.cloc));
+  values.push_back(sourceMetricValue("SLOC", "S", lines.sloc));
+
+  const auto &pp = source.pp;
+  values.push_back(sourceMetricValue("PP_BRANCH_COUNT", "P", pp.branches));
+  values.push_back(sourceMetricValue("PP_ELIF_COUNT", "P", pp.elifs));
+  values.push_back(
+      sourceMetricValue("PP_DEPTH", "P", pp.depth, pp.depthReason));
+  values.push_back(sourceMetricValue("P_COMPLEXITY", "P", pp.complexity,
+                                     pp.complexityReason));
 
   auto position = [](lcm::Position p) {
     return llvm::json::Array{static_cast<int64_t>(p[0]),

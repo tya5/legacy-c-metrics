@@ -142,7 +142,13 @@ SourceIndex indexSource(llvm::StringRef text) {
     if (hasCode[line])
       ++metrics.sloc;
   }
+  // P scans every directive even if the function scanner reaches its limit.
+  countPreprocessorStructure(tokens, result);
   findFunctions(tokens, result);
+  std::stable_sort(result.diagnostics.begin(), result.diagnostics.end(),
+                   [](const auto &a, const auto &b) {
+                     return a.range.start < b.range.start;
+                   });
   return result;
 }
 

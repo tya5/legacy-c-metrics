@@ -50,7 +50,9 @@
       "enum": [
         "ambiguous_source_range",
         "unsupported_source_function_declarator",
-        "source_structure_state_limit"
+        "source_structure_state_limit",
+        "malformed_pp_conditional",
+        "unsupported_pp_conditional"
       ]
     },
     "EngineDiagnostic": {
@@ -110,22 +112,61 @@
     "EngineValue": {
       "type": "object",
       "properties": {
+        "measurement": {
+          "$ref": "#/$defs/Measurement"
+        },
         "metric_id": {
           "type": "string"
         },
         "scope": {
           "$ref": "#/$defs/Scope"
-        },
-        "value": {
-          "type": "integer",
-          "format": "int64"
         }
       },
       "additionalProperties": false,
       "required": [
         "metric_id",
         "scope",
-        "value"
+        "measurement"
+      ]
+    },
+    "Measurement": {
+      "description": "Source-only result v3 cannot encode an unknown measurement with a numeric value.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "available"
+            },
+            "value": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            "status": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "reason"
+          ]
+        }
       ]
     },
     "Scope": {
@@ -172,6 +213,21 @@
       "required": [
         "start",
         "end"
+      ]
+    },
+    "UnavailableReason": {
+      "description": "ADR-006「可用性理由のenum」。",
+      "type": "string",
+      "enum": [
+        "missing_build_profile",
+        "missing_header",
+        "missing_sysroot",
+        "unsupported_compiler_flag",
+        "unsupported_language_extension",
+        "ambiguous_source_range",
+        "missing_external_evidence",
+        "tool_not_installed",
+        "not_applicable"
       ]
     }
   }

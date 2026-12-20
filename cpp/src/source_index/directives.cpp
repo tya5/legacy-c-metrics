@@ -1,0 +1,128 @@
+#include "source_index/directives.h"
+
+#include "llvm/ADT/StringSwitch.h"
+
+#include <algorithm>
+
+namespace lcm {
+
+namespace tok = clang::tok;
+
+std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining) {
+  if (remaining.empty() || remaining.front().kind != tok::hash ||
+      !remaining.front().startOfLine)
+    return std::nullopt;
+  size_t end = 1;
+  while (end < remaining.size() && !remaining[end].startOfLine)
+    ++end;
+  const auto kind =
+      end == 1 ? DirectiveKind::Other
+               : llvm::StringSwitch<DirectiveKind>(remaining[1].spelling)
+                     .Case("if", DirectiveKind::If)
+                     .Case("ifdef", DirectiveKind::Ifdef)
+                     .Case("ifndef", DirectiveKind::Ifndef)
+                     .Case("elif", DirectiveKind::Elif)
+                     .Case("else", DirectiveKind::Else)
+                     .Case("endif", DirectiveKind::Endif)
+                     .Cases("elifdef", "elifndef",
+                            DirectiveKind::UnsupportedConditional)
+                     .Default(DirectiveKind::Other);
+  return Directive{kind, remaining.take_front(end)};
+}
+
+void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
+                                SourceIndex &result) {
+  struct Choice {
+    Position start;
+    bool hasElse;
+  };
+  std::vector<Choice> choices;
+  auto &pp = result.pp;
+  int64_t logicalOperators = 0;
+  bool badStructure = false;
+  bool missingOperand = false;
+  bool unsupported = false;
+  auto malformed = [&](SourceRange range, const char *message, bool &flag) {
+    flag = true;
+    result.diagnostics.push_back({"malformed_pp_conditional", message, range});
+  };
+
+  for (size_t i = 0; i < tokens.size();) {
+    const auto directive = directiveAt(tokens.drop_front(i));
+    if (!directive) {
+      ++i;
+      continue;
+    }
+    i += directive->tokens.size();
+    const auto kind = directive->kind;
+    switch (kind) {
+    case DirectiveKind::If:
+    case DirectiveKind::Ifdef:
+    case DirectiveKind::Ifndef:
+      ++pp.branches;
+      choices.push_back({directive->range().start, false});
+      pp.depth = std::max(pp.depth, static_cast<int64_t>(choices.size()));
+      break;
+    case DirectiveKind::Elif:
+      ++pp.elifs;
+      [[fallthrough]];
+    case DirectiveKind::Else:
+      if (choices.empty()) {
+        malformed(directive->range(),
+                  "Conditional arm without an opening directive", badStructure);
+      } else if (choices.back().hasElse) {
+        malformed(directive->range(), "Conditional arm after #else",
+                  badStructure);
+      } else if (kind == DirectiveKind::Else) {
+        choices.back().hasElse = true;
+      }
+      break;
+    case DirectiveKind::Endif:
+      if (choices.empty())
+        malformed(directive->range(), "#endif without an opening directive",
+                  badStructure);
+      else
+        choices.pop_back();
+      break;
+    case DirectiveKind::UnsupportedConditional:
+      unsupported = true;
+      result.diagnostics.push_back(
+          {"unsupported_pp_conditional",
+           "Unsupported conditional directive in GNU C17 source analysis",
+           directive->range()});
+      break;
+    case DirectiveKind::Other:
+      break;
+    }
+
+    if (kind == DirectiveKind::If || kind == DirectiveKind::Elif) {
+      const auto operands = directive->operands();
+      if (operands.empty())
+        malformed(directive->range(), "Missing conditional expression",
+                  missingOperand);
+      for (const auto &token : operands)
+        if (token.kind == tok::ampamp || token.kind == tok::pipepipe)
+          ++logicalOperators;
+    } else if (kind == DirectiveKind::Ifdef || kind == DirectiveKind::Ifndef) {
+      const auto operands = directive->operands();
+      if (operands.empty() || operands.front().kind != tok::raw_identifier)
+        malformed(directive->range(), "Missing macro identifier",
+                  missingOperand);
+    }
+  }
+
+  for (const auto &choice : choices)
+    malformed({choice.start, tokens.back().range.end},
+              "Conditional directive not closed by #endif", badStructure);
+
+  pp.complexity = 1 + pp.branches + pp.elifs + logicalOperators;
+  // Affected metrics prefer the malformed reason; other diagnostics are
+  // still emitted even though a value can carry only one reason.
+  pp.depthReason = badStructure  ? "ambiguous_source_range"
+                   : unsupported ? "unsupported_language_extension"
+                                 : nullptr;
+  pp.complexityReason =
+      missingOperand ? "ambiguous_source_range" : pp.depthReason;
+}
+
+} // namespace lcm

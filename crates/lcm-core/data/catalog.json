@@ -621,7 +621,7 @@
       "definition": "`LCM-PC-v1`で条件ディレクティブと論理演算子を算出",
       "formula_version": "LCM-PC-v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_BRANCH_COUNT",
@@ -634,7 +634,7 @@
       "definition": "if/ifdef/ifndef数",
       "formula_version": "PP_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_ELIF_COUNT",
@@ -647,7 +647,7 @@
       "definition": "#elifディレクティブ数",
       "formula_version": "PP_ELIF_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_DEPENDENCY_COUNT",
@@ -674,7 +674,7 @@
       "definition": "最大ネスト",
       "formula_version": "PP_DEPTH/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_ACTIVE_BRANCH_COUNT",

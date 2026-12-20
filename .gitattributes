@@ -2,3 +2,6 @@
 
 # The bytes of this fixture (CRLF and a lone CR) are the test input.
 tests/fixtures/c/lines/crlf.c -text
+
+# CRLF continuation bytes are part of the test input.
+tests/fixtures/c/pp/conditional_crlf.c -text
