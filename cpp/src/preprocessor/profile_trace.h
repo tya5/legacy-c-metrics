@@ -7,6 +7,7 @@ namespace lcm {
 
 class IndexedMain;
 struct ProfileCorrespondence;
+struct ProfileComplexity;
 
 // Observe preprocessing and AST evidence from one virtual TU.
 llvm::json::Object traceProfile(const BuildProfile &profile);
@@ -16,6 +17,11 @@ llvm::json::Object traceProfile(const BuildProfile &profile);
 llvm::json::Object traceProfile(const BuildProfile &profile,
                                 const IndexedMain &source,
                                 ProfileCorrespondence &correspondence);
+
+// Internal aggregation from the same observation; the JSON return is unchanged.
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileComplexity &complexity);
 
 } // namespace lcm
 #endif

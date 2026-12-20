@@ -4,6 +4,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <string_view>
 #include <vector>
 
 namespace clang {
@@ -33,6 +34,7 @@ struct EvaluationIssue {
 };
 
 struct FunctionEvaluation {
+  static constexpr std::string_view formula = "LCM-BC-v1";
   std::vector<EvaluatedPoint> points;
   std::vector<EvaluationIssue> issues;
   bool covered() const { return issues.empty(); }

@@ -30,31 +30,64 @@ ConditionalRanges outerRanges(ConditionalRanges ranges) {
   return outer;
 }
 
+const char *originName(PointOrigin origin) {
+  switch (origin) {
+  case PointOrigin::Source:
+    return "source_file";
+  case PointOrigin::MacroBody:
+    return "macro_replacement";
+  case PointOrigin::BuiltinOrGenerated:
+    return "builtin_or_generated";
+  case PointOrigin::Unresolved:
+    return "unresolved";
+  }
+  llvm_unreachable("unknown AST point origin");
+}
+
+std::vector<PhysicalEvaluationIssue>
+physicalIssues(const SourceManager &sm,
+               const std::vector<EvaluationIssue> &issues) {
+  std::vector<PhysicalEvaluationIssue> result;
+  for (auto issue : issues) {
+    PhysicalEvaluationIssue record{issue.reason, std::nullopt};
+    if (issue.location.isValid()) {
+      const auto [id, offset] = sm.getDecomposedLoc(issue.location);
+      if (const auto file = sm.getFileEntryRefForID(id))
+        record.location.emplace(file->getName().str(), offset);
+    }
+    result.push_back(std::move(record));
+  }
+  return result;
+}
+
 class Points {
 public:
   Points(const SourceManager &sm, const ConditionalRanges &conditions,
          Array &diagnostics)
       : sm(sm), conditions(conditions), diagnostics(diagnostics) {}
 
-  Object location(llvm::StringRef kind, SourceLocation loc) {
+  Object location(llvm::StringRef kind, SourceLocation loc,
+                  OriginCounts *counts) {
     const auto expansion = sm.getExpansionLoc(loc);
     bool bodySpelling = false;
     for (auto spelling = loc; spelling.isMacroID();
          spelling = sm.getImmediateSpellingLoc(spelling))
       bodySpelling |= sm.isMacroBodyExpansion(spelling);
     const auto spellingLoc = sm.getSpellingLoc(loc);
-    auto spelling = profilePoint(sm, spellingLoc);
-    const auto spellingKind = spelling.getString("kind");
-    const char *origin = "unresolved";
-    if (spellingKind == llvm::StringRef("file"))
-      origin = bodySpelling ? "macro_replacement" : "source_file";
-    else if (spellingKind == llvm::StringRef("builtin") ||
-             spellingKind == llvm::StringRef("command_line") ||
+    ProfilePointKind spellingKind;
+    auto spelling = profilePoint(sm, spellingLoc, &spellingKind);
+    auto origin = PointOrigin::Unresolved;
+    if (spellingKind == ProfilePointKind::File)
+      origin = bodySpelling ? PointOrigin::MacroBody : PointOrigin::Source;
+    else if (spellingKind == ProfilePointKind::Builtin ||
+             spellingKind == ProfilePointKind::CommandLine ||
              (loc.isMacroID() && spellingLoc.isValid() &&
               sm.getBufferName(spellingLoc) == "<scratch space>"))
-      origin = "builtin_or_generated";
+      origin = PointOrigin::BuiltinOrGenerated;
 
-    if (llvm::StringRef(origin) == "unresolved")
+    if (counts)
+      counts->add(origin);
+    if (origin == PointOrigin::Unresolved)
       diagnostics.push_back(
           Object{{"code", "unresolved_origin"},
                  {"message",
@@ -74,7 +107,7 @@ public:
       frame = caller;
     }
     return Object{{"kind", kind},
-                  {"origin", origin},
+                  {"origin", originName(origin)},
                   {"activation", activation(expansion)},
                   {"spelling", std::move(spelling)},
                   {"expansion", profilePoint(sm, expansion)},
@@ -102,7 +135,7 @@ private:
 } // namespace
 
 Array collectAstEvidence(ASTContext &ctx, ConditionalRanges conditions,
-                         Array &diagnostics) {
+                         Array &diagnostics, ComplexityObserver observe) {
   const auto &sm = ctx.getSourceManager();
   conditions = outerRanges(std::move(conditions));
   Points evidence(sm, conditions, diagnostics);
@@ -115,8 +148,14 @@ Array collectAstEvidence(ASTContext &ctx, ConditionalRanges conditions,
     if (at.isInvalid() || !sm.isWrittenInMainFile(at))
       continue;
     Array points;
-    for (auto point : evaluateFunction(*fn).points)
-      points.push_back(evidence.location(point.kind, point.location));
+    const auto evaluation = evaluateFunction(*fn);
+    OriginCounts counts;
+    for (auto point : evaluation.points)
+      points.push_back(evidence.location(point.kind, point.location,
+                                         observe ? &counts : nullptr));
+    if (observe)
+      observe(*fn, summarizeEffective(counts,
+                                      physicalIssues(sm, evaluation.issues)));
     functions.push_back(Object{{"name", fn->getNameAsString()},
                                {"name_location", profilePoint(sm, at)},
                                {"points", std::move(points)}});

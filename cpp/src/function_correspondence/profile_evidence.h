@@ -4,11 +4,13 @@
 #include "function_correspondence/correspondence.h"
 
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <utility>
 
 namespace clang {
 class ASTContext;
+class FunctionDecl;
 class Preprocessor;
 class SourceManager;
 } // namespace clang
@@ -31,11 +33,14 @@ struct ProfileCorrespondence {
 
 // Records only provenance needed for definition identity. It is not used for
 // AST point counting or the published PP event stream.
+using DefinitionObserver =
+    llvm::function_ref<void(const clang::FunctionDecl &, std::size_t)>;
+
 class DefinitionMacroEvidence {
 public:
   void registerWith(clang::Preprocessor &pp);
-  ProfileCorrespondence match(clang::ASTContext &ctx,
-                              const IndexedMain &source);
+  ProfileCorrespondence match(clang::ASTContext &ctx, const IndexedMain &source,
+                              DefinitionObserver observe = nullptr);
 
 private:
   friend class DefinitionCallbacks;

@@ -27,8 +27,10 @@ add_library(lcm_engine SHARED
   src/preprocessor/profile_location.cpp
   src/effective_ast/evidence.cpp
   src/effective_ast/evaluation.cpp
+  src/effective_ast/complexity.cpp
   ${LCM_SOURCE_INDEX_SOURCES}
   ${LCM_FUNCTION_CORRESPONDENCE_SOURCE}
+  src/function_correspondence/complexity.cpp
   src/function_correspondence/profile_evidence.cpp)
 target_include_directories(lcm_engine
   PUBLIC include
@@ -78,6 +80,11 @@ if(LCM_BUILD_SOURCE_TESTS)
   target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangParse clangSema clangAST)
   add_test(NAME ast_function_correspondence
     COMMAND lcm_ast_function_correspondence_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
+  lcm_source_test(lcm_internal_effective_complexity_test ../tests/cpp/internal_effective_complexity_test.cpp
+    ${LCM_PROFILE_TEST_SOURCES})
+  target_link_libraries(lcm_internal_effective_complexity_test PRIVATE clangFrontend clangParse clangSema clangAST)
+  add_test(NAME internal_effective_complexity
+    COMMAND lcm_internal_effective_complexity_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
 endif()
 
 option(LCM_BUILD_EFFECTIVE_AST_TESTS "Build native AST evaluation contract tests" OFF)

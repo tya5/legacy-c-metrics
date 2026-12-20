@@ -1,10 +1,12 @@
 #include "preprocessor/profile_trace.h"
 
 #include "effective_ast/evidence.h"
+#include "function_correspondence/complexity.h"
 #include "function_correspondence/profile_evidence.h"
 #include "preprocessor/profile_location.h"
 
 #include "clang/AST/ASTConsumer.h"
+#include "clang/AST/Decl.h"
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticLex.h"
@@ -20,6 +22,7 @@
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Parse/ParseAST.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/VirtualFileSystem.h"
 
@@ -199,13 +202,51 @@ private:
   Array &ast;
 };
 
-struct CorrespondenceOutput {
+struct InternalOutput {
   const IndexedMain &source;
-  ProfileCorrespondence &result;
+  ProfileCorrespondence *correspondence = nullptr;
+  ProfileComplexity *complexity = nullptr;
 };
 
+void collectComplexity(ASTContext &ctx, ConditionalRanges conditions,
+                       Array &diagnostics, Array &functions,
+                       DefinitionMacroEvidence &macros,
+                       const IndexedMain &source, ProfileComplexity &result) {
+  result.astObserved = true;
+  llvm::DenseMap<const FunctionDecl *, std::size_t> observedDefinitions;
+  functions = collectAstEvidence(
+      ctx, std::move(conditions), diagnostics,
+      [&](const FunctionDecl &fn, EffectiveComplexity evidence) {
+        const auto index = result.effective.size();
+        observedDefinitions.try_emplace(&fn, index);
+        result.effective.push_back({fn.getNameAsString(), std::move(evidence)});
+      });
+  // The matcher numbers its own candidates. At enumeration time map each
+  // candidate to the observed function by identity, not by presumed order.
+  llvm::DenseMap<std::size_t, std::size_t> matchToObserved;
+  const auto matching =
+      macros.match(ctx, source, [&](const FunctionDecl &fn, std::size_t index) {
+        const auto found = observedDefinitions.find(&fn);
+        if (found != observedDefinitions.end())
+          matchToObserved.try_emplace(index, found->second);
+      });
+  result.correspondenceObserved = matching.astObserved;
+  for (const auto &pair : matching.pairs) {
+    const auto found = matchToObserved.find(pair.effectiveIndex);
+    // A proved pair has a Clang definition in this session. Preserve that
+    // fact even if the point producer supplied no corresponding evidence.
+    if (found == matchToObserved.end()) {
+      result.source[pair.sourceIndex].effectiveIndex = result.effective.size();
+      result.effective.push_back(
+          {matching.definitions[pair.effectiveIndex].name, {}});
+    } else {
+      result.source[pair.sourceIndex].effectiveIndex = found->second;
+    }
+  }
+}
+
 llvm::json::Object traceProfileImpl(const BuildProfile &profile,
-                                    CorrespondenceOutput *output) {
+                                    InternalOutput *output) {
   Array events, diagnostics, astDiagnostics, functions;
   ConditionalRanges conditions;
   DefinitionMacroEvidence definitionMacros;
@@ -264,11 +305,17 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
     ParseAST(compiler.getSema());
     pp.EndSourceFile();
     if (!compiler.getDiagnostics().hasErrorOccurred()) {
-      functions = collectAstEvidence(compiler.getASTContext(),
-                                     std::move(conditions), astDiagnostics);
-      if (output)
-        output->result =
-            definitionMacros.match(compiler.getASTContext(), output->source);
+      if (output && output->complexity) {
+        collectComplexity(compiler.getASTContext(), std::move(conditions),
+                          astDiagnostics, functions, definitionMacros,
+                          output->source, *output->complexity);
+      } else {
+        functions = collectAstEvidence(compiler.getASTContext(),
+                                       std::move(conditions), astDiagnostics);
+        if (output && output->correspondence)
+          *output->correspondence =
+              definitionMacros.match(compiler.getASTContext(), output->source);
+      }
     }
   }
   const char *ppStatus = diagnostics.empty() ? "complete" : "partial";
@@ -295,8 +342,28 @@ llvm::json::Object traceProfile(const BuildProfile &profile,
                                 const IndexedMain &source,
                                 ProfileCorrespondence &correspondence) {
   correspondence = {};
-  CorrespondenceOutput output{source, correspondence};
+  InternalOutput output{source, &correspondence};
   return traceProfileImpl(profile, &output);
+}
+
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileComplexity &complexity) {
+  complexity = {};
+  for (const auto &function : source.index().functions)
+    complexity.source.push_back({function.complexity, std::nullopt, {}});
+  InternalOutput output{source, nullptr, &complexity};
+  auto trace = traceProfileImpl(profile, &output);
+  for (auto &row : complexity.source) {
+    const auto *match =
+        row.effectiveIndex ? &complexity.effective[*row.effectiveIndex].evidence
+                           : nullptr;
+    row.difference = compareComplexity(
+        complexity.astObserved, complexity.correspondenceObserved,
+        row.source.value, BranchComplexity::formula, match,
+        FunctionEvaluation::formula);
+  }
+  return trace;
 }
 
 } // namespace lcm

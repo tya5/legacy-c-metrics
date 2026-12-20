@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace lcm {
@@ -44,6 +45,7 @@ struct ComplexityFailure {
   SourceRange range;
 };
 struct BranchComplexity {
+  static constexpr std::string_view formula = "LCM-BC-v1";
   std::optional<int64_t> value;
   std::optional<ComplexityFailure> failure;
 };

@@ -182,7 +182,8 @@ void DefinitionMacroEvidence::observe(const Preprocessor &pp,
 }
 
 ProfileCorrespondence
-DefinitionMacroEvidence::match(ASTContext &ctx, const IndexedMain &source) {
+DefinitionMacroEvidence::match(ASTContext &ctx, const IndexedMain &source,
+                               DefinitionObserver observe) {
   ProfileCorrespondence result;
   const auto &sm = ctx.getSourceManager();
   if (manager != &sm || !complete)
@@ -208,6 +209,8 @@ DefinitionMacroEvidence::match(ASTContext &ctx, const IndexedMain &source) {
       macros = overlaps(exact, proof->declaration, proof->bodyOpen)
                    ? HeaderMacroEvidence::Expansion
                    : HeaderMacroEvidence::NoExpansion;
+    if (observe)
+      observe(*fn, result.definitions.size());
     result.definitions.push_back({fn->getNameAsString(), proof, macros});
   }
 

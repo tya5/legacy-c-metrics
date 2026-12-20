@@ -10,9 +10,12 @@ class SourceManager;
 
 namespace lcm {
 
+enum class ProfilePointKind { File, Builtin, CommandLine, Unresolved };
+
 std::string portableProfilePath(llvm::StringRef path);
 llvm::json::Object profilePoint(const clang::SourceManager &sm,
-                                clang::SourceLocation fileLoc);
+                                clang::SourceLocation fileLoc,
+                                ProfilePointKind *kind = nullptr);
 
 } // namespace lcm
 #endif
