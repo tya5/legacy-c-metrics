@@ -26,6 +26,7 @@ add_library(lcm_engine SHARED
   src/preprocessor/profile_trace.cpp
   src/preprocessor/profile_location.cpp
   src/effective_ast/evidence.cpp
+  src/effective_ast/evaluation.cpp
   ${LCM_SOURCE_INDEX_SOURCES}
   ${LCM_FUNCTION_CORRESPONDENCE_SOURCE}
   src/function_correspondence/profile_evidence.cpp)
@@ -77,4 +78,20 @@ if(LCM_BUILD_SOURCE_TESTS)
   target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangParse clangSema clangAST)
   add_test(NAME ast_function_correspondence
     COMMAND lcm_ast_function_correspondence_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
+endif()
+
+option(LCM_BUILD_EFFECTIVE_AST_TESTS "Build native AST evaluation contract tests" OFF)
+if(LCM_BUILD_EFFECTIVE_AST_TESTS)
+  enable_testing()
+  add_executable(lcm_effective_evaluation_test
+    ../tests/cpp/effective_evaluation_test.cpp
+    src/effective_ast/evaluation.cpp)
+  target_include_directories(lcm_effective_evaluation_test
+    PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
+  target_compile_definitions(lcm_effective_evaluation_test PRIVATE ${LLVM_DEFINITIONS})
+  if(NOT LLVM_ENABLE_RTTI)
+    target_compile_options(lcm_effective_evaluation_test PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/GR-,-fno-rtti>)
+  endif()
+  target_link_libraries(lcm_effective_evaluation_test PRIVATE clangTooling)
+  add_test(NAME effective_evaluation COMMAND lcm_effective_evaluation_test)
 endif()

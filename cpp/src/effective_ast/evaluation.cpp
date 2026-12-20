@@ -1,0 +1,321 @@
+#include "effective_ast/evaluation.h"
+
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/TypeLoc.h"
+#include "clang/Basic/SourceManager.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <algorithm>
+
+namespace lcm {
+namespace {
+
+using namespace clang;
+using Worklist = llvm::SmallVector<const Stmt *, 32>;
+
+void collectPoint(const Stmt &stmt, std::vector<EvaluatedPoint> &points) {
+  const auto emit = [&](llvm::StringRef kind, SourceLocation at) {
+    points.push_back({kind, at});
+  };
+  if (const auto *s = llvm::dyn_cast<IfStmt>(&stmt))
+    emit("if", s->getIfLoc());
+  else if (const auto *s = llvm::dyn_cast<ForStmt>(&stmt))
+    emit("for", s->getForLoc());
+  else if (const auto *s = llvm::dyn_cast<WhileStmt>(&stmt))
+    emit("while", s->getWhileLoc());
+  else if (const auto *s = llvm::dyn_cast<DoStmt>(&stmt))
+    emit("do", s->getDoLoc());
+  else if (const auto *s = llvm::dyn_cast<CaseStmt>(&stmt))
+    emit("case", s->getCaseLoc());
+  else if (const auto *s = llvm::dyn_cast<DefaultStmt>(&stmt))
+    emit("default", s->getDefaultLoc());
+  else if (const auto *s = llvm::dyn_cast<AbstractConditionalOperator>(&stmt))
+    emit("conditional", s->getQuestionLoc());
+  else if (const auto *s = llvm::dyn_cast<BinaryOperator>(&stmt)) {
+    if (s->getOpcode() == BO_LAnd)
+      emit("logical_and", s->getOperatorLoc());
+    else if (s->getOpcode() == BO_LOr)
+      emit("logical_or", s->getOperatorLoc());
+  }
+}
+
+// AST children of selection forms include syntax that is not evaluated. Both
+// the point walk and the detection-only walk must follow only the chosen arm.
+const Expr *selectedAlternative(const Stmt &stmt) {
+  if (const auto *generic = llvm::dyn_cast<GenericSelectionExpr>(&stmt))
+    return generic->getResultExpr();
+  if (const auto *choose = llvm::dyn_cast<ChooseExpr>(&stmt))
+    return choose->getChosenSubExpr();
+  return nullptr;
+}
+
+bool ordinaryExpressionLeaf(const Stmt &stmt) {
+  return llvm::isa<DeclRefExpr, IntegerLiteral, FloatingLiteral,
+                   CharacterLiteral, StringLiteral>(&stmt);
+}
+
+bool hasNoWrittenTypeOrExpressionChildren(const Stmt &stmt) {
+  // Only known terminal syntax. An empty children() range alone does not
+  // prove this: some AST nodes carry a separate TypeSourceInfo or bound.
+  return ordinaryExpressionLeaf(stmt) || llvm::isa<AddrLabelExpr>(&stmt);
+}
+
+// Deliberate allow-list: walking the children of new/extension nodes may
+// remain useful evidence but cannot by itself establish coverage.
+bool ordinaryChildren(const Stmt &s) {
+  return ordinaryExpressionLeaf(s) ||
+         llvm::isa<CompoundStmt, NullStmt, LabelStmt, IfStmt, SwitchStmt,
+                   DefaultStmt, ForStmt, WhileStmt, DoStmt, GotoStmt,
+                   ContinueStmt, BreakStmt, ReturnStmt, ImaginaryLiteral,
+                   ParenExpr, UnaryOperator, BinaryOperator,
+                   AbstractConditionalOperator, OpaqueValueExpr,
+                   ImplicitCastExpr, CallExpr, ArraySubscriptExpr, MemberExpr,
+                   InitListExpr, ImplicitValueInitExpr, ConstantExpr>(&s);
+}
+
+enum class TypeUse {
+  Declaration,
+  Sizeof,
+  DetectionOnly,
+  OptionalSizeofOperand
+};
+
+class Walker {
+public:
+  explicit Walker(const FunctionDecl &fn)
+      : ctx(fn.getASTContext()), sm(ctx.getSourceManager()),
+        fallback(fn.getLocation()) {}
+
+  FunctionEvaluation evaluate(const FunctionDecl &fn) {
+    result.points.push_back({"base", fn.getLocation()});
+    Worklist pending{fn.getBody()};
+    const auto first = pending.size();
+    inspectType(fn.getTypeSourceInfo(), fn.getLocation(),
+                TypeUse::DetectionOnly, pending);
+    checkAttrs(fn);
+    for (const auto *param : fn.parameters()) {
+      checkAttrs(*param);
+      inspectType(param->getTypeSourceInfo(), param->getLocation(),
+                  TypeUse::Declaration, pending);
+    }
+    std::reverse(pending.begin() + first, pending.end());
+    llvm::DenseSet<const Stmt *> visited;
+    while (!pending.empty()) {
+      const auto *stmt = pending.pop_back_val();
+      if (!stmt || !visited.insert(stmt).second)
+        continue;
+      collectPoint(*stmt, result.points);
+      const auto firstChild = pending.size();
+      appendEvaluatedChildren(*stmt, pending);
+      std::reverse(pending.begin() + firstChild, pending.end());
+    }
+    return std::move(result);
+  }
+
+private:
+  void note(EvaluationUncertainty reason, SourceLocation at) {
+    result.issues.push_back(
+        {reason, sm.getExpansionLoc(at.isValid() ? at : fallback)});
+  }
+
+  void checkAttrs(const Decl &decl) {
+    // Attributes are not traversed as expressions here; their evaluation
+    // semantics are not part of the covered subset.
+    if (decl.hasAttrs())
+      note(EvaluationUncertainty::UnsupportedDeclaration, decl.getLocation());
+  }
+
+  void inspectType(const TypeSourceInfo *info, SourceLocation at, TypeUse use,
+                   Worklist &pending) {
+    if (!info) {
+      note(EvaluationUncertainty::UnsupportedType, at);
+      return;
+    }
+    bool behindPointer = false;
+    // Inspect only the written declarator spine, not a canonical type or any
+    // type reached through an alias or a nested prototype's parameters.
+    for (auto loc = info->getTypeLoc(); loc; loc = loc.getNextTypeLoc()) {
+      if (auto array = loc.getAs<VariableArrayTypeLoc>()) {
+        const auto *size = array.getSizeExpr();
+        const auto bracket = array.getLBracketLoc();
+        if (!size || bracket.isInvalid()) {
+          note(EvaluationUncertainty::UnsupportedType, at);
+          continue;
+        }
+        // A fixed dimension around a VLA may itself have VariableArrayType.
+        if (size->isIntegerConstantExpr(ctx))
+          continue;
+        if ((use == TypeUse::Sizeof && behindPointer) ||
+            use == TypeUse::OptionalSizeofOperand)
+          note(EvaluationUncertainty::OptionalSizeofBound, bracket);
+        else if (use == TypeUse::Sizeof || use == TypeUse::Declaration)
+          pending.push_back(size);
+        else
+          note(EvaluationUncertainty::UnsupportedType, bracket);
+      } else if (loc.getAs<PointerTypeLoc>()) {
+        behindPointer = true;
+      } else if (loc.getAs<TypedefTypeLoc>()) {
+        // A typedef use never evaluates the expression that defined it again.
+        break;
+      } else if (!(loc.getAs<AdjustedTypeLoc>() ||
+                   loc.getAs<DecayedTypeLoc>() ||
+                   loc.getAs<QualifiedTypeLoc>() || loc.getAs<ParenTypeLoc>() ||
+                   loc.getAs<BuiltinTypeLoc>() ||
+                   loc.getAs<ElaboratedTypeLoc>() ||
+                   loc.getAs<RecordTypeLoc>() || loc.getAs<EnumTypeLoc>() ||
+                   loc.getAs<ConstantArrayTypeLoc>() ||
+                   loc.getAs<IncompleteArrayTypeLoc>() ||
+                   loc.getAs<FunctionProtoTypeLoc>() ||
+                   loc.getAs<FunctionNoProtoTypeLoc>())) {
+        note(EvaluationUncertainty::UnsupportedType,
+             loc.getBeginLoc().isValid() ? loc.getBeginLoc() : at);
+        break;
+      }
+    }
+  }
+
+  void appendDeclarationChildren(const DeclStmt &stmt, TypeUse use,
+                                 Worklist &pending) {
+    for (const auto *decl : stmt.decls()) {
+      if (use == TypeUse::Declaration)
+        checkAttrs(*decl);
+      if (auto *var = llvm::dyn_cast<VarDecl>(decl)) {
+        inspectType(var->getTypeSourceInfo(), var->getLocation(), use, pending);
+        // A static-storage initializer does not run on function entry.
+        if (const auto *init = var->getInit(); init && var->hasLocalStorage())
+          pending.push_back(init);
+      } else if (auto *alias = llvm::dyn_cast<TypedefDecl>(decl)) {
+        inspectType(alias->getTypeSourceInfo(), alias->getLocation(), use,
+                    pending);
+      } else if (!llvm::isa<FunctionDecl, EnumDecl, StaticAssertDecl>(decl)) {
+        // E.g. a GNU block-scope record containing variably modified members.
+        note(EvaluationUncertainty::UnsupportedDeclaration,
+             decl->getLocation());
+      }
+    }
+  }
+
+  void scanUnevaluatedSizeofOperand(const Expr &expr) {
+    // Normally none of this tree is evaluated. Detect newly written VLA
+    // bounds whose value cannot affect sizeof, without counting ordinary ?:,
+    // && or || in the fixed-size operand. Do not follow alias-use types.
+    Worklist pending{&expr};
+    llvm::DenseSet<const Stmt *> visited;
+    while (!pending.empty()) {
+      const auto *stmt = pending.pop_back_val();
+      if (!stmt || !visited.insert(stmt).second)
+        continue;
+      if (const auto *trait = llvm::dyn_cast<UnaryExprOrTypeTraitExpr>(stmt)) {
+        if (trait->getKind() == UETT_SizeOf) {
+          if (trait->isArgumentType())
+            inspectType(trait->getArgumentTypeInfo(), trait->getOperatorLoc(),
+                        TypeUse::OptionalSizeofOperand, pending);
+          else
+            pending.push_back(trait->getArgumentExpr());
+        }
+        continue;
+      }
+      if (hasNoWrittenTypeOrExpressionChildren(*stmt))
+        continue;
+      if (const auto *selected = selectedAlternative(*stmt)) {
+        pending.push_back(selected);
+        continue;
+      }
+      if (const auto *label = llvm::dyn_cast<CaseStmt>(stmt)) {
+        pending.push_back(label->getSubStmt());
+        continue;
+      }
+      if (const auto *decls = llvm::dyn_cast<DeclStmt>(stmt)) {
+        appendDeclarationChildren(*decls, TypeUse::OptionalSizeofOperand,
+                                  pending);
+        continue;
+      }
+      if (const auto *cast = llvm::dyn_cast<ExplicitCastExpr>(stmt)) {
+        inspectType(cast->getTypeInfoAsWritten(), cast->getExprLoc(),
+                    TypeUse::OptionalSizeofOperand, pending);
+      } else if (const auto *literal =
+                     llvm::dyn_cast<CompoundLiteralExpr>(stmt)) {
+        inspectType(literal->getTypeSourceInfo(), literal->getExprLoc(),
+                    TypeUse::OptionalSizeofOperand, pending);
+      } else if (!ordinaryChildren(*stmt) && !llvm::isa<StmtExpr>(stmt)) {
+        // Unhandled forms may carry TypeLocs outside their expression children.
+        note(EvaluationUncertainty::UnsupportedExpression, stmt->getBeginLoc());
+        continue;
+      }
+      for (const auto *child : stmt->children())
+        pending.push_back(child);
+    }
+  }
+
+  void appendEvaluatedChildren(const Stmt &stmt, Worklist &pending) {
+    if (const auto *decls = llvm::dyn_cast<DeclStmt>(&stmt)) {
+      appendDeclarationChildren(*decls, TypeUse::Declaration, pending);
+      return;
+    }
+    if (const auto *trait = llvm::dyn_cast<UnaryExprOrTypeTraitExpr>(&stmt)) {
+      if (trait->getKind() == UETT_AlignOf ||
+          trait->getKind() == UETT_PreferredAlignOf)
+        return;
+      if (trait->getKind() != UETT_SizeOf) {
+        note(EvaluationUncertainty::UnsupportedExpression,
+             trait->getOperatorLoc());
+      } else if (trait->isArgumentType()) {
+        inspectType(trait->getArgumentTypeInfo(), trait->getOperatorLoc(),
+                    TypeUse::Sizeof, pending);
+      } else if (trait->getTypeOfArgument()->isVariableArrayType()) {
+        pending.push_back(trait->getArgumentExpr());
+      } else {
+        scanUnevaluatedSizeofOperand(*trait->getArgumentExpr());
+      }
+      return;
+    }
+    if (const auto *selected = selectedAlternative(stmt)) {
+      // Keep the coverage policy for the GNU extension independent of the
+      // positive evidence that only its selected expression is evaluated.
+      if (llvm::isa<ChooseExpr>(stmt))
+        note(EvaluationUncertainty::UnsupportedExpression, stmt.getBeginLoc());
+      pending.push_back(selected);
+      return;
+    }
+    if (const auto *label = llvm::dyn_cast<CaseStmt>(&stmt)) {
+      // The label is a decision point; the integral constant expression is
+      // not evaluated when dispatching the switch.
+      pending.push_back(label->getSubStmt());
+      return;
+    }
+    if (const auto *cast = llvm::dyn_cast<ExplicitCastExpr>(&stmt)) {
+      if (cast->getTypeAsWritten()->isVariablyModifiedType())
+        note(EvaluationUncertainty::VariablyModifiedCast, cast->getExprLoc());
+      else
+        inspectType(cast->getTypeInfoAsWritten(), cast->getExprLoc(),
+                    TypeUse::DetectionOnly, pending);
+    } else if (const auto *literal =
+                   llvm::dyn_cast<CompoundLiteralExpr>(&stmt)) {
+      inspectType(literal->getTypeSourceInfo(), literal->getExprLoc(),
+                  TypeUse::DetectionOnly, pending);
+    } else if (!ordinaryChildren(stmt) ||
+               (llvm::isa<CallExpr>(stmt) &&
+                llvm::cast<CallExpr>(stmt).getBuiltinCallee())) {
+      note(EvaluationUncertainty::UnsupportedExpression, stmt.getBeginLoc());
+    }
+    for (const auto *child : stmt.children())
+      pending.push_back(child);
+  }
+
+  const ASTContext &ctx;
+  const SourceManager &sm;
+  SourceLocation fallback;
+  FunctionEvaluation result;
+};
+
+} // namespace
+
+FunctionEvaluation evaluateFunction(const FunctionDecl &fn) {
+  return Walker(fn).evaluate(fn);
+}
+
+} // namespace lcm

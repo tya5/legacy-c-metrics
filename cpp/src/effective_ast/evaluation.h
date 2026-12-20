@@ -1,0 +1,46 @@
+#ifndef LCM_EFFECTIVE_AST_EVALUATION_H
+#define LCM_EFFECTIVE_AST_EVALUATION_H
+
+#include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/StringRef.h"
+
+#include <vector>
+
+namespace clang {
+class FunctionDecl;
+}
+
+namespace lcm {
+
+struct EvaluatedPoint {
+  llvm::StringRef kind;
+  clang::SourceLocation
+      location; // Keep macro ancestry for origin classification.
+};
+
+enum class EvaluationUncertainty {
+  OptionalSizeofBound,
+  VariablyModifiedCast,
+  UnsupportedType,
+  UnsupportedExpression,
+  UnsupportedDeclaration,
+};
+
+struct EvaluationIssue {
+  EvaluationUncertainty reason;
+  clang::SourceLocation
+      location; // Physical outer expansion, not presumed location.
+};
+
+struct FunctionEvaluation {
+  std::vector<EvaluatedPoint> points;
+  std::vector<EvaluationIssue> issues;
+  bool covered() const { return issues.empty(); }
+};
+
+// Internal only. Coverage describes evaluation-context handling, not spelling
+// origin, Clang/PP status, or public availability. Requires a valid definition.
+FunctionEvaluation evaluateFunction(const clang::FunctionDecl &fn);
+
+} // namespace lcm
+#endif

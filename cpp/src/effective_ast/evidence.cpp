@@ -1,14 +1,10 @@
 #include "effective_ast/evidence.h"
+#include "effective_ast/evaluation.h"
 #include "preprocessor/profile_location.h"
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
-#include "clang/AST/Expr.h"
-#include "clang/AST/Stmt.h"
-#include "clang/AST/TypeLoc.h"
 #include "clang/Basic/SourceManager.h"
-#include "llvm/ADT/DenseSet.h"
-#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <iterator>
@@ -103,59 +99,6 @@ private:
   Array &diagnostics;
 };
 
-void collectPoint(const Stmt &stmt, Points &evidence, Array &points) {
-  const auto emit = [&](llvm::StringRef kind, SourceLocation at) {
-    points.push_back(evidence.location(kind, at));
-  };
-  if (const auto *s = llvm::dyn_cast<IfStmt>(&stmt))
-    emit("if", s->getIfLoc());
-  else if (const auto *s = llvm::dyn_cast<ForStmt>(&stmt))
-    emit("for", s->getForLoc());
-  else if (const auto *s = llvm::dyn_cast<WhileStmt>(&stmt))
-    emit("while", s->getWhileLoc());
-  else if (const auto *s = llvm::dyn_cast<DoStmt>(&stmt))
-    emit("do", s->getDoLoc());
-  else if (const auto *s = llvm::dyn_cast<CaseStmt>(&stmt))
-    emit("case", s->getCaseLoc());
-  else if (const auto *s = llvm::dyn_cast<DefaultStmt>(&stmt))
-    emit("default", s->getDefaultLoc());
-  else if (const auto *s = llvm::dyn_cast<AbstractConditionalOperator>(&stmt))
-    emit("conditional", s->getQuestionLoc());
-  else if (const auto *s = llvm::dyn_cast<BinaryOperator>(&stmt)) {
-    if (s->getOpcode() == BO_LAnd)
-      emit("logical_and", s->getOperatorLoc());
-    else if (s->getOpcode() == BO_LOr)
-      emit("logical_or", s->getOperatorLoc());
-  }
-}
-
-// DeclStmt's default child iterator mixes variable-array sizes with variable
-// initializers. A VariableArrayType can even wrap a fixed dimension when its
-// elements have variable size. Use one written-type path for both direct and
-// pointer-nested arrays, testing each dimension separately; keep initializers
-// as normal expression children, not subject to the bound-only filter.
-void appendDeclarationChildren(const DeclStmt &stmt, const ASTContext &ctx,
-                               llvm::SmallVectorImpl<const Stmt *> &remaining) {
-  for (const auto *decl : stmt.decls()) {
-    const auto *var = llvm::dyn_cast<VarDecl>(decl);
-    const TypeSourceInfo *source = var ? var->getTypeSourceInfo() : nullptr;
-    if (const auto *alias = llvm::dyn_cast<TypedefDecl>(decl))
-      source = alias->getTypeSourceInfo();
-    if (source) {
-      for (auto loc = source->getTypeLoc(); loc; loc = loc.getNextTypeLoc()) {
-        const auto array = loc.getAs<VariableArrayTypeLoc>();
-        if (!array || array.getLBracketLoc().isInvalid())
-          continue;
-        const auto *size = array.getSizeExpr();
-        if (size && !size->isIntegerConstantExpr(ctx))
-          remaining.push_back(size);
-      }
-    }
-    if (var && var->getInit())
-      remaining.push_back(var->getInit());
-  }
-}
-
 } // namespace
 
 Array collectAstEvidence(ASTContext &ctx, ConditionalRanges conditions,
@@ -172,25 +115,8 @@ Array collectAstEvidence(ASTContext &ctx, ConditionalRanges conditions,
     if (at.isInvalid() || !sm.isWrittenInMainFile(at))
       continue;
     Array points;
-    points.push_back(evidence.location("base", fn->getLocation()));
-    llvm::SmallVector<const Stmt *, 32> remaining{fn->getBody()};
-    llvm::DenseSet<const Stmt *> visited;
-    while (!remaining.empty()) {
-      const auto *stmt = remaining.pop_back_val();
-      if (!stmt || !visited.insert(stmt).second)
-        continue;
-      // The same node can be shared e.g. by GNU's omitted-middle conditional.
-      // Separate AST nodes from separate expansions are never deduplicated by
-      // spelling.
-      collectPoint(*stmt, evidence, points);
-      const auto firstChild = remaining.size();
-      if (const auto *declarations = llvm::dyn_cast<DeclStmt>(stmt))
-        appendDeclarationChildren(*declarations, ctx, remaining);
-      else
-        for (const auto *child : stmt->children())
-          remaining.push_back(child);
-      std::reverse(remaining.begin() + firstChild, remaining.end());
-    }
+    for (auto point : evaluateFunction(*fn).points)
+      points.push_back(evidence.location(point.kind, point.location));
     functions.push_back(Object{{"name", fn->getNameAsString()},
                                {"name_location", profilePoint(sm, at)},
                                {"points", std::move(points)}});
