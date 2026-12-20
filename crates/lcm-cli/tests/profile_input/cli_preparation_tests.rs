@@ -142,6 +142,109 @@ fn explicit_metadata_cli_shape_reuses_argv_projection_and_distinguishes_both_con
     }
 }
 
+// #34: fixed-main S/P must preserve the old source-only result. The singleton
+// listed leaf is missing, so the existing handoff dispatches v3, not a profile.
+#[test]
+fn fixed_source_acceptance_matches_argv_and_list_without_profile() {
+    let case = Case::new();
+    let root = case.tree.0.join("tree");
+    let main = root.join(DISPLAY);
+    fs::remove_file(main.with_file_name("leaf.h")).unwrap();
+    fs::write(
+        &main,
+        include_bytes!("../../../../tests/fixtures/c/profile/fixed-source/main.c"),
+    )
+    .unwrap();
+    const LIST: &str = "meta/sources.txt";
+    case.tree.write(LIST, b"proj/src/main.c\n");
+
+    let argv = crate::analyze::run(Some(&root), &[main]).unwrap();
+    let jobs = crate::source_list::prepare(Some(&root), &case.tree.0.join(LIST)).unwrap();
+    let list = crate::analyze::run_jobs(
+        jobs.into_iter()
+            .map(|job| Ok((job.path, job.display.to_string()))),
+    )
+    .unwrap();
+    let mut old_bytes = [Vec::new(), Vec::new()];
+    for (result, bytes) in [argv, list].iter().zip(&mut old_bytes) {
+        write_document(
+            bytes,
+            &success_envelope("analyze", &result.snapshot, &result.diagnostics),
+        )
+        .unwrap();
+    }
+    assert_eq!(old_bytes[0], old_bytes[1]);
+    let baseline: Value = serde_json::from_slice(&old_bytes[0]).unwrap();
+    let (exit, _, fixed) = case.run(&Engine::load().unwrap());
+    assert_eq!(exit, 0);
+    for record in [&baseline, &fixed] {
+        assert_eq!(record["lcm_output_version"], 1);
+        assert_eq!(record["status"], "partial");
+        assert_eq!(record["error"], Value::Null);
+        assert_eq!(record["result"]["snapshot_schema_version"], 2);
+    }
+    // Full typed projection, including metric availability, formula, entity
+    // IDs, and absence of profile values, must be identical to the old modes.
+    assert_eq!(fixed["result"], baseline["result"]);
+    let file = &fixed["result"]["files"][0];
+    assert_eq!(file["path"], DISPLAY);
+    assert_eq!(file["analysis_status"], "partial");
+    assert_eq!(
+        file["input_hash"],
+        "sha256:60fba8300a9d9a1bc7d809ce32ed94567a4edc081ca15bf40cd9a0f83b6eb13c"
+    );
+    let functions = file["functions"].as_array().unwrap();
+    assert_eq!(functions.len(), 2);
+    for (function, id, start, end, complexity) in [
+        (
+            &functions[0],
+            r#"["proj/src/main.c",[3,1],"int kept ( int x )",[[2,1]]]"#,
+            3,
+            6,
+            json!(2),
+        ),
+        (
+            &functions[1],
+            r#"["proj/src/main.c",[8,1],"int uncertain ( void )",[]]"#,
+            8,
+            11,
+            Value::Null,
+        ),
+    ] {
+        assert_eq!(function["id"], id);
+        assert_eq!(
+            function["source_range"],
+            json!({"start":[start,1], "end":[end,1]})
+        );
+        assert_eq!(function["values"][0]["metric_id"], "FUNCTION_LOC");
+        assert_eq!(function["values"][0]["value"], 4);
+        assert_eq!(function["values"][1]["metric_id"], "S_COMPLEXITY");
+        assert_eq!(function["values"][1]["value"], complexity);
+    }
+    for (id, expected) in [("LOC", 11), ("P_COMPLEXITY", 2)] {
+        let metric = file["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|metric| metric["metric_id"] == id)
+            .unwrap();
+        assert_eq!(metric["value"], expected);
+    }
+    let old_diagnostics = baseline["diagnostics"].as_array().unwrap();
+    let fixed_diagnostics = fixed["diagnostics"].as_array().unwrap();
+    assert_eq!(old_diagnostics.len(), 1);
+    assert_eq!(
+        old_diagnostics[0]["code"],
+        "source_complexity_unproven_syntax"
+    );
+    assert_eq!(old_diagnostics[0]["path"], DISPLAY);
+    assert_eq!(fixed_diagnostics.len(), 2);
+    assert_eq!(&fixed_diagnostics[..1], old_diagnostics);
+    assert_eq!(fixed_diagnostics[1]["code"], "listed_dependency_missing");
+    assert_eq!(fixed_diagnostics[1]["path"], DISPLAY);
+    assert_eq!(fixed_diagnostics[1]["source_range"], Value::Null);
+}
+
 #[test]
 fn input_failures_have_no_snapshot_and_unsupported_is_not_malformed() {
     let case = Case::new();
