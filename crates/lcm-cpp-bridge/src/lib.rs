@@ -13,8 +13,11 @@ pub const ABI_VERSION: u32 = match u32::from_str_radix(env!("LCM_ABI_VERSION"), 
     Err(_) => panic!("LCM_ABI_VERSION is not a number"),
 };
 
-const REQUEST_VERSION: u32 = 1;
-const RESULT_VERSION: u32 = 3;
+mod profile;
+pub use profile::*;
+
+const REQUEST_VERSION: u32 = 2;
+const RESULT_VERSION: u32 = 4;
 
 #[repr(C)]
 struct LcmStatus {
@@ -44,15 +47,17 @@ pub enum BridgeError {
 #[derive(Debug, Serialize, JsonSchema)]
 struct EngineRequest {
     request_version: u32,
+    #[serde(flatten)]
     mode: Mode,
-    /// Absolute path of the source file.
-    path: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum Mode {
-    SourceOnly,
+    /// Real file read from disk.
+    SourceOnly { path: String },
+    /// Relative virtual file in the profile's explicit snapshot.
+    ProfileTrace { path: String, profile: BuildProfile },
 }
 
 /// Result of a source-only `lcm_analyze_file` (`schemas/engine-result.schema.json`).
@@ -66,6 +71,8 @@ pub struct SourceOnlyResult {
     pub values: Vec<EngineValue>,
     pub functions: Vec<EngineFunction>,
     pub diagnostics: Vec<EngineDiagnostic>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub profile: Option<ProfileTrace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -103,7 +110,7 @@ pub struct EngineValue {
     pub measurement: Measurement,
 }
 
-/// Source-only result v3 cannot encode an unknown measurement with a numeric value.
+/// The engine result cannot encode an unknown measurement with a numeric value.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Measurement {
@@ -128,10 +135,28 @@ impl Engine {
         let path = path
             .to_str()
             .ok_or_else(|| BridgeError::PathNotUtf8(path.display().to_string()))?;
+        self.analyze(Mode::SourceOnly {
+            path: path.to_owned(),
+        })
+    }
+
+    /// Internal profile observation; not exposed by the CLI.
+    pub fn observe_profile(
+        &self,
+        path: &str,
+        profile: BuildProfile,
+    ) -> Result<SourceOnlyResult, BridgeError> {
+        self.analyze(Mode::ProfileTrace {
+            path: path.to_owned(),
+            profile,
+        })
+    }
+
+    fn analyze(&self, mode: Mode) -> Result<SourceOnlyResult, BridgeError> {
+        let with_profile = matches!(mode, Mode::ProfileTrace { .. });
         let request = EngineRequest {
             request_version: REQUEST_VERSION,
-            mode: Mode::SourceOnly,
-            path: path.to_string(),
+            mode,
         };
         let request = CString::new(serde_json::to_string(&request).expect("request serializes"))
             .map_err(|err| BridgeError::InvalidResult(err.to_string()))?;
@@ -172,6 +197,11 @@ impl Engine {
                 "unsupported result_version {}",
                 parsed.result_version
             )));
+        }
+        if with_profile != parsed.profile.is_some() {
+            return Err(BridgeError::InvalidResult(
+                "profile record does not match request mode".into(),
+            ));
         }
         Ok(parsed)
     }

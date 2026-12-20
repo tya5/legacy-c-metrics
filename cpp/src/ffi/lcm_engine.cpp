@@ -1,5 +1,6 @@
 #include "lcm/lcm_engine.h"
 
+#include "preprocessor/profile_trace.h"
 #include "source_index/source_index.h"
 
 #include "clang/Basic/Version.h"
@@ -16,8 +17,8 @@
 
 namespace {
 
-constexpr int64_t kRequestVersion = 1;
-constexpr int64_t kResultVersion = 3;
+constexpr int64_t kRequestVersion = 2;
+constexpr int64_t kResultVersion = 4;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -29,8 +30,8 @@ lcm_status makeStatus(int32_t code, const char *message) {
   return lcm_status{code, message};
 }
 
-// v3 carries either a numeric result or an explicit reason, never a
-// placeholder count for a metric that could not be determined.
+// The internal result carries either a numeric result or an explicit reason,
+// never a placeholder count for a metric that could not be determined.
 llvm::json::Object sourceMetricValue(llvm::StringRef id, llvm::StringRef scope,
                                      int64_t value,
                                      const char *reason = nullptr) {
@@ -62,19 +63,31 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     return makeStatus(kInvalidRequest, "request must be a JSON object");
   if (request->getInteger("request_version") != kRequestVersion)
     return makeStatus(kInvalidRequest, "unsupported request_version");
-  if (request->getString("mode") != llvm::StringRef("source_only"))
-    return makeStatus(kInvalidRequest, "unsupported mode");
-  std::optional<llvm::StringRef> path = request->getString("path");
-  if (!path || path->empty())
+  const auto mode = request->getString("mode");
+  const auto path = request->getString("path");
+  if (!path || path->empty() || path->contains('\0'))
     return makeStatus(kInvalidRequest, "path must be a non-empty string");
 
-  // The file is read once; the hash and the lexer see the same bytes.
-  llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> file =
-      llvm::MemoryBuffer::getFile(*path, /*IsText=*/false,
-                                  /*RequiresNullTerminator=*/false);
-  if (!file)
-    return makeStatus(kUnreadableFile, "cannot read the source file");
-  llvm::StringRef text = (*file)->getBuffer();
+  std::unique_ptr<llvm::MemoryBuffer> disk;
+  std::optional<lcm::BuildProfile> profile;
+  llvm::StringRef text;
+  if (mode == llvm::StringRef("source_only") && request->size() == 3) {
+    // Source-only retains the real-file path and reads the bytes once.
+    auto file = llvm::MemoryBuffer::getFile(*path, /*IsText=*/false,
+                                            /*RequiresNullTerminator=*/false);
+    if (!file)
+      return makeStatus(kUnreadableFile, "cannot read the source file");
+    disk = std::move(*file);
+    text = disk->getBuffer();
+  } else if (mode == llvm::StringRef("profile_trace") && request->size() == 4) {
+    const auto *data = request->getObject("profile");
+    if (!data || !(profile = lcm::BuildProfile::parse(*data, *path)))
+      return makeStatus(kInvalidRequest,
+                        "invalid profile or missing virtual main file");
+    text = profile->mainContent;
+  } else {
+    return makeStatus(kInvalidRequest, "unsupported request shape or mode");
+  }
 
   auto digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(text));
   auto source = lcm::indexSource(text);
@@ -127,6 +140,8 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   result["values"] = std::move(values);
   result["functions"] = std::move(functions);
   result["diagnostics"] = std::move(diagnostics);
+  result["profile"] = profile ? llvm::json::Value(lcm::traceProfile(*profile))
+                              : llvm::json::Value(nullptr);
 
   std::string serialized =
       llvm::formatv("{0}", llvm::json::Value(std::move(result))).str();

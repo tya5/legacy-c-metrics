@@ -325,11 +325,12 @@ C++エンジンは単一の共有ライブラリ`lcm_engine`として構築す�
 
 ### lcm_build_profile
 
+Rustが選択・伝送した構成を受け取り、Clang向けに検証・正規化する。コンパイラは起動しない。
+
 責務:
 
-- `compile_commands.json`
-- コマンド正規化
-- define/include抽出
+- 選択済み構成からClang設定への正規化
+- 明示されたdefine/undef・include入力の検証
 - ターゲットトリプル
 - プロファイル識別子
 

@@ -4,29 +4,160 @@
   "description": "Request of `lcm_analyze_file` (`schemas/engine-request.schema.json`).",
   "type": "object",
   "properties": {
-    "mode": {
-      "$ref": "#/$defs/Mode"
-    },
-    "path": {
-      "description": "Absolute path of the source file.",
-      "type": "string"
-    },
     "request_version": {
       "type": "integer",
       "format": "uint32",
       "minimum": 0
     }
   },
+  "oneOf": [
+    {
+      "description": "Real file read from disk.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "const": "source_only"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "path"
+      ]
+    },
+    {
+      "description": "Relative virtual file in the profile's explicit snapshot.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "const": "profile_trace"
+        },
+        "path": {
+          "type": "string"
+        },
+        "profile": {
+          "$ref": "#/$defs/BuildProfile"
+        }
+      },
+      "required": [
+        "mode",
+        "path",
+        "profile"
+      ]
+    }
+  ],
   "required": [
-    "request_version",
-    "mode",
-    "path"
+    "request_version"
   ],
   "$defs": {
-    "Mode": {
+    "BuildProfile": {
+      "type": "object",
+      "properties": {
+        "directory": {
+          "description": "Absolute POSIX virtual directory. Entries and roots below are relative to it.",
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VirtualFile"
+          }
+        },
+        "include_roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "language": {
+          "$ref": "#/$defs/Language"
+        },
+        "macros": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MacroOperation"
+          }
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "target",
+        "directory",
+        "include_roots",
+        "macros",
+        "files"
+      ]
+    },
+    "Language": {
       "type": "string",
       "enum": [
-        "source_only"
+        "gnu17"
+      ]
+    },
+    "MacroOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "const": "define"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name",
+            "definition"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "const": "undef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name"
+          ]
+        }
+      ]
+    },
+    "VirtualFile": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "content"
       ]
     }
   }

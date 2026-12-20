@@ -23,6 +23,16 @@
       "description": "`sha256:<hex>` of the file content.",
       "type": "string"
     },
+    "profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileTrace"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "result_version": {
       "type": "integer",
       "format": "uint32",
@@ -45,6 +55,15 @@
     "diagnostics"
   ],
   "$defs": {
+    "ConditionalDirective": {
+      "type": "string",
+      "enum": [
+        "if",
+        "ifdef",
+        "ifndef",
+        "elif"
+      ]
+    },
     "DiagnosticCode": {
       "type": "string",
       "enum": [
@@ -129,8 +148,210 @@
         "measurement"
       ]
     },
+    "Evaluation": {
+      "type": "string",
+      "enum": [
+        "true",
+        "false",
+        "not_evaluated"
+      ]
+    },
+    "Event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "include"
+            },
+            "location": {
+              "$ref": "#/$defs/Location"
+            },
+            "name": {
+              "type": "string"
+            },
+            "resolved_path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "location"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "directive": {
+              "$ref": "#/$defs/ConditionalDirective"
+            },
+            "evaluation": {
+              "$ref": "#/$defs/Evaluation"
+            },
+            "kind": {
+              "type": "string",
+              "const": "condition"
+            },
+            "location": {
+              "$ref": "#/$defs/Location"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "directive",
+            "location",
+            "evaluation"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "macro_definition"
+            },
+            "location": {
+              "$ref": "#/$defs/Location"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "location"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "callers": {
+              "description": "Immediate caller ranges, innermost first, as reported by SourceManager.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/WrittenRange"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "definition": {
+              "$ref": "#/$defs/Location"
+            },
+            "invocation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WrittenRange"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "macro_expansion"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "definition",
+            "callers"
+          ]
+        }
+      ]
+    },
+    "Location": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "file"
+            },
+            "path": {
+              "type": "string"
+            },
+            "position": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "maxItems": 2,
+              "minItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path",
+            "position"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "builtin"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command_line"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unresolved"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
     "Measurement": {
-      "description": "Source-only result v3 cannot encode an unknown measurement with a numeric value.",
+      "description": "The engine result cannot encode an unknown measurement with a numeric value.",
       "oneOf": [
         {
           "type": "object",
@@ -167,6 +388,70 @@
             "reason"
           ]
         }
+      ]
+    },
+    "ProfileDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ProfileDiagnosticCode"
+        },
+        "location": {
+          "$ref": "#/$defs/Location"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "location"
+      ]
+    },
+    "ProfileDiagnosticCode": {
+      "type": "string",
+      "enum": [
+        "missing_header",
+        "preprocessor_error"
+      ]
+    },
+    "ProfileStatus": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial"
+      ]
+    },
+    "ProfileTrace": {
+      "type": "object",
+      "properties": {
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileDiagnostic"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          }
+        },
+        "status": {
+          "$ref": "#/$defs/ProfileStatus"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "status",
+        "events",
+        "diagnostics"
       ]
     },
     "Scope": {
@@ -228,6 +513,22 @@
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable"
+      ]
+    },
+    "WrittenRange": {
+      "type": "object",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/Location"
+        },
+        "start": {
+          "$ref": "#/$defs/Location"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
       ]
     }
   }
