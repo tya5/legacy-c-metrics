@@ -1,9 +1,14 @@
+#include "function_correspondence/complexity.h"
+#include "function_correspondence/correspondence.h"
 #include "preprocessor/profile_trace.h"
 #include "preprocessor/replay_evidence.h"
 
 #include <array>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 
 namespace {
 using namespace lcm;
@@ -275,12 +280,156 @@ EQ(__BASE_FILE__, "/not-mounted/generated.c");
       "presumed names do not replace physical paths, offsets or macro origin");
 }
 
+std::string readFixture(const std::filesystem::path &path) {
+  std::ifstream input(path, std::ios::binary);
+  require(input.is_open(), "cannot open combined profile fixture");
+  return {std::istreambuf_iterator<char>(input), {}};
+}
+
+void fixedTimeSelectsBothChannels(const std::filesystem::path &root) {
+  // #32 / ADR-001/002/004: see fixture README for the hand-derived counts.
+  const IndexedMain source(readFixture(root / "main.c"));
+  const auto header = readFixture(root / "date_header.h");
+  auto input = profile(source.bytes());
+  input.files.push_back({"src/Jan  2 2000", header});
+  ProfileComplexity complexity;
+  ProfileReplayEvidence replay;
+  checkClean(traceProfile(input, source, complexity, replay), replay);
+  require(replay.sourceDateEpoch == 946782245 &&
+              replay.timeBuiltins.size() == 2 && replay.lookups.size() == 2,
+          "fixed epoch expands the probe and the selected include");
+  const auto &probe = replay.lookups[0];
+  const auto &include = replay.lookups[1];
+  require(probe.kind == ReplayLookupKind::HasInclude &&
+              include.kind == ReplayLookupKind::Include &&
+              probe.lookupName == "Jan  2 2000" &&
+              include.lookupName == probe.lookupName &&
+              probe.resolvedPath == "/project/src/Jan  2 2000" &&
+              include.resolvedPath == probe.resolvedPath,
+          "both date-dependent operations resolve the same virtual file");
+  require(complexity.astObserved && complexity.correspondenceObserved &&
+              complexity.source.size() == 2 && complexity.effective.size() == 1,
+          "effective definition belongs to the same selected arm");
+  const auto &selected = complexity.source[0];
+  const auto &inactive = complexity.source[1];
+  const auto &e = complexity.effective[0].evidence;
+  require(selected.effectiveIndex == 0 && selected.source.value == 1 &&
+              e.exact() == 2 && e.observed->source == 1 &&
+              e.observed->macroBody == 1 && selected.difference.value == 1 &&
+              inactive.source.value == 2 && !inactive.effectiveIndex &&
+              !inactive.difference.value,
+          "only the selected same-named row pairs with the macro-derived E");
+}
+
+void combinedChannelsStayIndependent() {
+  // #32: a successful absolute lookup and FILE use are evidence, not gates.
+  // A false relative probe is not a missing-include diagnostic.
+  const auto path = profile("").nativePath("inc/h.h");
+  const std::string prefix =
+      "#if __has_include(\"absent.h\")\n#error wrong probe\n#endif\n"
+      "#include \"" +
+      path +
+      "\"\n"
+      "int f(int x) { (void)__FILE__; STEP(x); return 0; }\n";
+  const IndexedMain source(prefix);
+  const auto input =
+      profile(source.bytes(), "#define STEP(x) if (x) return 1\n");
+  ProfileComplexity complexity, separateComplexity;
+  ProfileReplayEvidence replay, separateReplay;
+  const auto trace = traceProfile(input, source, complexity, replay);
+  checkClean(trace, replay);
+  require(trace == traceProfile(input) &&
+              trace == traceProfile(input, source, separateComplexity) &&
+              trace == traceProfile(input, separateReplay),
+          "without time dependence all four entrances return the same JSON");
+  require(
+      replay.lookups.size() == 2 &&
+          replay.lookups[0].kind == ReplayLookupKind::HasInclude &&
+          !replay.lookups[0].resolvedPath &&
+          replay.lookups[1].kind == ReplayLookupKind::Include &&
+          (replay.lookups[1].path.rooted ||
+           replay.lookups[1].path.drivePrefixed) &&
+          replay.lookups[1].resolvedPath == "/project/inc/h.h" &&
+          replay.fileBuiltins.size() == 1 &&
+          replay.fileBuiltins[0].kind == ReplayFileBuiltin::File &&
+          replay.lookups.size() == separateReplay.lookups.size() &&
+          replay.lookups[1].resolvedPath ==
+              separateReplay.lookups[1].resolvedPath &&
+          replay.fileBuiltins.size() == separateReplay.fileBuiltins.size(),
+      "combined replay retains false probe, absolute resolution and FILE use");
+  require(
+      complexity.astObserved && complexity.source.size() == 1 &&
+          complexity.effective.size() == 1 &&
+          complexity.source[0].effectiveIndex == 0 &&
+          complexity.source[0].source.value == 1 &&
+          complexity.source[0].difference.value == 1 &&
+          complexity.effective[0].evidence.exact() == 2 &&
+          complexity.source[0].difference.value ==
+              separateComplexity.source.at(0).difference.value &&
+          complexity.effective[0].evidence.exact() ==
+              separateComplexity.effective.at(0).evidence.exact(),
+      "confirmed internal values survive independent lookup and name evidence");
+
+  // Reuse both outputs: a late PP error retains only the new observed prefix
+  // and known S, never the prior session's E, pair, or D.
+  const IndexedMain broken(prefix + "#include \"absent.h\"\n");
+  const auto brokenInput =
+      profile(broken.bytes(), "#define STEP(x) if (x) return 1\n");
+  const auto brokenTrace =
+      traceProfile(brokenInput, broken, complexity, replay);
+  require(
+      brokenTrace == traceProfile(brokenInput) &&
+          brokenTrace.getString("pp_status") == StringRef("partial") &&
+          replay.run == ReplayRun::EndedWithError &&
+          replay.lookups.size() == 3 &&
+          replay.lookups[0].kind == ReplayLookupKind::HasInclude &&
+          replay.lookups[1].resolvedPath &&
+          replay.lookups[2].kind == ReplayLookupKind::Include &&
+          replay.lookups[2].lookupName == replay.lookups[0].lookupName &&
+          !replay.lookups[2].resolvedPath,
+      "the same absent name produces a false probe and later an include error");
+  require(!complexity.astObserved && !complexity.correspondenceObserved &&
+              complexity.effective.empty() && complexity.source.size() == 1 &&
+              complexity.source[0].source.value == 1 &&
+              !complexity.source[0].effectiveIndex &&
+              complexity.source[0].difference.astObserved == Gate::Failed &&
+              !complexity.source[0].difference.value,
+          "the PP error suppresses the healthy prefix function's E and D only");
+
+  const IndexedMain illFormed(prefix + "int broken = ;\n");
+  auto invalid =
+      profile(illFormed.bytes(), "#define STEP(x) if (x) return 1\n");
+  const auto invalidTrace =
+      traceProfile(invalid, illFormed, complexity, replay);
+  require(invalidTrace == traceProfile(invalid) &&
+              invalidTrace.getString("pp_status") == StringRef("complete") &&
+              invalidTrace.getString("status") == StringRef("partial") &&
+              replay.run == ReplayRun::EndedWithError &&
+              replay.lookups.size() == 2 && !complexity.astObserved &&
+              complexity.effective.empty() &&
+              complexity.source.at(0).source.value == 1 &&
+              !complexity.source[0].difference.value,
+          "a late AST error keeps PP observations, but cannot certify E/D");
+
+  invalid.target = "unknown-unknown-unknown";
+  const auto noTarget = traceProfile(invalid, illFormed, complexity, replay);
+  require(noTarget == traceProfile(invalid) &&
+              replay.run == ReplayRun::NotRun && replay.lookups.empty() &&
+              !complexity.astObserved && complexity.effective.empty() &&
+              complexity.source.at(0).source.value == 1 &&
+              !complexity.source[0].difference.value,
+          "frontend initialization failure is unobserved, not a zero result");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  require(argc == 2, "pass the combined profile fixture directory");
   fixedTime();
   lookups();
   pathShapesAndProbeOnly();
   prefixAndMalformed();
   namesAndPhysicalLocations();
+  fixedTimeSelectsBothChannels(argv[1]);
+  combinedChannelsStayIndependent();
 }

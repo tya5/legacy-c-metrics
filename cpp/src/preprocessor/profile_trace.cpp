@@ -343,6 +343,29 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
                 {"ast", std::move(ast)}};
 }
 
+llvm::json::Object traceWithComplexity(const BuildProfile &profile,
+                                       const IndexedMain &source,
+                                       ProfileComplexity &complexity,
+                                       ProfileReplayEvidence *replay) {
+  complexity = {};
+  if (replay)
+    *replay = {};
+  for (const auto &function : source.index().functions)
+    complexity.source.push_back({function.complexity, std::nullopt, {}});
+  InternalOutput output{source, nullptr, &complexity};
+  auto trace = traceProfileImpl(profile, &output, replay);
+  for (auto &row : complexity.source) {
+    const auto *match =
+        row.effectiveIndex ? &complexity.effective[*row.effectiveIndex].evidence
+                           : nullptr;
+    row.difference = compareComplexity(
+        complexity.astObserved, complexity.correspondenceObserved,
+        row.source.value, BranchComplexity::formula, match,
+        FunctionEvaluation::formula);
+  }
+  return trace;
+}
+
 } // namespace
 
 llvm::json::Object traceProfile(const BuildProfile &profile) {
@@ -360,21 +383,14 @@ llvm::json::Object traceProfile(const BuildProfile &profile,
 llvm::json::Object traceProfile(const BuildProfile &profile,
                                 const IndexedMain &source,
                                 ProfileComplexity &complexity) {
-  complexity = {};
-  for (const auto &function : source.index().functions)
-    complexity.source.push_back({function.complexity, std::nullopt, {}});
-  InternalOutput output{source, nullptr, &complexity};
-  auto trace = traceProfileImpl(profile, &output);
-  for (auto &row : complexity.source) {
-    const auto *match =
-        row.effectiveIndex ? &complexity.effective[*row.effectiveIndex].evidence
-                           : nullptr;
-    row.difference = compareComplexity(
-        complexity.astObserved, complexity.correspondenceObserved,
-        row.source.value, BranchComplexity::formula, match,
-        FunctionEvaluation::formula);
-  }
-  return trace;
+  return traceWithComplexity(profile, source, complexity, nullptr);
+}
+
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileComplexity &complexity,
+                                ProfileReplayEvidence &replay) {
+  return traceWithComplexity(profile, source, complexity, &replay);
 }
 
 llvm::json::Object traceProfile(const BuildProfile &profile,

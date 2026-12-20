@@ -89,7 +89,8 @@ if(LCM_BUILD_SOURCE_TESTS)
   lcm_source_test(lcm_closed_profile_replay_test ../tests/cpp/closed_profile_replay_test.cpp
     ${LCM_PROFILE_TEST_SOURCES})
   target_link_libraries(lcm_closed_profile_replay_test PRIVATE clangFrontend clangParse clangSema clangAST)
-  add_test(NAME closed_profile_replay COMMAND lcm_closed_profile_replay_test)
+  add_test(NAME closed_profile_replay COMMAND lcm_closed_profile_replay_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/combined")
 endif()
 
 option(LCM_BUILD_EFFECTIVE_AST_TESTS "Build native AST evaluation contract tests" OFF)

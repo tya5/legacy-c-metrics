@@ -29,5 +29,12 @@ llvm::json::Object traceProfile(const BuildProfile &profile,
 llvm::json::Object traceProfile(const BuildProfile &profile,
                                 ProfileReplayEvidence &replay);
 
+// Combine the internal channels in one fixed-epoch frontend session. Neither
+// output is an eligibility decision, and both remain outside the wire result.
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileComplexity &complexity,
+                                ProfileReplayEvidence &replay);
+
 } // namespace lcm
 #endif
