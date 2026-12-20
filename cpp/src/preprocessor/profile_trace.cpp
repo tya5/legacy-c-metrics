@@ -5,6 +5,7 @@
 #include "function_correspondence/profile_evidence.h"
 #include "preprocessor/profile_location.h"
 #include "preprocessor/replay_evidence.h"
+#include "preprocessor/restricted_profile.h"
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/Decl.h"
@@ -26,6 +27,7 @@
 #include "clang/Parse/ParseAST.h"
 #include "clang/Sema/Sema.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/VirtualFileSystem.h"
 
@@ -175,6 +177,7 @@ public:
   // Observe the diagnostic ID only during createTarget; forwarding is
   // unchanged.
   bool *unknownTargetDuringInitialization = nullptr;
+  std::vector<unsigned> *trialErrorIds = nullptr;
 
   void HandleDiagnostic(DiagnosticsEngine::Level level,
                         const Diagnostic &info) override {
@@ -187,6 +190,8 @@ public:
     llvm::SmallString<128> message;
     info.FormatDiagnostic(message);
     const auto id = info.getID();
+    if (trialErrorIds)
+      trialErrorIds->push_back(id);
     const bool missing =
         id == diag::err_pp_file_not_found ||
         id == diag::err_pp_file_not_found_angled_include_not_fatal ||
@@ -295,6 +300,7 @@ ReplayPreprocessorSettings describeReplayPreprocessor(const Preprocessor &pp) {
                                     lang.CPlusPlusModules != 0,
                                     lang.ImplicitModules != 0,
                                     lang.APINotesModules != 0,
+                                    pp.getPragmasEnabled(),
                                     {}};
   using Kind = ReplaySearchRootKind;
   for (const DirectoryLookup &root :
@@ -311,13 +317,82 @@ ReplayPreprocessorSettings describeReplayPreprocessor(const Preprocessor &pp) {
   return result;
 }
 
-llvm::json::Object traceProfileImpl(const BuildProfile &profile,
-                                    InternalOutput *output,
-                                    ProfileReplayEvidence *replay = nullptr) {
+using Restricted = RestrictedProfileState;
+
+// Check the inputs without resolving a name against the host. Compare the main
+// row that will actually populate the VFS, not just BuildProfile::mainContent.
+std::optional<Restricted> restrictedInputs(const BuildProfile &profile,
+                                           const IndexedMain &source) {
+  if (profile.target.empty() || llvm::StringRef(profile.target).contains('\0'))
+    return Restricted::InvalidTargetInput;
+  if (!profile.hasValidSnapshotInputs())
+    return Restricted::InvalidSnapshot;
+  for (const auto &file : profile.files)
+    if (file.path == profile.mainPath &&
+        (file.content != source.bytes() || file.content != profile.mainContent))
+      return Restricted::MainBytesMismatch;
+  llvm::DenseSet<llvm::StringRef> roots;
+  for (auto root : profile.includeRoots) {
+    if (!BuildProfile::isValidIncludeRoot(root))
+      return Restricted::InvalidRootPath;
+    if (!roots.insert(root).second)
+      return Restricted::DuplicateRoot;
+  }
+  return std::nullopt;
+}
+
+bool restrictedSettingsMatch(const ReplayEffectiveSettings &settings,
+                             const LangOptions &lang,
+                             llvm::StringRef workingDirectory) {
+  if (!settings.invocation || !settings.vfs || !settings.preprocessor ||
+      !settings.externalSources)
+    return false;
+  const auto &target = settings.target;
+  const auto &input = *settings.invocation;
+  const auto &pp = *settings.preprocessor;
+  const auto &external = *settings.externalSources;
+  if (target.initialization != ReplayTargetInitialization::Initialized ||
+      !target.actualTriple || *target.actualTriple != target.requestedTriple ||
+      settings.vfs->binding != ReplayVfsBinding::SnapshotInMemory ||
+      settings.vfs->workingDirectory != workingDirectory.str() ||
+      input.builtinHeaders || input.systemHeaders || input.cxxSystemHeaders ||
+      !input.predefines || input.forcedIncludes || input.remaps ||
+      input.pchOrPreamble || input.explicitModuleInputs ||
+      input.prebuiltImplicitModules || input.implicitModuleMaps ||
+      input.moduleCachePathConfigured || input.vfsOverlays ||
+      !pp.gnu17Standard || !pp.c17 || !pp.gnuMode || pp.cxx || pp.objc ||
+      pp.modules || pp.cxxModules || pp.implicitModules || pp.moduleApiNotes ||
+      pp.pragmasEnabled || lang.APINotes || lang.ModulesLocalVisibility ||
+      lang.ModulesValidateTextualHeaderIncludes || external.ast ||
+      external.sema || external.preprocessor ||
+      pp.roots.size() != input.requestedRoots.size())
+    return false;
+  for (std::size_t i = 0; i < pp.roots.size(); ++i) {
+    const auto &root = pp.roots[i];
+    if (root.kind != ReplaySearchRootKind::Directory || !root.path ||
+        *root.path != input.requestedRoots[i])
+      return false;
+  }
+  return true;
+}
+
+llvm::json::Object
+traceProfileImpl(const BuildProfile &profile, InternalOutput *output,
+                 ProfileReplayEvidence *replay = nullptr,
+                 RestrictedProfileResult *restricted = nullptr) {
+  if (restricted) {
+    replay->settings.target.requestedTriple = profile.target;
+    if (const auto invalid = restrictedInputs(profile, output->source)) {
+      restricted->state = *invalid;
+      return {};
+    }
+  }
   Array events, diagnostics, astDiagnostics, functions;
   ConditionalRanges conditions;
   DefinitionMacroEvidence definitionMacros;
   TraceDiagnostics consumer(diagnostics, astDiagnostics);
+  if (restricted)
+    consumer.trialErrorIds = &restricted->trialErrorIds;
   CompilerInstance compiler;
   auto invocation = std::make_shared<CompilerInvocation>();
   invocation->getTargetOpts().Triple = profile.target;
@@ -326,6 +401,15 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
   LangOptions::setLangDefaults(invocation->getLangOpts(), Language::C, target,
                                includes, LangStandard::lang_gnu17);
   auto &headerSearch = invocation->getHeaderSearchOpts();
+  if (restricted) {
+    auto &lang = invocation->getLangOpts();
+    lang.Modules = lang.CPlusPlusModules = lang.ImplicitModules = false;
+    lang.ModulesLocalVisibility = lang.ModulesValidateTextualHeaderIncludes =
+        false;
+    lang.APINotes = lang.APINotesModules = false;
+    headerSearch.ImplicitModuleMaps =
+        headerSearch.EnablePrebuiltImplicitModules = false;
+  }
   headerSearch.UseBuiltinIncludes = false;
   headerSearch.UseStandardSystemIncludes = false;
   headerSearch.UseStandardCXXIncludes = false;
@@ -348,12 +432,34 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
   }
 
   auto fs = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
-  for (const auto &file : profile.files)
-    if (!fs->addFile(profile.nativePath(file.path), 0,
-                     llvm::MemoryBuffer::getMemBufferCopy(file.content)))
-      throw std::runtime_error("could not populate virtual file snapshot");
-  if (fs->setCurrentWorkingDirectory(profile.nativePath(".")))
+  for (const auto &file : profile.files) {
+    if (fs->addFile(profile.nativePath(file.path), 0,
+                    llvm::MemoryBuffer::getMemBufferCopy(file.content)))
+      continue;
+    if (restricted) {
+      restricted->state = Restricted::InvalidSnapshot;
+      return {};
+    }
+    throw std::runtime_error("could not populate virtual file snapshot");
+  }
+  const auto virtualCwd = profile.nativePath(".");
+  if (fs->setCurrentWorkingDirectory(virtualCwd)) {
+    if (restricted) {
+      restricted->state = Restricted::InvalidSnapshot;
+      return {};
+    }
     throw std::runtime_error("invalid virtual working directory");
+  }
+  if (restricted) {
+    for (auto root : profile.includeRoots) {
+      const auto status = fs->status(profile.nativePath(root));
+      if (!status || !status->isDirectory()) {
+        restricted->state =
+            status ? Restricted::NonDirectoryRoot : Restricted::MissingRoot;
+        return {};
+      }
+    }
+  }
   compiler.setInvocation(std::move(invocation));
   compiler.createDiagnostics(&consumer, false);
   bool unknownTarget = false;
@@ -370,6 +476,10 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
                           : Initialization::FailedUnclassified;
     if (targetInitialized)
       targetEvidence.actualTriple = compiler.getTarget().getTriple().str();
+  }
+  if (restricted && !targetInitialized) {
+    restricted->state = Restricted::TargetInitializationFailed;
+    return {};
   }
   if (targetInitialized) {
     compiler.createFileManager(fs);
@@ -389,11 +499,25 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
         profile.nativePath(profile.mainPath));
     if (!main) {
       llvm::consumeError(main.takeError());
+      if (restricted) {
+        restricted->state = Restricted::InvalidSnapshot;
+        return {};
+      }
       throw std::runtime_error("missing virtual main file");
     }
     sm.setMainFileID(sm.createFileID(*main, SourceLocation(), SrcMgr::C_User));
+    if (restricted) {
+      bool invalidBuffer = false;
+      const auto bytes = sm.getBufferData(sm.getMainFileID(), &invalidBuffer);
+      if (invalidBuffer || bytes != output->source.bytes()) {
+        restricted->state = Restricted::MainBytesMismatch;
+        return {};
+      }
+    }
     compiler.createPreprocessor(TU_Complete);
     auto &pp = compiler.getPreprocessor();
+    if (restricted)
+      pp.setPragmasEnabled(false);
     pp.addPPCallbacks(std::make_unique<TraceCallbacks>(pp, events, conditions));
     if (output)
       definitionMacros.registerWith(pp);
@@ -409,6 +533,11 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
           compiler.getASTContext().getExternalSource() != nullptr,
           compiler.getSema().getExternalSource() != nullptr,
           pp.getExternalSource() != nullptr};
+    if (restricted && !restrictedSettingsMatch(replay->settings,
+                                               pp.getLangOpts(), virtualCwd)) {
+      restricted->state = Restricted::EffectiveSettingsMismatch;
+      return {};
+    }
     // ParseAST enters/consumes the main file. Do not run a separate lexer pass.
     ParseAST(compiler.getSema());
     pp.EndSourceFile();
@@ -416,6 +545,17 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
     if (replay)
       replay->run = frontendError ? ReplayRun::EndedWithError
                                   : ReplayRun::EndedWithoutError;
+    if (restricted) {
+      // This is an observation of the protected trial. If a pragma could have
+      // affected the ordinary run, never reinterpret this AST or its errors as
+      // evidence of the ordinary run's meaning.
+      if (!replay->pragmaStarts.empty()) {
+        restricted->state = Restricted::PragmaStarted;
+        return {};
+      }
+      restricted->state = frontendError ? Restricted::FrontendError
+                                        : Restricted::CompletedForEvidence;
+    }
     if (!frontendError) {
       if (replay)
         collectReplaySourceLocationExpressions(compiler.getASTContext(),
@@ -433,6 +573,8 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
       }
     }
   }
+  if (restricted)
+    return {};
   const char *ppStatus = diagnostics.empty() ? "complete" : "partial";
   const char *status =
       diagnostics.empty() && astDiagnostics.empty() ? "complete" : "partial";
@@ -447,17 +589,18 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
                 {"ast", std::move(ast)}};
 }
 
-llvm::json::Object traceWithComplexity(const BuildProfile &profile,
-                                       const IndexedMain &source,
-                                       ProfileComplexity &complexity,
-                                       ProfileReplayEvidence *replay) {
+llvm::json::Object
+traceWithComplexity(const BuildProfile &profile, const IndexedMain &source,
+                    ProfileComplexity &complexity,
+                    ProfileReplayEvidence *replay,
+                    RestrictedProfileResult *restricted = nullptr) {
   complexity = {};
   if (replay)
     *replay = {};
   for (const auto &function : source.index().functions)
     complexity.source.push_back({function.complexity, std::nullopt, {}});
   InternalOutput output{source, nullptr, &complexity};
-  auto trace = traceProfileImpl(profile, &output, replay);
+  auto trace = traceProfileImpl(profile, &output, replay, restricted);
   for (auto &row : complexity.source) {
     const auto *match =
         row.effectiveIndex ? &complexity.effective[*row.effectiveIndex].evidence
@@ -501,6 +644,14 @@ llvm::json::Object traceProfile(const BuildProfile &profile,
                                 ProfileReplayEvidence &replay) {
   replay = {};
   return traceProfileImpl(profile, nullptr, &replay);
+}
+
+RestrictedProfileResult runRestrictedProfile(const BuildProfile &profile,
+                                             const IndexedMain &main) {
+  RestrictedProfileResult result;
+  traceWithComplexity(profile, main, result.complexity, &result.replay,
+                      &result);
+  return result;
 }
 
 } // namespace lcm

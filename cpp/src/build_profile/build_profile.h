@@ -28,6 +28,9 @@ struct BuildProfile {
 
   static std::optional<BuildProfile> parse(const llvm::json::Object &data,
                                            llvm::StringRef mainPath);
+  // Internal direct callers may not have passed through parse().
+  bool hasValidSnapshotInputs() const;
+  static bool isValidIncludeRoot(llvm::StringRef root);
   std::string nativePath(llvm::StringRef relative) const;
 };
 

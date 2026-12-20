@@ -30,6 +30,16 @@ bool macroName(llvm::StringRef name) {
          });
 }
 
+bool virtualDirectory(llvm::StringRef directory) {
+  return (directory == "/project" || directory.starts_with("/project/")) &&
+         relativePath(directory.drop_front());
+}
+
+bool macroDefinition(llvm::StringRef definition) {
+  return !definition.contains('\0') && !definition.rtrim().ends_with("\\") &&
+         definition.find_first_of("\r\n") == llvm::StringRef::npos;
+}
+
 } // namespace
 
 std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
@@ -42,9 +52,8 @@ std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
   const auto *files = data.getArray("files");
   if (data.size() != 6 || language != llvm::StringRef("gnu17") || !target ||
       target->empty() || target->contains('\0') || !directory ||
-      (*directory != "/project" && !directory->starts_with("/project/")) ||
-      !relativePath(directory->drop_front()) || !includeRoots || !macros ||
-      !files || !relativePath(main))
+      !virtualDirectory(*directory) || !includeRoots || !macros || !files ||
+      !relativePath(main))
     return std::nullopt;
   BuildProfile profile;
   profile.target = llvm::Triple::normalize(*target);
@@ -54,7 +63,7 @@ std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
   profile.mainPath = main;
   for (const auto &root : *includeRoots) {
     const auto path = root.getAsString();
-    if (!path || (*path != "." && !relativePath(*path)))
+    if (!path || !isValidIncludeRoot(*path))
       return std::nullopt;
     profile.includeRoots.push_back(*path);
   }
@@ -68,9 +77,7 @@ std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
     if (!name || !macroName(*name) ||
         !((op == llvm::StringRef("undef") && entry->size() == 2) ||
           (op == llvm::StringRef("define") && entry->size() == 3 &&
-           definition && !definition->contains('\0') &&
-           !definition->rtrim().ends_with("\\") &&
-           definition->find_first_of("\r\n") == llvm::StringRef::npos)))
+           definition && macroDefinition(*definition))))
       return std::nullopt;
     profile.macros.push_back({*name, definition});
   }
@@ -96,6 +103,24 @@ std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
   if (!seen.contains(main))
     return std::nullopt;
   return profile;
+}
+
+bool BuildProfile::hasValidSnapshotInputs() const {
+  if (!virtualDirectory(directory) || !relativePath(mainPath))
+    return false;
+  for (const auto &macro : macros)
+    if (!macroName(macro.name) ||
+        (macro.definition && !macroDefinition(*macro.definition)))
+      return false;
+  llvm::DenseSet<llvm::StringRef> seen;
+  for (const auto &file : files)
+    if (!relativePath(file.path) || !seen.insert(file.path).second)
+      return false;
+  return seen.contains(mainPath);
+}
+
+bool BuildProfile::isValidIncludeRoot(llvm::StringRef root) {
+  return root == "." || relativePath(root);
 }
 
 std::string BuildProfile::nativePath(llvm::StringRef relative) const {

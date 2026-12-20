@@ -66,6 +66,7 @@ struct ReplayPreprocessorSettings {
   bool cxxModules;
   bool implicitModules;
   bool moduleApiNotes;
+  bool pragmasEnabled;
   std::vector<ReplaySearchRoot>
       roots; // Realized HeaderSearch order, not all lookup paths.
 };

@@ -3,7 +3,9 @@
 #include "preprocessor/profile_trace.h"
 #include "preprocessor/replay_evidence.h"
 #include "preprocessor/replay_qualification.h"
+#include "preprocessor/restricted_profile.h"
 
+#include "clang/Basic/DiagnosticLex.h"
 #include "clang/Lex/HeaderMapTypes.h"
 
 #include <algorithm>
@@ -1056,6 +1058,185 @@ _Static_assert(sizeof(gnu_int) == 4, "GNU typeof");
           "the same probe succeeds after VFS registration");
 }
 
+void restrictedProfileRunner() {
+  // #42: the narrow trial is separate from passive/ordinary trace and from
+  // eligibility. Its completed state alone does not lift #38's audit gap.
+  using State = RestrictedProfileState;
+  const IndexedMain source(R"c(#include <h.h>
+int f(int x) { return BRANCH(x); }
+#if 0
+#pragma clang module import inactive
+_Pragma("GCC dependency \"inactive.h\"")
+#endif
+#include <h.h>
+_Static_assert(__STDC_VERSION__ == 201710L && __x86_64__, "fixture configuration");
+)c");
+  const auto guarded = R"c(#ifndef GUARD_H
+#define GUARD_H
+#if __has_include(<h.h>)
+#define BRANCH(x) ((x) ? 1 : 0)
+#endif
+#endif
+)c";
+  auto input = profile(source.bytes(), guarded);
+  input.includeRoots = {"inc", "second"};
+  input.files.push_back({"second/h.h", "#error roots were reordered\n"});
+  const auto result = runRestrictedProfile(input, source);
+  ProfileReplayEvidence ordinary;
+  ProfileComplexity ordinaryComplexity;
+  const auto usual = traceProfile(input, source, ordinaryComplexity, ordinary);
+  checkClean(usual, ordinary);
+  require(result.state == State::CompletedForEvidence &&
+              result.replay.run == ReplayRun::EndedWithoutError &&
+              result.replay.pragmaStarts.empty() &&
+              result.replay.lookups.size() == 3 &&
+              result.replay.settings.target.actualTriple == input.target &&
+              result.replay.settings.preprocessor->gnu17Standard &&
+              !result.replay.settings.preprocessor->pragmasEnabled &&
+              !result.replay.settings.preprocessor->implicitModules &&
+              ordinary.settings.preprocessor->pragmasEnabled &&
+              ordinary.settings.preprocessor->implicitModules &&
+              result.replay.settings.preprocessor->roots[0].path ==
+                  input.nativePath("inc") &&
+              result.replay.settings.preprocessor->roots[1].path ==
+                  input.nativePath("second") &&
+              result.complexity.source.at(0).difference.value == 1 &&
+              result.complexity.source.at(0).difference.value ==
+                  ordinaryComplexity.source.at(0).difference.value &&
+              result.complexity.effective.at(0).evidence.exact() == 2 &&
+              countFindings(assessClosedReplay(result.replay).proofGaps,
+                            Gap::CapabilityAuditMissing) == 1,
+          "guarded textual includes and GNU C17 complete trial without a "
+          "positive qualification");
+
+  const auto assertStops = [&](BuildProfile bad, State state) {
+    const auto invalid = runRestrictedProfile(bad, source);
+    require(invalid.state == state && invalid.replay.run == ReplayRun::NotRun &&
+                !invalid.complexity.astObserved &&
+                invalid.complexity.source.size() == 1 &&
+                invalid.complexity.source[0].source.value == 1 &&
+                !invalid.complexity.source[0].difference.value,
+            "an invalid request stops before ParseAST and preserves source "
+            "evidence");
+    return invalid.replay.settings.target.initialization;
+  };
+  auto bad = input;
+  bad.target.clear();
+  require(assertStops(bad, State::InvalidTargetInput) ==
+              ReplayTargetInitialization::NotAttempted,
+          "empty target does not get a host default");
+  bad.target = "unknown-unknown-unknown";
+  require(assertStops(bad, State::TargetInitializationFailed) ==
+              ReplayTargetInitialization::ClangUnknownTriple,
+          "typed Clang refusal, not a product allowlist decision");
+  for (const auto &[root, state] :
+       {std::pair<StringRef, State>{"inc", State::DuplicateRoot},
+        {"absent", State::MissingRoot},
+        {"inc/h.h", State::NonDirectoryRoot},
+        {"../outside", State::InvalidRootPath}}) {
+    bad = input;
+    bad.includeRoots.push_back(root);
+    assertStops(bad, state);
+  }
+  bad = input;
+  bad.files[0].content = "int different;";
+  assertStops(bad, State::MainBytesMismatch);
+  bad = input;
+  bad.files.erase(bad.files.begin());
+  assertStops(bad, State::InvalidSnapshot);
+
+  const auto assertPragma = [](const BuildProfile &active,
+                               const IndexedMain &indexed,
+                               ReplayPragmaIntroducer kind) {
+    const auto restricted = runRestrictedProfile(active, indexed);
+    require(restricted.state == State::PragmaStarted &&
+                restricted.replay.settings.preprocessor &&
+                !restricted.replay.settings.preprocessor->pragmasEnabled &&
+                restricted.replay.pragmaStarts.size() == 1 &&
+                restricted.replay.pragmaStarts[0].introducer == kind &&
+                !restricted.complexity.astObserved &&
+                restricted.complexity.effective.empty() &&
+                restricted.complexity.source.at(0).source.value == 1 &&
+                !restricted.complexity.source[0].difference.value &&
+                restricted.replay.sourceLocation.astWalk ==
+                    ReplaySourceLocationWalk::NotRun,
+            "active pragma is a trial stop, not handler identification or "
+            "ordinary AST evidence");
+    return restricted;
+  };
+
+  const IndexedMain onceMain(
+      "int f(void) { return 0; }\n#include <h.h>\n#include <h.h>\n");
+  const auto onceInput = profile(onceMain.bytes(), R"c(#if __has_include(<h.h>)
+#endif
+#pragma once
+)c");
+  checkClean(traceProfile(onceInput, ordinary), ordinary);
+  // When the handler does not run, the second entry reaches the header's probe.
+  const auto once = runRestrictedProfile(onceInput, onceMain);
+  require(
+      once.state == State::PragmaStarted &&
+          once.replay.pragmaStarts.size() == 2 &&
+          once.replay.lookups.size() == 4 &&
+          ordinary.pragmaStarts.size() == 1 && ordinary.lookups.size() == 3 &&
+          !once.complexity.astObserved && once.complexity.effective.empty() &&
+          !once.complexity.source.at(0).difference.value,
+      "pragma once is observed twice without its ordinary once-only effect");
+
+  using Pragma = ReplayPragmaIntroducer;
+  struct HandlerCase {
+    StringRef line;
+    Pragma kind;
+    unsigned missingId;
+    StringRef ordinaryMessage;
+  };
+  for (const auto &test :
+       {HandlerCase{"#pragma GCC dependency \"absent.h\"\n", Pragma::HashPragma,
+                    clang::diag::err_pp_file_not_found,
+                    "'absent.h' file not found"},
+        {"_Pragma(\"GCC dependency \\\"absent.h\\\"\")\n",
+         Pragma::CPragmaOperator, clang::diag::err_pp_file_not_found,
+         "'absent.h' file not found"},
+        {"#pragma clang module import absent\n", Pragma::HashPragma,
+         clang::diag::err_module_not_found, "module 'absent' not found"}}) {
+    const IndexedMain active("int f(void) { return 0; }\n" + test.line.str());
+    const auto configured = profile(active.bytes());
+    const auto trace = traceProfile(configured, ordinary);
+    const auto hasMessage = [&](const auto &diagnostics) {
+      return diagnostics && std::any_of(diagnostics->begin(),
+                                        diagnostics->end(), [&](const auto &d) {
+                                          const auto *obj = d.getAsObject();
+                                          return obj &&
+                                                 obj->getString("message") ==
+                                                     test.ordinaryMessage;
+                                        });
+    };
+    require(
+        ordinary.run == ReplayRun::EndedWithError &&
+            ordinary.pragmaStarts.size() == 1 &&
+            (hasMessage(trace.getArray("diagnostics")) ||
+             hasMessage(trace.getObject("ast")->getArray("diagnostics"))),
+        "the ordinary handler reports the specific missing dependency/module");
+    const auto trial = assertPragma(configured, active, test.kind);
+    // The disabled handler leaves residual tokens in 18.1.8. Check the
+    // specific missing diagnostic is absent, not that parsing became clean.
+    require(trial.replay.run == ReplayRun::EndedWithError &&
+                !trial.trialErrorIds.empty() &&
+                std::find(trial.trialErrorIds.begin(),
+                          trial.trialErrorIds.end(),
+                          test.missingId) == trial.trialErrorIds.end(),
+            "only residual errors remain under pragma suppression");
+  }
+
+  const IndexedMain malformed("int f(void) { return 0; }\n_Pragma(1)\n");
+  const auto failed =
+      runRestrictedProfile(profile(malformed.bytes()), malformed);
+  require(failed.state == State::FrontendError &&
+              failed.replay.pragmaStarts.empty() &&
+              !failed.complexity.astObserved,
+          "a malformed pragma can fail before the start notification");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1074,4 +1255,5 @@ int main(int argc, char **argv) {
   sourceLocationBuiltinEvidence(argv[4]);
   negativeQualification();
   effectiveReplaySettings(argv[4]);
+  restrictedProfileRunner();
 }
