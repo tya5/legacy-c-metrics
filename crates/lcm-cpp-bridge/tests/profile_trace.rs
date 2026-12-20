@@ -6,7 +6,7 @@ use lcm_cpp_bridge::*;
 const MAIN: &str = include_str!("../../../tests/fixtures/c/profile/main.c");
 const FIRST: &str = include_str!("../../../tests/fixtures/c/profile/first/choice.h");
 const SECOND: &str = include_str!("../../../tests/fixtures/c/profile/second/choice.h");
-const WORK: &str = "/lcm/project";
+const WORK: &str = "/project";
 
 fn file(path: &str, content: &str) -> VirtualFile {
     VirtualFile {
@@ -234,15 +234,18 @@ impl Drop for TempDir {
     }
 }
 
-/// FR-034: a host main with different bytes and an actually existing host
-/// header must not leak into the virtual request (even on a missing include).
+/// FR-034: keep profile names virtual, even for an absolute include that
+/// would resolve on the host. No host `/project` fixture is needed.
 #[test]
 fn profile_uses_only_virtual_files_even_when_host_counterparts_exist() {
-    let dir = TempDir(std::env::temp_dir().join(format!("lcm-pp-test-{}", std::process::id())));
-    fs::create_dir(&dir.0).unwrap();
-    fs::create_dir(dir.0.join("first")).unwrap();
+    let temp = std::env::temp_dir().join(format!("lcm-pp-test-{}", std::process::id()));
+    fs::create_dir(&temp).unwrap();
+    let dir = TempDir(temp);
     fs::write(dir.0.join("main.c"), "int host_only;\n").unwrap();
-    fs::write(dir.0.join("first/choice.h"), FIRST).unwrap();
+    let header = dir.0.join("choice.h");
+    fs::write(&header, FIRST).unwrap();
+    assert!(header.is_absolute());
+    assert_eq!(fs::read_to_string(&header).unwrap(), FIRST);
     let engine = Engine::load().unwrap();
     let host = engine.analyze_source_only(&dir.0.join("main.c")).unwrap();
     assert!(host.profile.is_none());
@@ -251,48 +254,127 @@ fn profile_uses_only_virtual_files_even_when_host_counterparts_exist() {
         Measurement::Available { value: 1 }
     );
 
-    let actual_dir = dir.0.to_str().unwrap().replace('\\', "/");
-    #[cfg(windows)]
-    let directory = actual_dir
-        .strip_prefix("C:")
-        .or_else(|| actual_dir.strip_prefix("c:"))
-        .expect("CI temp directory is on the virtual drive");
-    #[cfg(not(windows))]
-    let directory = actual_dir.as_str();
-    let mut input = profile(MAIN, "1");
-    input.directory = directory.into();
-    input.files.retain(|file| file.path == "main.c");
-    // Make the include root exist in VFS, but not the requested header.
-    input.files.push(file("first/unrelated.h", ""));
-    let result = engine.observe_profile("main.c", input).unwrap();
-    counts(&result);
-    assert_ne!(result.input_hash, host.input_hash);
-    let trace = result.profile.unwrap();
-    assert_eq!(trace.status, ProfileStatus::Partial);
+    let host_header = header.to_str().unwrap().replace('\\', "/");
+    let absolute_main = format!(
+        "#include \"{host_header}\"\n{}",
+        MAIN.split_once('\n').unwrap().1
+    );
+    for (main, include) in [(MAIN, "choice.h"), (&absolute_main, host_header.as_str())] {
+        let mut input = profile(main, "1");
+        input.files.retain(|file| file.path == "main.c");
+        // Make the include root exist in VFS, but not the relative target.
+        input.files.push(file("first/unrelated.h", ""));
+        let result = engine.observe_profile("main.c", input).unwrap();
+        counts(&result);
+        assert_ne!(result.input_hash, host.input_hash);
+        let trace = result.profile.unwrap();
+        assert_eq!(trace.status, ProfileStatus::Partial);
+        assert_eq!(
+            includes(&trace),
+            [&Event::Include {
+                name: include.into(),
+                location: at(WORK, "main.c", [1, 1]),
+                resolved_path: None,
+            }]
+        );
+        assert!(
+            trace
+                .diagnostics
+                .iter()
+                .any(|d| d.code == ProfileDiagnosticCode::MissingHeader
+                    && d.location == at(WORK, "main.c", [1, 10])),
+            "{:?}",
+            trace.diagnostics
+        );
+        assert!(expansion(&trace, "OUTER").is_none());
+    }
+
+    // Positive absolute-path lookup in the same virtual namespace. Use the
+    // native drive spelling on Windows, while JSON locations stay POSIX.
+    let prefix = if cfg!(windows) { "C:" } else { "" };
+    let virtual_header = format!("{prefix}/project/first/choice.h");
+    let virtual_main = format!("#include \"{virtual_header}\"\n");
+    let trace = engine
+        .observe_profile("main.c", profile(&virtual_main, "1"))
+        .unwrap()
+        .profile
+        .unwrap();
+    assert_eq!(trace.status, ProfileStatus::Complete);
     assert_eq!(
         includes(&trace),
         [&Event::Include {
-            name: "choice.h".into(),
-            location: at(directory, "main.c", [1, 1]),
-            resolved_path: None
+            name: virtual_header,
+            location: at(WORK, "main.c", [1, 1]),
+            resolved_path: Some("/project/first/choice.h".into()),
         }]
     );
-    assert!(
-        trace
-            .diagnostics
-            .iter()
-            .any(|d| d.code == ProfileDiagnosticCode::MissingHeader
-                && d.location == at(directory, "main.c", [1, 10])),
-        "{:?}",
-        trace.diagnostics
-    );
-    assert!(expansion(&trace, "OUTER").is_none());
 
     let mut input = profile(MAIN, "1");
-    input.directory = directory.into();
     input.files.retain(|file| file.path != "main.c");
     assert!(matches!(
         engine.observe_profile("main.c", input),
         Err(BridgeError::Engine { code: 1, .. })
     ));
+}
+
+#[test]
+fn virtual_directory_is_confined_to_project_components() {
+    let engine = Engine::load().unwrap();
+    for directory in [
+        "/outside",
+        "/project-other",
+        "/project/../outside",
+        "/project//nested",
+    ] {
+        let mut input = profile(MAIN, "1");
+        input.directory = directory.into();
+        assert!(
+            matches!(
+                engine.observe_profile("main.c", input),
+                Err(BridgeError::Engine { code: 1, .. })
+            ),
+            "{directory}"
+        );
+    }
+    for directory in ["/project", "/project/nested"] {
+        let mut input = profile(MAIN, "1");
+        input.directory = directory.into();
+        let trace = engine
+            .observe_profile("main.c", input)
+            .unwrap()
+            .profile
+            .unwrap();
+        assert_eq!(trace.status, ProfileStatus::Complete);
+        assert_eq!(
+            includes(&trace),
+            [&Event::Include {
+                name: "choice.h".into(),
+                location: at(directory, "main.c", [1, 1]),
+                resolved_path: Some(format!("{directory}/first/choice.h")),
+            }]
+        );
+    }
+}
+
+/// The callee and closing paren spell in the same physical file but not in
+/// the same contiguous spelling context (FN's replacement vs. main code).
+#[test]
+fn split_invocation_spelling_retains_caller_without_fabricating_range() {
+    let engine = Engine::load().unwrap();
+    let main = "#define F(x) x\n#define FN F\nint x = FN(1);\n";
+    let trace = engine
+        .observe_profile("main.c", profile(main, "1"))
+        .unwrap()
+        .profile
+        .unwrap();
+    assert_eq!(trace.status, ProfileStatus::Complete);
+    assert_eq!(
+        expansion(&trace, "F"),
+        Some(&Event::MacroExpansion {
+            name: "F".into(),
+            definition: at(WORK, "main.c", [1, 9]),
+            invocation: None,
+            callers: vec![Some(written("main.c", [3, 9], [3, 10]))],
+        })
+    );
 }

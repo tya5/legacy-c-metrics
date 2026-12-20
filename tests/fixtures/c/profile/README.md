@@ -2,7 +2,7 @@
 
 All source is synthetic. Each request observes one C/gnu17 translation unit
 with the explicit target `x86_64-unknown-linux-gnu`, from a VFS snapshot only.
-The project directory is the base of the relative `first` and `second`
+The virtual working directory is `/project` or a subdirectory. It is the base of the relative `first` and `second`
 include roots, and of `main.c`. `#include <choice.h>` at [1,1] resolves to
 `first/choice.h` in that order; it resolves to `second/choice.h` in reverse.
 
@@ -20,12 +20,16 @@ include roots, and of `main.c`. `#include <choice.h>` at [1,1] resolves to
 - The disk-only source pass has LOC=6 and (branches, elifs, depth, complexity)
   = (1,0,1,2). Profile results retain the same hash and S/P values for equal
   bytes, regardless of which profile observations are available.
-- The negative test writes a different `main.c` and a header to the host FS
-  under the same names as in the virtual directory. Neither is taken from the
-  host: profile S/P uses the six virtual main lines, `choice.h` is unresolved,
-  and `missing_header` points to [1,10]. ABI status is success, only the
-  profile is partial. Removing virtual `main.c` is an input error even if the
-  host main exists. The source-only ABI path still reads the host main.
+- Relative missing `choice.h` and an absolute include of a real host-only
+  `choice.h` both fail in VFS. In the absolute-path positive control,
+  `/project/first/choice.h` (with the virtual drive on Windows) resolves from
+  the snapshot. ABI status is success, `missing_header` points to [1,10], and
+  only the profile is partial for missing headers. A distinct host `main.c`
+  is read by source-only mode but not profile mode; removing virtual main is
+  an input error. These tests never create a host `/project`.
+- With `#define F(x) x`, `#define FN F`, and `int x = FN(1);`, the spelling
+  endpoints of `F(1)` are in the same file but different contexts. The range
+  is null, while the immediate caller `FN` remains [3,9]–[3,10].
 
 These are callback observations, not a token-to-AST graph, trace coverage
 metric, or representation of unobserved inactive source.

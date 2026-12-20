@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct BuildProfile {
     pub language: Language,
     pub target: String,
-    /// Absolute POSIX virtual directory. Entries and roots below are relative to it.
+    /// `/project` or a virtual subdirectory. Entries and roots below are relative to it.
     pub directory: String,
     pub include_roots: Vec<String>,
     pub macros: Vec<MacroOperation>,

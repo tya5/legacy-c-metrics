@@ -138,8 +138,22 @@ private:
   }
 
   Value writtenRange(CharSourceRange range) const {
-    auto first = sm.getSpellingLoc(range.getBegin());
-    auto last = sm.getSpellingLoc(range.getEnd());
+    auto first = range.getBegin();
+    auto last = range.getEnd();
+    // Prove a shared spelling context *before* stripping expansion locations.
+    // Two points in the same physical file may come from unrelated text, e.g.
+    // a macro-produced callee followed by arguments written at the call site.
+    // A single macro-body expansion entry maps its contiguous replacement text
+    // to its immediate spelling buffer; macro-argument entries don't prove
+    // that.
+    while (first.isMacroID() || last.isMacroID()) {
+      if (!first.isMacroID() || !last.isMacroID() ||
+          sm.getFileID(first) != sm.getFileID(last) ||
+          !sm.isMacroBodyExpansion(first) || !sm.isMacroBodyExpansion(last))
+        return nullptr;
+      first = sm.getImmediateSpellingLoc(first);
+      last = sm.getImmediateSpellingLoc(last);
+    }
     if (first.isInvalid() || last.isInvalid() ||
         sm.getFileID(first) != sm.getFileID(last) ||
         !sm.getFileEntryRefForID(sm.getFileID(first)))

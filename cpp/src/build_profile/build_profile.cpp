@@ -42,8 +42,9 @@ std::optional<BuildProfile> BuildProfile::parse(const llvm::json::Object &data,
   const auto *files = data.getArray("files");
   if (data.size() != 6 || language != llvm::StringRef("gnu17") || !target ||
       target->empty() || target->contains('\0') || !directory ||
-      !directory->starts_with("/") || !relativePath(directory->drop_front()) ||
-      !includeRoots || !macros || !files || !relativePath(main))
+      (*directory != "/project" && !directory->starts_with("/project/")) ||
+      !relativePath(directory->drop_front()) || !includeRoots || !macros ||
+      !files || !relativePath(main))
     return std::nullopt;
   BuildProfile profile;
   profile.target = llvm::Triple::normalize(*target);

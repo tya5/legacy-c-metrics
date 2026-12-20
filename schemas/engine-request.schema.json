@@ -2,14 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "EngineRequest",
   "description": "Request of `lcm_analyze_file` (`schemas/engine-request.schema.json`).",
-  "type": "object",
-  "properties": {
-    "request_version": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 0
-    }
-  },
   "oneOf": [
     {
       "description": "Real file read from disk.",
@@ -21,10 +13,16 @@
         },
         "path": {
           "type": "string"
+        },
+        "request_version": {
+          "type": "integer",
+          "const": 2
         }
       },
+      "additionalProperties": false,
       "required": [
         "mode",
+        "request_version",
         "path"
       ]
     },
@@ -41,24 +39,27 @@
         },
         "profile": {
           "$ref": "#/$defs/BuildProfile"
+        },
+        "request_version": {
+          "type": "integer",
+          "const": 2
         }
       },
+      "additionalProperties": false,
       "required": [
         "mode",
+        "request_version",
         "path",
         "profile"
       ]
     }
-  ],
-  "required": [
-    "request_version"
   ],
   "$defs": {
     "BuildProfile": {
       "type": "object",
       "properties": {
         "directory": {
-          "description": "Absolute POSIX virtual directory. Entries and roots below are relative to it.",
+          "description": "`/project` or a virtual subdirectory. Entries and roots below are relative to it.",
           "type": "string"
         },
         "files": {
