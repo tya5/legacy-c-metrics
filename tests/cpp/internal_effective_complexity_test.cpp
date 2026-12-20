@@ -202,8 +202,35 @@ void synthetic() {
       };
   require(observation.exact() == 2 && compare(1, observation).value == 1,
           "unresolved origin alone cannot suppress exact E/D");
+  struct FormulaCase {
+    std::string_view source;
+    std::string_view effective;
+    Gate sourcePresent;
+    Gate effectivePresent;
+  };
+  for (const auto &entry : {
+           FormulaCase{{}, {}, Gate::Failed, Gate::Failed},
+           FormulaCase{
+               {}, FunctionEvaluation::formula, Gate::Failed, Gate::Passed},
+           FormulaCase{
+               BranchComplexity::formula, {}, Gate::Passed, Gate::Failed},
+       }) {
+    // Both exact numbers are 2. A fabricated D=0 is distinguishable from no D.
+    const auto missing = compareComplexity(true, true, 2, entry.source,
+                                           &observation, entry.effective);
+    require(!missing.value && missing.sameFormula == Gate::NotEvaluated &&
+                missing.sourceFormulaPresent == entry.sourcePresent &&
+                missing.effectiveFormulaPresent == entry.effectivePresent &&
+                missing.uniquePair == Gate::Passed &&
+                missing.sourceExact == Gate::Passed &&
+                missing.effectiveExact == Gate::Passed &&
+                observation.exact() == 2,
+            "an absent version disables only formula comparison and D");
+  }
   const auto versions = compare(1, observation, "other-formula");
   require(!versions.value && versions.sameFormula == Gate::Failed &&
+              versions.sourceFormulaPresent == Gate::Passed &&
+              versions.effectiveFormulaPresent == Gate::Passed &&
               versions.sourceExact == Gate::Passed &&
               versions.effectiveExact == Gate::Passed,
           "different formula versions suppress only D");
@@ -222,6 +249,8 @@ void synthetic() {
               noMatchEvidence.correspondenceObserved == Gate::Failed &&
               noMatchEvidence.uniquePair == Gate::NotEvaluated &&
               noMatchEvidence.sameFormula == Gate::NotEvaluated &&
+              noMatchEvidence.sourceFormulaPresent == Gate::Passed &&
+              noMatchEvidence.effectiveFormulaPresent == Gate::NotEvaluated &&
               !noMatchEvidence.value,
           "failed correspondence observation is not a proved no-pair");
   const auto absent = summarizeEffective({}, {});

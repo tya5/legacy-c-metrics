@@ -13,6 +13,7 @@ ComplexityDifference compareComplexity(bool astObserved,
     return passed ? Gate::Passed : Gate::Failed;
   };
   result.sourceExact = gate(source.has_value());
+  result.sourceFormulaPresent = gate(!sourceFormula.empty());
   result.astObserved = gate(astObserved);
   if (!astObserved)
     return result;
@@ -22,7 +23,10 @@ ComplexityDifference compareComplexity(bool astObserved,
   result.uniquePair = gate(matched != nullptr);
   if (!matched)
     return result;
-  result.sameFormula = gate(sourceFormula == effectiveFormula);
+  result.effectiveFormulaPresent = gate(!effectiveFormula.empty());
+  if (result.sourceFormulaPresent == Gate::Passed &&
+      result.effectiveFormulaPresent == Gate::Passed)
+    result.sameFormula = gate(sourceFormula == effectiveFormula);
   result.effectiveObserved = gate(matched->observed.has_value());
   if (!matched->observed)
     return result;

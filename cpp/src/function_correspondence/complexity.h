@@ -17,11 +17,14 @@ struct ComplexityDifference {
   Gate sourceExact = Gate::NotEvaluated;
   Gate effectiveObserved = Gate::NotEvaluated;
   Gate effectiveExact = Gate::NotEvaluated;
+  Gate sourceFormulaPresent = Gate::NotEvaluated;
+  Gate effectiveFormulaPresent = Gate::NotEvaluated;
   Gate sameFormula = Gate::NotEvaluated;
   std::optional<int64_t> value;
 };
 
 // matched denotes the already-proved correspondence, never a guessed pair.
+// An empty formula tag means that its producer supplied no explicit version.
 ComplexityDifference compareComplexity(bool astObserved,
                                        bool correspondenceObserved,
                                        std::optional<int64_t> source,
