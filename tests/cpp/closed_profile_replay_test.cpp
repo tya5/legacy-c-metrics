@@ -1387,6 +1387,124 @@ _Static_assert(FOUND == 1, "primary next starts with normal roots");
           "a presumed built-in name does not enter the predefines-only route");
 }
 
+void restrictedFileBoundaries(const std::filesystem::path &root) {
+  using Trial = RestrictedProfileState;
+  using Walk = ReplaySourceLocationWalk;
+  const auto run = [](const IndexedMain &main, StringRef header,
+                      ReplayRun expected, std::size_t ppCount,
+                      std::size_t candidates, std::size_t retained) {
+    const auto input = profile(main.bytes(), header);
+    ProfileReplayEvidence ordinary;
+    ProfileComplexity complexity;
+    const auto trace = traceProfile(input, main, complexity, ordinary);
+    auto trial = runRestrictedProfile(input, main);
+    const bool clean = expected == ReplayRun::EndedWithoutError;
+    require(trace == traceProfile(input) && ordinary.run == expected &&
+                trial.replay.run == expected &&
+                trial.state == (clean ? Trial::CompletedForEvidence
+                                      : Trial::FrontendError) &&
+                complexity.astObserved == clean &&
+                trial.complexity.astObserved == clean,
+            "ordinary and restricted FILE controls finish in the same phase");
+    for (const auto *replay : {&ordinary, &trial.replay}) {
+      const auto &evidence = replay->sourceLocation;
+      const auto qualification = assessClosedReplay(*replay);
+      require(
+          replay->fileBuiltins.size() == ppCount &&
+              evidence.tokenWatcherInstalled &&
+              evidence.astWalk ==
+                  (clean ? Walk::VisitedRetainedAst : Walk::NotRun) &&
+              evidence.tokenCandidates.size() == candidates &&
+              evidence.astExpressions.size() == retained &&
+              countFindings(qualification.exclusions,
+                            Exclusion::FileMacroExpansion) == ppCount &&
+              countFindings(qualification.exclusions,
+                            Exclusion::SourceLocationExpression) == retained &&
+              countFindings(qualification.proofGaps,
+                            Gap::SourceLocationTokenCandidate) == candidates &&
+              countFindings(qualification.proofGaps,
+                            Gap::CapabilityAuditMissing) == 1,
+          "FILE channels stay independent and never remove the audit gap");
+      if (clean && !ppCount && !retained)
+        require(
+            qualification.state() == State::Unproven,
+            "empty channels or a candidate alone are not positive or excluded");
+    }
+    return trial;
+  };
+  constexpr auto clean = ReplayRun::EndedWithoutError;
+  constexpr auto error = ReplayRun::EndedWithError;
+  const auto source = readFixture(root / "main.c");
+  const auto header = readFixture(root / "header.h");
+  const IndexedMain golden(source);
+  run(golden, header, clean, 0, 25, 24);
+
+  // Isolate the folded case rather than pairing candidates and AST nodes
+  // even by coincident positions. The constructor takes an integer priority.
+  const IndexedMain folded(R"c(#define FWD(x) x
+static void init(void) __attribute__((constructor(128 + sizeof(FWD(__builtin_FILE())))));
+static void init(void) {}
+)c");
+  run(folded, "", clean, 0, 1, 0);
+
+  const IndexedMain pp(R"c(#define CAT(a,b) a ## b
+#define DROP(x)
+#define FORWARD(x) DROP(x)
+const char *file = __FILE__;
+const char *base = __BASE_FILE__;
+const char *name = CAT(__FILE_,NAME__);
+FORWARD(__FILE__)
+FORWARD(__builtin_FILE_NAME())
+)c");
+  const auto macros = run(pp, "", clean, 4, 0, 0);
+  for (auto kind : {ReplayFileBuiltin::File, ReplayFileBuiltin::BaseFile,
+                    ReplayFileBuiltin::FileName}) {
+    require(std::count_if(macros.replay.fileBuiltins.begin(),
+                          macros.replay.fileBuiltins.end(),
+                          [kind](const auto &row) {
+                            return row.kind == kind;
+                          }) == (kind == ReplayFileBuiltin::File ? 2 : 1),
+            "actual FILE builtin expands even if forwarding later discards it");
+  }
+
+  const IndexedMain inert(R"c(#line 88 "/not-mounted/generated.c"
+#define UNUSED __FILE__ __BASE_FILE__ __FILE_NAME__ __builtin_FILE()
+#if 0
+const char *a = __FILE__;
+const char *b = __builtin_FILE_NAME();
+#endif
+#if !defined(__FILE_NAME__)
+#error expected defined, not expanded
+#endif
+#undef __FILE__
+#define __FILE__ "user definition"
+const char *user = __FILE__;
+const char *text = "__builtin_FILE_NAME()";
+)c");
+  run(inert, "", clean, 0, 0, 0);
+
+  // The identifier at statement start makes ParseStatementOrDeclaration
+  // peek at the FILE keyword when testing for a label. This malformed input
+  // exercises that supply edge without asserting that all cached tokens are
+  // observed or that recovery constructs a source-location expression.
+  const IndexedMain peek(R"c(int f(void) {
+  int x = 0;
+  x __builtin_FILE();
+  return x;
+}
+)c");
+  run(peek, "", error, 0, 1, 0);
+
+  for (const auto suffix :
+       {"#error stop in PP\n", "const char *bad = __builtin_FILE(1);\n"}) {
+    const IndexedMain failed(
+        std::string("const char *pp = __FILE_NAME__;\n"
+                    "const char *sema = __builtin_FILE_NAME();\n") +
+        suffix);
+    run(failed, "", error, 1, suffix[0] == '#' ? 1 : 2, 0);
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1407,4 +1525,5 @@ int main(int argc, char **argv) {
   effectiveReplaySettings(argv[4]);
   restrictedProfileRunner();
   restrictedIncludeBoundaries();
+  restrictedFileBoundaries(argv[4]);
 }
