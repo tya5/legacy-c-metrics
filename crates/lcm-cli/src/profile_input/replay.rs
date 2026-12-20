@@ -1,5 +1,5 @@
-//! Test-only wiring. The two engine closures expose dispatch counts without
-//! changing the engine ABI or promoting an internal reason to a diagnostic.
+//! Dispatch captured inputs once, with no retry by host path. Closures let
+//! tests verify the same branch logic without changing the engine ABI.
 
 use std::{io, path::Path};
 
@@ -12,7 +12,7 @@ use super::{
 };
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum AttemptError {
+pub(crate) enum AttemptError {
     #[error("cannot establish display root: {0}")]
     DisplayRoot(#[source] io::Error),
     #[error("main is outside display root or has no valid display path")]
@@ -29,15 +29,6 @@ pub(super) enum AttemptError {
     },
     #[error("captured main is unexpectedly not UTF-8")]
     InvalidFixedMain(#[source] std::str::Utf8Error),
-}
-
-#[derive(Debug)]
-pub(super) enum Attempt {
-    Profile(SourceOnlyResult),
-    Snapshot {
-        source: SourceOnlyResult,
-        reason: MissingDependencyLeaf,
-    },
 }
 
 pub(super) struct Prepared<'plan, 'source> {
@@ -71,16 +62,16 @@ impl<'plan, 'source> Prepared<'plan, 'source> {
         dependencies: &[&str],
         profile: impl FnOnce(AssembledInput) -> Result<SourceOnlyResult, BridgeError>,
         snapshot: impl FnOnce(&str) -> Result<SourceOnlyResult, BridgeError>,
-    ) -> Result<Attempt, AttemptError> {
+    ) -> Result<(SourceOnlyResult, Option<MissingDependencyLeaf>), AttemptError> {
         match self.main.capture_profile(dependencies) {
             Ok(input) => profile(input)
-                .map(Attempt::Profile)
+                .map(|source| (source, None))
                 .map_err(AttemptError::ProfileEngine),
             Err(CaptureError::MissingDependencyLeaf(reason)) => {
                 let content = std::str::from_utf8(self.main.bytes())
                     .map_err(AttemptError::InvalidFixedMain)?;
                 match snapshot(content) {
-                    Ok(source) => Ok(Attempt::Snapshot { source, reason }),
+                    Ok(source) => Ok((source, Some(reason))),
                     Err(source) => Err(AttemptError::SnapshotEngine { reason, source }),
                 }
             }

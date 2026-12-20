@@ -79,6 +79,11 @@ jobs:
       - name: Format
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
+      # Check the production Windows feature set without the fixture features
+      # that an all-targets/test invocation can unify with normal dependencies.
+      - name: Check Windows binary without dev features
+        if: runner.os == 'Windows'
+        run: cargo check -p lcm-cli --bin lcm --locked
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test

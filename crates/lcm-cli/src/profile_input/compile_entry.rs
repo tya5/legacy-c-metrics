@@ -1,4 +1,4 @@
-//! Test-only input boundary until there is an internal production caller.
+//! Normalize one explicit compile entry, with no host or driver lookup.
 //! No filesystem, driver, wire types, or CLI options belong in this stage.
 
 #[derive(Debug)]

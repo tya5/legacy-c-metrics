@@ -18,13 +18,13 @@ pub(super) const MAX_DB_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Document {
+pub(crate) enum Document {
     Database,
     Manifest,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum MetadataError {
+pub(crate) enum MetadataError {
     #[error("{0:?} exceeds the byte limit")]
     ByteLimit(Document),
     #[error("{0:?} is not UTF-8")]

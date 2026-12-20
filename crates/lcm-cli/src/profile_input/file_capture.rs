@@ -12,26 +12,26 @@ use std::{
 use super::{
     compile_entry::CompilePlan,
     explicit_vfs::{
-        AssembledInput, AssemblyError, ExplicitFile, ExplicitInputs, LogicalTree, MAX_BYTES,
-        MAX_FILES, SyntheticId, assemble, logical_path,
+        AssembledInput, AssemblyError, LogicalTree, MAX_BYTES, MAX_FILES, assemble_captured,
+        logical_path,
     },
 };
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum DependencyOperation {
+pub(crate) enum DependencyOperation {
     InspectLeafNoFollow,
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error("explicit dependency {key:?} missing during {operation:?}: {source}")]
-pub(super) struct MissingDependencyLeaf {
-    pub(super) key: String,
-    pub(super) operation: DependencyOperation,
-    pub(super) source: io::Error,
+pub(crate) struct MissingDependencyLeaf {
+    pub(crate) key: String,
+    pub(crate) operation: DependencyOperation,
+    pub(crate) source: io::Error,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum CaptureError {
+pub(crate) enum CaptureError {
     #[error(transparent)]
     MissingDependencyLeaf(MissingDependencyLeaf),
     #[error("invalid logical input: {0:?}")]
@@ -275,7 +275,7 @@ impl OwnedMain<'_, '_> {
         &self.bytes
     }
 
-    /// Test-only display spelling: use the already checked root and logical
+    /// Provisional display spelling: use the already checked root and logical
     /// main key, without resolving the main again. This is not a contract for
     /// aliases or host-specific canonical spellings.
     pub(super) fn display_path(&self, display_root: &Path) -> Option<String> {
@@ -340,7 +340,7 @@ impl OwnedMain<'_, '_> {
             .map(Some)
             .chain(std::iter::once(None))
             .chain(after.iter().map(Some));
-        for (index, entry) in ordered.enumerate() {
+        for entry in ordered {
             let (key, id, opened) = if let Some(key) = entry {
                 let (path, file, meta) =
                     open_listed(&self.root, key, report_missing_dependency_leaf)?;
@@ -367,11 +367,7 @@ impl OwnedMain<'_, '_> {
             } else {
                 Cow::Borrowed(self.bytes())
             };
-            // These tags belong to #25's test adapter, not to the host.
-            files.push(ExplicitFile {
-                path: key,
-                content: Some((SyntheticId(index as u64), content)),
-            });
+            files.push((key, content));
         }
         let logical_plan = CompilePlan {
             directory: self.plan.directory,
@@ -381,14 +377,7 @@ impl OwnedMain<'_, '_> {
             include_roots: roots.iter().map(String::as_str).collect(),
             macros: self.plan.macros.clone(),
         };
-        Ok(assemble(
-            &logical_plan,
-            ExplicitInputs {
-                directory: self.plan.directory,
-                main: &self.key,
-                files,
-            },
-        )?)
+        Ok(assemble_captured(&logical_plan, &self.key, files)?)
     }
 }
 
@@ -401,6 +390,7 @@ fn include_roots(plan: &CompilePlan<'_>) -> Result<Vec<String>, CaptureError> {
 }
 
 /// Compatibility entry for tests that list main and dependencies together.
+#[cfg(test)]
 pub(super) fn capture(
     plan: &CompilePlan<'_>,
     user_main: &str,

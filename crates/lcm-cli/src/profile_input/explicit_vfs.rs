@@ -1,5 +1,5 @@
-//! Test-only logical assembly. Path spellings and synthetic identities are
-//! caller inputs, not observations of a host filesystem or file handle.
+//! Pure assembly from enumerated logical names and captured bytes. Host
+//! identity and handle checks belong to the capture layer.
 
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -12,9 +12,11 @@ pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// Equality of these test-supplied numbers models an alias; it says nothing
 /// about whether two host paths or handles denote the same physical file.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SyntheticId(pub(super) u64);
 
+#[cfg(test)]
 pub(super) struct ExplicitInputs<'a> {
     /// Same working directory label as the plan, not a canonical host path.
     pub(super) directory: &'a str,
@@ -22,6 +24,7 @@ pub(super) struct ExplicitInputs<'a> {
     pub(super) files: Vec<ExplicitFile<'a>>,
 }
 
+#[cfg(test)]
 pub(super) struct ExplicitFile<'a> {
     pub(super) path: &'a str,
     /// `None` models a listed input whose bytes could not be obtained. An
@@ -35,16 +38,25 @@ pub(super) struct AssembledInput {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum AssemblyError {
+pub(crate) enum AssemblyError {
+    #[cfg(test)]
     DirectoryMismatch,
     InvalidPath(String),
     MainMismatch,
     MissingMain(String),
     DuplicateFile(String),
-    CaseCollision { first: String, second: String },
+    CaseCollision {
+        first: String,
+        second: String,
+    },
     FileDirectoryConflict(String),
-    SameSyntheticIdentity { first: String, second: String },
+    #[cfg(test)]
+    SameSyntheticIdentity {
+        first: String,
+        second: String,
+    },
     IncludeRootAbsent(String),
+    #[cfg(test)]
     UnreadableListedFile(String),
     InvalidUtf8(String),
     NulByte(String),
@@ -161,6 +173,7 @@ impl LogicalTree {
     }
 }
 
+#[cfg(test)]
 pub(super) fn assemble(
     plan: &CompilePlan<'_>,
     input: ExplicitInputs<'_>,
@@ -189,21 +202,56 @@ pub(super) fn assemble(
             .ok_or(AssemblyError::ByteLimit)?;
     }
 
-    let mut tree = LogicalTree::default();
-    let mut files = Vec::with_capacity(input.files.len());
     let mut identities = BTreeMap::new();
-    for file in input.files {
-        let path = logical_path(file.path, false)?;
-        let (id, bytes) = file
-            .content
-            .ok_or_else(|| AssemblyError::UnreadableListedFile(path.clone()))?;
+    assemble_files(
+        plan,
+        main,
+        input.files.into_iter().map(|file| {
+            let (id, bytes) = file
+                .content
+                .ok_or_else(|| AssemblyError::UnreadableListedFile(file.path.to_owned()))?;
+            Ok((file.path, bytes, id))
+        }),
+        |path, id| {
+            if let Some(first) = identities.insert(id, path.to_owned()) {
+                return Err(AssemblyError::SameSyntheticIdentity {
+                    first,
+                    second: path.to_owned(),
+                });
+            }
+            Ok(())
+        },
+    )
+}
+
+/// The host adapter has already checked entry/main agreement, byte limits and
+/// identities. Only the captured names and bytes cross into logical assembly.
+pub(super) fn assemble_captured<'a>(
+    plan: &CompilePlan<'_>,
+    main: &str,
+    files: Vec<(&'a str, Cow<'a, [u8]>)>,
+) -> Result<AssembledInput, AssemblyError> {
+    assemble_files(
+        plan,
+        main.to_owned(),
+        files.into_iter().map(|(path, bytes)| Ok((path, bytes, ()))),
+        |_, ()| Ok(()),
+    )
+}
+
+fn assemble_files<'a, T>(
+    plan: &CompilePlan<'_>,
+    main: String,
+    input: impl ExactSizeIterator<Item = Result<(&'a str, Cow<'a, [u8]>, T), AssemblyError>>,
+    mut check_identity: impl FnMut(&str, T) -> Result<(), AssemblyError>,
+) -> Result<AssembledInput, AssemblyError> {
+    let mut tree = LogicalTree::default();
+    let mut files = Vec::with_capacity(input.len());
+    for file in input {
+        let (key, bytes, id) = file?;
+        let path = logical_path(key, false)?;
         tree.insert_file(&path)?;
-        if let Some(first) = identities.insert(id, path.clone()) {
-            return Err(AssemblyError::SameSyntheticIdentity {
-                first,
-                second: path,
-            });
-        }
+        check_identity(&path, id)?;
         let content = String::from_utf8(bytes.into_owned())
             .map_err(|_| AssemblyError::InvalidUtf8(path.clone()))?;
         if content.contains('\0') {

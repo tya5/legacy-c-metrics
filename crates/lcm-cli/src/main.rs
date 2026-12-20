@@ -1,4 +1,5 @@
 mod analyze;
+mod profile_input;
 mod source_list;
 
 #[cfg(test)]

@@ -1,19 +1,9 @@
-#[path = "support/compile_entry.rs"]
-mod compile_entry;
-#[path = "support/explicit_vfs.rs"]
-mod explicit_vfs;
-#[path = "support/file_capture.rs"]
-mod file_capture;
-
-#[path = "support/capture_fixture.rs"]
-mod capture_fixture;
-
 use std::{fs, io::Cursor, path::Path};
 
-use capture_fixture::Fixture;
-use compile_entry::{CompileEntry, CompilePlan, normalize};
-use explicit_vfs::{AssembledInput, AssemblyError, MAX_BYTES, MAX_FILES};
-use file_capture::{CaptureError, capture, capture_main, read_bounded};
+use super::compile_entry::{CompileEntry, CompilePlan, normalize};
+use super::explicit_vfs::{AssembledInput, AssemblyError, MAX_BYTES, MAX_FILES};
+use super::file_capture::{CaptureError, capture, capture_main, read_bounded};
+use crate::capture_fixture::Fixture;
 use lcm_cpp_bridge::{Engine, Measurement, ProfileDiagnosticCode, ProfileStatus};
 
 const MAIN: &str = "src/main.c";
@@ -443,5 +433,5 @@ fn rejects_real_symlinks_at_root_parent_and_leaf_but_trusts_ancestors_above_root
 }
 
 #[cfg(windows)]
-#[path = "support/windows_capture_fixture.rs"]
+#[path = "../support/windows_capture_fixture.rs"]
 mod windows_capture_fixture;

@@ -1,7 +1,4 @@
-#[path = "support/compile_entry.rs"]
-mod compile_entry;
-
-use compile_entry::*;
+use super::compile_entry::*;
 
 #[test]
 fn captures_only_the_supported_configuration_without_touching_the_host() {

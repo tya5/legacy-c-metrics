@@ -1,21 +1,10 @@
-#[path = "support/capture_fixture.rs"]
-mod capture_fixture;
-#[path = "support/compile_entry.rs"]
-mod compile_entry;
-#[path = "support/dependency_source_fallback.rs"]
-mod dependency_source_fallback;
-#[path = "support/explicit_vfs.rs"]
-mod explicit_vfs;
-#[path = "support/file_capture.rs"]
-mod file_capture;
+use std::{cell::Cell, fs, io, path::Path};
 
-use std::{cell::Cell, fs, io, path::Path, process::Command};
-
-use capture_fixture::Fixture;
-use compile_entry::{CompileEntry, CompilePlan, NormalizeError, normalize};
-use dependency_source_fallback::{Attempt, AttemptError, Prepared};
-use explicit_vfs::AssemblyError;
-use file_capture::{CaptureError, DependencyOperation, capture};
+use super::compile_entry::{CompileEntry, CompilePlan, NormalizeError, normalize};
+use super::explicit_vfs::AssemblyError;
+use super::file_capture::{CaptureError, DependencyOperation, capture};
+use super::replay::{AttemptError, Prepared};
+use crate::capture_fixture::Fixture;
 use lcm_cpp_bridge::{
     BridgeError, Engine, Measurement, ProfileDiagnosticCode, ProfileStatus, SourceOnlyResult,
 };
@@ -54,7 +43,13 @@ impl Calls {
         prepared: &Prepared<'_, '_>,
         engine: &Engine,
         deps: &[&str],
-    ) -> Result<Attempt, AttemptError> {
+    ) -> Result<
+        (
+            SourceOnlyResult,
+            Option<super::file_capture::MissingDependencyLeaf>,
+        ),
+        AttemptError,
+    > {
         prepared.run(
             deps,
             |input| {
@@ -77,18 +72,9 @@ impl Calls {
 }
 
 fn legacy_file(tree: &Fixture, main: &Path) -> Value {
-    // Independent, unmodified public CLI only as a golden control, before
-    // any capture/mutation; not a call available to the test-only fallback.
-    let result = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
-        .arg("--root")
-        .arg(&tree.0)
-        .arg(main)
-        .output()
-        .unwrap();
-    assert_eq!(result.status.code(), Some(0), "{result:?}");
-    let envelope: Value = serde_json::from_slice(&result.stdout).unwrap();
-    envelope["result"]["files"][0].clone()
+    // Compare with the unchanged argv analyzer, before any capture/mutation.
+    let baseline = crate::analyze::run(Some(&tree.0), &[main.to_owned()]).unwrap();
+    json!(baseline.snapshot.files[0])
 }
 
 fn assert_golden(result: SourceOnlyResult, display: &str, baseline: &Value) {
@@ -165,8 +151,7 @@ fn replaced_or_deleted_main_uses_original_physical_evidence_and_display_id_via_v
         }
         fs::remove_file(dep).unwrap();
         let calls = Calls::default();
-        let Attempt::Snapshot { source, reason } = calls.run(&fixed, &engine, &[ABSENT]).unwrap()
-        else {
+        let (source, Some(reason)) = calls.run(&fixed, &engine, &[ABSENT]).unwrap() else {
             panic!("expected source snapshot");
         };
         calls.assert(0, 1);
@@ -192,7 +177,7 @@ fn complete_profile_and_unlisted_active_missing_use_only_v2() {
         (&[][..], ProfileStatus::Partial),
     ] {
         let calls = Calls::default();
-        let Attempt::Profile(source) = calls.run(&fixed, &engine, list).unwrap() else {
+        let (source, None) = calls.run(&fixed, &engine, list).unwrap() else {
             panic!("never v3");
         };
         calls.assert(1, 0);
@@ -323,7 +308,7 @@ fn root_level_leaf_requires_a_present_directory_at_dependency_capture() {
     let engine = Engine::load().unwrap();
 
     let calls = Calls::default();
-    let Attempt::Snapshot { source, reason } = calls.run(&fixed, &engine, &[LEAF]).unwrap() else {
+    let (source, Some(reason)) = calls.run(&fixed, &engine, &[LEAF]).unwrap() else {
         panic!("expected a snapshot with the root still present");
     };
     calls.assert(0, 1);
@@ -344,7 +329,7 @@ fn root_level_leaf_requires_a_present_directory_at_dependency_capture() {
 
     // No dependency I/O is needed for an empty list, even after the move.
     let calls = Calls::default();
-    let Attempt::Profile(source) = calls.run(&fixed, &engine, &[]).unwrap() else {
+    let (source, None) = calls.run(&fixed, &engine, &[]).unwrap() else {
         panic!("expected a main-only profile");
     };
     calls.assert(1, 0);
@@ -370,7 +355,7 @@ fn root_level_leaf_requires_a_present_directory_at_dependency_capture() {
     fs::write(directory.join(LEAF), b"/* now listed */\n").unwrap();
     fs::remove_file(directory.join(MAIN)).unwrap();
     let calls = Calls::default();
-    let Attempt::Profile(source) = calls.run(&fixed, &engine, &[LEAF]).unwrap() else {
+    let (source, None) = calls.run(&fixed, &engine, &[LEAF]).unwrap() else {
         panic!("expected a complete profile after restoring the root and supplying the leaf");
     };
     calls.assert(1, 0);

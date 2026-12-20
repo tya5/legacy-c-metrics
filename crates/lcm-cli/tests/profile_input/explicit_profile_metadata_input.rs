@@ -1,24 +1,13 @@
-#[path = "support/capture_fixture.rs"]
-mod capture_fixture;
-#[path = "support/compile_entry.rs"]
-mod compile_entry;
-#[path = "support/explicit_vfs.rs"]
-mod explicit_vfs;
-#[path = "support/file_capture.rs"]
-mod file_capture;
-#[path = "support/profile_metadata.rs"]
-mod profile_metadata;
-
 use std::{iter, path::Path};
 
-use capture_fixture::Fixture;
-use compile_entry::{MacroOp, NormalizeError};
-use explicit_vfs::{AssemblyError, MAX_FILES};
-use file_capture::{CaptureError, capture, capture_main};
-use lcm_cpp_bridge::{Engine, ProfileDiagnosticCode, ProfileStatus};
-use profile_metadata::{
+use super::compile_entry::{MacroOp, NormalizeError};
+use super::explicit_vfs::{AssemblyError, MAX_FILES};
+use super::file_capture::{CaptureError, capture, capture_main};
+use super::profile_metadata::{
     Document, MAX_DB_BYTES, MAX_MANIFEST_BYTES, MetadataError, ProfileMetadata,
 };
+use crate::capture_fixture::Fixture;
+use lcm_cpp_bridge::{Engine, ProfileDiagnosticCode, ProfileStatus};
 use serde_json::json;
 
 const MAIN: &str = "src/main.c";
@@ -328,4 +317,44 @@ fn connects_metadata_capture_logical_assembly_and_engine_without_dependency_disc
         capture(&missing.plan().unwrap(), MAIN, &listed),
         Err(CaptureError::Io { .. })
     ));
+}
+
+#[test]
+fn private_entry_keeps_profile_and_fixed_main_outcomes_distinct() {
+    let tree = Fixture::new();
+    tree.write(
+        MAIN,
+        b"#include \"chosen.h\"\nint kept(void){return CHOSEN;}",
+    );
+    let header = tree.write("src/chosen.h", b"#define CHOSEN 1\n");
+    let db = database(&tree.0, &[]);
+    let engine = Engine::load().unwrap();
+    let observe = |manifest: &[u8]| super::observe_explicit(&engine, &db, manifest, MAIN, &tree.0);
+    let listed = br#"["src/chosen.h"]"#;
+    let (display, result, reason) = observe(listed).unwrap();
+    assert_eq!(display, MAIN);
+    assert!(reason.is_none());
+    assert_eq!(result.profile.unwrap().status, ProfileStatus::Complete);
+
+    // A live but unlisted host header does not cause v3 or host fallback.
+    let (_, omitted, reason) = observe(b"[]").unwrap();
+    assert!(reason.is_none());
+    assert!(
+        omitted
+            .profile
+            .unwrap()
+            .diagnostics
+            .iter()
+            .any(|d| d.code == ProfileDiagnosticCode::MissingHeader)
+    );
+
+    std::fs::remove_file(header).unwrap();
+    let (display, fixed, reason) = observe(listed).unwrap();
+    assert_eq!(display, MAIN);
+    assert!(fixed.profile.is_none());
+    assert_eq!(fixed.input_hash, result.input_hash);
+    assert_eq!(fixed.functions[0].name, "kept");
+    let reason = reason.unwrap();
+    assert_eq!(reason.key, "src/chosen.h");
+    assert_eq!(reason.source.kind(), std::io::ErrorKind::NotFound);
 }

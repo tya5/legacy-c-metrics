@@ -1,10 +1,5 @@
-#[path = "support/compile_entry.rs"]
-mod compile_entry;
-#[path = "support/explicit_vfs.rs"]
-mod explicit_vfs;
-
-use compile_entry::{CompileEntry, normalize};
-use explicit_vfs::{
+use super::compile_entry::{CompileEntry, normalize};
+use super::explicit_vfs::{
     AssembledInput, AssemblyError, ExplicitFile, ExplicitInputs, MAX_BYTES, MAX_FILES, SyntheticId,
     assemble,
 };
@@ -202,7 +197,7 @@ fn existing_engine_does_not_fall_back_to_a_known_host_fixture() {
     // This compile-time check establishes an existing host file, not a read
     // by the assembler. Request it by host absolute path in the existing PP
     // so a real-FS fallback would make the negative control succeed instead.
-    const REAL: &[u8] = include_bytes!("../../../tests/fixtures/c/profile/first/choice.h");
+    const REAL: &[u8] = include_bytes!("../../../../tests/fixtures/c/profile/first/choice.h");
     assert!(REAL.starts_with(b"#define INNER"));
     let disk = format!(
         "{}/../../tests/fixtures/c/profile/first/choice.h",
