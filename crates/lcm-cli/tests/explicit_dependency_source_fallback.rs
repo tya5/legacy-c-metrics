@@ -365,8 +365,10 @@ fn root_level_leaf_requires_a_present_directory_at_dependency_capture() {
     }
 
     fs::rename(&moved, &directory).unwrap();
-    fs::remove_file(directory.join(MAIN)).unwrap();
+    // Create the independent leaf while main still exists so the filesystem
+    // cannot reuse main's identity in this fixture. Main is absent at dispatch.
     fs::write(directory.join(LEAF), b"/* now listed */\n").unwrap();
+    fs::remove_file(directory.join(MAIN)).unwrap();
     let calls = Calls::default();
     let Attempt::Profile(source) = calls.run(&fixed, &engine, &[LEAF]).unwrap() else {
         panic!("expected a complete profile after restoring the root and supplying the leaf");
