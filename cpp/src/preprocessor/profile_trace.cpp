@@ -3,6 +3,7 @@
 #include "effective_ast/evidence.h"
 #include "function_correspondence/complexity.h"
 #include "function_correspondence/profile_evidence.h"
+#include "preprocessor/conditional_evidence.h"
 #include "preprocessor/profile_location.h"
 #include "preprocessor/replay_evidence.h"
 #include "preprocessor/restricted_profile.h"
@@ -221,6 +222,7 @@ struct InternalOutput {
   const IndexedMain &source;
   ProfileCorrespondence *correspondence = nullptr;
   ProfileComplexity *complexity = nullptr;
+  ProfileConditionalEvidence *conditional = nullptr;
 };
 
 void collectComplexity(ASTContext &ctx, ConditionalRanges conditions,
@@ -546,10 +548,16 @@ traceProfileImpl(const BuildProfile &profile, InternalOutput *output,
       restricted->state = Restricted::EffectiveSettingsMismatch;
       return {};
     }
+    auto *conditional = output ? output->conditional : nullptr;
+    if (conditional)
+      registerConditionalCallbacks(pp, *conditional);
     // ParseAST enters/consumes the main file. Do not run a separate lexer pass.
     ParseAST(compiler.getSema());
     pp.EndSourceFile();
     const bool frontendError = compiler.getDiagnostics().hasErrorOccurred();
+    if (conditional && conditional->run == ConditionalRun::Prefix &&
+        !frontendError)
+      conditional->run = ConditionalRun::Completed;
     if (replay)
       replay->run = frontendError ? ReplayRun::EndedWithError
                                   : ReplayRun::EndedWithoutError;
@@ -601,13 +609,16 @@ llvm::json::Object
 traceWithComplexity(const BuildProfile &profile, const IndexedMain &source,
                     ProfileComplexity &complexity,
                     ProfileReplayEvidence *replay,
-                    RestrictedProfileResult *restricted = nullptr) {
+                    RestrictedProfileResult *restricted = nullptr,
+                    ProfileConditionalEvidence *conditional = nullptr) {
   complexity = {};
+  if (conditional)
+    *conditional = {};
   if (replay)
     *replay = {};
   for (const auto &function : source.index().functions)
     complexity.source.push_back({function.complexity, std::nullopt, {}});
-  InternalOutput output{source, nullptr, &complexity};
+  InternalOutput output{source, nullptr, &complexity, conditional};
   auto trace = traceProfileImpl(profile, &output, replay, restricted);
   for (auto &row : complexity.source) {
     const auto *match =
@@ -639,6 +650,14 @@ llvm::json::Object traceProfile(const BuildProfile &profile,
                                 const IndexedMain &source,
                                 ProfileComplexity &complexity) {
   return traceWithComplexity(profile, source, complexity, nullptr);
+}
+
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileComplexity &complexity,
+                                ProfileConditionalEvidence &conditional) {
+  return traceWithComplexity(profile, source, complexity, nullptr, nullptr,
+                             &conditional);
 }
 
 llvm::json::Object traceProfile(const BuildProfile &profile,

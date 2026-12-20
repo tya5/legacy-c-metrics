@@ -32,3 +32,28 @@ and take their paths from lines 2, 8 and 14; `independent` has no enclosing
 conditional path. This native golden checks the physical identity inputs,
 not the Rust snapshot ID serializer. An unpaired row is not assigned D=0 or
 interpreted as proof that its exact arm was inactive.
+
+## Typed main-only observation (#50)
+
+`IfLoc` on sibling/ending callbacks refers to the `if` on line 2, never the
+independent `if` on line 22. Skip starts are physical `#` offsets; the stop
+is the keyword reported by Clang, not the raw range end. On LLVM 18.1.8:
+
+| MODE | observed arms of the first group | skip start → stop |
+|---|---|---|
+| 1 | `if` selected; `elif` not evaluated and not selected; `else` unreported | line 8 → 20 |
+| 2 | `if` not selected; `elif` selected; `else` not selected | lines 2 → 8 and 14 → 20 |
+| 3 | `if` and `elif` not selected; `else` selected | line 2 → 14 |
+
+`AUX=0` adds a skip from line 22 to line 24 regardless of MODE. An observed
+`Else` callback alone does not distinguish selection from rejection. A stop
+at the reported `else` keyword and a skip beginning at that arm's `#` are
+opposite cases. Unreported directives are not added from a raw skip range.
+The additional native controls cover a header and a nested excluded group,
+a clean skip stopping at an unsupported `#elifdef` callback,
+and an unterminated false arm (recorded evaluation and raw EOF skip but unknown
+selection because no group boundary was observed), a
+Sema error, and a failed target initialization. The typed output is a
+callback prefix after a frontend error and is not a full inventory even
+when the frontend finishes cleanly. The existing normal JSON is compared
+unchanged against a separate control invocation, not reparsed for evidence.

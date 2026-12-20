@@ -8,6 +8,7 @@ namespace lcm {
 class IndexedMain;
 struct ProfileCorrespondence;
 struct ProfileComplexity;
+struct ProfileConditionalEvidence;
 struct ProfileReplayEvidence;
 
 // Observe preprocessing and AST evidence from one virtual TU.
@@ -23,6 +24,13 @@ llvm::json::Object traceProfile(const BuildProfile &profile,
 llvm::json::Object traceProfile(const BuildProfile &profile,
                                 const IndexedMain &source,
                                 ProfileComplexity &complexity);
+
+// Observe conditional callbacks in that same normal frontend, in a separate
+// typed output. No epoch override or change to the JSON.
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileComplexity &complexity,
+                                ProfileConditionalEvidence &conditional);
 
 // Opt-in: fix the PP epoch and record limited callback evidence. Neither the
 // returned JSON nor these observations are a replay eligibility decision.

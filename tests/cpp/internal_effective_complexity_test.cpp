@@ -1,5 +1,6 @@
 #include "function_correspondence/complexity.h"
 #include "function_correspondence/correspondence.h"
+#include "preprocessor/conditional_evidence.h"
 #include "preprocessor/profile_trace.h"
 
 #include <cstdlib>
@@ -177,6 +178,190 @@ void checkExpansion(const Array &events, const Array &observed, int64_t line,
           "nested invocation must resolve to the written INNER definition");
 }
 
+using ArmKind = ConditionalArmKind;
+using Evaluation = ConditionalEvaluation;
+using Selection = ConditionalSelection;
+
+unsigned offset(llvm::StringRef bytes, llvm::StringRef marker) {
+  const auto at = bytes.find(marker);
+  require(at != llvm::StringRef::npos, "missing conditional fixture marker");
+  return static_cast<unsigned>(at);
+}
+
+void checkArm(const ProfileConditionalEvidence &evidence, unsigned directive,
+              unsigned opening, ArmKind kind,
+              std::optional<Evaluation> evaluation, Selection selection) {
+  unsigned matches = 0;
+  for (const auto &arm : evidence.arms)
+    if (arm.directive == directive) {
+      ++matches;
+      require(arm.opening == opening && arm.kind == kind &&
+                  arm.evaluation == evaluation && arm.selection == selection,
+              "wrong typed observation at physical conditional directive");
+    }
+  require(matches == 1, "expected one observed physical conditional arm");
+}
+
+void checkSkip(const ProfileConditionalEvidence &evidence, unsigned begin,
+               unsigned stop, unsigned opening) {
+  unsigned matches = 0;
+  for (const auto &skip : evidence.skips)
+    if (skip.begin == begin && skip.stop == stop) {
+      ++matches;
+      require(skip.end > stop && skip.opening == opening,
+              "skipped range must extend past its stop keyword");
+    }
+  require(matches == 1, "wrong physical start/stop for Clang skip callback");
+}
+
+bool hasEnd(const ProfileConditionalEvidence &evidence, unsigned opening,
+            unsigned directive) {
+  for (const auto &end : evidence.ends)
+    if (end.opening == opening && end.directive == directive)
+      return true;
+  return false;
+}
+
+// Audit the 18.1.8 callback semantics against the #49 physical fixture. No
+// source condition is evaluated by this oracle and no unreported arm is added.
+void checkConditionalGolden(const ProfileConditionalEvidence &evidence,
+                            llvm::StringRef bytes, char mode, bool aux) {
+  require(evidence.run == ConditionalRun::Completed,
+          "expected a clean conditional observation, not a prefix");
+  const auto first = offset(bytes, "#if MODE") + 1;
+  const auto elif = offset(bytes, "#elif MODE") + 1;
+  const auto otherwise = offset(bytes, "#else") + 1;
+  const auto end = offset(bytes, "#endif\nint independent") + 1;
+  const auto otherGroup = offset(bytes, "#if AUX") + 1;
+  const auto otherEnd = offset(bytes, "#endif\n  WRAP") + 1;
+  checkArm(evidence, first, first, ArmKind::If,
+           mode == '1' ? Evaluation::True : Evaluation::False,
+           mode == '1' ? Selection::Selected : Selection::NotSelected);
+  checkArm(evidence, elif, first, ArmKind::Elif,
+           mode == '1'   ? Evaluation::NotEvaluated
+           : mode == '2' ? Evaluation::True
+                         : Evaluation::False,
+           mode == '2' ? Selection::Selected : Selection::NotSelected);
+  checkArm(evidence, otherGroup, otherGroup, ArmKind::If,
+           aux ? Evaluation::True : Evaluation::False,
+           aux ? Selection::Selected : Selection::NotSelected);
+  if (mode == '1') {
+    checkSkip(evidence, elif - 1, end, first);
+    // The raw skip passes over #else but Clang sends no Else callback here.
+    // Its classification is unknown, not inferred from the skipped span.
+    for (const auto &arm : evidence.arms)
+      require(arm.directive != otherwise, "unreported else was synthesized");
+  } else if (mode == '2') {
+    checkSkip(evidence, first - 1, elif, first);
+    checkArm(evidence, otherwise, first, ArmKind::Else, std::nullopt,
+             Selection::NotSelected);
+    checkSkip(evidence, otherwise - 1, end, first);
+  } else {
+    checkArm(evidence, otherwise, first, ArmKind::Else, std::nullopt,
+             Selection::Selected);
+    checkSkip(evidence, first - 1, otherwise, first);
+  }
+  if (!aux)
+    checkSkip(evidence, otherGroup - 1, otherEnd, otherGroup);
+  require(
+      evidence.arms.size() == (mode == '1' ? 3u : 4u) &&
+          evidence.skips.size() == (mode == '2' ? 2u : 1u) + (aux ? 0u : 1u) &&
+          evidence.ends.size() == 2 && hasEnd(evidence, first, end) &&
+          hasEnd(evidence, otherGroup, otherEnd),
+      "wrong main callback inventory for the specific fixture (not a ledger)");
+}
+
+llvm::json::Object
+observeConditional(llvm::StringRef bytes, ProfileConditionalEvidence &evidence,
+                   llvm::StringRef target = "x86_64-unknown-linux-gnu") {
+  const IndexedMain source(bytes.str());
+  BuildProfile profile;
+  profile.target = target.str();
+  profile.directory = "/project";
+  profile.mainPath = "main.c";
+  profile.mainContent = source.bytes();
+  profile.files = {
+      {profile.mainPath, source.bytes()},
+      {"branch.h", "#if 0\n#error skipped header\n#else\n#endif\n"}};
+  profile.macros = {{"FLAG", "1"}};
+  ProfileComplexity result;
+  const auto trace = traceProfile(profile, source, result, evidence);
+  require(trace == traceProfile(profile),
+          "conditional handoff changed old JSON");
+  return trace;
+}
+
+void conditionalBoundariesAndPrefix() {
+  ProfileConditionalEvidence evidence;
+  constexpr llvm::StringRef nested = "#include \"branch.h\"\n#ifdef FLAG\n#if "
+                                     "0\n#if 1\n#error skipped\n#endif\n"
+                                     "#endif\n#ifndef ABSENT\n#endif\n#endif\n";
+  const auto clean = observeConditional(nested, evidence);
+  require(clean.getString("status") == "complete" &&
+              evidence.run == ConditionalRun::Completed &&
+              evidence.arms.size() == 3 && evidence.ends.size() == 3 &&
+              evidence.skips.size() == 1,
+          "header and unreported nested directives must not enter the main "
+          "channel");
+  const auto outer = offset(nested, "#ifdef FLAG") + 1;
+  const auto inner = offset(nested, "#if 0") + 1;
+  const auto missing = offset(nested, "#ifndef ABSENT") + 1;
+  checkArm(evidence, outer, outer, ArmKind::Ifdef, Evaluation::True,
+           Selection::Selected);
+  checkArm(evidence, inner, inner, ArmKind::If, Evaluation::False,
+           Selection::NotSelected);
+  checkArm(evidence, missing, missing, ArmKind::Ifndef, Evaluation::True,
+           Selection::Selected);
+  checkSkip(evidence, inner - 1, offset(nested, "#endif\n#ifndef") + 1, inner);
+
+  // GNU17 Clang accepts #elifdef as an extension. Its evaluated callback
+  // supplies no IfLoc and it is outside this channel's supported arm family.
+  constexpr llvm::StringRef extension =
+      "#if 0\n#elifdef FLAG\nint kept;\n#endif\n";
+  const auto extended = observeConditional(extension, evidence);
+  require(extended.getString("status") == "complete" &&
+              evidence.run == ConditionalRun::Completed &&
+              evidence.arms.size() == 1 && evidence.skips.size() == 1 &&
+              evidence.skips.front().stop ==
+                  offset(extension, "#elifdef") + 1 &&
+              !evidence.skips.front().opening,
+          "a clean but unwitnessed skip stop is not inferred from its text");
+  checkArm(evidence, 1, 1, ArmKind::If, Evaluation::False, Selection::Unknown);
+
+  constexpr llvm::StringRef interrupted = "#if 1\n#endif\n#if 0\nno endif\n";
+  const auto interruptTrace = observeConditional(interrupted, evidence);
+  require(interruptTrace.getString("pp_status") == "partial" &&
+              evidence.run == ConditionalRun::Prefix &&
+              evidence.arms.size() == 2 && evidence.ends.size() == 1 &&
+              evidence.skips.size() == 1,
+          "unterminated skip must leave existing observations as a prefix");
+  checkArm(evidence, 1, 1, ArmKind::If, Evaluation::True, Selection::Selected);
+  const auto unproved = offset(interrupted, "#if 0") + 1;
+  checkArm(evidence, unproved, unproved, ArmKind::If, Evaluation::False,
+           Selection::Unknown);
+  const auto &eof = evidence.skips.front();
+  require(
+      eof.begin == unproved - 1 && eof.stop == interrupted.size() &&
+          eof.end == eof.stop && !eof.opening,
+      "EOF skip observed before the diagnostic is raw, not a group boundary");
+
+  constexpr llvm::StringRef sema = "#if 1\nint kept;\n#endif\n"
+                                   "int bad = undeclared;\n#if 1\n#endif\n";
+  const auto bad = observeConditional(sema, evidence);
+  require(bad.getString("status") == "partial" &&
+              bad.getString("pp_status") == "complete" &&
+              evidence.run == ConditionalRun::Prefix &&
+              evidence.arms.size() == 1 && evidence.ends.size() == 1 &&
+              hasEnd(evidence, 1, offset(sema, "#endif") + 1),
+          "Sema error cannot turn the recorded PP prefix into a completed run");
+  checkArm(evidence, 1, 1, ArmKind::If, Evaluation::True, Selection::Selected);
+
+  observeConditional(nested, evidence, "not-a-real-target");
+  require(evidence.run == ConditionalRun::NotRun && evidence.arms.empty() &&
+              evidence.ends.empty() && evidence.skips.empty(),
+          "target failure must reset reused output without a fabricated run");
+}
+
 // FR-004 / ADR-002: active PP evidence and spelling origin are independent.
 void activeMacroGolden(const std::filesystem::path &root) {
   const IndexedMain source(read(root / "main.c"));
@@ -214,6 +399,7 @@ void activeMacroGolden(const std::filesystem::path &root) {
     const char *auxResult;
     bool hasAuxPoint;
   };
+  ProfileConditionalEvidence conditional;
   // MODE=1 with both AUX settings is an explicit independence contrast.
   for (const Trial trial :
        {Trial{"1", "0", 0, 3, "true", "not_evaluated", "false", false},
@@ -228,7 +414,11 @@ void activeMacroGolden(const std::filesystem::path &root) {
     profile.files = {{profile.mainPath, source.bytes()}, {"branch.h", header}};
     profile.macros = {{"MODE", trial.mode}, {"AUX", trial.aux}};
     ProfileComplexity result;
-    const auto trace = traceProfile(profile, source, result);
+    const auto trace = traceProfile(profile, source, result, conditional);
+    require(trace == traceProfile(profile),
+            "conditional handoff changed old JSON");
+    checkConditionalGolden(conditional, source.bytes(), *trial.mode,
+                           trial.hasAuxPoint);
     const auto *events = trace.getArray("events");
     const auto *ast = trace.getObject("ast");
     const auto *functions = ast ? ast->getArray("functions") : nullptr;
@@ -506,4 +696,5 @@ int main(int argc, char **argv) {
   noAstVersusEmpty();
   synthetic();
   activeMacroGolden(argv[2]);
+  conditionalBoundariesAndPrefix();
 }

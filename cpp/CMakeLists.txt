@@ -25,6 +25,7 @@ add_library(lcm_engine SHARED
   src/ffi/profile_replay_wire.cpp
   src/build_profile/build_profile.cpp
   src/preprocessor/profile_trace.cpp
+  src/preprocessor/conditional_evidence.cpp
   src/preprocessor/profile_location.cpp
   src/preprocessor/replay_evidence.cpp
   src/preprocessor/replay_qualification.cpp
