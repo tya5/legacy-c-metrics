@@ -215,6 +215,47 @@ fn metadata_independent_read_stops_after_one_extra_byte() {
 }
 
 #[test]
+fn legacy_capture_normalizes_all_keys_then_checks_main_before_duplicate_dependencies() {
+    let tree = Fixture::new();
+    let plan = plan(&tree.0, &[]);
+    let duplicate = ["dep.h", "./dep.h"];
+    assert!(matches!(capture(&plan, MAIN, &duplicate),
+        Err(CaptureError::Logical(AssemblyError::MissingMain(key))) if key == MAIN));
+    assert!(
+        matches!(capture(&plan, MAIN, &["dep.h", "./dep.h", "../bad.h"]),
+        Err(CaptureError::Logical(AssemblyError::InvalidPath(path))) if path == "../bad.h")
+    );
+    assert!(matches!(capture(&plan, MAIN, &["dep.h", "./dep.h", MAIN]),
+        Err(CaptureError::Logical(AssemblyError::DuplicateFile(key))) if key == "dep.h"));
+}
+
+#[test]
+fn legacy_capture_reports_main_hard_link_aliases_in_list_order() {
+    let tree = Fixture::new();
+    let main = tree.write(MAIN, b"int kept(void){return 0;}");
+    let alias = "src/alias.h";
+    let other = "src/other.h";
+    fs::hard_link(&main, tree.0.join(alias)).unwrap();
+    fs::hard_link(&main, tree.0.join(other)).unwrap();
+    let plan = plan(&tree.0, &[]);
+    for (listed, expected) in [
+        ([alias, MAIN, other], (alias, MAIN)),
+        ([MAIN, alias, other], (MAIN, alias)),
+        ([alias, other, MAIN], (alias, other)),
+    ] {
+        match capture(&plan, MAIN, &listed).err() {
+            Some(CaptureError::Alias { first, second }) => {
+                assert_eq!((first.as_str(), second.as_str()), expected, "{listed:?}");
+            }
+            result => panic!("expected an alias in {listed:?}: {result:?}"),
+        }
+    }
+    let main = capture_main(&plan, MAIN).unwrap();
+    assert!(matches!(main.capture_profile(&[alias]),
+        Err(CaptureError::Alias { first, second }) if first == MAIN && second == alias));
+}
+
+#[test]
 fn staged_profile_borrows_original_main_after_replacement_and_removal() {
     let tree = Fixture::new();
     let original = b"\xef\xbb\xbf#include \"picked.h\"\r\nint kept(void){\r\n#if 1\r\n  if (VALUE) return 1;\r\n#endif\r\n  return 0;\r\n}";

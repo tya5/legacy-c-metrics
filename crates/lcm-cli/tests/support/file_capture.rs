@@ -220,18 +220,21 @@ fn read_file(
     read_bounded(file, remaining, path)
 }
 
-fn checked_keys(listed: &[&str], reserved_key: Option<&str>) -> Result<Vec<String>, CaptureError> {
-    let keys = listed
+fn normalized_keys(listed: &[&str]) -> Result<Vec<String>, CaptureError> {
+    Ok(listed
         .iter()
         .map(|path| relative_key(path, false))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<_, _>>()?)
+}
+
+fn check_unique(keys: &[String], reserved_key: Option<&str>) -> Result<(), CaptureError> {
     let mut unique = BTreeSet::new();
-    for key in &keys {
+    for key in keys {
         if reserved_key == Some(key.as_str()) || !unique.insert(key) {
             return Err(AssemblyError::DuplicateFile(key.clone()).into());
         }
     }
-    Ok(keys)
+    Ok(())
 }
 
 impl OwnedMain<'_, '_> {
@@ -248,7 +251,8 @@ impl OwnedMain<'_, '_> {
         if dependencies.len() > self.files_left {
             return Err(AssemblyError::FileLimit.into());
         }
-        let keys = checked_keys(dependencies, Some(&self.key))?;
+        let keys = normalized_keys(dependencies)?;
+        check_unique(&keys, Some(&self.key))?;
         self.finish_profile(&keys, 0, &include_roots(self.plan)?)
     }
 
@@ -260,31 +264,47 @@ impl OwnedMain<'_, '_> {
     ) -> Result<AssembledInput, CaptureError> {
         let mut bytes_left = self.bytes_left;
         let mut files = Vec::with_capacity(keys.len() + 1);
-        let mut seen = BTreeMap::from([(self.id, self.key.as_str())]);
-        for (index, key) in keys.iter().enumerate() {
-            let (path, mut file, meta) = open_listed(&self.root, key)?;
-            let id = at(&path, platform::identity(&file, &meta))?;
+        let mut seen = BTreeMap::new();
+        let (before, after) = keys.split_at(main_index);
+        // Register the already captured main at its logical list position.
+        // Legacy callers may have dependencies before it; staged callers do not.
+        let ordered = before
+            .iter()
+            .map(Some)
+            .chain(std::iter::once(None))
+            .chain(after.iter().map(Some));
+        for (index, entry) in ordered.enumerate() {
+            let (key, id, opened) = if let Some(key) = entry {
+                let (path, file, meta) = open_listed(&self.root, key)?;
+                let id = at(&path, platform::identity(&file, &meta))?;
+                (key.as_str(), id, Some((path, file, meta)))
+            } else {
+                (self.key.as_str(), self.id, None)
+            };
             if let Some(first) = seen.insert(id, key) {
                 return Err(CaptureError::Alias {
                     first: first.to_owned(),
-                    second: key.clone(),
+                    second: key.to_owned(),
                 });
             }
-            let bytes = read_file(&path, &mut file, &meta, bytes_left)?;
-            bytes_left -= bytes.len();
+            let content = if let Some((path, mut file, meta)) = opened {
+                if id == self.id {
+                    // An alias before main will collide at a later list
+                    // position. Never read the same file through that alias.
+                    continue;
+                }
+                let bytes = read_file(&path, &mut file, &meta, bytes_left)?;
+                bytes_left -= bytes.len();
+                Cow::Owned(bytes)
+            } else {
+                Cow::Borrowed(self.bytes())
+            };
             // These tags belong to #25's test adapter, not to the host.
             files.push(ExplicitFile {
                 path: key,
-                content: Some((SyntheticId(index as u64 + 1), Cow::Owned(bytes))),
+                content: Some((SyntheticId(index as u64), content)),
             });
         }
-        files.insert(
-            main_index,
-            ExplicitFile {
-                path: &self.key,
-                content: Some((SyntheticId(0), Cow::Borrowed(self.bytes()))),
-            },
-        );
         let logical_plan = CompilePlan {
             directory: self.plan.directory,
             entry_file: &self.key,
@@ -323,11 +343,12 @@ pub(super) fn capture(
     }
     let main = main_key(plan, user_main)?;
     let roots = include_roots(plan)?;
-    let mut keys = checked_keys(listed, None)?;
+    let mut keys = normalized_keys(listed)?;
     let main_index = keys
         .iter()
         .position(|key| *key == main)
         .ok_or_else(|| AssemblyError::MissingMain(main.clone()))?;
+    check_unique(&keys, None)?;
     keys.remove(main_index);
     let owned = open_main(plan, main)?;
     owned.finish_profile(&keys, main_index, &roots)
