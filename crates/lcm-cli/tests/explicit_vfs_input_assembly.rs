@@ -16,7 +16,7 @@ const MAIN: &str = "src/main.c";
 fn file<'a>(id: u64, path: &'a str, bytes: &[u8]) -> ExplicitFile<'a> {
     ExplicitFile {
         path,
-        content: Some((SyntheticId(id), bytes.to_vec())),
+        content: Some((SyntheticId(id), bytes.to_vec().into())),
     }
 }
 
@@ -399,7 +399,7 @@ fn rejects_non_utf8_nul_and_resource_limit_overruns_without_building_partial_pro
     assert_eq!(pack(&[], files().collect()).err(), Some(FileLimit));
     let bulk = || ExplicitFile {
         path: MAIN,
-        content: Some((SyntheticId(1), vec![b' '; MAX_BYTES])),
+        content: Some((SyntheticId(1), vec![b' '; MAX_BYTES].into())),
     };
     assert!(pack(&[], vec![bulk()]).is_ok());
     assert_eq!(

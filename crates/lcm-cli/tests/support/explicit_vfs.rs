@@ -1,7 +1,7 @@
 //! Test-only logical assembly. Path spellings and synthetic identities are
 //! caller inputs, not observations of a host filesystem or file handle.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use lcm_cpp_bridge::{BuildProfile, Language, MacroOperation, VirtualFile};
 
@@ -26,7 +26,7 @@ pub(super) struct ExplicitFile<'a> {
     pub(super) path: &'a str,
     /// `None` models a listed input whose bytes could not be obtained. An
     /// unlisted dependency has no record here and no host lookup is possible.
-    pub(super) content: Option<(SyntheticId, Vec<u8>)>,
+    pub(super) content: Option<(SyntheticId, Cow<'a, [u8]>)>,
 }
 
 pub(super) struct AssembledInput {
@@ -197,8 +197,8 @@ pub(super) fn assemble(
                 second: path,
             });
         }
-        let content =
-            String::from_utf8(bytes).map_err(|_| AssemblyError::InvalidUtf8(path.clone()))?;
+        let content = String::from_utf8(bytes.into_owned())
+            .map_err(|_| AssemblyError::InvalidUtf8(path.clone()))?;
         if content.contains('\0') {
             return Err(AssemblyError::NulByte(path));
         }

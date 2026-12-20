@@ -156,6 +156,163 @@ pub(super) fn read_bounded(
     }
 }
 
+/// A successfully validated main and the exact capture context that owns it.
+/// The root is the already resolved path, not a pinned directory handle.
+pub(super) struct OwnedMain<'plan, 'source> {
+    plan: &'plan CompilePlan<'source>,
+    root: PathBuf,
+    key: String,
+    id: platform::FileId,
+    bytes: Vec<u8>,
+    files_left: usize,
+    bytes_left: usize,
+}
+
+fn main_key(plan: &CompilePlan<'_>, user_main: &str) -> Result<String, CaptureError> {
+    let main = relative_key(user_main, false)?;
+    let entry = relative_key(plan.entry_file, false)?;
+    let argv = relative_key(plan.argv_input, false)?;
+    if main != entry || main != argv {
+        return Err(AssemblyError::MainMismatch.into());
+    }
+    Ok(main)
+}
+
+pub(super) fn capture_main<'plan, 'source>(
+    plan: &'plan CompilePlan<'source>,
+    user_main: &str,
+) -> Result<OwnedMain<'plan, 'source>, CaptureError> {
+    open_main(plan, main_key(plan, user_main)?)
+}
+
+fn open_main<'plan, 'source>(
+    plan: &'plan CompilePlan<'source>,
+    key: String,
+) -> Result<OwnedMain<'plan, 'source>, CaptureError> {
+    let root = checked_root(plan.directory)?;
+    let (path, mut file, meta) = open_listed(&root, &key)?;
+    let id = at(&path, platform::identity(&file, &meta))?;
+    let bytes = read_file(&path, &mut file, &meta, MAX_BYTES)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| AssemblyError::InvalidUtf8(key.clone()))?;
+    if text.contains('\0') {
+        return Err(AssemblyError::NulByte(key).into());
+    }
+    Ok(OwnedMain {
+        plan,
+        root,
+        key,
+        id,
+        files_left: MAX_FILES - 1,
+        bytes_left: MAX_BYTES - bytes.len(),
+        bytes,
+    })
+}
+
+fn read_file(
+    path: &Path,
+    file: &mut File,
+    meta: &Metadata,
+    remaining: usize,
+) -> Result<Vec<u8>, CaptureError> {
+    if meta.len() > remaining as u64 {
+        return Err(AssemblyError::ByteLimit.into());
+    }
+    read_bounded(file, remaining, path)
+}
+
+fn checked_keys(listed: &[&str], reserved_key: Option<&str>) -> Result<Vec<String>, CaptureError> {
+    let keys = listed
+        .iter()
+        .map(|path| relative_key(path, false))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut unique = BTreeSet::new();
+    for key in &keys {
+        if reserved_key == Some(key.as_str()) || !unique.insert(key) {
+            return Err(AssemblyError::DuplicateFile(key.clone()).into());
+        }
+    }
+    Ok(keys)
+}
+
+impl OwnedMain<'_, '_> {
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Accept only dependencies. Borrow the fixed main, so no failure here
+    /// can consume it or cause the host main to be opened again.
+    pub(super) fn capture_profile(
+        &self,
+        dependencies: &[&str],
+    ) -> Result<AssembledInput, CaptureError> {
+        if dependencies.len() > self.files_left {
+            return Err(AssemblyError::FileLimit.into());
+        }
+        let keys = checked_keys(dependencies, Some(&self.key))?;
+        self.finish_profile(&keys, 0, &include_roots(self.plan)?)
+    }
+
+    fn finish_profile(
+        &self,
+        keys: &[String],
+        main_index: usize,
+        roots: &[String],
+    ) -> Result<AssembledInput, CaptureError> {
+        let mut bytes_left = self.bytes_left;
+        let mut files = Vec::with_capacity(keys.len() + 1);
+        let mut seen = BTreeMap::from([(self.id, self.key.as_str())]);
+        for (index, key) in keys.iter().enumerate() {
+            let (path, mut file, meta) = open_listed(&self.root, key)?;
+            let id = at(&path, platform::identity(&file, &meta))?;
+            if let Some(first) = seen.insert(id, key) {
+                return Err(CaptureError::Alias {
+                    first: first.to_owned(),
+                    second: key.clone(),
+                });
+            }
+            let bytes = read_file(&path, &mut file, &meta, bytes_left)?;
+            bytes_left -= bytes.len();
+            // These tags belong to #25's test adapter, not to the host.
+            files.push(ExplicitFile {
+                path: key,
+                content: Some((SyntheticId(index as u64 + 1), Cow::Owned(bytes))),
+            });
+        }
+        files.insert(
+            main_index,
+            ExplicitFile {
+                path: &self.key,
+                content: Some((SyntheticId(0), Cow::Borrowed(self.bytes()))),
+            },
+        );
+        let logical_plan = CompilePlan {
+            directory: self.plan.directory,
+            entry_file: &self.key,
+            argv_input: &self.key,
+            target: self.plan.target,
+            include_roots: roots.iter().map(String::as_str).collect(),
+            macros: self.plan.macros.clone(),
+        };
+        Ok(assemble(
+            &logical_plan,
+            ExplicitInputs {
+                directory: self.plan.directory,
+                main: &self.key,
+                files,
+            },
+        )?)
+    }
+}
+
+fn include_roots(plan: &CompilePlan<'_>) -> Result<Vec<String>, CaptureError> {
+    Ok(plan
+        .include_roots
+        .iter()
+        .map(|path| relative_key(path, true))
+        .collect::<Result<_, _>>()?)
+}
+
+/// Compatibility entry for tests that list main and dependencies together.
 pub(super) fn capture(
     plan: &CompilePlan<'_>,
     user_main: &str,
@@ -164,71 +321,16 @@ pub(super) fn capture(
     if listed.len() > MAX_FILES {
         return Err(AssemblyError::FileLimit.into());
     }
-    let main = relative_key(user_main, false)?;
-    let entry = relative_key(plan.entry_file, false)?;
-    let argv = relative_key(plan.argv_input, false)?;
-    if main != entry || main != argv {
-        return Err(AssemblyError::MainMismatch.into());
-    }
-    let roots = plan
-        .include_roots
+    let main = main_key(plan, user_main)?;
+    let roots = include_roots(plan)?;
+    let mut keys = checked_keys(listed, None)?;
+    let main_index = keys
         .iter()
-        .map(|path| relative_key(path, true))
-        .collect::<Result<Vec<_>, _>>()?;
-    let keys = listed
-        .iter()
-        .map(|path| relative_key(path, false))
-        .collect::<Result<Vec<_>, _>>()?;
-    if !keys.contains(&main) {
-        return Err(AssemblyError::MissingMain(main).into());
-    }
-    let mut unique = BTreeSet::new();
-    for key in &keys {
-        if !unique.insert(key) {
-            return Err(AssemblyError::DuplicateFile(key.clone()).into());
-        }
-    }
-    let root = checked_root(plan.directory)?;
-    let mut bytes_left = MAX_BYTES;
-    let mut files = Vec::with_capacity(keys.len());
-    let mut seen = BTreeMap::new();
-    for (index, key) in keys.iter().enumerate() {
-        let (path, mut file, meta) = open_listed(&root, key)?;
-        let id = at(&path, platform::identity(&file, &meta))?;
-        if let Some(first) = seen.insert(id, key) {
-            return Err(CaptureError::Alias {
-                first: first.clone(),
-                second: key.clone(),
-            });
-        }
-        if meta.len() > bytes_left as u64 {
-            return Err(AssemblyError::ByteLimit.into());
-        }
-        let bytes = read_bounded(&mut file, bytes_left, &path)?;
-        bytes_left -= bytes.len();
-        // The real ID has already been checked without truncation. #25's
-        // test-only field receives a fresh local tag, not an OS identity.
-        files.push(ExplicitFile {
-            path: key,
-            content: Some((SyntheticId(index as u64), bytes)),
-        });
-    }
-    let logical_plan = CompilePlan {
-        directory: plan.directory,
-        entry_file: &entry,
-        argv_input: &argv,
-        target: plan.target,
-        include_roots: roots.iter().map(String::as_str).collect(),
-        macros: plan.macros.clone(),
-    };
-    Ok(assemble(
-        &logical_plan,
-        ExplicitInputs {
-            directory: plan.directory,
-            main: &main,
-            files,
-        },
-    )?)
+        .position(|key| *key == main)
+        .ok_or_else(|| AssemblyError::MissingMain(main.clone()))?;
+    keys.remove(main_index);
+    let owned = open_main(plan, main)?;
+    owned.finish_profile(&keys, main_index, &roots)
 }
 
 #[cfg(unix)]
@@ -242,7 +344,9 @@ mod platform {
     pub(super) fn open(path: &Path) -> io::Result<File> {
         File::open(path)
     }
-    pub(super) fn identity(_file: &File, meta: &Metadata) -> io::Result<(u64, u64)> {
+    pub(super) type FileId = (u64, u64);
+
+    pub(super) fn identity(_file: &File, meta: &Metadata) -> io::Result<FileId> {
         // `meta` came from `file.metadata()`, not from a path lookup.
         Ok((meta.dev(), meta.ino()))
     }
@@ -301,7 +405,9 @@ mod platform {
             .open(path)
     }
 
-    pub(super) fn identity(file: &File, _: &Metadata) -> io::Result<(u64, [u8; 16])> {
+    pub(super) type FileId = (u64, [u8; 16]);
+
+    pub(super) fn identity(file: &File, _: &Metadata) -> io::Result<FileId> {
         let mut info = MaybeUninit::<FILE_ID_INFO>::uninit();
         let handle = file.as_raw_handle();
         // SAFETY: `File` owns the live handle; the documented output buffer

@@ -11,13 +11,24 @@ mod capture_fixture;
 use std::{fs, io::Cursor, path::Path};
 
 use capture_fixture::Fixture;
-use compile_entry::{CompileEntry, normalize};
+use compile_entry::{CompileEntry, CompilePlan, normalize};
 use explicit_vfs::{AssembledInput, AssemblyError, MAX_BYTES, MAX_FILES};
-use file_capture::{CaptureError, capture, read_bounded};
-use lcm_cpp_bridge::{Engine, ProfileDiagnosticCode, ProfileStatus};
+use file_capture::{CaptureError, capture, capture_main, read_bounded};
+use lcm_cpp_bridge::{Engine, Measurement, ProfileDiagnosticCode, ProfileStatus};
 
 const MAIN: &str = "src/main.c";
 const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
+
+fn plan<'a>(root: &'a Path, extra: &[&'a str]) -> CompilePlan<'a> {
+    let argv = ["clang", "-std=gnu17", TARGET, "./src/main.c"];
+    let args: Vec<_> = argv.into_iter().chain(extra.iter().copied()).collect();
+    normalize(CompileEntry {
+        directory: root.to_str().unwrap(),
+        file: "src/./main.c",
+        arguments: &args,
+    })
+    .unwrap()
+}
 
 fn run(
     root: &Path,
@@ -25,15 +36,7 @@ fn run(
     files: &[&str],
     extra: &[&str],
 ) -> Result<AssembledInput, CaptureError> {
-    let argv = ["clang", "-std=gnu17", TARGET, "./src/main.c"];
-    let args: Vec<_> = argv.into_iter().chain(extra.iter().copied()).collect();
-    let plan = normalize(CompileEntry {
-        directory: root.to_str().unwrap(),
-        file: "src/./main.c",
-        arguments: &args,
-    })
-    .unwrap();
-    capture(&plan, selected_main, files)
+    capture(&plan(root, extra), selected_main, files)
 }
 
 fn assert_disallowed(result: Result<AssembledInput, CaptureError>, leaf: &str) {
@@ -209,6 +212,159 @@ fn metadata_independent_read_stops_after_one_extra_byte() {
         read_bounded(&mut Cursor::new(full), 0, path),
         Err(CaptureError::Logical(AssemblyError::ByteLimit))
     ));
+}
+
+#[test]
+fn staged_profile_borrows_original_main_after_replacement_and_removal() {
+    let tree = Fixture::new();
+    let original = b"\xef\xbb\xbf#include \"picked.h\"\r\nint kept(void){\r\n#if 1\r\n  if (VALUE) return 1;\r\n#endif\r\n  return 0;\r\n}";
+    let path = tree.write(MAIN, original);
+    tree.write("src/picked.h", b"#define VALUE 1\n");
+    let plan = plan(&tree.0, &[]);
+    let legacy = capture(&plan, MAIN, &["src/picked.h", MAIN]).unwrap();
+    assert_eq!(legacy.profile.files[0].path, "src/picked.h");
+    let engine = Engine::load().unwrap();
+    let baseline = engine
+        .observe_profile(&legacy.main, legacy.profile)
+        .unwrap();
+
+    let owned = capture_main(&plan, "./src/main.c").unwrap();
+    assert_eq!(owned.bytes(), original);
+    let replacement = tree.write("replacement.c", b"int replaced(void){return 77;}\n");
+    fs::rename(replacement, &path).unwrap();
+    assert!(
+        matches!(owned.capture_profile(&["src/picked.h", "absent.h"]),
+        Err(CaptureError::Io { path, source }) if path.ends_with("absent.h") && source.kind() == std::io::ErrorKind::NotFound)
+    );
+    assert_eq!(owned.bytes(), original);
+    fs::remove_file(&path).unwrap();
+    assert!(!path.exists());
+    let staged = owned.capture_profile(&["src/picked.h"]).unwrap();
+    assert_eq!(staged.main, MAIN);
+    assert_eq!(staged.profile.files[0].content.as_bytes(), original);
+    let replay = engine
+        .observe_profile(&staged.main, staged.profile)
+        .unwrap();
+    assert_eq!(
+        replay.input_hash,
+        "sha256:8e2a4b244abf1596fbb8cf5a963b2b92fc279279ee5bce0268482f14577ed964"
+    );
+    assert_eq!(replay.input_hash, baseline.input_hash);
+    assert_eq!(replay.values, baseline.values);
+    assert!(
+        replay
+            .values
+            .iter()
+            .any(|v| v.metric_id == "PP_BRANCH_COUNT"
+                && v.measurement == Measurement::Available { value: 1 })
+    );
+    assert_eq!(replay.functions, baseline.functions);
+    assert_eq!(replay.functions[0].name, "kept");
+    assert_eq!(
+        replay.functions[0].s_complexity,
+        Measurement::Available { value: 2 }
+    );
+    let trace = replay.profile.unwrap();
+    assert_eq!(
+        trace.status,
+        ProfileStatus::Complete,
+        "{:?}",
+        trace.diagnostics
+    );
+    assert_eq!(trace.ast.functions[0].name, "kept");
+}
+
+#[test]
+fn staged_capture_keeps_main_on_dependency_errors_and_seeds_real_identity() {
+    let tree = Fixture::new();
+    let bytes = b"int kept(void){return 0;}";
+    let disk_main = tree.write(MAIN, bytes);
+    let alias = tree.0.join("src/main-alias.h");
+    fs::hard_link(&disk_main, &alias).expect("real hard link required");
+    tree.write("bad.h", b"\xff");
+    fs::create_dir(tree.0.join("not-a-file.h")).unwrap();
+    let plan = plan(&tree.0, &[]);
+    let owned = capture_main(&plan, MAIN).unwrap();
+    fs::remove_file(disk_main).unwrap();
+    assert_eq!(fs::read(alias).unwrap(), bytes); // the captured inode still has a real name
+    assert!(matches!(owned.capture_profile(&["src/main-alias.h"]),
+        Err(CaptureError::Alias { first, second }) if first == MAIN && second == "src/main-alias.h"));
+    assert!(matches!(owned.capture_profile(&["src/./main.c"]),
+        Err(CaptureError::Logical(AssemblyError::DuplicateFile(key))) if key == MAIN));
+    assert!(matches!(owned.capture_profile(&["bad.h"]),
+        Err(CaptureError::Logical(AssemblyError::InvalidUtf8(key))) if key == "bad.h"));
+    assert_disallowed(owned.capture_profile(&["not-a-file.h"]), "not-a-file.h");
+    assert_eq!(owned.bytes(), bytes);
+}
+
+#[test]
+fn no_owned_main_for_missing_mismatched_or_invalid_main() {
+    let tree = Fixture::new();
+    let plan = plan(&tree.0, &[]);
+    assert!(
+        matches!(capture_main(&plan, MAIN), Err(CaptureError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound)
+    );
+    assert!(matches!(
+        capture_main(&plan, "src/not-main.c"),
+        Err(CaptureError::Logical(AssemblyError::MainMismatch))
+    ));
+    tree.write(MAIN, b"\xff");
+    assert!(
+        matches!(capture_main(&plan, MAIN), Err(CaptureError::Logical(AssemblyError::InvalidUtf8(key))) if key == MAIN)
+    );
+    tree.write(MAIN, b"before\0after");
+    assert!(
+        matches!(capture_main(&plan, MAIN), Err(CaptureError::Logical(AssemblyError::NulByte(key))) if key == MAIN)
+    );
+}
+
+#[test]
+fn staged_capture_reserves_main_once_in_each_budget() {
+    let tree = Fixture::new();
+    let plan = plan(&tree.0, &[]);
+    tree.write(MAIN, b"/* fixed main */");
+    let main = capture_main(&plan, MAIN).unwrap();
+    let keys: Vec<_> = (0..MAX_FILES).map(|i| format!("dep/{i}.h")).collect();
+    let keys: Vec<_> = keys.iter().map(String::as_str).collect();
+    assert!(matches!(
+        main.capture_profile(&keys),
+        Err(CaptureError::Logical(AssemblyError::FileLimit))
+    ));
+    for key in &keys[..MAX_FILES - 1] {
+        tree.write(key, b"");
+    }
+    let profile = main.capture_profile(&keys[..MAX_FILES - 1]).unwrap();
+    assert_eq!(profile.profile.files.len(), MAX_FILES);
+    assert_eq!(
+        profile
+            .profile
+            .files
+            .iter()
+            .filter(|file| file.path == MAIN)
+            .count(),
+        1
+    );
+    assert_eq!(main.bytes(), b"/* fixed main */");
+
+    tree.write(MAIN, &vec![b' '; MAX_BYTES - 1]);
+    let main = capture_main(&plan, MAIN).unwrap();
+    tree.write("one.h", b" ");
+    let profile = main.capture_profile(&["one.h"]).unwrap();
+    assert_eq!(
+        profile
+            .profile
+            .files
+            .iter()
+            .map(|file| file.content.len())
+            .sum::<usize>(),
+        MAX_BYTES
+    );
+    tree.write("excess.h", b" ");
+    assert!(matches!(
+        main.capture_profile(&["one.h", "excess.h"]),
+        Err(CaptureError::Logical(AssemblyError::ByteLimit))
+    ));
+    assert_eq!(main.bytes().len(), MAX_BYTES - 1);
 }
 
 #[cfg(unix)]

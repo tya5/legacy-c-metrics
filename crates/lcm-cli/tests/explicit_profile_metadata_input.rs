@@ -14,7 +14,7 @@ use std::{iter, path::Path};
 use capture_fixture::Fixture;
 use compile_entry::{MacroOp, NormalizeError};
 use explicit_vfs::{AssemblyError, MAX_FILES};
-use file_capture::{CaptureError, capture};
+use file_capture::{CaptureError, capture, capture_main};
 use lcm_cpp_bridge::{Engine, ProfileDiagnosticCode, ProfileStatus};
 use profile_metadata::{
     Document, MAX_DB_BYTES, MAX_MANIFEST_BYTES, MetadataError, ProfileMetadata,
@@ -252,8 +252,9 @@ fn connects_metadata_capture_logical_assembly_and_engine_without_dependency_disc
     // The metadata parser sees bytes only. Filesystem capture starts here.
     let data = ProfileMetadata::parse(&db, br#"["./include dir/chosen.h"]"#).unwrap();
     let plan = data.plan().unwrap();
-    let listed: Vec<_> = iter::once(MAIN).chain(data.dependency_keys()).collect();
-    let input = capture(&plan, "./src/main.c", &listed).unwrap();
+    let dependencies: Vec<_> = data.dependency_keys().collect();
+    let owned = capture_main(&plan, "./src/main.c").unwrap();
+    let input = owned.capture_profile(&dependencies).unwrap();
     assert_eq!(
         input
             .profile
@@ -261,7 +262,7 @@ fn connects_metadata_capture_logical_assembly_and_engine_without_dependency_disc
             .iter()
             .map(|f| f.path.as_str())
             .collect::<Vec<_>>(),
-        listed
+        [MAIN, "include dir/chosen.h"]
     );
     assert_eq!(input.profile.files[0].content.as_bytes(), main_bytes);
     let engine = Engine::load().unwrap();
