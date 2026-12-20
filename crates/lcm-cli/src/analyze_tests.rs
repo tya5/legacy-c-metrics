@@ -1,12 +1,9 @@
-#[path = "../tests/support/capture_fixture.rs"]
-mod capture_fixture;
-
 use std::fs;
 
 use serde_json::{Value, json};
 
 use super::{Engine, project_source};
-use capture_fixture::Fixture;
+use crate::capture_fixture::Fixture;
 
 /// ADR-001/004/006: the display name keys S/P, not the input mechanism.
 /// Expected physical ranges, IDs and warning are from the pre-refactor CLI

@@ -44,14 +44,27 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
         .canonicalize()
         .map_err(|err| AnalyzeError::Usage(format!("root {}: {err}", root.display())))?;
 
-    let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-    let mut clang_version = None;
-    let mut diagnostics = Vec::new();
-    let mut snapshots = Vec::with_capacity(files.len());
-    for file in files {
+    let jobs = files.iter().map(|file| {
         let relative = root_relative(&root, file)?;
         let absolute = std::path::absolute(file)
             .map_err(|err| AnalyzeError::Usage(format!("{}: {err}", file.display())))?;
+        Ok((absolute, relative))
+    });
+    run_jobs(jobs)
+}
+
+/// Execute a nonempty list of jobs in input order. The argv adapter resolves
+/// each job lazily to preserve its existing error order; the list adapter
+/// prepares every job before entering this pipeline.
+pub(crate) fn run_jobs(
+    jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
+) -> Result<Analysis, AnalyzeError> {
+    let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+    let mut clang_version = None;
+    let mut diagnostics = Vec::new();
+    let mut snapshots = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        let (absolute, relative) = job?;
         let result = engine
             .analyze_source_only(&absolute)
             .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
@@ -67,7 +80,7 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
             tool: ToolInfo {
                 lcm_version: env!("CARGO_PKG_VERSION").to_string(),
                 engine_abi_version: ABI_VERSION,
-                // `files` is non-empty (clap requires at least one), so a version was recorded.
+                // Both input adapters require a nonempty plan.
                 clang_version: clang_version.expect("at least one file"),
             },
             files: snapshots,

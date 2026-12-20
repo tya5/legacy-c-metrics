@@ -1,0 +1,209 @@
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+#[cfg(windows)]
+#[path = "support/windows_junction.rs"]
+mod windows_junction;
+
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use capture_fixture::Fixture;
+use serde_json::{Value, json};
+
+fn run(cwd: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .arg("analyze")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .unwrap()
+}
+
+fn data(out: &Output, exit: i32) -> Value {
+    assert_eq!(out.status.code(), Some(exit), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn assert_error(out: Output, code: &str, line: Option<usize>, first: Option<usize>) {
+    let value = data(&out, 10);
+    assert_eq!(value["lcm_output_version"], 1);
+    assert_eq!(value["command"], "analyze");
+    assert_eq!(value["status"], "error");
+    assert_eq!(value["result"], Value::Null);
+    assert_eq!(value["diagnostics"], json!([]));
+    assert_eq!(value["error"]["code"], code, "{value}");
+    assert!(!value["error"]["message"].as_str().unwrap().is_empty());
+    assert_eq!(
+        value["error"]["details"],
+        json!({"line": line, "first_line": first})
+    );
+}
+
+#[test]
+fn explicit_list_uses_root_not_document_parent_and_keeps_existing_projection_bytewise() {
+    let tree = Fixture::new();
+    tree.write(
+        "root/z 日本.h",
+        b"int kept(void) { if (1) return 1; return 0; }\r\n",
+    );
+    tree.write(
+        "root/a.c",
+        b"int second(void) { __extension__ (0); return 0; }",
+    );
+    tree.write("lists/order.txt", "./z 日本.h\r\n./a.c".as_bytes());
+    let list_args = ["--root", "root", "--source-list", "lists/order.txt"];
+    let argv = ["--root", "root", "root/z 日本.h", "root/a.c"];
+    for expected_status in ["partial", "complete"] {
+        let listed = run(&tree.0, &list_args);
+        let legacy = run(&tree.0, &argv);
+        let result = data(&listed, 0);
+        assert_eq!(listed.stdout, legacy.stdout, "{legacy:?}");
+        assert_eq!(result["status"], expected_status);
+        assert_eq!(result["result"]["snapshot_schema_version"], 2);
+        assert_eq!(result["result"]["files"][0]["path"], "z 日本.h");
+        assert_eq!(result["result"]["files"][1]["path"], "a.c");
+        tree.write("root/a.c", b"int second(void) { return 0; }");
+    }
+    let default_root = run(
+        &tree.0.join("root"),
+        &["--source-list", "../lists/order.txt"],
+    );
+    assert_eq!(data(&default_root, 0), data(&run(&tree.0, &argv), 0));
+}
+
+#[test]
+fn bad_recognized_input_never_produces_a_success_envelope() {
+    let tree = Fixture::new();
+    tree.write("root/good.c", b"int good(void) { return 0; }");
+    fs::create_dir(tree.0.join("root/not-a-file")).unwrap();
+    let args = ["--root", "root", "--source-list", "list.txt"];
+    assert_error(run(&tree.0, &args), "source_list_io", None, None);
+    for (name, bytes, code, line, first) in [
+        ("empty", b"".as_slice(), "invalid_source_list", None, None),
+        ("blank", b"good.c\n\n", "invalid_source_list", Some(2), None),
+        (
+            "invalid bytes",
+            b"good.c\n\xff",
+            "invalid_source_list",
+            Some(2),
+            None,
+        ),
+        (
+            "parent",
+            b"good.c\n../escape.h",
+            "invalid_source_list",
+            Some(2),
+            None,
+        ),
+        (
+            "duplicate",
+            b"good.c\n./good.c",
+            "duplicate_source_list_path",
+            Some(2),
+            Some(1),
+        ),
+        (
+            "missing",
+            b"good.c\nmissing.h",
+            "source_list_io",
+            Some(2),
+            None,
+        ),
+        (
+            "directory",
+            b"not-a-file",
+            "invalid_source_list",
+            Some(1),
+            None,
+        ),
+    ] {
+        eprintln!("case: {name}");
+        tree.write("list.txt", bytes);
+        assert_error(run(&tree.0, &args), code, line, first);
+    }
+    assert_error(
+        run(&tree.0, &["--source-list", "root"]),
+        "invalid_source_list",
+        None,
+        None,
+    );
+    assert_error(
+        run(
+            &tree.0,
+            &["--root", "root/good.c", "--source-list", "list.txt"],
+        ),
+        "invalid_source_list",
+        None,
+        None,
+    );
+}
+
+#[test]
+fn clap_and_legacy_argv_errors_still_use_stderr_without_envelopes() {
+    let tree = Fixture::new();
+    for args in [
+        &[][..],
+        &["--bad-option"][..],
+        &["--source-list", "list.txt", "a.c"][..],
+        &["--source-list", "a", "--source-list", "b"][..],
+        &["missing.c"][..],
+    ] {
+        let out = run(&tree.0, args);
+        assert_eq!(out.status.code(), Some(10), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(!out.stderr.is_empty(), "{out:?}");
+        if args == ["--bad-option"] {
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(stderr.contains(" analyze [OPTIONS] <FILES>..."), "{stderr}");
+        }
+    }
+    tree.write("a.c", b"int ok(void) { return 0; }");
+    let legacy = data(&run(&tree.0, &["a.c", "./a.c"]), 0);
+    assert_eq!(legacy["result"]["files"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn real_aliases_are_checked_after_resolution_but_hardlinks_are_distinct_paths() {
+    let tree = Fixture::new();
+    let source = tree.write("root/sub/a.c", b"int seen(void) { return 0; }");
+    let outside = tree.write("other/a.c", b"int outside(void) { return 0; }");
+    let linked = tree.0.join("root/linked");
+    let escaped = tree.0.join("root/escaped");
+    #[cfg(unix)]
+    let link_dir = std::os::unix::fs::symlink::<&Path, &Path>;
+    #[cfg(windows)]
+    let link_dir = windows_junction::make_junction;
+    link_dir(source.parent().unwrap(), &linked).unwrap();
+    link_dir(outside.parent().unwrap(), &escaped).unwrap();
+    assert_eq!(
+        linked.join("a.c").canonicalize().unwrap(),
+        source.canonicalize().unwrap()
+    );
+    assert_eq!(
+        escaped.join("a.c").canonicalize().unwrap(),
+        outside.canonicalize().unwrap()
+    );
+    let args = ["--root", "root", "--source-list", "list.txt"];
+    tree.write("list.txt", b"linked/a.c\nsub/a.c");
+    assert_error(
+        run(&tree.0, &args),
+        "duplicate_source_list_path",
+        Some(2),
+        Some(1),
+    );
+    tree.write("list.txt", b"sub/a.c\nescaped/a.c");
+    assert_error(run(&tree.0, &args), "invalid_source_list", Some(2), None);
+    fs::hard_link(source, tree.0.join("root/alias.c")).unwrap();
+    tree.write("list.txt", b"alias.c\nsub/a.c");
+    let result = data(&run(&tree.0, &args), 0);
+    assert_eq!(result["result"]["files"][0]["path"], "alias.c");
+    assert_eq!(result["result"]["files"][1]["path"], "sub/a.c");
+    #[cfg(windows)]
+    for path in [linked, escaped] {
+        fs::remove_dir(path).unwrap();
+    }
+}

@@ -1,7 +1,12 @@
 mod analyze;
+mod source_list;
+
+#[cfg(test)]
+#[path = "../tests/support/capture_fixture.rs"]
+mod capture_fixture;
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -30,8 +35,13 @@ enum Command {
         /// パスの基準ディレクトリ（既定: カレントディレクトリ）
         #[arg(long)]
         root: Option<PathBuf>,
+        /// UTF-8の入力文書（1行につきroot相対ファイル名1件）
+        #[arg(long)]
+        source_list: Option<PathBuf>,
         /// 解析するファイル（指定順に出力する）
-        #[arg(required = true)]
+        // The explicit conflict also waives the positional requirement in
+        // list mode, while retaining the legacy argv usage diagnostics.
+        #[arg(required = true, conflicts_with = "source_list")]
         files: Vec<PathBuf>,
     },
 }
@@ -48,7 +58,16 @@ fn main() -> ExitCode {
     };
     match cli.command {
         Command::Catalog => print_envelope("catalog", lcm_core::catalog(), &[]),
-        Command::Analyze { root, files } => match analyze::run(root.as_deref(), &files) {
+        Command::Analyze {
+            root,
+            source_list: Some(list),
+            ..
+        } => analyze_source_list(root.as_deref(), &list),
+        Command::Analyze {
+            root,
+            source_list: None,
+            files,
+        } => match analyze::run(root.as_deref(), &files) {
             Ok(result) => print_envelope("analyze", &result.snapshot, &result.diagnostics),
             Err(err) => {
                 eprintln!("lcm: {err}");
@@ -59,6 +78,44 @@ fn main() -> ExitCode {
             }
         },
     }
+}
+
+fn analyze_source_list(root: Option<&Path>, list: &Path) -> ExitCode {
+    let jobs = match source_list::prepare(root, list) {
+        Ok(jobs) => jobs,
+        Err(err) => {
+            return print_list_error(
+                EXIT_USAGE,
+                err.code,
+                &err.message,
+                serde_json::json!({"line": err.line, "first_line": err.first_line}),
+            );
+        }
+    };
+    match analyze::run_jobs(
+        jobs.into_iter()
+            .map(|job| Ok((job.path, job.display.to_string()))),
+    ) {
+        Ok(result) => print_envelope("analyze", &result.snapshot, &result.diagnostics),
+        Err(err) => print_list_error(
+            EXIT_ANALYSIS,
+            "analysis_failed",
+            &err.to_string(),
+            serde_json::json!({}),
+        ),
+    }
+}
+
+fn print_list_error(exit: u8, code: &str, message: &str, details: serde_json::Value) -> ExitCode {
+    let envelope = serde_json::json!({
+        "lcm_output_version": 1,
+        "command": "analyze",
+        "status": "error",
+        "result": null,
+        "diagnostics": [],
+        "error": {"code": code, "message": message, "details": details},
+    });
+    write_envelope(&envelope, exit)
 }
 
 /// FR-036 の封筒（`docs/agent-integration.md` §2.2）。
@@ -75,12 +132,16 @@ fn print_envelope(
         "diagnostics": diagnostics,
         "error": null,
     });
+    write_envelope(&envelope, 0)
+}
+
+fn write_envelope(envelope: &serde_json::Value, exit: u8) -> ExitCode {
     let mut stdout = std::io::stdout().lock();
-    let written = serde_json::to_writer_pretty(&mut stdout, &envelope)
+    let written = serde_json::to_writer_pretty(&mut stdout, envelope)
         .map_err(std::io::Error::from)
         .and_then(|()| writeln!(stdout));
     match written {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => ExitCode::from(exit),
         Err(err) => {
             eprintln!("lcm: failed to write output: {err}");
             ExitCode::from(EXIT_OUTPUT)
