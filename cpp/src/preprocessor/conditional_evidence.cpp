@@ -1,5 +1,7 @@
 #include "preprocessor/conditional_evidence.h"
 
+#include <cstdint> // Required before LLVM 18.1.8 SmallVector.h with GCC 15.
+
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Lex/PPCallbacks.h"
