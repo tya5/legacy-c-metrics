@@ -51,6 +51,11 @@ fn line_metrics_match_hand_derived_values() {
             [4, 3, 1, 2],
         ),
         (
+            "splices.c",
+            "sha256:16b40cff89a25315378101169065d610bae4bd55bd9ef3c710b52c2800beb1df",
+            [4, 3, 0, 2],
+        ),
+        (
             "empty.c",
             "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             [0, 0, 0, 0],

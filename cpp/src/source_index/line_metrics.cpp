@@ -83,7 +83,13 @@ LineMetrics countLines(llvm::StringRef text) {
   }
 
   for (size_t line = 0; line < lineStarts.size(); ++line) {
-    if (hasCode[line] || hasComment[line])
+    const size_t end = line + 1 < lineStarts.size() ? lineStarts[line + 1]
+                                                     : buffer.size();
+    // Some physical characters (for example a standalone escaped newline)
+    // are consumed by the lexer without forming a token. They still make a
+    // physical line non-blank if they are not whitespace.
+    if (hasCode[line] || hasComment[line] ||
+        !llvm::StringRef(buffer).slice(lineStarts[line], end).trim().empty())
       ++metrics.bloc;
     if (hasComment[line])
       ++metrics.cloc;
