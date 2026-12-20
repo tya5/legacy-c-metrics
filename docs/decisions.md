@@ -420,6 +420,12 @@ void lcm_free_string(char *value);
 - ブリッジは起動時に`lcm_abi_version()`とビルド時の`LCM_ABI_VERSION`を比較し、不一致なら解析せずエラーにする。
 - ABIの変更は`LCM_ABI_VERSION`を上げる。1.0以降の非互換変更はメジャーバージョン変更とする（製品化マイルストーン §11）。
 
+### 固定済みソースの内部入口
+
+- ABI v1の既存 `lcm_analyze_file` にrequest v3を追加し、新しいシンボルは追加しない。既存のrequest v2の `source_only` と `profile_trace` は、入力形・送信版・挙動を変更しない。
+- v3は `{"request_version":3,"mode":"source_snapshot","content":"..."}` の形に限る。版はJSON整数 `3` として記述し、キーの欠落・余剰・重複や型違いを拒否する。`content` は厳密なUTF-8で、復号後にNULを含まず、32 MiB以下のバイト列とする。空本文は許容し、BOM・改行・終端は変換しない。
+- 固定済みのバイト列から独立にsource-onlyのS/Pを計算する。ファイルの再読取りやClang前処理は行わず、既存のresult v6で `profile: null` を返す。旧エンジンの版エラーはそのまま返し、v2への再送や実パスの再読取りにはフォールバックしない。この入口はCLIに公開しない。
+
 ## ADR-011: 外部証跡アダプターの配置
 
 ### 決定
