@@ -251,7 +251,7 @@ fn rejects_main_root_type_identity_and_noneligible_io_without_dispatch() {
     ));
     assert!(matches!(
         Prepared::new(&simple, "src/different.c", &tree.0),
-        Err(AttemptError::Capture(CaptureError::Logical(
+        Err(AttemptError::MainCapture(CaptureError::Logical(
             AssemblyError::MainMismatch
         )))
     ));
@@ -292,7 +292,7 @@ fn rejects_main_root_type_identity_and_noneligible_io_without_dispatch() {
     fs::remove_file(disk_main).unwrap();
     assert!(matches!(
         Prepared::new(&simple, MAIN, &tree.0),
-        Err(AttemptError::Capture(CaptureError::Io { .. }))
+        Err(AttemptError::MainCapture(CaptureError::Io { .. }))
     ));
 }
 

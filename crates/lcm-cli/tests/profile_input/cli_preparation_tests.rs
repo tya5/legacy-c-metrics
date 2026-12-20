@@ -16,7 +16,7 @@ struct TestArgs {
     #[arg(long)]
     profile_inputs: PathBuf,
     #[arg(long)]
-    root: PathBuf,
+    root: Option<PathBuf>,
     main: String,
 }
 
@@ -25,55 +25,9 @@ impl TestArgs {
         ExplicitPaths {
             database: &self.compile_commands,
             manifest: &self.profile_inputs,
-            display_root: &self.root,
+            display_root: self.root.as_deref(),
             main: &self.main,
         }
-    }
-}
-
-// This mapping is provisional and is not reachable from an installed CLI.
-fn emit(result: Result<PreparedSource, PrepareError>, output: impl io::Write) -> u8 {
-    let (envelope, exit) = match result {
-        Ok((mut analysis, continuation)) => {
-            let mut diagnostics = analysis
-                .diagnostics
-                .iter()
-                .map(|d| json!(d))
-                .collect::<Vec<_>>();
-            if let Some(reason) = continuation {
-                let code = match reason {
-                    Continuation::ListedLeaf(_) => "test_listed_leaf_missing",
-                    Continuation::MissingHeader => "test_pp_missing_header",
-                };
-                let file = &mut analysis.snapshot.files[0];
-                file.analysis_status = lcm_core::AnalysisStatus::Partial;
-                diagnostics.push(json!({"severity":"warning","code":code,
-                    "message":reason.to_string(),"path":file.path,"source_range":null}));
-            }
-            (
-                success_envelope("analyze", &analysis.snapshot, &diagnostics),
-                0,
-            )
-        }
-        Err(error) => {
-            let (exit, code) = match &error {
-                PrepareError::Input(ProfileInputError::UnsupportedCommand { .. }) => {
-                    (EXIT_USAGE, "test_unsupported_command")
-                }
-                PrepareError::Projection(_)
-                | PrepareError::Input(ProfileInputError::Replay(
-                    AttemptError::ProfileEngine(_)
-                    | AttemptError::SnapshotEngine { .. }
-                    | AttemptError::InvalidFixedMain(_),
-                )) => (EXIT_ANALYSIS, "test_analysis_failed"),
-                _ => (EXIT_USAGE, "test_invalid_input"),
-            };
-            (error_envelope(code, &error.to_string(), json!({})), exit)
-        }
-    };
-    match write_document(output, &envelope) {
-        Ok(()) => exit,
-        Err(_) => EXIT_OUTPUT,
     }
 }
 
@@ -122,10 +76,7 @@ impl Case {
 
     fn run(&self, engine: &Engine) -> (u8, Vec<u8>, Value) {
         let mut bytes = Vec::new();
-        let code = emit(
-            prepare_source(engine, &self.tree.0, self.args.paths()),
-            &mut bytes,
-        );
+        let code = run_profile_input(engine, &self.tree.0, self.args.paths(), &mut bytes);
         // from_slice also rejects a second envelope.
         let record = serde_json::from_slice(&bytes).unwrap();
         (code, bytes, record)
@@ -171,12 +122,15 @@ fn explicit_metadata_cli_shape_reuses_argv_projection_and_distinguishes_both_con
     case.tree.write("meta/manifest.json", b"[]");
     let (exit, _, omitted) = case.run(&engine);
     assert_eq!(exit, 0);
-    assert_eq!(omitted["diagnostics"][0]["code"], "test_pp_missing_header");
+    assert_eq!(omitted["diagnostics"][0]["code"], "missing_header");
     case.tree.write("meta/manifest.json", LISTED);
     fs::remove_file(case.tree.0.join("tree/proj/src/leaf.h")).unwrap();
     let (exit, _, listed) = case.run(&engine);
     assert_eq!(exit, 0);
-    assert_eq!(listed["diagnostics"][0]["code"], "test_listed_leaf_missing");
+    assert_eq!(
+        listed["diagnostics"][0]["code"],
+        "listed_dependency_missing"
+    );
     for record in [omitted, listed] {
         assert_eq!(record["status"], "partial");
         assert_eq!(record["error"], Value::Null);
@@ -192,16 +146,35 @@ fn explicit_metadata_cli_shape_reuses_argv_projection_and_distinguishes_both_con
 fn input_failures_have_no_snapshot_and_unsupported_is_not_malformed() {
     let case = Case::new();
     let engine = Engine::load().unwrap();
-    for manifest in [
-        b"[".as_slice(),
-        br#"["missing-parent/leaf.h"]"#,
-        br#"["src/main.c"]"#,
+    for (manifest, code, stage, reason) in [
+        (
+            b"[".as_slice(),
+            "invalid_profile_input",
+            "manifest",
+            "invalid_json",
+        ),
+        (
+            br#"["missing-parent/leaf.h"]"#,
+            "profile_input_failed",
+            "dependency_capture",
+            "io",
+        ),
+        (
+            br#"["src/main.c"]"#,
+            "invalid_profile_input",
+            "dependency_capture",
+            "invalid_capture",
+        ),
     ] {
         case.tree.write("meta/manifest.json", manifest);
         let (exit, _, record) = case.run(&engine);
         assert_eq!(exit, EXIT_USAGE);
         assert_eq!(record["result"], Value::Null);
-        assert_eq!(record["error"]["code"], "test_invalid_input");
+        assert_eq!(record["error"]["code"], code);
+        assert_eq!(
+            record["error"]["details"],
+            json!({"stage":stage,"reason":reason})
+        );
     }
     case.tree.write("meta/manifest.json", LISTED);
     case.database(vec![
@@ -215,7 +188,7 @@ fn input_failures_have_no_snapshot_and_unsupported_is_not_malformed() {
     let (exit, _, record) = case.run(&engine);
     assert_eq!(exit, EXIT_USAGE);
     assert_eq!(record["result"], Value::Null);
-    assert_eq!(record["error"]["code"], "test_unsupported_command");
+    assert_eq!(record["error"]["code"], "unsupported_profile");
 }
 
 #[test]
@@ -290,7 +263,11 @@ fn fatal_engine_error_and_broken_writer_do_not_produce_two_envelopes() {
     let mut bytes = Vec::new();
     assert_eq!(emit(attempt(), &mut bytes), EXIT_ANALYSIS);
     let record: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(record["error"]["code"], "test_analysis_failed");
+    assert_eq!(record["error"]["code"], "analysis_failed");
+    assert_eq!(
+        record["error"]["details"],
+        json!({"stage":"profile_observation","reason":"engine_failure"})
+    );
     assert_eq!(record["result"], Value::Null);
 
     #[derive(Default)]
@@ -320,4 +297,144 @@ fn fatal_engine_error_and_broken_writer_do_not_produce_two_envelopes() {
     assert_eq!(emit(attempt(), &mut writer), EXIT_OUTPUT);
     assert!(writer.failed);
     assert_eq!(writer.bytes, bytes[..20]);
+}
+
+#[test]
+fn trial_usage_requires_both_flags_and_one_main_and_rejects_source_list() {
+    let valid = [
+        "--compile-commands",
+        "db",
+        "--profile-inputs",
+        "manifest",
+        MAIN,
+    ];
+    assert!(TestArgs::try_parse_from(["test"].into_iter().chain(valid)).is_ok());
+    for args in [
+        &valid[2..],
+        &["--compile-commands", "db", MAIN],
+        &valid[..4],
+        &[&valid[..], &["other.c"]].concat(),
+        &[&valid[..], &["--compile-commands", "other"]].concat(),
+        &[&valid[..], &["--profile-inputs", "other"]].concat(),
+        &[&valid[..], &["--source-list", "sources"]].concat(),
+    ] {
+        let err = TestArgs::try_parse_from(["test"].into_iter().chain(args.iter().copied()))
+            .err()
+            .unwrap();
+        assert!(err.use_stderr());
+    }
+}
+
+#[test]
+fn default_display_root_is_startup_cwd_and_explicit_root_must_contain_main() {
+    let mut case = Case::new();
+    let engine = Engine::load().unwrap();
+    case.args.root = None;
+    let (exit, bytes, record) = case.run(&engine);
+    assert_eq!(exit, 0);
+    let display = "tree/proj/src/main.c";
+    assert_eq!(record["result"]["files"][0]["path"], display);
+    let baseline = crate::analyze::run(Some(&case.tree.0), &[case.tree.0.join(display)]).unwrap();
+    let mut baseline_bytes = Vec::new();
+    write_document(
+        &mut baseline_bytes,
+        &success_envelope("analyze", &baseline.snapshot, &baseline.diagnostics),
+    )
+    .unwrap();
+    assert_eq!(bytes, baseline_bytes);
+
+    case.args.root = Some(PathBuf::from("meta"));
+    let (exit, _, record) = case.run(&engine);
+    assert_eq!(exit, EXIT_USAGE);
+    assert_eq!(record["result"], Value::Null);
+    assert_eq!(record["error"]["code"], "invalid_profile_input");
+    assert_eq!(
+        record["error"]["details"],
+        json!({"stage":"display","reason":"invalid_display_path"})
+    );
+
+    case.args.root = None;
+    // Existence or same physical file cannot rescue a different logical key.
+    fs::hard_link(
+        case.tree.0.join(display),
+        case.tree.0.join("tree/proj/src/other.c"),
+    )
+    .unwrap();
+    case.args.main = "src/other.c".into();
+    let (exit, _, record) = case.run(&engine);
+    assert_eq!(exit, EXIT_USAGE);
+    assert_eq!(
+        record["error"]["details"],
+        json!({"stage":"main_capture","reason":"main_mismatch"})
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn metadata_symlinks_to_regular_files_are_followed() {
+    use std::os::unix::fs::symlink;
+    let mut case = Case::new();
+    symlink("db.json", case.tree.0.join("meta/db-link")).unwrap();
+    symlink("manifest.json", case.tree.0.join("meta/manifest-link")).unwrap();
+    case.args.compile_commands = "meta/db-link".into();
+    case.args.profile_inputs = "meta/manifest-link".into();
+    assert_eq!(case.run(&Engine::load().unwrap()).0, 0);
+}
+
+#[test]
+fn incomplete_pp_and_sema_observations_do_not_appear_complete() {
+    let case = Case::new();
+    let engine = Engine::load().unwrap();
+    for (source, code) in [
+        (
+            b"#error no\nint kept(void){return 0;}\n".as_slice(),
+            "preprocessor_incomplete",
+        ),
+        (
+            b"int kept(void){return unknown;}\n".as_slice(),
+            "frontend_incomplete",
+        ),
+    ] {
+        case.tree.write("tree/proj/src/main.c", source);
+        let (exit, _, record) = case.run(&engine);
+        assert_eq!(exit, 0);
+        assert_eq!(record["status"], "partial");
+        assert_eq!(record["result"]["files"][0]["analysis_status"], "partial");
+        assert_eq!(record["result"]["files"][0]["functions"][0]["name"], "kept");
+        assert_eq!(record["diagnostics"][0]["code"], code);
+        assert_eq!(record["diagnostics"][0]["source_range"], Value::Null);
+    }
+}
+
+#[test]
+fn unverified_target_is_rejected_before_main_capture() {
+    let case = Case::new();
+    case.database(vec![
+        "clang",
+        "-std=gnu17",
+        "--target=unknown-unknown-unknown",
+        MAIN,
+    ]);
+    fs::remove_file(case.tree.0.join("tree/proj/src/main.c")).unwrap();
+    let (exit, _, record) = case.run(&Engine::load().unwrap());
+    assert_eq!(exit, EXIT_USAGE);
+    assert_eq!(record["error"]["code"], "unsupported_profile");
+    assert_eq!(
+        record["error"]["details"],
+        json!({"stage":"compile_arguments","reason":"unverified_target"})
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_does_not_substitute_a_case_variant_for_the_explicit_main_key() {
+    let mut case = Case::new();
+    case.args.main = "src/MAIN.c".into();
+    let (exit, _, record) = case.run(&Engine::load().unwrap());
+    assert_eq!(exit, EXIT_USAGE);
+    assert_eq!(record["result"], Value::Null);
+    assert_eq!(
+        record["error"]["details"],
+        json!({"stage":"main_capture","reason":"main_mismatch"})
+    );
 }

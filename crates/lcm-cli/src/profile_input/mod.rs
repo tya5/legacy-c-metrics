@@ -31,6 +31,8 @@ pub(crate) enum ProfileInputError {
         value: String,
         reason: &'static str,
     },
+    #[error("target {0:?} is outside the internal observation scope")]
+    UnverifiedTarget(String),
     #[error(transparent)]
     Replay(#[from] AttemptError),
 }
@@ -69,6 +71,11 @@ pub(crate) fn observe_explicit(
 ) -> Result<Observation, ProfileInputError> {
     let metadata = ProfileMetadata::parse(database, manifest)?;
     let plan = metadata.plan()?;
+    // This is the target exercised by the internal observation fixtures, not
+    // a product target allowlist or proof of replay qualification.
+    if plan.target != "x86_64-unknown-linux-gnu" {
+        return Err(ProfileInputError::UnverifiedTarget(plan.target.to_owned()));
+    }
     let prepared = Prepared::new(&plan, main, display_root)?;
     let dependencies: Vec<_> = metadata.dependency_keys().collect();
     let (result, reason) = prepared.run(

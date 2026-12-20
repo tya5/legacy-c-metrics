@@ -19,6 +19,8 @@ pub(crate) enum AttemptError {
     DisplayPath,
     #[error(transparent)]
     Capture(#[from] CaptureError),
+    #[error(transparent)]
+    MainCapture(CaptureError),
     #[error("profile observation failed: {0}")]
     ProfileEngine(#[source] BridgeError),
     #[error("source snapshot failed after {reason}: {source}")]
@@ -48,7 +50,7 @@ impl<'plan, 'source> Prepared<'plan, 'source> {
         if !root.is_dir() {
             return Err(AttemptError::DisplayPath);
         }
-        let main = capture_main(plan, main)?;
+        let main = capture_main(plan, main).map_err(AttemptError::MainCapture)?;
         let display = main.display_path(&root).ok_or(AttemptError::DisplayPath)?;
         Ok(Self { display, main })
     }

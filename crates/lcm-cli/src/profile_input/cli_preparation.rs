@@ -1,13 +1,12 @@
-//! Bounded host metadata input and S/P projection. No external CLI or public
-//! diagnostic policy is defined here.
+//! Private profile CLI contract preparation, not wired to the installed CLI.
 
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
 };
 
-use lcm_cpp_bridge::{Engine, ProfileDiagnosticCode};
+use lcm_cpp_bridge::{Engine, ProfileDiagnosticCode, ProfileStatus};
 
 use crate::analyze::{Analysis, AnalyzeError, project_single_source};
 
@@ -21,7 +20,7 @@ use super::{
 pub(crate) struct ExplicitPaths<'a> {
     pub(crate) database: &'a Path,
     pub(crate) manifest: &'a Path,
-    pub(crate) display_root: &'a Path,
+    pub(crate) display_root: Option<&'a Path>,
     pub(crate) main: &'a str,
 }
 
@@ -60,9 +59,13 @@ pub(crate) enum Continuation {
     ListedLeaf(MissingDependencyLeaf),
     #[error("preprocessing reported an active include missing from the captured input")]
     MissingHeader,
+    #[error("preprocessor observation was incomplete")]
+    PreprocessorIncomplete,
+    #[error("frontend observation was incomplete")]
+    FrontendIncomplete,
 }
 
-type PreparedSource = (Analysis, Option<Continuation>);
+type PreparedSource = (Analysis, Vec<Continuation>);
 
 /// Resolve only ordinary cwd-relative paths or explicit absolute paths. In
 /// particular Windows drive-relative paths cannot pick a separate drive cwd.
@@ -138,23 +141,27 @@ fn read_bounded(
     }
 }
 
-/// One route from explicit filesystem inputs to projected S/P. The test
-/// parser and provisional envelope policy are deliberately outside it.
+/// The single future CLI handoff. `complete` refers only to this S/P
+/// envelope; there is no public profile record or qualification result.
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "remove when the private preparation is called by the CLI"
+        reason = "remove when the private contract is connected to the CLI"
     )
 )]
-pub(crate) fn prepare_source(
+pub(crate) fn run_profile_input(
     engine: &Engine,
     cwd: &Path,
     paths: ExplicitPaths<'_>,
-) -> Result<PreparedSource, PrepareError> {
-    prepare_with(cwd, paths, |db, manifest, main, root| {
-        observe_explicit(engine, db, manifest, main, root)
-    })
+    output: impl Write,
+) -> u8 {
+    emit(
+        prepare_with(cwd, paths, |db, manifest, main, root| {
+            observe_explicit(engine, db, manifest, main, root)
+        }),
+        output,
+    )
 }
 
 fn prepare_with(
@@ -164,23 +171,42 @@ fn prepare_with(
 ) -> Result<PreparedSource, PrepareError> {
     let database = from_cwd(cwd, paths.database)?;
     let manifest = from_cwd(cwd, paths.manifest)?;
-    let display_root = from_cwd(cwd, paths.display_root)?;
+    let display_root = match paths.display_root {
+        Some(root) => from_cwd(cwd, root)?,
+        None if cwd.is_absolute() => cwd.to_owned(),
+        None => return Err(PrepareError::Path(cwd.to_owned())),
+    };
     let db = read_document(&database, Document::Database, MAX_DB_BYTES)?;
     let deps = read_document(&manifest, Document::Manifest, MAX_MANIFEST_BYTES)?;
     let (display, mut result, reason) = observe(&db, &deps, paths.main, &display_root)?;
-    // Reduce profile evidence to this typed distinction only. No profile
-    // diagnostics, AST, events, locations or metrics are projected.
-    let missing_header = result.profile.take().is_some_and(|profile| {
-        profile
+    let mut notices: Vec<_> = reason.map(Continuation::ListedLeaf).into_iter().collect();
+    if let Some(profile) = result.profile.take() {
+        let missing = profile
             .diagnostics
             .iter()
-            .any(|d| d.code == ProfileDiagnosticCode::MissingHeader)
-    });
-    let continuation = reason
-        .map(Continuation::ListedLeaf)
-        .or_else(|| missing_header.then_some(Continuation::MissingHeader));
-    Ok((project_single_source(display, result)?, continuation))
+            .any(|d| d.code == ProfileDiagnosticCode::MissingHeader);
+        if missing {
+            notices.push(Continuation::MissingHeader);
+        }
+        if profile
+            .diagnostics
+            .iter()
+            .any(|d| d.code == ProfileDiagnosticCode::PreprocessorError)
+            || (!missing && profile.pp_status == ProfileStatus::Partial)
+        {
+            notices.push(Continuation::PreprocessorIncomplete);
+        } else if !missing && profile.status == ProfileStatus::Partial {
+            // A PP failure can cause secondary AST diagnostics. Do not
+            // promote them to independent source diagnoses or locations.
+            notices.push(Continuation::FrontendIncomplete);
+        }
+    }
+    Ok((project_single_source(display, result)?, notices))
 }
+
+#[path = "cli_contract_output.rs"]
+mod contract_output;
+use contract_output::emit;
 
 #[cfg(test)]
 #[path = "../../tests/profile_input/cli_preparation_tests.rs"]
