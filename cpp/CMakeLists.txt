@@ -17,6 +17,8 @@ add_library(lcm_engine SHARED
   src/ffi/lcm_engine.cpp
   src/build_profile/build_profile.cpp
   src/preprocessor/profile_trace.cpp
+  src/preprocessor/profile_location.cpp
+  src/effective_ast/evidence.cpp
   src/source_index/source_index.cpp
   src/source_index/directives.cpp
   src/source_index/function_boundaries.cpp
@@ -30,7 +32,7 @@ if(NOT LLVM_ENABLE_RTTI)
 endif()
 # The LLVM/Clang libraries are linked statically so the engine has no runtime
 # dependency on the LLVM installation.
-target_link_libraries(lcm_engine PRIVATE clangFrontend clangLex clangBasic LLVMSupport)
+target_link_libraries(lcm_engine PRIVATE clangFrontend clangParse clangSema clangAST clangLex clangBasic LLVMSupport)
 
 install(TARGETS lcm_engine
   RUNTIME DESTINATION bin

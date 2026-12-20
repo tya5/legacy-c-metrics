@@ -5,7 +5,7 @@
 
 namespace lcm {
 
-// Lex one TU using only its explicit virtual files and Clang's preprocessor.
+// Observe preprocessing and AST evidence from one virtual TU.
 llvm::json::Object traceProfile(const BuildProfile &profile);
 
 } // namespace lcm

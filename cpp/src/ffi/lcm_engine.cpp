@@ -18,7 +18,7 @@
 namespace {
 
 constexpr int64_t kRequestVersion = 2;
-constexpr int64_t kResultVersion = 4;
+constexpr int64_t kResultVersion = 5;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;

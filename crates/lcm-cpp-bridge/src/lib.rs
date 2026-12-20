@@ -17,7 +17,7 @@ mod profile;
 pub use profile::*;
 
 const REQUEST_VERSION: u32 = 2;
-const RESULT_VERSION: u32 = 4;
+const RESULT_VERSION: u32 = 5;
 
 #[repr(C)]
 struct LcmStatus {

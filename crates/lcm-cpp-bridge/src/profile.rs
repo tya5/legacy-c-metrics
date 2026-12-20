@@ -40,8 +40,11 @@ pub struct VirtualFile {
 pub struct ProfileTrace {
     pub target: String,
     pub status: ProfileStatus,
+    /// PP-only outcome, independently of parsing/sema and origin completeness.
+    pub pp_status: ProfileStatus,
     pub events: Vec<Event>,
     pub diagnostics: Vec<ProfileDiagnostic>,
+    pub ast: AstEvidence,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -123,4 +126,96 @@ pub struct ProfileDiagnostic {
 pub enum ProfileDiagnosticCode {
     MissingHeader,
     PreprocessorError,
+}
+
+/// Expanded evidence only; this is not a public metric or a source-function ID.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AstEvidence {
+    pub status: ProfileStatus,
+    pub functions: Vec<AstFunction>,
+    pub diagnostics: Vec<AstDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AstFunction {
+    pub name: String,
+    pub name_location: Location,
+    pub points: Vec<AstPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AstPoint {
+    pub kind: PointKind,
+    pub origin: Origin,
+    pub activation: Activation,
+    pub spelling: Location,
+    pub expansion: Location,
+    /// Outward expansion ancestry; argument frames are not replacement origin.
+    pub frames: Vec<ExpansionFrame>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PointKind {
+    Base,
+    If,
+    For,
+    While,
+    Do,
+    Case,
+    Default,
+    Conditional,
+    LogicalAnd,
+    LogicalOr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    SourceFile,
+    MacroReplacement,
+    BuiltinOrGenerated,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Activation {
+    Unconditional,
+    SelectedConditionalArm,
+    ConditionUnknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExpansionFrame {
+    pub kind: ExpansionFrameKind,
+    pub spelling: Location,
+    pub caller_spelling: Location,
+    pub expansion: Location,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpansionFrameKind {
+    Argument,
+    Replacement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AstDiagnostic {
+    pub code: AstDiagnosticCode,
+    pub message: String,
+    pub location: Location,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AstDiagnosticCode {
+    AstError,
+    UnresolvedOrigin,
 }

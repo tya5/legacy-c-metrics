@@ -55,6 +55,127 @@
     "diagnostics"
   ],
   "$defs": {
+    "Activation": {
+      "type": "string",
+      "enum": [
+        "unconditional",
+        "selected_conditional_arm",
+        "condition_unknown"
+      ]
+    },
+    "AstDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/AstDiagnosticCode"
+        },
+        "location": {
+          "$ref": "#/$defs/Location"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "location"
+      ]
+    },
+    "AstDiagnosticCode": {
+      "type": "string",
+      "enum": [
+        "ast_error",
+        "unresolved_origin"
+      ]
+    },
+    "AstEvidence": {
+      "description": "Expanded evidence only; this is not a public metric or a source-function ID.",
+      "type": "object",
+      "properties": {
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AstDiagnostic"
+          }
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AstFunction"
+          }
+        },
+        "status": {
+          "$ref": "#/$defs/ProfileStatus"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "functions",
+        "diagnostics"
+      ]
+    },
+    "AstFunction": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "name_location": {
+          "$ref": "#/$defs/Location"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AstPoint"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "name_location",
+        "points"
+      ]
+    },
+    "AstPoint": {
+      "type": "object",
+      "properties": {
+        "activation": {
+          "$ref": "#/$defs/Activation"
+        },
+        "expansion": {
+          "$ref": "#/$defs/Location"
+        },
+        "frames": {
+          "description": "Outward expansion ancestry; argument frames are not replacement origin.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExpansionFrame"
+          }
+        },
+        "kind": {
+          "$ref": "#/$defs/PointKind"
+        },
+        "origin": {
+          "$ref": "#/$defs/Origin"
+        },
+        "spelling": {
+          "$ref": "#/$defs/Location"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "origin",
+        "activation",
+        "spelling",
+        "expansion",
+        "frames"
+      ]
+    },
     "ConditionalDirective": {
       "type": "string",
       "enum": [
@@ -279,6 +400,37 @@
         }
       ]
     },
+    "ExpansionFrame": {
+      "type": "object",
+      "properties": {
+        "caller_spelling": {
+          "$ref": "#/$defs/Location"
+        },
+        "expansion": {
+          "$ref": "#/$defs/Location"
+        },
+        "kind": {
+          "$ref": "#/$defs/ExpansionFrameKind"
+        },
+        "spelling": {
+          "$ref": "#/$defs/Location"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "spelling",
+        "caller_spelling",
+        "expansion"
+      ]
+    },
+    "ExpansionFrameKind": {
+      "type": "string",
+      "enum": [
+        "argument",
+        "replacement"
+      ]
+    },
     "Location": {
       "oneOf": [
         {
@@ -390,6 +542,30 @@
         }
       ]
     },
+    "Origin": {
+      "type": "string",
+      "enum": [
+        "source_file",
+        "macro_replacement",
+        "builtin_or_generated",
+        "unresolved"
+      ]
+    },
+    "PointKind": {
+      "type": "string",
+      "enum": [
+        "base",
+        "if",
+        "for",
+        "while",
+        "do",
+        "case",
+        "default",
+        "conditional",
+        "logical_and",
+        "logical_or"
+      ]
+    },
     "ProfileDiagnostic": {
       "type": "object",
       "properties": {
@@ -427,6 +603,9 @@
     "ProfileTrace": {
       "type": "object",
       "properties": {
+        "ast": {
+          "$ref": "#/$defs/AstEvidence"
+        },
         "diagnostics": {
           "type": "array",
           "items": {
@@ -439,6 +618,10 @@
             "$ref": "#/$defs/Event"
           }
         },
+        "pp_status": {
+          "description": "PP-only outcome, independently of parsing/sema and origin completeness.",
+          "$ref": "#/$defs/ProfileStatus"
+        },
         "status": {
           "$ref": "#/$defs/ProfileStatus"
         },
@@ -450,8 +633,10 @@
       "required": [
         "target",
         "status",
+        "pp_status",
         "events",
-        "diagnostics"
+        "diagnostics",
+        "ast"
       ]
     },
     "Scope": {
