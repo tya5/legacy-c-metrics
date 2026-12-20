@@ -49,6 +49,6 @@ cargo test --workspace --locked
 
 ## 5. CI
 
-`.github/workflows/ci.yml`。Windows x86_64、Linux x86_64、macOS x86_64、macOS arm64で上記3コマンドを実行する（NFR-006）。
+`.github/workflows/ci.yml`。Windows x86_64、Linux x86_64、macOS x86_64、macOS arm64でClippyと全テストを実行する（NFR-006）。`cargo fmt --all --check`はLinuxジョブで実行する。
 文書だけの変更（`docs/**`、`README.md`、`AGENTS.md`）では走らない。ただしテストが読む文書（現在は`docs/metric-catalog.md`）は対象に残す。
 テストが新しく文書を読むようにしたら、その文書をCIの対象へ戻すこと。

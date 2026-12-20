@@ -373,7 +373,7 @@ shell CLIはCI・人間・エージェントで同じ契約を共有でき、3 O
 - 格納: OSのユーザーキャッシュディレクトリ（macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`、Windows `%LOCALAPPDATA%\lcm\cache`）に、内容アドレス（SHA-256）の不変artifactファイルとSQLite索引を置く。artifactは一時ファイルへ書いてからrenameで公開する。
 - 既定上限2 GiB、最終アクセス時刻によるLRU。`--cache-max-size`、`--cache-dir`、`--no-cache`、`lcm cache info|verify|clean`を提供する。
 - 読み出し時にchecksumとスキーマ版を検証する。不一致・破損は`cache_corrupt`または`cache_stale` diagnostic付きのmissとして再解析し、正本として返さない。
-- 再利用した値には`cache_status=hit`とcache keyを証跡として付ける（FR-025）。cache有無で値・availability・diagnosticsが一致すること（NFR-008）をテストで保証する。
+- 再利用した値には`cache_status=hit`とcache keyを証跡として付ける（FR-025）。cache有無で値・availability・解析diagnosticsが一致すること（NFR-008）をテストで保証する。`cache_corrupt`／`cache_stale`はキャッシュ運用診断であり、解析diagnosticsには含めない。
 - remote cacheとネットワーク送信は持たない。
 
 ## ADR-010: C ABI v1
@@ -440,3 +440,18 @@ void lcm_free_string(char *value);
 - 本リポジトリのソースはMIT Licenseとする（ルートの`LICENSE`、Cargoの`license = "MIT"`）。
 - 製品バイナリの配布はADR-005のとおり、LLVM/Clangを含む全依存のSBOMとライセンス/再配布条件の監査承認後とする。MITはこの監査を不要にしない。
 - 新しい依存を追加するときは、MITのソースと一緒に配布できるライセンスであることを確認する。
+
+## ADR-015: 100万物理LOCを扱う解析・保存経路
+
+### 決定
+
+- NFR-003の規模は、解析対象に含めたCソースとヘッダーの物理LOCを、正規化したパスごとに一度だけ合計して測る（物理行の定義はADR-004）。翻訳単位数、ビルド構成数、結果レコード数は別に記録する。展開後の行数や複数構成の合算で代用しない。
+- 全パスを一度にコマンドライン引数へ展開せず、1回の解析で同じ入力集合を指定できるようにする。対象範囲を暗黙に狭めず、入力や結果を黙って分割・切り捨てない。CLIの具体的な入口・形式は実装時にCLI仕様へ記載する。
+- ADR-010のC ABIは変更しない。Rustが同時処理中のジョブ数と保存待ちの結果数を制限し、保存が遅いときはジョブ投入を抑える。C++は翻訳単位をまたいでASTを保持しない。ジョブ数の既定値はコア数だけでなくメモリ実測も根拠にする。
+- 結果は`lcm-storage`がSQLiteへ順次書き込み、完結した`complete`または`partial`スナップショットだけを原子的に公開する。順序のために全結果をメモリに蓄積せず、公開後の読み出しで安定順に整列する。公開前に`--require-complete`を判定し、必須条件の未達または解析・保存の致命的な失敗で未確定のスナップショットを公開・出力しない（ADR-005/006、FR-035）。
+- JSONレポートは確定済み結果を順次エンコードし、結果全体のメモリ上の複製を作らない。ADR-007の単一JSON封筒は維持し、結果を分割する別の出力形式は作らない。stdoutへの書き込みが失敗した場合は終了40とし、第二の封筒を追記しない。`--summary`などは出力を絞る機能であり、保存対象を減らす手段ではない。
+- M2は永続stage cacheに依存しない初回実行で評価し、source-onlyの早期基準と複数構成を含む解析を区別する。合格閾値はベンチマーク仕様と実測に基づいて別途決める（[テスト戦略 §8](testing.md#8-大規模ベンチマーク)、[Issue #11](https://github.com/tya5/legacy-c-metrics/issues/11)）。
+
+### 理由
+
+解析単位の境界を維持したまま、全入力の引数展開、同時に生存するClang AST、全結果のメモリ滞留という別々の制約に対処する。分散実行、ASTキャッシュ、新たなストレージは導入しない。

@@ -147,6 +147,7 @@ unknown
 ## 7. キャッシュ
 
 キャッシュは`lcm-cache`の永続stage cacheをfull解析と共有する（[設計決定記録](decisions.md) ADR-009）。
+キャッシュの有無にかかわらず、解析ジョブの実行・保存には[基本設計 §8](basic-design.md#8-大規模入力並列実行スナップショット確定)の上限と原子的公開を適用する。
 `effective` stageのキー:
 
 ```text

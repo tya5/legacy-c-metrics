@@ -14,9 +14,11 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 ### 2.1 ストリーム
 
 - stdout: 1コマンドにつき1つのJSON文書（封筒）だけを出力する
+- 大規模解析でも、確定したスナップショットを安定順で読み出して同じ単一JSON封筒を出力する。分割したJSON文書を連ねたり、進捗を混ぜたりしない（ADR-015）。
 - stderr: 人間向けログ・進捗・警告。機械処理の対象にしない
 - 全コマンドは非対話。プロンプト、ページャ、色付け、TTY判定による出力形式の切り替えをしない
-- `--format table`を指定した場合のみ人間向け表形式をstdoutへ出す。既定はJSON
+- このstdout契約に人間向け表示の例外は設けない。FR-008の別形式のレポートとは区別する。
+- エラー封筒の保証は、結果の出力開始前にエラーが確定しstdoutに書き込める場合に限る。書き込み障害は終了40とし、途中まで書いた文書に第二の封筒を追記しない。利用側は欠けたJSONを破棄する。
 
 ### 2.2 封筒
 
@@ -36,7 +38,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 - `status`は`complete`、`partial`、`error`のいずれか。必須
 - `status=error`の場合、`result`はnull、`error`は`{"code": "...", "message": "...", "details": {}}`
 - `result`の形はコマンドごとのJSONスキーマ（`schemas/`）で定義し、`lcm_output_version`と一緒に版管理する
-- 値がavailableでないmetricは数値を出さず、`availability`と`unavailable_reason`を出す。nullや0で代用しない
+- 値がavailableでないmetricは数値を出さず、`availability`と`unavailable_reason`で状態と理由を示す。スナップショットの`value`はnullとし、0に置き換えたり、nullだけで状態と理由を代用したりしない（基本設計 §6）。
 
 ### 2.3 終了コード
 
@@ -50,7 +52,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 | 32 | ベーススナップショット不一致 |
 | 40 | 保存・出力エラー |
 
-partialは終了コード0だが、`status=partial`と各値のavailabilityで必ず区別できる。
+通常のpartialは終了コード0だが、`status=partial`と各値のavailabilityで必ず区別できる。`--require-complete`で必須範囲が未完了の場合は、部分スナップショットではなく`status=error`の封筒を返し、終了30とする。
 エージェントは終了コードだけでなく`status`を確認する。
 
 ### 2.4 結果サイズ制御
@@ -62,6 +64,7 @@ partialは終了コード0だが、`status=partial`と各値のavailabilityで�
 | `--metric ID[,ID...]` | 指定metricだけを返す。カタログにないIDは終了コード10。カタログにあるが`catalog_status=planned`のIDは`unsupported` diagnosticを返す |
 
 省略したレコードの件数は`result.omitted_count`で返す。黙って切り詰めない。
+出力制御は保存済みスナップショットの内容を変更しない。
 
 ## 3. Skill
 

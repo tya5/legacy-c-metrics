@@ -31,7 +31,7 @@
 
 - 必須ホスト: Windows x86_64、Linux x86_64、macOS x86_64/arm64
 - 解析言語: Clang `c89/c99/c11/c17`および対応GNU方言
-- 解析基盤: LLVM/Clang 18.1.x、`compile_commands.json`
+- 解析基盤: LLVM/Clang 18.1.8、`compile_commands.json`（後続18.1.xへの更新はCI検証後、ADR-003/012）
 - メトリクス: P1のS/P/E/D、マクロ起源追跡、未解決率
 - 品質機能: グルーピング、差分解析、fast/verified/full、JSON/SQLite/CSV/SARIF、CIゲート
 - 対象外: 独自ベンダーフロントエンド、完全MISRA/CERT、P4実測証跡、上記以外のhost architecture
@@ -99,7 +99,7 @@
 - 設定ファイル
 - 基本レポート
 - ABI版管理
-- Linux/Windows/macOSのネイティブCLI配布
+- Linux/Windows/macOSのネイティブCLI配布（依存ライセンス監査の承認後、ADR-013/014）
 - `--require-complete`を含むpartial analysis mode
 
 完了条件:
@@ -110,7 +110,7 @@
 - 商用compiler/SDKなしでsource-only解析が完走し、Eをunknown/not_availableとして出力
 - ビルド構成ごとのE/Dを保存
 - スキーマバージョンを結果に付与
-- 100万LOC相当のベンチマークが完了
+- NFR-003に従い、100万物理LOCを一つのスナップショットとして解析。source-onlyと複数ビルド構成の両方を永続stage cache無効で測定し、合意済みの性能閾値を満たす（[テスト戦略 §8](testing.md#8-大規模ベンチマーク)）
 - host OS CI matrixが成功
 - OS間で同じ入力fixtureのS/P結果が一致
 
@@ -226,7 +226,7 @@
 | ABI | API互換テスト合格 |
 | スキーマ | 移行テスト合格 |
 | セキュリティ | 依存・シークレットスキャン合格 |
-| ライセンス | 商用配布可否確認 |
+| ライセンス | 依存のSBOM・ライセンス・再配布条件の監査承認（ADR-005/013/014） |
 | 配布 | 対象OSでインストール・アンインストール検証 |
 | ドキュメント | 要件・設計・利用手順・既知制限 |
 | サポート | 障害再現情報とログ収集手順 |
