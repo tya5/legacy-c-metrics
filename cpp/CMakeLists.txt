@@ -87,7 +87,9 @@ if(LCM_BUILD_SOURCE_TESTS)
     ${LCM_PROFILE_TEST_SOURCES})
   target_link_libraries(lcm_internal_effective_complexity_test PRIVATE clangFrontend clangParse clangSema clangAST)
   add_test(NAME internal_effective_complexity
-    COMMAND lcm_internal_effective_complexity_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
+    COMMAND lcm_internal_effective_complexity_test
+      "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/active-macro")
   lcm_source_test(lcm_closed_profile_replay_test ../tests/cpp/closed_profile_replay_test.cpp
     ${LCM_PROFILE_TEST_SOURCES})
   target_link_libraries(lcm_closed_profile_replay_test PRIVATE clangFrontend clangParse clangSema clangAST)

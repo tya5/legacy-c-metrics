@@ -57,6 +57,205 @@ void counts(const EffectiveComplexity &e, int64_t source, int64_t macro,
           "wrong observed origin counts");
 }
 
+using llvm::StringRef;
+using llvm::json::Array;
+using llvm::json::Object;
+
+bool at(const Object *point, StringRef path, int64_t line, int64_t column) {
+  if (!point || point->getString("kind") != "file" ||
+      point->getString("path") != path)
+    return false;
+  const auto *position = point->getArray("position");
+  return position && *position == Array{line, column};
+}
+
+// Find one observation by physical location, never by a macro/function name or
+// by callback order. A missing or duplicate location fails this fixture.
+template <typename Predicate>
+const Object &unique(const Array &items, Predicate predicate) {
+  const Object *found = nullptr;
+  for (const auto &item : items)
+    if (const auto *object = item.getAsObject(); object && predicate(*object)) {
+      require(!found, "duplicate active/macro golden observation");
+      found = object;
+    }
+  require(found, "missing active/macro golden observation");
+  return *found;
+}
+
+const Object *start(const Object *range) {
+  return range ? range->getObject("start") : nullptr;
+}
+
+constexpr StringRef mainPath = "/project/main.c";
+constexpr StringRef headerPath = "/project/branch.h";
+
+void checkCondition(const Array &events, int64_t line, StringRef directive,
+                    StringRef evaluation) {
+  const auto &event = unique(events, [&](const Object &item) {
+    return item.getString("kind") == "condition" &&
+           at(item.getObject("location"), mainPath, line, 2);
+  });
+  require(event.getString("directive") == directive &&
+              event.getString("evaluation") == evaluation,
+          "wrong Clang condition evaluation at physical directive");
+}
+
+const Array &points(const Array &functions, int64_t declaration,
+                    StringRef name) {
+  const auto &fn = unique(functions, [&](const Object &item) {
+    return at(item.getObject("name_location"), mainPath, declaration, 5);
+  });
+  require(fn.getString("name") == name && fn.getArray("points"),
+          "wrong AST definition at physical name token");
+  return *fn.getArray("points");
+}
+
+const Object &ifPoint(const Array &observed, int64_t line) {
+  return unique(observed, [&](const Object &point) {
+    return point.getString("kind") == "if" &&
+           at(point.getObject("expansion"), mainPath, line, 3);
+  });
+}
+
+void checkDirect(const Array &observed, int64_t line) {
+  const auto &point = ifPoint(observed, line);
+  const auto *frames = point.getArray("frames");
+  require(point.getString("origin") == "source_file" &&
+              point.getString("activation") == "selected_conditional_arm" &&
+              at(point.getObject("spelling"), mainPath, line, 3) && frames &&
+              frames->empty(),
+          "direct if must retain main spelling and conditional activation");
+}
+
+void checkExpansion(const Array &events, const Array &observed, int64_t line,
+                    StringRef activation) {
+  const auto &point = ifPoint(observed, line);
+  const auto *frames = point.getArray("frames");
+  require(point.getString("origin") == "macro_replacement" &&
+              point.getString("activation") == activation &&
+              at(point.getObject("spelling"), headerPath, 1, 18) && frames &&
+              frames->size() == 2,
+          "macro-produced if must retain header spelling and two frames");
+  const auto *innerFrame = (*frames)[0].getAsObject();
+  const auto *outerFrame = (*frames)[1].getAsObject();
+  require(innerFrame && outerFrame &&
+              innerFrame->getString("kind") == "replacement" &&
+              outerFrame->getString("kind") == "replacement" &&
+              at(innerFrame->getObject("caller_spelling"), headerPath, 2, 17) &&
+              at(outerFrame->getObject("caller_spelling"), mainPath, line, 3),
+          "wrong inner/outer AST expansion ancestry");
+
+  const auto &outer = unique(events, [&](const Object &event) {
+    return event.getString("kind") == "macro_expansion" &&
+           at(start(event.getObject("invocation")), mainPath, line, 3);
+  });
+  const auto *outerCallers = outer.getArray("callers");
+  require(outer.getString("name") == "WRAP" &&
+              at(outer.getObject("definition"), headerPath, 2, 9) &&
+              outerCallers && outerCallers->empty(),
+          "outer invocation must resolve to the written WRAP definition");
+
+  const auto &inner = unique(events, [&](const Object &event) {
+    const auto *callers = event.getArray("callers");
+    return event.getString("kind") == "macro_expansion" &&
+           at(start(event.getObject("invocation")), headerPath, 2, 17) &&
+           callers && callers->size() == 1 &&
+           at(start((*callers)[0].getAsObject()), mainPath, line, 3);
+  });
+  require(inner.getString("name") == "INNER" &&
+              at(inner.getObject("definition"), headerPath, 1, 9),
+          "nested invocation must resolve to the written INNER definition");
+}
+
+// FR-004 / ADR-002: active PP evidence and spelling origin are independent.
+void activeMacroGolden(const std::filesystem::path &root) {
+  const IndexedMain source(read(root / "main.c"));
+  const auto header = read(root / "branch.h");
+  const auto checkSource = [&] {
+    const auto &raw = source.index();
+    require(raw.functions.size() == 4 && raw.pp.branches == 2 &&
+                raw.pp.elifs == 1 && raw.pp.depth == 1 &&
+                raw.pp.complexity == 4,
+            "wrong fixed-main physical P or function count");
+    for (std::size_t i = 0; i < raw.functions.size(); ++i) {
+      const auto &fn = raw.functions[i];
+      const auto declaration = static_cast<uint32_t>(3 + 6 * i);
+      const auto end = i == 3 ? 27u : declaration + 4;
+      const auto path = i == 3 ? std::vector<Position>{}
+                               : std::vector<Position>{{declaration - 1, 1}};
+      require(fn.name == (i == 3 ? "independent" : "choice") &&
+                  fn.signature == (i == 3 ? "int independent ( int x )"
+                                          : "int choice ( int x )") &&
+                  fn.range.start == Position{declaration, 1} &&
+                  fn.range.end == Position{end, 1} &&
+                  fn.conditionPath == path && fn.complexity.value == 2,
+              "wrong raw S or physical source identity/range");
+    }
+  };
+  checkSource();
+
+  struct Trial {
+    const char *mode;
+    const char *aux;
+    std::size_t sourceRow;
+    int64_t declaration;
+    const char *ifResult;
+    const char *elifResult;
+    const char *auxResult;
+    bool hasAuxPoint;
+  };
+  // MODE=1 with both AUX settings is an explicit independence contrast.
+  for (const Trial trial :
+       {Trial{"1", "0", 0, 3, "true", "not_evaluated", "false", false},
+        Trial{"1", "1", 0, 3, "true", "not_evaluated", "true", true},
+        Trial{"2", "0", 1, 9, "false", "true", "false", false},
+        Trial{"3", "1", 2, 15, "false", "false", "true", true}}) {
+    BuildProfile profile;
+    profile.target = "x86_64-unknown-linux-gnu";
+    profile.directory = "/project";
+    profile.mainPath = "main.c";
+    profile.mainContent = source.bytes();
+    profile.files = {{profile.mainPath, source.bytes()}, {"branch.h", header}};
+    profile.macros = {{"MODE", trial.mode}, {"AUX", trial.aux}};
+    ProfileComplexity result;
+    const auto trace = traceProfile(profile, source, result);
+    const auto *events = trace.getArray("events");
+    const auto *ast = trace.getObject("ast");
+    const auto *functions = ast ? ast->getArray("functions") : nullptr;
+    require(trace.getString("status") == "complete" && events && functions &&
+                functions->size() == 2 && result.astObserved &&
+                result.correspondenceObserved && result.source.size() == 4 &&
+                result.effective.size() == 2,
+            "expected two complete definitions in this single observation");
+    checkCondition(*events, 2, "if", trial.ifResult);
+    checkCondition(*events, 8, "elif", trial.elifResult);
+    checkCondition(*events, 22, "if", trial.auxResult);
+    const auto &choice = points(*functions, trial.declaration, "choice");
+    checkDirect(choice, trial.declaration + 1);
+    checkExpansion(*events, choice, trial.declaration + 2,
+                   "selected_conditional_arm");
+    const auto &independent = points(*functions, 21, "independent");
+    if (trial.hasAuxPoint)
+      checkDirect(independent, 23);
+    checkExpansion(*events, independent, 25, "unconditional");
+
+    counts(matched(result, trial.sourceRow), 2, 1);
+    counts(matched(result, 3), trial.hasAuxPoint ? 2 : 1, 1);
+    require(result.source[trial.sourceRow].effectiveIndex !=
+                result.source[3].effectiveIndex,
+            "the two physical matches must be distinct");
+    for (std::size_t i = 0; i < result.source.size(); ++i) {
+      const auto &row = result.source[i];
+      require(row.source.value == 2, "profile changed an existing S value");
+      if (i != trial.sourceRow && i != 3)
+        require(!row.effectiveIndex && !row.difference.value,
+                "unpaired physical row got a match or a numeric difference");
+    }
+    checkSource();
+  }
+}
+
 void differences(const std::filesystem::path &root) {
   const IndexedMain arms(read(root / "arms.c"));
   for (const bool enabled : {true, false}) {
@@ -264,10 +463,11 @@ void synthetic() {
 } // namespace
 
 int main(int argc, char **argv) {
-  require(argc == 2, "pass profile fixture directory");
+  require(argc == 3, "pass both profile fixture directories");
   differences(argv[1]);
   generatedOrigin();
   uncertaintyAndNoPair();
   noAstVersusEmpty();
   synthetic();
+  activeMacroGolden(argv[2]);
 }
