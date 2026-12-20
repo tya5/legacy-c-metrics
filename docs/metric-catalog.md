@@ -61,9 +61,9 @@ MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
 |---|---|---|---|---|---|
 | LOC | 総行数 | S | lines | P1 | ファイルの物理行数 |
-| BLOC | 空行を除く行数 | S | lines | P1 | 空行以外の行数 |
-| CLOC | コメント行数 | S | lines | P1 | コメントとして認識した行数 |
-| SLOC | ソース行数 | S | lines | P1 | LOCから空行・コメント行を除く |
+| BLOC | 空行を除く行数 | S | lines | P1 | 空白文字だけで、かつトークンに覆われない行を除く物理行数（ADR-004） |
+| CLOC | コメント行数 | S | lines | P1 | コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004） |
+| SLOC | ソース行数 | S | lines | P1 | コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004） |
 | STATEMENT_COUNT | 文数 | S/E | count | P1 | 解析対象スコープの文数 |
 | FUNCTION_COUNT | 関数数 | S/E | count | P1 | 定義を検出した関数数 |
 | AVG_FUNCTION_LOC | 平均関数LOC | S | lines | P1 | 関数LOC合計 / 関数数 |

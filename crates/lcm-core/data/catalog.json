@@ -22,7 +22,7 @@
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "空行以外の行数",
+      "definition": "空白文字だけで、かつトークンに覆われない行を除く物理行数（ADR-004）",
       "formula_version": "BLOC/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented"
@@ -35,7 +35,7 @@
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "コメントとして認識した行数",
+      "definition": "コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004）",
       "formula_version": "CLOC/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented"
@@ -48,7 +48,7 @@
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "LOCから空行・コメント行を除く",
+      "definition": "コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004）",
       "formula_version": "SLOC/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented"
