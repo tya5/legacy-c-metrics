@@ -54,19 +54,33 @@ public:
   ReplayCallbacks(const SourceManager &sm, ProfileReplayEvidence &evidence)
       : sm(sm), evidence(evidence) {}
 
-  void InclusionDirective(SourceLocation hash, const Token &,
+  void InclusionDirective(SourceLocation hash, const Token &directive,
                           llvm::StringRef name, bool angled,
                           CharSourceRange filename, OptionalFileEntryRef file,
                           llvm::StringRef, llvm::StringRef, const Module *,
                           SrcMgr::CharacteristicKind) override {
-    lookup(ReplayLookupKind::Include, name, angled, hash, filename.getBegin(),
-           file);
+    auto form = ReplayLookupForm::Unknown;
+    if (const auto *id = directive.getIdentifierInfo()) {
+      switch (id->getPPKeywordID()) {
+      case tok::pp_include:
+        form = ReplayLookupForm::Include;
+        break;
+      case tok::pp_include_next:
+        form = ReplayLookupForm::IncludeNext;
+        break;
+      default:
+        break;
+      }
+    }
+    lookup(ReplayLookupKind::Include, form, name, angled, hash,
+           filename.getBegin(), file);
   }
 
   void HasInclude(SourceLocation operand, llvm::StringRef name, bool angled,
                   OptionalFileEntryRef file,
                   SrcMgr::CharacteristicKind) override {
-    lookup(ReplayLookupKind::HasInclude, name, angled, {}, operand, file);
+    lookup(ReplayLookupKind::HasInclude, ReplayLookupForm::Unknown, name,
+           angled, {}, operand, file);
   }
 
   void PragmaDirective(SourceLocation loc,
@@ -94,6 +108,14 @@ public:
     if (!definition.getMacroInfo()->isBuiltinMacro())
       return;
     const auto identifier = name.getIdentifierInfo()->getName();
+    using Probe = ReplayProbeBuiltin;
+    const auto probe = llvm::StringSwitch<std::optional<Probe>>(identifier)
+                           .Case("__has_include", Probe::HasInclude)
+                           .Case("__has_include_next", Probe::HasIncludeNext)
+                           .Default(std::nullopt);
+    if (probe)
+      evidence.probeBuiltins.push_back(
+          {*probe, locations(sm, name.getLocation())});
     using Time = ReplayTimeBuiltin;
     const auto time = llvm::StringSwitch<std::optional<Time>>(identifier)
                           .Case("__DATE__", Time::Date)
@@ -115,11 +137,12 @@ public:
   }
 
 private:
-  void lookup(ReplayLookupKind kind, llvm::StringRef name, bool angled,
-              SourceLocation hash, SourceLocation operand,
-              OptionalFileEntryRef file) {
+  void lookup(ReplayLookupKind kind, ReplayLookupForm form,
+              llvm::StringRef name, bool angled, SourceLocation hash,
+              SourceLocation operand, OptionalFileEntryRef file) {
     evidence.lookups.push_back(
-        {kind, name.str(), angled, physical(sm, hash), locations(sm, operand),
+        {kind, form, name.str(), angled, physical(sm, hash),
+         locations(sm, operand),
          file ? std::optional{portableProfilePath(file->getName())}
               : std::nullopt,
          lookupPath(name)});

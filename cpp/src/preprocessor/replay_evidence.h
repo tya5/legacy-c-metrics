@@ -26,6 +26,10 @@ struct ReplayLocations {
 
 enum class ReplayLookupKind { Include, HasInclude };
 
+// Directive token identity, not the effective search start (Clang can fall
+// back to ordinary search). Probe callbacks do not identify their operator.
+enum class ReplayLookupForm { Include, IncludeNext, Unknown };
+
 // Classifies the lookup name reported by Clang, not a parser for OS paths or
 // a decision about what the VFS may access. More than one flag can apply.
 struct ReplayLookupPath {
@@ -38,6 +42,7 @@ struct ReplayLookupPath {
 
 struct ReplayLookup {
   ReplayLookupKind kind;
+  ReplayLookupForm form;
   std::string lookupName; // Expanded name as reported by the callback.
   bool angled;
   std::optional<ReplayPhysicalPoint> directive; // The '#', for Include only.
@@ -48,6 +53,9 @@ struct ReplayLookup {
   ReplayLookupPath path;
 };
 
+// Observed builtin expansion entry, not a completed probe; the operand can
+// fail and no safe join to a HasInclude callback is available.
+enum class ReplayProbeBuiltin { HasInclude, HasIncludeNext };
 enum class ReplayTimeBuiltin { Date, Time, Timestamp };
 enum class ReplayFileBuiltin { File, FileName, BaseFile };
 
@@ -78,6 +86,7 @@ struct ProfileReplayEvidence {
   std::uint64_t sourceDateEpoch = replaySourceDateEpoch;
   ReplayRun run = ReplayRun::NotRun;
   std::vector<ReplayLookup> lookups;
+  std::vector<ReplayBuiltinUse<ReplayProbeBuiltin>> probeBuiltins;
   std::vector<ReplayPragmaStart> pragmaStarts;
   std::vector<ReplayBuiltinUse<ReplayTimeBuiltin>> timeBuiltins;
   std::vector<ReplayBuiltinUse<ReplayFileBuiltin>> fileBuiltins;

@@ -505,11 +505,105 @@ void activePragmaStarts(const std::filesystem::path &root) {
   checkError("_Pragma(1)\n", 5);
 }
 
+void nextHeaderEvidence(const std::filesystem::path &root) {
+  // #36: assert independently what the real fixture selects, which tokens
+  // are known, and what the frontend does not link to a probe result.
+  using Form = ReplayLookupForm;
+  using Probe = ReplayProbeBuiltin;
+  const auto bytes = readFixture(root / "main.c");
+  const auto first = readFixture(root / "first/same.h");
+  const auto second = readFixture(root / "second/same.h");
+  const auto only = readFixture(root / "first/first_only.h");
+  auto input = profile(bytes);
+  input.includeRoots = {"first", "second"};
+  input.files = {{input.mainPath, bytes},
+                 {"first/same.h", first},
+                 {"second/same.h", second},
+                 {"first/first_only.h", only}};
+  ProfileReplayEvidence replay;
+  const auto trace = traceProfile(input, replay);
+  checkClean(trace, replay);
+  require(
+      trace == traceProfile(input) && replay.lookups.size() == 7 &&
+          replay.probeBuiltins.size() == 5,
+      "only active include and probe operations are observed; JSON unchanged");
+  const StringRef firstPath = "/project/first/same.h";
+  const StringRef secondPath = "/project/second/same.h";
+  const auto &lookups = replay.lookups;
+  require(
+      lookups[0].kind == ReplayLookupKind::Include &&
+          lookups[0].form == Form::Include &&
+          lookups[0].lookupName == "same.h" &&
+          lookups[0].resolvedPath == firstPath &&
+          at(lookups[0].directive, "/project/src/main.c", 0) &&
+          lookups[6].kind == ReplayLookupKind::Include &&
+          lookups[6].form == Form::IncludeNext &&
+          lookups[6].lookupName == "same.h" &&
+          lookups[6].resolvedPath == secondPath &&
+          at(lookups[6].directive, firstPath,
+             first.find("#include_next OPERAND")) &&
+          !lookups[6].operand.spelling &&
+          at(lookups[6].operand.expansion, firstPath,
+             first.find("OPERAND", first.find("#include_next OPERAND"))),
+      "directive token identifies next independently of its expanded operand");
+  for (std::size_t i = 1; i <= 5; ++i)
+    require(lookups[i].kind == ReplayLookupKind::HasInclude &&
+                lookups[i].form == Form::Unknown && !lookups[i].directive,
+            "no operator provenance is present on individual probe callbacks");
+  require(
+      lookups[1].lookupName == "same.h" &&
+          lookups[1].resolvedPath == firstPath &&
+          lookups[2].lookupName == "same.h" &&
+          lookups[2].resolvedPath == secondPath &&
+          lookups[3].lookupName == "first_only.h" &&
+          lookups[3].resolvedPath == "/project/first/first_only.h" &&
+          lookups[4].lookupName == "first_only.h" && !lookups[4].resolvedPath &&
+          lookups[5].lookupName == "same.h" &&
+          lookups[5].resolvedPath == firstPath,
+      "PP reports distinct search results and false is not an include error");
+  const auto &builtins = replay.probeBuiltins;
+  require(builtins[0].kind == Probe::HasInclude &&
+              builtins[1].kind == Probe::HasIncludeNext &&
+              builtins[2].kind == Probe::HasInclude &&
+              builtins[3].kind == Probe::HasIncludeNext &&
+              builtins[4].kind == Probe::HasIncludeNext &&
+              at(builtins[4].invocation.spelling, firstPath,
+                 first.find("__has_include_next")) &&
+              at(builtins[4].invocation.expansion, firstPath,
+                 first.find("NEXT(OPERAND)")),
+          "actual builtin expansion distinguishes operators, including wrapper "
+          "positions");
+
+  const auto checkError = [&](StringRef flag, std::size_t builtinCount) {
+    input.macros = {{flag, "1"}};
+    const auto failed = traceProfile(input, replay);
+    require(
+        failed == traceProfile(input) &&
+            failed.getString("pp_status") == StringRef("partial") &&
+            replay.run == ReplayRun::EndedWithError &&
+            replay.probeBuiltins.size() == builtinCount,
+        "PP errors retain observations without altering diagnostics/status");
+  };
+  checkError("MALFORMED_NEXT", 6);
+  require(
+      builtins.back().kind == Probe::HasIncludeNext &&
+          at(builtins.back().invocation.expansion, firstPath,
+             first.find("NEXT(1)")) &&
+          lookups.size() == 7 && lookups.back().resolvedPath == secondPath,
+      "malformed builtin expansion adds an observation but no probe result");
+  checkError("MISSING_NEXT", 5);
+  require(lookups.size() >= 7 && lookups[6].kind == ReplayLookupKind::Include &&
+              lookups[6].form == Form::IncludeNext &&
+              lookups[6].lookupName == "first_only.h" &&
+              !lookups[6].resolvedPath,
+          "an unresolved next directive retains the proved directive kind");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
-  require(argc == 3,
-          "pass the combined and pragma profile fixture directories");
+  require(argc == 4,
+          "pass combined, pragma and next profile fixture directories");
   fixedTime();
   lookups();
   pathShapesAndProbeOnly();
@@ -518,4 +612,5 @@ int main(int argc, char **argv) {
   fixedTimeSelectsBothChannels(argv[1]);
   combinedChannelsStayIndependent();
   activePragmaStarts(argv[2]);
+  nextHeaderEvidence(argv[3]);
 }
