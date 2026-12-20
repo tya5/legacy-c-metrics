@@ -311,6 +311,71 @@ fn rejects_main_root_type_identity_and_noneligible_io_without_dispatch() {
     ));
 }
 
+#[test]
+fn root_level_leaf_requires_a_present_directory_at_dependency_capture() {
+    const LEAF: &str = "absent.h";
+    let tree = Fixture::new();
+    tree.write(DISPLAY, ORIGINAL);
+    let directory = tree.0.join("proj");
+    let moved = tree.0.join("moved");
+    let plan = plan(&directory, &["-I", "."]).unwrap();
+    let fixed = Prepared::new(&plan, MAIN, &tree.0).unwrap();
+    let engine = Engine::load().unwrap();
+
+    let calls = Calls::default();
+    let Attempt::Snapshot { source, reason } = calls.run(&fixed, &engine, &[LEAF]).unwrap() else {
+        panic!("expected a snapshot with the root still present");
+    };
+    calls.assert(0, 1);
+    assert_eq!(source.input_hash, HASH);
+    assert_eq!(reason.key, LEAF);
+    assert_eq!(reason.operation, DependencyOperation::InspectLeafNoFollow);
+    assert_eq!(reason.source.kind(), io::ErrorKind::NotFound);
+
+    fs::rename(&directory, &moved).unwrap();
+    assert!(matches!(no_dispatch(&fixed, &[LEAF]),
+        AttemptError::Capture(CaptureError::Io { path, source })
+            if path.ends_with("proj") && source.kind() == io::ErrorKind::NotFound));
+    // Structure checks still precede any attempt to access the retained root.
+    assert!(matches!(
+        no_dispatch(&fixed, &[LEAF, LEAF]),
+        AttemptError::Capture(CaptureError::Logical(AssemblyError::DuplicateFile(_)))
+    ));
+
+    // No dependency I/O is needed for an empty list, even after the move.
+    let calls = Calls::default();
+    let Attempt::Profile(source) = calls.run(&fixed, &engine, &[]).unwrap() else {
+        panic!("expected a main-only profile");
+    };
+    calls.assert(1, 0);
+    assert_eq!(source.input_hash, HASH);
+    assert_eq!(source.profile.unwrap().pp_status, ProfileStatus::Partial);
+
+    fs::write(&directory, b"not a directory").unwrap();
+    assert!(matches!(no_dispatch(&fixed, &[LEAF]),
+        AttemptError::Capture(CaptureError::DisallowedNode(path)) if path.ends_with("proj")));
+    fs::remove_file(&directory).unwrap();
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&moved, &directory).unwrap();
+        assert!(matches!(no_dispatch(&fixed, &[LEAF]),
+            AttemptError::Capture(CaptureError::DisallowedNode(path)) if path.ends_with("proj")));
+        fs::remove_file(&directory).unwrap();
+    }
+
+    fs::rename(&moved, &directory).unwrap();
+    fs::remove_file(directory.join(MAIN)).unwrap();
+    fs::write(directory.join(LEAF), b"/* now listed */\n").unwrap();
+    let calls = Calls::default();
+    let Attempt::Profile(source) = calls.run(&fixed, &engine, &[LEAF]).unwrap() else {
+        panic!("expected a complete profile after restoring the root and supplying the leaf");
+    };
+    calls.assert(1, 0);
+    assert_eq!(source.input_hash, HASH);
+    assert_eq!(source.profile.unwrap().pp_status, ProfileStatus::Complete);
+}
+
 #[cfg(unix)]
 #[test]
 fn dangling_symlink_is_not_missing_leaf_evidence() {

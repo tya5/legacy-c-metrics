@@ -309,6 +309,16 @@ impl OwnedMain<'_, '_> {
         for root in &roots {
             tree.require_root(root)?;
         }
+        if !keys.is_empty() {
+            // For root-level leaves the retained root is the parent. Check
+            // it without re-resolving either the root or the fixed main.
+            // This still assumes a stable tree during dependency capture.
+            require_kind(
+                &self.root,
+                &at(&self.root, fs::symlink_metadata(&self.root))?,
+                true,
+            )?;
+        }
         self.finish_profile(&keys, 0, &roots, keys.len() == 1)
     }
 
