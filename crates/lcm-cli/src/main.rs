@@ -108,15 +108,18 @@ fn analyze_source_list(root: Option<&Path>, list: &Path) -> ExitCode {
 }
 
 fn print_list_error(exit: u8, code: &str, message: &str, details: serde_json::Value) -> ExitCode {
-    let envelope = serde_json::json!({
+    write_envelope(&error_envelope(code, message, details), exit)
+}
+
+fn error_envelope(code: &str, message: &str, details: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
         "lcm_output_version": 1,
         "command": "analyze",
         "status": "error",
         "result": null,
         "diagnostics": [],
         "error": {"code": code, "message": message, "details": details},
-    });
-    write_envelope(&envelope, exit)
+    })
 }
 
 /// FR-036 の封筒（`docs/agent-integration.md` §2.2）。
@@ -125,27 +128,37 @@ fn print_envelope(
     result: &impl Serialize,
     diagnostics: &[analyze::Diagnostic],
 ) -> ExitCode {
-    let envelope = serde_json::json!({
+    write_envelope(&success_envelope(command, result, diagnostics), 0)
+}
+
+fn success_envelope<T: Serialize>(
+    command: &str,
+    result: &impl Serialize,
+    diagnostics: &[T],
+) -> serde_json::Value {
+    serde_json::json!({
         "lcm_output_version": 1,
         "command": command,
         "status": if diagnostics.is_empty() { "complete" } else { "partial" },
         "result": result,
         "diagnostics": diagnostics,
         "error": null,
-    });
-    write_envelope(&envelope, 0)
+    })
 }
 
 fn write_envelope(envelope: &serde_json::Value, exit: u8) -> ExitCode {
     let mut stdout = std::io::stdout().lock();
-    let written = serde_json::to_writer_pretty(&mut stdout, envelope)
-        .map_err(std::io::Error::from)
-        .and_then(|()| writeln!(stdout));
-    match written {
+    match write_document(&mut stdout, envelope) {
         Ok(()) => ExitCode::from(exit),
         Err(err) => {
             eprintln!("lcm: failed to write output: {err}");
             ExitCode::from(EXIT_OUTPUT)
         }
     }
+}
+
+fn write_document(mut output: impl Write, envelope: &serde_json::Value) -> std::io::Result<()> {
+    serde_json::to_writer_pretty(&mut output, envelope)
+        .map_err(std::io::Error::from)
+        .and_then(|()| writeln!(output))
 }

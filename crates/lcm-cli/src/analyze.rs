@@ -77,13 +77,33 @@ pub(crate) fn run_jobs(
     Ok(Analysis {
         snapshot: Snapshot {
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
-            tool: ToolInfo {
-                lcm_version: env!("CARGO_PKG_VERSION").to_string(),
-                engine_abi_version: ABI_VERSION,
-                // Both input adapters require a nonempty plan.
-                clang_version: clang_version.expect("at least one file"),
-            },
+            // Both input adapters require a nonempty plan.
+            tool: tool_info(clang_version.expect("at least one file")),
             files: snapshots,
+        },
+        diagnostics,
+    })
+}
+
+fn tool_info(clang_version: String) -> ToolInfo {
+    ToolInfo {
+        lcm_version: env!("CARGO_PKG_VERSION").to_string(),
+        engine_abi_version: ABI_VERSION,
+        clang_version,
+    }
+}
+
+pub(crate) fn project_single_source(
+    display: String,
+    result: SourceOnlyResult,
+) -> Result<Analysis, AnalyzeError> {
+    let tool = tool_info(result.clang_version.clone());
+    let (file, diagnostics) = project_source(display, result)?;
+    Ok(Analysis {
+        snapshot: Snapshot {
+            snapshot_schema_version: Snapshot::SCHEMA_VERSION,
+            tool,
+            files: vec![file],
         },
         diagnostics,
     })

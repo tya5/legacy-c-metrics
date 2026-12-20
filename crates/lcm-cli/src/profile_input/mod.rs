@@ -1,5 +1,6 @@
 //! Private explicit-input pipeline; no command-line or public result policy.
 
+pub(crate) mod cli_preparation;
 mod compile_entry;
 mod explicit_vfs;
 mod file_capture;
@@ -59,13 +60,6 @@ type Observation = (String, SourceOnlyResult, Option<MissingDependencyLeaf>);
 /// Accept only explicit metadata bytes. Successful profile observation and
 /// fixed-main source-only fallback are mutually exclusive. No wire/public
 /// eligibility decision (including closed replay qualification) is made here.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "remove when the CLI calls the private explicit profile entry"
-    )
-)]
 pub(crate) fn observe_explicit(
     engine: &Engine,
     database: &[u8],
