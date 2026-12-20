@@ -18,7 +18,12 @@ its `WRAP → INNER` point is always outside the group. In both functions the
 replacement `if` is spelled at `branch.h:1:18`; the immediate caller is
 spelled at `branch.h:2:17` and the outer invocation at column 3 of the use in
 `main.c`. The observed origin counts include the directly written function
-base point (ADR-002).
+base point (ADR-002). With `AUX=1`, both definitions have the same origin
+counts `(2 source, 1 replacement, 0 generated, 0 unresolved)`. The test follows
+each physical source row's existing reference and checks its destination using
+the display name of the definition independently located by physical evidence
+in that session. Swapping the two references must fail this check in both
+`AUX=1` trials, even though the counts and distinct references still agree.
 
 Unexpanded `LCM-BC-v1`: the four physical functions each have base 1 plus one
 literal `if`, so S=2. `LCM-PC-v1`: base 1 + two `#if` + one `#elif` = 4,

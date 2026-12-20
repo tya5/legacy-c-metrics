@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <utility>
 
 namespace {
 using namespace lcm;
@@ -101,14 +102,22 @@ void checkCondition(const Array &events, int64_t line, StringRef directive,
           "wrong Clang condition evaluation at physical directive");
 }
 
-const Array &points(const Array &functions, int64_t declaration,
-                    StringRef name) {
+const Object &observedDefinition(const Array &functions, int64_t declaration,
+                                 StringRef name) {
   const auto &fn = unique(functions, [&](const Object &item) {
     return at(item.getObject("name_location"), mainPath, declaration, 5);
   });
   require(fn.getString("name") == name && fn.getArray("points"),
           "wrong AST definition at physical name token");
-  return *fn.getArray("points");
+  return fn;
+}
+
+bool refersToObservedDefinition(const ProfileComplexity &result,
+                                std::size_t sourceRow, const Object &observed) {
+  const auto ref = result.source.at(sourceRow).effectiveIndex;
+  const auto name = observed.getString("name");
+  return ref && *ref < result.effective.size() && name &&
+         StringRef(result.effective[*ref].name) == *name;
 }
 
 const Object &ifPoint(const Array &observed, int64_t line) {
@@ -231,20 +240,47 @@ void activeMacroGolden(const std::filesystem::path &root) {
     checkCondition(*events, 2, "if", trial.ifResult);
     checkCondition(*events, 8, "elif", trial.elifResult);
     checkCondition(*events, 22, "if", trial.auxResult);
-    const auto &choice = points(*functions, trial.declaration, "choice");
+    const auto &choiceDefinition =
+        observedDefinition(*functions, trial.declaration, "choice");
+    const auto &choice = *choiceDefinition.getArray("points");
     checkDirect(choice, trial.declaration + 1);
     checkExpansion(*events, choice, trial.declaration + 2,
                    "selected_conditional_arm");
-    const auto &independent = points(*functions, 21, "independent");
+    const auto &independentDefinition =
+        observedDefinition(*functions, 21, "independent");
+    const auto &independent = *independentDefinition.getArray("points");
     if (trial.hasAuxPoint)
       checkDirect(independent, 23);
     checkExpansion(*events, independent, 25, "unconditional");
 
+    // Both definitions were identified by physical location in this frontend,
+    // and their display names are distinct. Read the existing references from
+    // the physical source rows; the names only validate their destinations.
+    const auto expectedTargets = [&](const ProfileComplexity &candidate) {
+      return refersToObservedDefinition(candidate, trial.sourceRow,
+                                        choiceDefinition) &&
+             refersToObservedDefinition(candidate, 3, independentDefinition);
+    };
+    require(expectedTargets(result),
+            "physical matches point to wrong definitions");
     counts(matched(result, trial.sourceRow), 2, 1);
     counts(matched(result, 3), trial.hasAuxPoint ? 2 : 1, 1);
     require(result.source[trial.sourceRow].effectiveIndex !=
                 result.source[3].effectiveIndex,
             "the two physical matches must be distinct");
+    if (trial.hasAuxPoint) {
+      // The old assertions accepted this in both AUX=1 cases: all four origin
+      // counts still agree and the two references still differ.
+      auto swapped = result;
+      std::swap(swapped.source[trial.sourceRow].effectiveIndex,
+                swapped.source[3].effectiveIndex);
+      counts(matched(swapped, trial.sourceRow), 2, 1);
+      counts(matched(swapped, 3), 2, 1);
+      require(swapped.source[trial.sourceRow].effectiveIndex !=
+                      swapped.source[3].effectiveIndex &&
+                  !expectedTargets(swapped),
+              "equal-count reference swap must fail the destination oracle");
+    }
     for (std::size_t i = 0; i < result.source.size(); ++i) {
       const auto &row = result.source[i];
       require(row.source.value == 2, "profile changed an existing S value");
