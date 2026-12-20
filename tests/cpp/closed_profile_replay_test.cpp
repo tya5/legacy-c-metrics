@@ -1,0 +1,286 @@
+#include "preprocessor/profile_trace.h"
+#include "preprocessor/replay_evidence.h"
+
+#include <array>
+#include <cstdlib>
+#include <iostream>
+
+namespace {
+using namespace lcm;
+using llvm::StringRef;
+
+void require(bool ok, const char *message) {
+  if (!ok) {
+    std::cerr << message << '\n';
+    std::exit(1);
+  }
+}
+
+BuildProfile profile(StringRef source, StringRef header = "") {
+  BuildProfile result;
+  result.target = "x86_64-unknown-linux-gnu";
+  result.directory = "/project";
+  result.mainPath = "src/main.c";
+  result.mainContent = source;
+  result.includeRoots = {"inc"};
+  result.files = {{result.mainPath, source}, {"inc/h.h", header}};
+  return result;
+}
+
+std::string absentAbsolute() {
+  auto input = profile("");
+  input.directory = "/not-mounted";
+  return input.nativePath("no-replay-dependency.h");
+}
+
+bool at(const std::optional<ReplayPhysicalPoint> &point, StringRef path,
+        std::size_t offset) {
+  return point && point->path == path && point->byteOffset == offset;
+}
+
+void checkClean(const llvm::json::Object &trace,
+                const ProfileReplayEvidence &evidence) {
+  if (evidence.run != ReplayRun::EndedWithoutError) {
+    const auto *ast = trace.getObject("ast");
+    for (const auto *diagnostics :
+         {trace.getArray("diagnostics"), ast->getArray("diagnostics")})
+      for (const auto &diagnostic : *diagnostics)
+        llvm::errs() << diagnostic << '\n';
+  }
+  require(trace.getString("status") == StringRef("complete") &&
+              trace.getString("pp_status") == StringRef("complete") &&
+              evidence.run == ReplayRun::EndedWithoutError,
+          "expected error-free PP and AST run");
+}
+
+std::string literalChecks() {
+  // GNU C17 folds the literal indexing in these static assertions. Read
+  // every byte (including NUL) without requiring a target library builtin.
+  std::string definition = "#define EQ(a,b) _Static_assert(sizeof(a) == "
+                           "sizeof(b) && sizeof(b) <= 32";
+  for (unsigned i = 0; i < 32; ++i) {
+    const auto index = std::to_string(i);
+    definition += " && (sizeof(b) <= " + index + " || (a)[" + index +
+                  "] == (b)[" + index + "])";
+  }
+  return definition + ", #a)\n";
+}
+
+void fixedTime() {
+  // Clang folds the comparisons against the actual expanded string literals.
+  // A mismatched expansion is a hard AST error, not a guessed value from the
+  // pre-expansion callback. Both files assert all three independently.
+  const std::string source = literalChecks() + R"c(#include <h.h>
+EQ(__DATE__, "Jan  2 2000");
+EQ(__TIME__, "03:04:05");
+EQ(WRAPPED_STAMP, "Sun Jan  2 03:04:05 2000");
+)c";
+  const StringRef header = R"c(#define WRAPPED_STAMP __TIMESTAMP__
+EQ(__DATE__, "Jan  2 2000");
+EQ(__TIME__, "03:04:05");
+EQ(WRAPPED_STAMP, "Sun Jan  2 03:04:05 2000");
+)c";
+  const auto input = profile(source, header);
+  ProfileReplayEvidence evidence;
+  for (int i = 0; i < 2; ++i) {
+    checkClean(traceProfile(input, evidence), evidence);
+    require(evidence.sourceDateEpoch == 946782245 &&
+                evidence.timeBuiltins.size() == 6 &&
+                evidence.fileBuiltins.empty(),
+            "fixed UTC epoch, six real uses; reused output must reset");
+    constexpr std::array kinds{ReplayTimeBuiltin::Date, ReplayTimeBuiltin::Time,
+                               ReplayTimeBuiltin::Timestamp};
+    for (std::size_t j = 0; j < kinds.size(); ++j)
+      require(evidence.timeBuiltins[j].kind == kinds[j] &&
+                  evidence.timeBuiltins[j + 3].kind == kinds[j],
+              "each file expands date, time and timestamp once");
+    const auto &wrapper = evidence.timeBuiltins.back().invocation;
+    require(at(wrapper.spelling, "/project/inc/h.h",
+               header.find("__TIMESTAMP__")) &&
+                at(wrapper.expansion, "/project/src/main.c",
+                   source.rfind("WRAPPED_STAMP")),
+            "wrapped timestamp has header spelling and main expansion");
+  }
+}
+
+void lookups() {
+  const auto absolute = profile("").nativePath("inc/h.h");
+  const auto outside = absentAbsolute();
+  const std::string source = R"c(#define H <h.h>
+#include H
+#if !__has_include(H) || __has_include("not-listed.h")
+#error wrong relative probe
+#endif
+#include "../inc/h.h"
+#if !__has_include("../inc/h.h") || __has_include("../../no-replay-dependency.h")
+#error wrong parent probe
+#endif
+#if 0
+#include "inactive.h"
+#if __has_include("inactive-probe.h")
+#endif
+#endif
+)c" + std::string("#include \"") +
+                             absolute + "\"\n#if !__has_include(\"" + absolute +
+                             "\") || __has_include(\"" + outside +
+                             "\")\n#error wrong absolute probe\n#endif\n";
+  ProfileReplayEvidence evidence;
+  const auto input = profile(source, "#pragma once\n");
+  const auto trace = traceProfile(input, evidence);
+  checkClean(trace, evidence);
+  require(
+      trace == traceProfile(input),
+      "opt-in leaves existing trace unchanged without time-dependent input");
+  const auto &records = evidence.lookups;
+  require(records.size() == 9,
+          "include/probe count excludes inactive directives");
+  const auto &relative = records[0];
+  const auto &probe = records[1];
+  require(relative.kind == ReplayLookupKind::Include && relative.angled &&
+              relative.lookupName == "h.h" &&
+              relative.resolvedPath == "/project/inc/h.h" &&
+              !relative.path.rooted && !relative.path.drivePrefixed &&
+              !relative.path.uncLike && !relative.path.backslash &&
+              !relative.path.parentComponent &&
+              at(relative.directive, "/project/src/main.c",
+                 source.find("#include")) &&
+              at(relative.operand.expansion, "/project/src/main.c",
+                 source.find("#include H") + 9),
+          "macro include resolves a relative angle name with physical anchor");
+  require(probe.kind == ReplayLookupKind::HasInclude &&
+              probe.lookupName == "h.h" && probe.angled && probe.resolvedPath &&
+              !probe.directive &&
+              at(probe.operand.expansion, "/project/src/main.c",
+                 source.find("__has_include(H)") + 14),
+          "macro probe records operand provenance rather than an include");
+  require(records[2].kind == ReplayLookupKind::HasInclude &&
+              records[2].lookupName == "not-listed.h" &&
+              !records[2].resolvedPath && !records[2].path.parentComponent,
+          "ordinary missing probe is observed without a PP error");
+  for (auto i : {3u, 4u, 5u})
+    require(records[i].path.parentComponent && !records[i].path.rooted &&
+                !records[i].path.drivePrefixed &&
+                records[i].resolvedPath.has_value() == (i != 5),
+            "parent components are flagged independently of VFS resolution");
+  require(records[3].kind == ReplayLookupKind::Include &&
+              records[4].kind == ReplayLookupKind::HasInclude &&
+              records[5].kind == ReplayLookupKind::HasInclude,
+          "separate include and probe observations for parent paths");
+  for (auto i : {6u, 7u, 8u})
+    require((records[i].path.rooted || records[i].path.drivePrefixed) &&
+                !records[i].path.parentComponent &&
+                records[i].resolvedPath.has_value() == (i != 8),
+            "absolute lookup is flagged even on success in the VFS");
+  require(records[6].kind == ReplayLookupKind::Include &&
+              records[7].kind == ReplayLookupKind::HasInclude &&
+              records[8].kind == ReplayLookupKind::HasInclude,
+          "separate include and probe observations for absolute paths");
+}
+
+void pathShapesAndProbeOnly() {
+  const StringRef source = R"c(#if !__has_include(<h.h>)
+#error should find the declared header
+#endif
+#if __has_include("C:../no.h") || __has_include("//not-mounted/no.h") || __has_include("sub\..\no.h") || __has_include("v..h")
+#error unlisted shape probe
+#endif
+)c";
+  ProfileReplayEvidence evidence;
+  // Success of the probe must not lex the header body.
+  checkClean(traceProfile(profile(source, "#error probe is not an include\n"),
+                          evidence),
+             evidence);
+  const auto &records = evidence.lookups;
+  require(records.size() == 5 && records[0].resolvedPath &&
+              records[1].path.drivePrefixed && !records[1].path.rooted &&
+              records[1].path.parentComponent && records[2].path.uncLike &&
+              records[2].path.rooted && records[3].path.backslash &&
+              records[3].path.parentComponent &&
+              !records[4].path.parentComponent,
+          "drive/UNC/backslash and complete parent components are distinct");
+  for (const auto &record : records)
+    require(record.kind == ReplayLookupKind::HasInclude,
+            "probe is not include");
+}
+
+void prefixAndMalformed() {
+  const auto absolute = absentAbsolute();
+  const auto source = std::string("#include <h.h>\n#include \"") + absolute +
+                      "\"\n#include \"\"\nint f(void) { return 0; }\n";
+  const auto input = profile(source);
+  ProfileReplayEvidence evidence;
+  const auto trace = traceProfile(input, evidence);
+  require(trace == traceProfile(input) &&
+              evidence.run == ReplayRun::EndedWithError &&
+              trace.getString("pp_status") == StringRef("partial"),
+          "error run retains existing diagnostics and state");
+  require(evidence.lookups.size() == 2 && evidence.lookups[0].resolvedPath &&
+              evidence.lookups[1].kind == ReplayLookupKind::Include &&
+              evidence.lookups[1].lookupName == absolute &&
+              !evidence.lookups[1].resolvedPath,
+          "observed prefix includes the failed lookup, not a fabricated "
+          "malformed lookup");
+  const auto malformed = traceProfile(profile("#include \"\"\n"), evidence);
+  require(malformed.getString("pp_status") == StringRef("partial") &&
+              evidence.run == ReplayRun::EndedWithError &&
+              evidence.lookups.empty(),
+          "malformed directive alone produces no lookup callback");
+}
+
+void namesAndPhysicalLocations() {
+  const auto physical = profile("").nativePath("src/main.c");
+  const std::string source =
+      literalChecks() + R"c(EQ(__FILE__, ")c" + physical + R"c(");
+#line 700 "/not-mounted/generated.c"
+EQ(__FILE__, "/not-mounted/generated.c");
+EQ(__FILE_NAME__, "generated.c");
+#include <h.h>
+EQ(HEADER_FILE, "/not-mounted/generated.c");
+#undef __FILE__
+#define __FILE__ "replacement"
+EQ(__FILE__, "replacement");
+)c";
+  const StringRef header = R"c(#line 123 "<scratch space>"
+EQ(__FILE__, "<scratch space>");
+EQ(__BASE_FILE__, "/not-mounted/generated.c");
+#define HEADER_FILE __FILE__
+)c";
+  ProfileReplayEvidence evidence;
+  const auto input = profile(source, header);
+  const auto trace = traceProfile(input, evidence);
+  checkClean(trace, evidence);
+  require(
+      trace == traceProfile(input) && evidence.fileBuiltins.size() == 6 &&
+          evidence.timeBuiltins.empty() && evidence.lookups.size() == 1,
+      "FILE-family usage is separate from lookups and same-name user macro");
+  const auto &uses = evidence.fileBuiltins;
+  require(uses[0].kind == ReplayFileBuiltin::File &&
+              uses[1].kind == ReplayFileBuiltin::File &&
+              uses[2].kind == ReplayFileBuiltin::FileName &&
+              uses[3].kind == ReplayFileBuiltin::File &&
+              uses[4].kind == ReplayFileBuiltin::BaseFile &&
+              uses[5].kind == ReplayFileBuiltin::File,
+          "distinct FILE-family events before/after line alias and in header");
+  require(
+      at(uses[0].invocation.spelling, "/project/src/main.c",
+         source.find("__FILE__")) &&
+          at(uses[1].invocation.spelling, "/project/src/main.c",
+             source.find("__FILE__", source.find("#line"))) &&
+          at(uses[3].invocation.spelling, "/project/inc/h.h",
+             header.find("__FILE__")) &&
+          at(uses[5].invocation.spelling, "/project/inc/h.h",
+             header.rfind("__FILE__")) &&
+          at(uses[5].invocation.expansion, "/project/src/main.c",
+             source.find("HEADER_FILE")),
+      "presumed names do not replace physical paths, offsets or macro origin");
+}
+
+} // namespace
+
+int main() {
+  fixedTime();
+  lookups();
+  pathShapesAndProbeOnly();
+  prefixAndMalformed();
+  namesAndPhysicalLocations();
+}

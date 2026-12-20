@@ -1,0 +1,76 @@
+#ifndef LCM_PROFILE_REPLAY_EVIDENCE_H
+#define LCM_PROFILE_REPLAY_EVIDENCE_H
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace clang {
+class Preprocessor;
+}
+
+namespace lcm {
+
+inline constexpr std::uint64_t replaySourceDateEpoch = 946782245;
+
+struct ReplayPhysicalPoint {
+  std::string path;
+  unsigned byteOffset; // Zero-based offset in the physical VFS buffer.
+};
+
+struct ReplayLocations {
+  std::optional<ReplayPhysicalPoint> spelling;
+  std::optional<ReplayPhysicalPoint> expansion;
+};
+
+enum class ReplayLookupKind { Include, HasInclude };
+
+// Classifies the lookup name reported by Clang, not a parser for OS paths or
+// a decision about what the VFS may access. More than one flag can apply.
+struct ReplayLookupPath {
+  bool rooted;
+  bool drivePrefixed;
+  bool uncLike;
+  bool backslash;
+  bool parentComponent;
+};
+
+struct ReplayLookup {
+  ReplayLookupKind kind;
+  std::string lookupName; // Expanded name as reported by the callback.
+  bool angled;
+  std::optional<ReplayPhysicalPoint> directive; // The '#', for Include only.
+  ReplayLocations operand;
+  // FileEntry name when lookup succeeded; not a claim that the file was
+  // entered, or that this spelling is a canonical key.
+  std::optional<std::string> resolvedPath;
+  ReplayLookupPath path;
+};
+
+enum class ReplayTimeBuiltin { Date, Time, Timestamp };
+enum class ReplayFileBuiltin { File, FileName, BaseFile };
+
+template <typename Kind> struct ReplayBuiltinUse {
+  Kind kind;
+  ReplayLocations invocation;
+};
+
+// Describes the frontend run, not completeness of dependency discovery.
+// Even an error-free run supplies only the callbacks listed below.
+enum class ReplayRun { NotRun, EndedWithoutError, EndedWithError };
+
+struct ProfileReplayEvidence {
+  // Configured epoch; run separately records whether the frontend ran.
+  std::uint64_t sourceDateEpoch = replaySourceDateEpoch;
+  ReplayRun run = ReplayRun::NotRun;
+  std::vector<ReplayLookup> lookups;
+  std::vector<ReplayBuiltinUse<ReplayTimeBuiltin>> timeBuiltins;
+  std::vector<ReplayBuiltinUse<ReplayFileBuiltin>> fileBuiltins;
+};
+
+void registerReplayCallbacks(clang::Preprocessor &pp,
+                             ProfileReplayEvidence &evidence);
+
+} // namespace lcm
+#endif

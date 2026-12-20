@@ -25,6 +25,7 @@ add_library(lcm_engine SHARED
   src/build_profile/build_profile.cpp
   src/preprocessor/profile_trace.cpp
   src/preprocessor/profile_location.cpp
+  src/preprocessor/replay_evidence.cpp
   src/effective_ast/evidence.cpp
   src/effective_ast/evaluation.cpp
   src/effective_ast/complexity.cpp
@@ -85,6 +86,10 @@ if(LCM_BUILD_SOURCE_TESTS)
   target_link_libraries(lcm_internal_effective_complexity_test PRIVATE clangFrontend clangParse clangSema clangAST)
   add_test(NAME internal_effective_complexity
     COMMAND lcm_internal_effective_complexity_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
+  lcm_source_test(lcm_closed_profile_replay_test ../tests/cpp/closed_profile_replay_test.cpp
+    ${LCM_PROFILE_TEST_SOURCES})
+  target_link_libraries(lcm_closed_profile_replay_test PRIVATE clangFrontend clangParse clangSema clangAST)
+  add_test(NAME closed_profile_replay COMMAND lcm_closed_profile_replay_test)
 endif()
 
 option(LCM_BUILD_EFFECTIVE_AST_TESTS "Build native AST evaluation contract tests" OFF)

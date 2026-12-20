@@ -4,6 +4,7 @@
 #include "function_correspondence/complexity.h"
 #include "function_correspondence/profile_evidence.h"
 #include "preprocessor/profile_location.h"
+#include "preprocessor/replay_evidence.h"
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/Decl.h"
@@ -246,7 +247,8 @@ void collectComplexity(ASTContext &ctx, ConditionalRanges conditions,
 }
 
 llvm::json::Object traceProfileImpl(const BuildProfile &profile,
-                                    InternalOutput *output) {
+                                    InternalOutput *output,
+                                    ProfileReplayEvidence *replay = nullptr) {
   Array events, diagnostics, astDiagnostics, functions;
   ConditionalRanges conditions;
   DefinitionMacroEvidence definitionMacros;
@@ -273,6 +275,9 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
       invocation->getPreprocessorOpts().addMacroUndef(macro.name);
   }
 
+  if (replay)
+    invocation->getPreprocessorOpts().SourceDateEpoch = replay->sourceDateEpoch;
+
   auto fs = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
   for (const auto &file : profile.files)
     if (!fs->addFile(profile.nativePath(file.path), 0,
@@ -298,13 +303,19 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
     pp.addPPCallbacks(std::make_unique<TraceCallbacks>(pp, events, conditions));
     if (output)
       definitionMacros.registerWith(pp);
+    if (replay)
+      registerReplayCallbacks(pp, *replay);
     compiler.createASTContext();
     compiler.setASTConsumer(std::make_unique<ASTConsumer>());
     compiler.createSema(TU_Complete, nullptr);
     // ParseAST enters/consumes the main file. Do not run a separate lexer pass.
     ParseAST(compiler.getSema());
     pp.EndSourceFile();
-    if (!compiler.getDiagnostics().hasErrorOccurred()) {
+    const bool frontendError = compiler.getDiagnostics().hasErrorOccurred();
+    if (replay)
+      replay->run = frontendError ? ReplayRun::EndedWithError
+                                  : ReplayRun::EndedWithoutError;
+    if (!frontendError) {
       if (output && output->complexity) {
         collectComplexity(compiler.getASTContext(), std::move(conditions),
                           astDiagnostics, functions, definitionMacros,
@@ -364,6 +375,12 @@ llvm::json::Object traceProfile(const BuildProfile &profile,
         FunctionEvaluation::formula);
   }
   return trace;
+}
+
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                ProfileReplayEvidence &replay) {
+  replay = {};
+  return traceProfileImpl(profile, nullptr, &replay);
 }
 
 } // namespace lcm
