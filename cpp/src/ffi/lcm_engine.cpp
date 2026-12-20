@@ -19,7 +19,9 @@
 
 namespace {
 
-constexpr int64_t kRequestVersion = 2;
+constexpr int64_t kPathRequestVersion = 2;
+constexpr int64_t kSourceSnapshotRequestVersion = 3;
+constexpr size_t kSourceSnapshotMaxBytes = 32 * 1024 * 1024;
 constexpr int64_t kResultVersion = 6;
 
 // lcm_status.code values.
@@ -89,6 +91,56 @@ sourceComplexity(const lcm::BranchComplexity &metric,
   return unknownMeasurement(report.reason);
 }
 
+// LLVM already checked the JSON syntax and wire UTF-8. For the flat v3 object
+// retain two distinctions its parsed value loses: duplicate member names and
+// unpaired UTF-16 escapes (which LLVM silently replaces with U+FFFD). Also
+// require the literal integer version, not a floating/relaxed JSON spelling.
+bool strictSourceSnapshotSpelling(llvm::StringRef raw) {
+  unsigned members = 0;
+  while (!raw.empty()) {
+    const char c = raw.front();
+    raw = raw.drop_front();
+    if (c == ':') {
+      if (++members > 3)
+        return false;
+    } else if (c == '"') {
+      for (;;) {
+        const auto next = raw.find_first_of("\"\\");
+        if (next == llvm::StringRef::npos)
+          return false;
+        raw = raw.drop_front(next);
+        if (raw.consume_front("\""))
+          break;
+        if (!raw.consume_front("\\u")) {
+          // Any other escape (including an escaped backslash) is already
+          // valid according to the JSON parser and consumes two bytes.
+          raw = raw.drop_front(2);
+          continue;
+        }
+        uint16_t unit;
+        if (raw.substr(0, 4).getAsInteger(16, unit))
+          return false;
+        raw = raw.drop_front(4);
+        if (unit >= 0xD800 && unit <= 0xDFFF) {
+          uint16_t low;
+          if (unit >= 0xDC00 || !raw.consume_front("\\u") ||
+              raw.substr(0, 4).getAsInteger(16, low) || low < 0xDC00 ||
+              low > 0xDFFF)
+            return false;
+          raw = raw.drop_front(4);
+        }
+      }
+    } else if (c == '+' || c == '-' || c == '.' || llvm::isDigit(c)) {
+      // Once the parsed v3 shape is validated, only its version can be a
+      // number. A duplicate would contribute an extra member delimiter.
+      if (c != '3' ||
+          (!raw.empty() && !llvm::StringRef(" \t\r\n,}").contains(raw.front())))
+        return false;
+    }
+  }
+  return members == 3;
+}
+
 lcm_status analyze(const char *requestJson, char **resultJson) {
   if (requestJson == nullptr || resultJson == nullptr)
     return makeStatus(kInvalidRequest, "null argument");
@@ -102,32 +154,51 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   const llvm::json::Object *request = parsed->getAsObject();
   if (request == nullptr)
     return makeStatus(kInvalidRequest, "request must be a JSON object");
-  if (request->getInteger("request_version") != kRequestVersion)
+  const auto version = request->getInteger("request_version");
+  if (version != kPathRequestVersion &&
+      version != kSourceSnapshotRequestVersion)
     return makeStatus(kInvalidRequest, "unsupported request_version");
   const auto mode = request->getString("mode");
-  const auto path = request->getString("path");
-  if (!path || path->empty() || path->contains('\0'))
-    return makeStatus(kInvalidRequest, "path must be a non-empty string");
-
   std::unique_ptr<llvm::MemoryBuffer> disk;
   std::optional<lcm::BuildProfile> profile;
   llvm::StringRef text;
-  if (mode == llvm::StringRef("source_only") && request->size() == 3) {
-    // Source-only retains the real-file path and reads the bytes once.
-    auto file = llvm::MemoryBuffer::getFile(*path, /*IsText=*/false,
-                                            /*RequiresNullTerminator=*/false);
-    if (!file)
-      return makeStatus(kUnreadableFile, "cannot read the source file");
-    disk = std::move(*file);
-    text = disk->getBuffer();
-  } else if (mode == llvm::StringRef("profile_trace") && request->size() == 4) {
-    const auto *data = request->getObject("profile");
-    if (!data || !(profile = lcm::BuildProfile::parse(*data, *path)))
+  if (version == kSourceSnapshotRequestVersion) {
+    const auto content = request->getString("content");
+    if (mode != llvm::StringRef("source_snapshot") || request->size() != 3 ||
+        !content)
+      return makeStatus(kInvalidRequest, "unsupported request shape or mode");
+    if (content->size() > kSourceSnapshotMaxBytes)
+      return makeStatus(kInvalidRequest, "source snapshot exceeds 32 MiB");
+    if (content->contains('\0'))
       return makeStatus(kInvalidRequest,
-                        "invalid profile or missing virtual main file");
-    text = profile->mainContent;
+                        "source snapshot must not contain NUL");
+    if (!strictSourceSnapshotSpelling(requestJson))
+      return makeStatus(kInvalidRequest,
+                        "invalid source snapshot JSON spelling");
+    // The parsed JSON owns the decoded bytes until result serialization ends.
+    text = *content;
   } else {
-    return makeStatus(kInvalidRequest, "unsupported request shape or mode");
+    const auto path = request->getString("path");
+    if (!path || path->empty() || path->contains('\0'))
+      return makeStatus(kInvalidRequest, "path must be a non-empty string");
+    if (mode == llvm::StringRef("source_only") && request->size() == 3) {
+      // Source-only retains the real-file path and reads the bytes once.
+      auto file = llvm::MemoryBuffer::getFile(*path, /*IsText=*/false,
+                                              /*RequiresNullTerminator=*/false);
+      if (!file)
+        return makeStatus(kUnreadableFile, "cannot read the source file");
+      disk = std::move(*file);
+      text = disk->getBuffer();
+    } else if (mode == llvm::StringRef("profile_trace") &&
+               request->size() == 4) {
+      const auto *data = request->getObject("profile");
+      if (!data || !(profile = lcm::BuildProfile::parse(*data, *path)))
+        return makeStatus(kInvalidRequest,
+                          "invalid profile or missing virtual main file");
+      text = profile->mainContent;
+    } else {
+      return makeStatus(kInvalidRequest, "unsupported request shape or mode");
+    }
   }
 
   auto digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(text));

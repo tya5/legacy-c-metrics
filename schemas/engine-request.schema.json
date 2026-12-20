@@ -52,6 +52,31 @@
         "path",
         "profile"
       ]
+    },
+    {
+      "description": "Frozen bytes for independent S/P; never reads a path or creates a profile.",
+      "type": "object",
+      "properties": {
+        "content": {
+          "description": "Decoded strict UTF-8 without NUL, at most 32 MiB in bytes; empty is valid.",
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "const": "source_snapshot"
+        },
+        "request_version": {
+          "description": "The ABI requires the JSON integer spelling `3`.",
+          "type": "integer",
+          "const": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "request_version",
+        "content"
+      ]
     }
   ],
   "$defs": {
