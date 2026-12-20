@@ -6,7 +6,7 @@ use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot, FunctionSnapshot,
     MetricValue, Scope, Snapshot, SourceRange, ToolInfo,
 };
-use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine, Measurement};
+use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine, Measurement, SourceOnlyResult};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeError {
@@ -55,88 +55,10 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
         let result = engine
             .analyze_source_only(&absolute)
             .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
-        clang_version.get_or_insert(result.clang_version);
-
-        let values = result
-            .values
-            .into_iter()
-            .map(|value| {
-                metric(
-                    value.metric_id,
-                    value.scope,
-                    EntityKind::File,
-                    relative.clone(),
-                    value.measurement,
-                )
-            })
-            .collect::<Result<Vec<_>, AnalyzeError>>()?;
-        let functions = result
-            .functions
-            .into_iter()
-            .map(|function| {
-                let range = function.source_range;
-                let loc = range.end[0]
-                    .checked_sub(range.start[0])
-                    .filter(|_| {
-                        range.start[0] > 0
-                            && range.start[1] > 0
-                            && range.end[1] > 0
-                            && range.end >= range.start
-                    })
-                    .ok_or_else(|| {
-                        AnalyzeError::Analysis("invalid engine function range".into())
-                    })?;
-                let id = serde_json::to_string(&(
-                    &relative,
-                    range.start,
-                    &function.signature,
-                    &function.condition_path,
-                ))
-                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-                Ok(FunctionSnapshot {
-                    values: vec![
-                        metric(
-                            "FUNCTION_LOC".into(),
-                            Scope::S,
-                            EntityKind::Function,
-                            id.clone(),
-                            Measurement::Available {
-                                value: i64::from(loc) + 1,
-                            },
-                        )?,
-                        metric(
-                            "S_COMPLEXITY".into(),
-                            Scope::S,
-                            EntityKind::Function,
-                            id.clone(),
-                            function.s_complexity,
-                        )?,
-                    ],
-                    id,
-                    name: function.name,
-                    source_range: range,
-                })
-            })
-            .collect::<Result<Vec<_>, AnalyzeError>>()?;
-        let analysis_status = if result.diagnostics.is_empty() {
-            AnalysisStatus::Complete
-        } else {
-            AnalysisStatus::Partial
-        };
-        diagnostics.extend(result.diagnostics.into_iter().map(|d| Diagnostic {
-            severity: "warning",
-            code: d.code,
-            message: d.message,
-            path: relative.clone(),
-            source_range: d.source_range,
-        }));
-        snapshots.push(FileSnapshot {
-            path: relative,
-            input_hash: result.input_hash,
-            analysis_status,
-            values,
-            functions,
-        });
+        clang_version.get_or_insert_with(|| result.clang_version.clone());
+        let (snapshot, source_diagnostics) = project_source(relative, result)?;
+        snapshots.push(snapshot);
+        diagnostics.extend(source_diagnostics);
     }
 
     Ok(Analysis {
@@ -152,6 +74,98 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
         },
         diagnostics,
     })
+}
+
+/// Project source-only S/P evidence using the caller's already resolved display
+/// name. Neither the host path nor the input mechanism participates in IDs or
+/// diagnostic locations here.
+fn project_source(
+    relative: String,
+    result: SourceOnlyResult,
+) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
+    let values = result
+        .values
+        .into_iter()
+        .map(|value| {
+            metric(
+                value.metric_id,
+                value.scope,
+                EntityKind::File,
+                relative.clone(),
+                value.measurement,
+            )
+        })
+        .collect::<Result<Vec<_>, AnalyzeError>>()?;
+    let functions = result
+        .functions
+        .into_iter()
+        .map(|function| {
+            let range = function.source_range;
+            let loc = range.end[0]
+                .checked_sub(range.start[0])
+                .filter(|_| {
+                    range.start[0] > 0
+                        && range.start[1] > 0
+                        && range.end[1] > 0
+                        && range.end >= range.start
+                })
+                .ok_or_else(|| AnalyzeError::Analysis("invalid engine function range".into()))?;
+            let id = serde_json::to_string(&(
+                &relative,
+                range.start,
+                &function.signature,
+                &function.condition_path,
+            ))
+            .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            Ok(FunctionSnapshot {
+                values: vec![
+                    metric(
+                        "FUNCTION_LOC".into(),
+                        Scope::S,
+                        EntityKind::Function,
+                        id.clone(),
+                        Measurement::Available {
+                            value: i64::from(loc) + 1,
+                        },
+                    )?,
+                    metric(
+                        "S_COMPLEXITY".into(),
+                        Scope::S,
+                        EntityKind::Function,
+                        id.clone(),
+                        function.s_complexity,
+                    )?,
+                ],
+                id,
+                name: function.name,
+                source_range: range,
+            })
+        })
+        .collect::<Result<Vec<_>, AnalyzeError>>()?;
+    let analysis_status = if result.diagnostics.is_empty() {
+        AnalysisStatus::Complete
+    } else {
+        AnalysisStatus::Partial
+    };
+    let diagnostics = result
+        .diagnostics
+        .into_iter()
+        .map(|d| Diagnostic {
+            severity: "warning",
+            code: d.code,
+            message: d.message,
+            path: relative.clone(),
+            source_range: d.source_range,
+        })
+        .collect();
+    let snapshot = FileSnapshot {
+        path: relative,
+        input_hash: result.input_hash,
+        analysis_status,
+        values,
+        functions,
+    };
+    Ok((snapshot, diagnostics))
 }
 
 fn metric(
@@ -218,3 +232,7 @@ fn root_relative(root: &Path, file: &Path) -> Result<String, AnalyzeError> {
         .collect::<Result<Vec<_>, _>>()
         .map(|parts| parts.join("/"))
 }
+
+#[cfg(test)]
+#[path = "analyze_tests.rs"]
+mod tests;
