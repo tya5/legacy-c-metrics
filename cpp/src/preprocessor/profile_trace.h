@@ -5,8 +5,17 @@
 
 namespace lcm {
 
+class IndexedMain;
+struct ProfileCorrespondence;
+
 // Observe preprocessing and AST evidence from one virtual TU.
 llvm::json::Object traceProfile(const BuildProfile &profile);
+
+// Internal evidence channel, not serialized. Observe the same ParseAST
+// session; do not run a second frontend or recover data from JSON.
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileCorrespondence &correspondence);
 
 } // namespace lcm
 #endif

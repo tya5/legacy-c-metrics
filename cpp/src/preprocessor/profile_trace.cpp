@@ -1,6 +1,7 @@
 #include "preprocessor/profile_trace.h"
 
 #include "effective_ast/evidence.h"
+#include "function_correspondence/profile_evidence.h"
 #include "preprocessor/profile_location.h"
 
 #include "clang/AST/ASTConsumer.h"
@@ -63,7 +64,7 @@ public:
   }
 
   void MacroExpands(const Token &name, const MacroDefinition &definition,
-                    SourceRange range, const MacroArgs *) override {
+                    clang::SourceRange range, const MacroArgs *) override {
     const auto invocation = name.getLocation();
     const auto &macro = *definition.getMacroInfo();
     const auto def = macro.getDefinitionLoc();
@@ -83,10 +84,11 @@ public:
         {"callers", std::move(callers)}});
   }
 
-  void If(SourceLocation loc, SourceRange, ConditionValueKind value) override {
+  void If(SourceLocation loc, clang::SourceRange,
+          ConditionValueKind value) override {
     condition("if", loc, value);
   }
-  void Elif(SourceLocation loc, SourceRange, ConditionValueKind value,
+  void Elif(SourceLocation loc, clang::SourceRange, ConditionValueKind value,
             SourceLocation) override {
     condition("elif", loc, value);
   }
@@ -197,11 +199,16 @@ private:
   Array &ast;
 };
 
-} // namespace
+struct CorrespondenceOutput {
+  const IndexedMain &source;
+  ProfileCorrespondence &result;
+};
 
-llvm::json::Object traceProfile(const BuildProfile &profile) {
+llvm::json::Object traceProfileImpl(const BuildProfile &profile,
+                                    CorrespondenceOutput *output) {
   Array events, diagnostics, astDiagnostics, functions;
   ConditionalRanges conditions;
+  DefinitionMacroEvidence definitionMacros;
   TraceDiagnostics consumer(diagnostics, astDiagnostics);
   CompilerInstance compiler;
   auto invocation = std::make_shared<CompilerInvocation>();
@@ -248,15 +255,21 @@ llvm::json::Object traceProfile(const BuildProfile &profile) {
     compiler.createPreprocessor(TU_Complete);
     auto &pp = compiler.getPreprocessor();
     pp.addPPCallbacks(std::make_unique<TraceCallbacks>(pp, events, conditions));
+    if (output)
+      definitionMacros.registerWith(pp);
     compiler.createASTContext();
     compiler.setASTConsumer(std::make_unique<ASTConsumer>());
     compiler.createSema(TU_Complete, nullptr);
     // ParseAST enters/consumes the main file. Do not run a separate lexer pass.
     ParseAST(compiler.getSema());
     pp.EndSourceFile();
-    if (!compiler.getDiagnostics().hasErrorOccurred())
+    if (!compiler.getDiagnostics().hasErrorOccurred()) {
       functions = collectAstEvidence(compiler.getASTContext(),
                                      std::move(conditions), astDiagnostics);
+      if (output)
+        output->result =
+            definitionMacros.match(compiler.getASTContext(), output->source);
+    }
   }
   const char *ppStatus = diagnostics.empty() ? "complete" : "partial";
   const char *status =
@@ -270,6 +283,20 @@ llvm::json::Object traceProfile(const BuildProfile &profile) {
                 {"events", std::move(events)},
                 {"diagnostics", std::move(diagnostics)},
                 {"ast", std::move(ast)}};
+}
+
+} // namespace
+
+llvm::json::Object traceProfile(const BuildProfile &profile) {
+  return traceProfileImpl(profile, nullptr);
+}
+
+llvm::json::Object traceProfile(const BuildProfile &profile,
+                                const IndexedMain &source,
+                                ProfileCorrespondence &correspondence) {
+  correspondence = {};
+  CorrespondenceOutput output{source, correspondence};
+  return traceProfileImpl(profile, &output);
 }
 
 } // namespace lcm

@@ -1,5 +1,6 @@
 #include "source_index/source_index.h"
 #include "source_index/function_boundaries.h"
+#include "source_index/physical_token.h"
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticIDs.h"
@@ -107,17 +108,11 @@ SourceIndex indexSource(llvm::StringRef text) {
       // Clang can include leading phase-2 splices in the raw token extent.
       // Keep that extent for physical line counts; for the declaration start,
       // use the first byte that actually belongs to the written token.
-      size_t first = start;
-      if (token.needsCleaning()) {
-        llvm::StringRef raw(buffer.data(), last + 1);
-        while (raw[first] == '\\') {
-          const auto newline = raw.find_first_not_of(" \t\v\f\r", first + 1);
-          if (newline == llvm::StringRef::npos || raw[newline] != '\n' ||
-              newline == last)
-            break;
-          first = newline + 1;
-        }
-      }
+      const size_t first =
+          start + (token.needsCleaning()
+                       ? leadingSpliceBytes(
+                             llvm::StringRef(buffer).slice(start, last + 1))
+                       : 0);
       tokens.push_back(
           {token.getKind(),
            spelling,

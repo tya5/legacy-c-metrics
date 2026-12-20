@@ -5,3 +5,6 @@ tests/fixtures/c/lines/crlf.c -text
 
 # CRLF continuation bytes are part of the test input.
 tests/fixtures/c/pp/conditional_crlf.c -text
+
+# Preserve physical CRLF bytes for the frontend correspondence fixture.
+tests/fixtures/c/profile/correspondence/physical.c -text whitespace=cr-at-eol

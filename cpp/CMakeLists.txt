@@ -27,7 +27,8 @@ add_library(lcm_engine SHARED
   src/preprocessor/profile_location.cpp
   src/effective_ast/evidence.cpp
   ${LCM_SOURCE_INDEX_SOURCES}
-  ${LCM_FUNCTION_CORRESPONDENCE_SOURCE})
+  ${LCM_FUNCTION_CORRESPONDENCE_SOURCE}
+  src/function_correspondence/profile_evidence.cpp)
 target_include_directories(lcm_engine
   PUBLIC include
   PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
@@ -67,4 +68,13 @@ if(LCM_BUILD_SOURCE_TESTS)
   add_test(NAME source_complexity
     COMMAND lcm_source_complexity_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c")
   add_test(NAME function_correspondence COMMAND lcm_function_correspondence_test)
+  # Reuse the frontend's own sources, including independent AST evaluation
+  # additions, without exporting its internal functions or linking the FFI.
+  get_target_property(LCM_PROFILE_TEST_SOURCES lcm_engine SOURCES)
+  list(REMOVE_ITEM LCM_PROFILE_TEST_SOURCES src/ffi/lcm_engine.cpp ${LCM_SOURCE_INDEX_SOURCES})
+  lcm_source_test(lcm_ast_function_correspondence_test ../tests/cpp/ast_function_correspondence_test.cpp
+    ${LCM_PROFILE_TEST_SOURCES})
+  target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangParse clangSema clangAST)
+  add_test(NAME ast_function_correspondence
+    COMMAND lcm_ast_function_correspondence_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
 endif()

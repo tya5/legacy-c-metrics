@@ -1,0 +1,25 @@
+# Real frontend correspondence fixtures (#21)
+
+`ast_function_correspondence` runs one Clang `ParseAST` per profile and checks
+its typed PP/AST observations and matches. The separate
+`function_correspondence` test exercises the matcher using synthetic E inputs.
+Neither test checks E point totals or derives D.
+
+- `arms.c`: `ENABLE=1` selects the first physical `alternative`; `ENABLE=0`
+  selects the second. The forward declaration never supplies anchors. Both
+  profiles select the same `shared` definition even when the body-only macro
+  expands; `undecided_s` matches independently of its unknown S value.
+- `physical.c` has intentional CRLF bytes (preserved by Git). `#line` changes
+  presumed coordinates, leading continuations change raw lexed extents, and
+  `spliced` has an internal continuation. `<%` / `%>` match on token starts;
+  the inclusive raw source range still ends at the second byte of `%>`.
+- `headers.c`: a direct type expansion and even an empty replacement in the
+  header are disqualifying. `ALIAS(int)` supplies a macro-produced `TAKE` and
+  written arguments, so the invocation is not a proved contiguous written
+  range. Treat the overlapping header as unproven, not expansion-free.
+  Generated functions and macro-generated names supply no direct anchors.
+- `braces.c`: either brace being macro-generated prevents correspondence.
+- `split.c`: the AST in either profile sees a definition of `split`, but #12
+  cannot determine a unique source boundary. The independent `kept` matches.
+- `error.c`: AST analysis fails; the internal output has no AST candidates or
+  pairs, even though the first definition is valid on its own.
