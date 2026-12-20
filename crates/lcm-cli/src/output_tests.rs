@@ -1,5 +1,5 @@
 use std::{
-    io::{self, Write},
+    io::{self, LineWriter, Write},
     process::ExitCode,
 };
 
@@ -146,4 +146,81 @@ fn downstream_flush_failure_overrides_original_exit_without_a_second_envelope() 
     assert_eq!(stdout.bytes, original_bytes(&envelope));
     assert_eq!((stdout.writes, stdout.flushes), (1, 1));
     assert_eq!(stderr, b"lcm: failed to write output: flush failed\n");
+}
+
+// Model the standard stdout LineWriter with a controlled sink. This does
+// not inject a failure into the process's actual stdout or runtime cleanup.
+#[derive(Default)]
+struct TransientSink {
+    attempts: Vec<Vec<u8>>,
+    delivered: Vec<u8>,
+}
+
+impl Write for TransientSink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.attempts.push(bytes.to_vec());
+        let count = match self.attempts.len() {
+            1 => {
+                assert_eq!(bytes.last(), Some(&b'\n'));
+                bytes.len() - 1
+            }
+            2 => return Err(io::Error::other("transient write failure")),
+            _ => bytes.len(),
+        };
+        self.delivered.extend_from_slice(&bytes[..count]);
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn legacy_and_buffered_output_leave_different_prefixes_on_the_same_fault_sequence() {
+    let envelope = input_error();
+    let expected = original_bytes(&envelope);
+    assert!(expected.len() < STDOUT_BUFFER_BYTES);
+    let first_line = expected
+        .split_inclusive(|&byte| byte == b'\n')
+        .next()
+        .unwrap();
+
+    for (buffered, initial) in [(false, first_line), (true, expected.as_slice())] {
+        let mut sink = TransientSink::default();
+        let mut replacement = TransientSink::default();
+        let mut line = LineWriter::new(&mut sink);
+        if buffered {
+            let mut stderr = Vec::new();
+            assert_eq!(
+                emit_envelope(&mut line, &mut stderr, &envelope, EXIT_USAGE),
+                ExitCode::from(EXIT_OUTPUT)
+            );
+            assert_eq!(
+                stderr,
+                b"lcm: failed to write output: transient write failure\n"
+            );
+        } else {
+            // Pre-buffering CLI used the serializer directly on StdoutLock.
+            assert_eq!(
+                write_document(&mut line, &envelope).unwrap_err().kind(),
+                io::ErrorKind::Other
+            );
+        }
+        assert_eq!(line.get_ref().attempts, [initial, b"\n"]);
+        assert_eq!(line.get_ref().delivered, initial[..initial.len() - 1]);
+        if buffered {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&line.get_ref().delivered).unwrap(),
+                envelope
+            );
+        }
+
+        // Model Rust stdout cleanup replacing its global LineWriter. Only the
+        // inner newline is retried; LCM did not issue a write after the error.
+        line = LineWriter::with_capacity(0, &mut replacement);
+        assert!(line.get_ref().attempts.is_empty());
+        assert_eq!(sink.attempts, [initial, b"\n", b"\n"]);
+        assert_eq!(sink.delivered, initial);
+    }
 }

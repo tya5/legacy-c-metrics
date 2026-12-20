@@ -162,8 +162,10 @@ fn emit_envelope(
 ) -> ExitCode {
     let mut stdout = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
     let result = write_document(&mut stdout, envelope).and_then(|()| stdout.flush());
-    // In particular, a failed write can leave bytes pending. Disarm BufWriter's
-    // drop flush so we neither retry the pending bytes nor append an envelope.
+    // Discard our own pending bytes without a drop flush. Stdout's inner
+    // LineWriter can still drain its buffer during Rust runtime shutdown.
+    // LCM reports 40 without retrying or emitting a second envelope, even if
+    // the bytes seen by the reader happen to form valid JSON.
     let _ = stdout.into_parts();
     match result {
         Ok(()) => ExitCode::from(exit),
