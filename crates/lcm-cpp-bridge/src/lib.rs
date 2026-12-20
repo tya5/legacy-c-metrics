@@ -3,7 +3,7 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
-use lcm_core::Scope;
+use lcm_core::{Scope, SourceRange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ pub const ABI_VERSION: u32 = match u32::from_str_radix(env!("LCM_ABI_VERSION"), 
 };
 
 const REQUEST_VERSION: u32 = 1;
-const RESULT_VERSION: u32 = 1;
+const RESULT_VERSION: u32 = 2;
 
 #[repr(C)]
 struct LcmStatus {
@@ -64,6 +64,33 @@ pub struct SourceOnlyResult {
     /// `sha256:<hex>` of the file content.
     pub input_hash: String,
     pub values: Vec<EngineValue>,
+    pub functions: Vec<EngineFunction>,
+    pub diagnostics: Vec<EngineDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EngineFunction {
+    pub name: String,
+    pub signature: String,
+    pub condition_path: Vec<[u32; 2]>,
+    pub source_range: SourceRange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EngineDiagnostic {
+    pub code: DiagnosticCode,
+    pub message: String,
+    pub source_range: SourceRange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticCode {
+    AmbiguousSourceRange,
+    UnsupportedSourceFunctionDeclarator,
+    SourceStructureStateLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

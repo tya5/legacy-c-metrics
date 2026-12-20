@@ -47,9 +47,9 @@ fn main() -> ExitCode {
         }
     };
     match cli.command {
-        Command::Catalog => print_envelope("catalog", lcm_core::catalog()),
+        Command::Catalog => print_envelope("catalog", lcm_core::catalog(), &[]),
         Command::Analyze { root, files } => match analyze::run(root.as_deref(), &files) {
-            Ok(snapshot) => print_envelope("analyze", &snapshot),
+            Ok(result) => print_envelope("analyze", &result.snapshot, &result.diagnostics),
             Err(err) => {
                 eprintln!("lcm: {err}");
                 ExitCode::from(match err {
@@ -61,14 +61,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// FR-036 の封筒（`docs/agent-integration.md` §2.2）。現在のコマンドは常に完全・診断なし。
-fn print_envelope(command: &str, result: &impl Serialize) -> ExitCode {
+/// FR-036 の封筒（`docs/agent-integration.md` §2.2）。
+fn print_envelope(
+    command: &str,
+    result: &impl Serialize,
+    diagnostics: &[analyze::Diagnostic],
+) -> ExitCode {
     let envelope = serde_json::json!({
         "lcm_output_version": 1,
         "command": command,
-        "status": "complete",
+        "status": if diagnostics.is_empty() { "complete" } else { "partial" },
         "result": result,
-        "diagnostics": [],
+        "diagnostics": diagnostics,
         "error": null,
     });
     let mut stdout = std::io::stdout().lock();

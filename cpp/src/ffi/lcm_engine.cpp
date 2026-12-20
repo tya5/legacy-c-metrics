@@ -1,6 +1,6 @@
 #include "lcm/lcm_engine.h"
 
-#include "source_index/line_metrics.h"
+#include "source_index/source_index.h"
 
 #include "clang/Basic/Version.h"
 #include "llvm/ADT/StringExtras.h"
@@ -17,7 +17,7 @@
 namespace {
 
 constexpr int64_t kRequestVersion = 1;
-constexpr int64_t kResultVersion = 1;
+constexpr int64_t kResultVersion = 2;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -68,7 +68,8 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   llvm::StringRef text = (*file)->getBuffer();
 
   auto digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(text));
-  lcm::LineMetrics lines = lcm::countLines(text);
+  auto source = lcm::indexSource(text);
+  const auto &lines = source.lines;
 
   llvm::json::Array values;
   values.push_back(sourceMetricValue("LOC", lines.loc));
@@ -76,11 +77,39 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   values.push_back(sourceMetricValue("CLOC", lines.cloc));
   values.push_back(sourceMetricValue("SLOC", lines.sloc));
 
+  auto position = [](lcm::Position p) {
+    return llvm::json::Array{static_cast<int64_t>(p[0]),
+                             static_cast<int64_t>(p[1])};
+  };
+  auto range = [&](const lcm::SourceRange &r) {
+    return llvm::json::Object{{"start", position(r.start)},
+                              {"end", position(r.end)}};
+  };
+  llvm::json::Array functions;
+  for (const auto &function : source.functions) {
+    llvm::json::Array path;
+    for (auto arm : function.conditionPath)
+      path.push_back(position(arm));
+    functions.push_back(
+        llvm::json::Object{{"name", function.name},
+                           {"signature", function.signature},
+                           {"condition_path", std::move(path)},
+                           {"source_range", range(function.range)}});
+  }
+  llvm::json::Array diagnostics;
+  for (const auto &diagnostic : source.diagnostics)
+    diagnostics.push_back(
+        llvm::json::Object{{"code", diagnostic.code},
+                           {"message", diagnostic.message},
+                           {"source_range", range(diagnostic.range)}});
+
   llvm::json::Object result;
   result["result_version"] = kResultVersion;
   result["clang_version"] = CLANG_VERSION_STRING;
   result["input_hash"] = "sha256:" + llvm::toHex(digest, /*LowerCase=*/true);
   result["values"] = std::move(values);
+  result["functions"] = std::move(functions);
+  result["diagnostics"] = std::move(diagnostics);
 
   std::string serialized =
       llvm::formatv("{0}", llvm::json::Value(std::move(result))).str();

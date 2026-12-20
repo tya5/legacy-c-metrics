@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
 use lcm_core::{
-    AnalysisStatus, Availability, EntityKind, FileSnapshot, MetricValue, Snapshot, ToolInfo,
+    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue, Scope,
+    Snapshot, SourceRange, ToolInfo,
 };
-use lcm_cpp_bridge::{ABI_VERSION, Engine};
+use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine};
 
 const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
@@ -17,8 +20,22 @@ pub enum AnalyzeError {
     Analysis(String),
 }
 
+pub struct Analysis {
+    pub snapshot: Snapshot,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Serialize)]
+pub struct Diagnostic {
+    severity: &'static str,
+    code: DiagnosticCode,
+    message: String,
+    path: String,
+    source_range: SourceRange,
+}
+
 /// `files` を指定順に source-only 解析し、スナップショットを組み立てる。
-pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Snapshot, AnalyzeError> {
+pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeError> {
     let root = match root {
         Some(root) => root.to_path_buf(),
         None => std::env::current_dir().map_err(|err| {
@@ -31,6 +48,7 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Snapshot, AnalyzeEr
 
     let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
     let mut clang_version = None;
+    let mut diagnostics = Vec::new();
     let mut snapshots = Vec::with_capacity(files.len());
     for file in files {
         let relative = root_relative(&root, file)?;
@@ -45,46 +63,112 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Snapshot, AnalyzeEr
             .values
             .into_iter()
             .map(|value| {
-                let spec = lcm_core::catalog()
-                    .metrics
-                    .iter()
-                    .find(|metric| metric.id == value.metric_id)
+                metric(
+                    value.metric_id,
+                    value.scope,
+                    EntityKind::File,
+                    relative.clone(),
+                    value.value,
+                )
+            })
+            .collect::<Result<Vec<_>, AnalyzeError>>()?;
+        let functions = result
+            .functions
+            .into_iter()
+            .map(|function| {
+                let range = function.source_range;
+                let loc = range.end[0]
+                    .checked_sub(range.start[0])
+                    .filter(|_| {
+                        range.start[0] > 0
+                            && range.start[1] > 0
+                            && range.end[1] > 0
+                            && range.end >= range.start
+                    })
                     .ok_or_else(|| {
-                        AnalyzeError::Analysis(format!(
-                            "engine returned unknown metric {}",
-                            value.metric_id
-                        ))
+                        AnalyzeError::Analysis("invalid engine function range".into())
                     })?;
-                Ok(MetricValue {
-                    metric_id: value.metric_id,
-                    scope: value.scope,
-                    entity_kind: EntityKind::File,
-                    entity_id: relative.clone(),
-                    build_profile_id: None,
-                    value: Some(value.value.into()),
-                    formula_version: spec.formula_version.clone(),
-                    availability: Availability::Available,
-                    unavailable_reason: None,
+                let id = serde_json::to_string(&(
+                    &relative,
+                    range.start,
+                    &function.signature,
+                    &function.condition_path,
+                ))
+                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+                Ok(FunctionSnapshot {
+                    values: vec![metric(
+                        "FUNCTION_LOC".into(),
+                        Scope::S,
+                        EntityKind::Function,
+                        id.clone(),
+                        i64::from(loc) + 1,
+                    )?],
+                    id,
+                    name: function.name,
+                    source_range: range,
                 })
             })
             .collect::<Result<Vec<_>, AnalyzeError>>()?;
+        let analysis_status = if result.diagnostics.is_empty() {
+            AnalysisStatus::Complete
+        } else {
+            AnalysisStatus::Partial
+        };
+        diagnostics.extend(result.diagnostics.into_iter().map(|d| Diagnostic {
+            severity: "warning",
+            code: d.code,
+            message: d.message,
+            path: relative.clone(),
+            source_range: d.source_range,
+        }));
         snapshots.push(FileSnapshot {
             path: relative,
             input_hash: result.input_hash,
-            analysis_status: AnalysisStatus::Complete,
+            analysis_status,
             values,
+            functions,
         });
     }
 
-    Ok(Snapshot {
-        snapshot_schema_version: SNAPSHOT_SCHEMA_VERSION,
-        tool: ToolInfo {
-            lcm_version: env!("CARGO_PKG_VERSION").to_string(),
-            engine_abi_version: ABI_VERSION,
-            // `files` is non-empty (clap requires at least one), so a version was recorded.
-            clang_version: clang_version.expect("at least one file"),
+    Ok(Analysis {
+        snapshot: Snapshot {
+            snapshot_schema_version: SNAPSHOT_SCHEMA_VERSION,
+            tool: ToolInfo {
+                lcm_version: env!("CARGO_PKG_VERSION").to_string(),
+                engine_abi_version: ABI_VERSION,
+                // `files` is non-empty (clap requires at least one), so a version was recorded.
+                clang_version: clang_version.expect("at least one file"),
+            },
+            files: snapshots,
         },
-        files: snapshots,
+        diagnostics,
+    })
+}
+
+fn metric(
+    metric_id: String,
+    scope: Scope,
+    entity_kind: EntityKind,
+    entity_id: String,
+    value: i64,
+) -> Result<MetricValue, AnalyzeError> {
+    let spec = lcm_core::catalog()
+        .metrics
+        .iter()
+        .find(|metric| metric.id == metric_id)
+        .ok_or_else(|| {
+            AnalyzeError::Analysis(format!("engine returned unknown metric {metric_id}"))
+        })?;
+    Ok(MetricValue {
+        metric_id,
+        scope,
+        entity_kind,
+        entity_id,
+        build_profile_id: None,
+        value: Some(value.into()),
+        formula_version: spec.formula_version.clone(),
+        availability: Availability::Available,
+        unavailable_reason: None,
     })
 }
 

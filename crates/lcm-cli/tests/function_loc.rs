@@ -1,0 +1,223 @@
+use std::path::PathBuf;
+use std::process::Command;
+
+use serde_json::{Value, json};
+
+fn analyze(paths: &[&str]) -> Value {
+    let fixtures =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/c/functions");
+    let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .current_dir(fixtures)
+        .arg("analyze")
+        .args(paths)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn functions(file: &Value) -> &[Value] {
+    file["functions"].as_array().unwrap()
+}
+
+/// ADR-004: start at the declaration, not the name; close inclusively; ignore non-definitions.
+#[test]
+fn function_records_match_physical_ranges() {
+    let envelope = analyze(&["ordinary.c"]);
+    assert_eq!(envelope["status"], "complete");
+    let records = functions(&envelope["result"]["files"][0]);
+    let expected = [
+        ("plain", [6, 3], [11, 3], 6),
+        ("typed", [12, 1], [12, 27], 1),
+        ("empty", [13, 1], [13, 32], 1),
+        ("physical", [15, 1], [15, 32], 1),
+    ];
+    assert_eq!(records.len(), expected.len());
+    for (record, (name, start, end, loc)) in records.iter().zip(expected) {
+        assert_eq!(record["name"], name);
+        assert_eq!(record["source_range"], json!({"start": start, "end": end}));
+        assert_eq!(
+            record["values"],
+            json!([{
+                "metric_id": "FUNCTION_LOC", "value": loc, "availability": "available",
+                "unavailable_reason": null, "build_profile_id": null, "formula_version": "FUNCTION_LOC/v1",
+                "entity_id": record["id"], "entity_kind": "function", "scope": "S"
+            }])
+        );
+    }
+}
+
+/// ADR-001: do not select arms or merge identical names; common body remains one function.
+#[test]
+fn choice_arms_have_distinct_stable_ids() {
+    let envelope = analyze(&["arms.c", "shared_inner_close.c"]);
+    assert_eq!(envelope["status"], "complete");
+    let records = functions(&envelope["result"]["files"][0]);
+    assert_eq!(records.len(), 6);
+    let expected = [
+        ("same", 5, 5, 1),
+        ("same", 7, 7, 1),
+        ("same", 9, 9, 1),
+        ("common", 11, 17, 7),
+        ("nested", 20, 20, 1),
+        ("nested", 22, 22, 1),
+    ];
+    for (record, (name, start, end, loc)) in records.iter().zip(expected) {
+        assert_eq!(record["name"], name);
+        assert_eq!(record["source_range"]["start"], json!([start, 1]));
+        assert_eq!(record["source_range"]["end"][0], end);
+        assert_eq!(record["values"][0]["value"], loc);
+    }
+    let ids = records
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), 6);
+    let shared = &envelope["result"]["files"][1];
+    assert_eq!(shared["analysis_status"], "complete");
+    assert_eq!(functions(shared).len(), 1);
+    let demo = &functions(shared)[0];
+    assert_eq!(demo["name"], "demo");
+    assert_eq!(
+        demo["source_range"],
+        json!({"start": [1, 1], "end": [10, 1]})
+    );
+    assert_eq!(demo["values"][0]["value"], 10);
+    assert_eq!(envelope, analyze(&["arms.c", "shared_inner_close.c"]));
+}
+
+/// ADR-006, FR-035 and issue #12: partial ranges do not erase independent results.
+#[test]
+fn partial_results_preserve_independent_functions_and_files() {
+    let envelope = analyze(&[
+        "ambiguous.c",
+        "ordinary.c",
+        "unsupported.c",
+        "macro_boundary.c",
+    ]);
+    assert_eq!(envelope["status"], "partial");
+    assert!(envelope["error"].is_null());
+    let files = envelope["result"]["files"].as_array().unwrap();
+    for (file, status, names) in [
+        (
+            &files[0],
+            "partial",
+            &["independent", "second", "third"][..],
+        ),
+        (
+            &files[1],
+            "complete",
+            &["plain", "typed", "empty", "physical"][..],
+        ),
+        (&files[2], "partial", &["independent"][..]),
+        (&files[3], "partial", &["kept"][..]),
+    ] {
+        assert_eq!(file["analysis_status"], status);
+        let actual: Vec<&str> = functions(file)
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(actual, names);
+    }
+    let counts: Vec<_> = files[0]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v["metric_id"].as_str().unwrap(),
+                v["value"].as_i64().unwrap(),
+                v["availability"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("LOC", 29, "available"),
+            ("BLOC", 29, "available"),
+            ("CLOC", 0, "available"),
+            ("SLOC", 29, "available")
+        ]
+    );
+    let diagnostics = envelope["diagnostics"].as_array().unwrap();
+    for (path, code, start_line, end_line) in [
+        ("ambiguous.c", "ambiguous_source_range", 1, 5),
+        ("ambiguous.c", "ambiguous_source_range", 9, 14),
+        ("ambiguous.c", "ambiguous_source_range", 11, 14),
+        ("ambiguous.c", "ambiguous_source_range", 16, 22),
+        ("ambiguous.c", "ambiguous_source_range", 24, 29),
+        (
+            "unsupported.c",
+            "unsupported_source_function_declarator",
+            1,
+            1,
+        ),
+        (
+            "unsupported.c",
+            "unsupported_source_function_declarator",
+            2,
+            4,
+        ),
+        (
+            "unsupported.c",
+            "unsupported_source_function_declarator",
+            5,
+            5,
+        ),
+        (
+            "unsupported.c",
+            "unsupported_source_function_declarator",
+            6,
+            6,
+        ),
+        (
+            "unsupported.c",
+            "unsupported_source_function_declarator",
+            7,
+            7,
+        ),
+        ("macro_boundary.c", "ambiguous_source_range", 5, 5),
+        ("macro_boundary.c", "ambiguous_source_range", 6, 8),
+    ] {
+        assert!(
+            diagnostics.iter().any(|d| d["severity"] == "warning"
+                && d["path"] == path
+                && d["code"] == code
+                && d["source_range"]["start"][0] == start_line
+                && d["source_range"]["end"][0] == end_line),
+            "missing {path}:{start_line}–{end_line}: {diagnostics:?}"
+        );
+    }
+}
+
+/// Issue #12: limit distinct structural states, not the number of conditional alternatives.
+#[test]
+fn choice_limit_counts_only_distinct_structure_states() {
+    let paths = ["equivalent_states.c", "state_limit.c", "ordinary.c"];
+    let envelope = analyze(&paths);
+    assert_eq!(envelope["status"], "partial");
+    let files = envelope["result"]["files"].as_array().unwrap();
+    assert_eq!(files[0]["analysis_status"], "complete");
+    assert_eq!(functions(&files[0]).len(), 1);
+    assert_eq!(functions(&files[0])[0]["name"], "demo");
+    assert_eq!(functions(&files[0])[0]["values"][0]["value"], 46);
+    assert_eq!(files[1]["analysis_status"], "partial");
+    assert_eq!(files[1]["values"][0]["metric_id"], "LOC");
+    assert_eq!(files[1]["values"][0]["value"], 77);
+    assert_eq!(functions(&files[1]).len(), 1);
+    assert_eq!(functions(&files[1])[0]["name"], "kept");
+    assert_eq!(files[2]["analysis_status"], "complete");
+    assert_eq!(functions(&files[2]).len(), 4);
+    let diagnostics = envelope["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    let limit = &diagnostics[0];
+    assert_eq!(limit["code"], "source_structure_state_limit");
+    assert_eq!(limit["path"], "state_limit.c");
+    assert_eq!(
+        limit["source_range"],
+        json!({"start": [2, 1], "end": [77, 34]})
+    );
+    assert!(limit["message"].as_str().unwrap().contains("38:1"));
+    assert_eq!(analyze(&paths), envelope);
+}

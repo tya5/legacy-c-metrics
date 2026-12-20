@@ -7,6 +7,18 @@
     "clang_version": {
       "type": "string"
     },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EngineDiagnostic"
+      }
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EngineFunction"
+      }
+    },
     "input_hash": {
       "description": "`sha256:<hex>` of the file content.",
       "type": "string"
@@ -28,9 +40,73 @@
     "result_version",
     "clang_version",
     "input_hash",
-    "values"
+    "values",
+    "functions",
+    "diagnostics"
   ],
   "$defs": {
+    "DiagnosticCode": {
+      "type": "string",
+      "enum": [
+        "ambiguous_source_range",
+        "unsupported_source_function_declarator",
+        "source_structure_state_limit"
+      ]
+    },
+    "EngineDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/DiagnosticCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "source_range": {
+          "$ref": "#/$defs/SourceRange"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "source_range"
+      ]
+    },
+    "EngineFunction": {
+      "type": "object",
+      "properties": {
+        "condition_path": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "source_range": {
+          "$ref": "#/$defs/SourceRange"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "signature",
+        "condition_path",
+        "source_range"
+      ]
+    },
     "EngineValue": {
       "type": "object",
       "properties": {
@@ -65,6 +141,37 @@
         "C",
         "EMB",
         "EXT"
+      ]
+    },
+    "SourceRange": {
+      "description": "1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。",
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
       ]
     }
   }

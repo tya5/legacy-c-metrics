@@ -118,7 +118,7 @@
       "definition": "関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004）",
       "formula_version": "FUNCTION_LOC/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "S_COMPLEXITY",

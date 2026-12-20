@@ -1,4 +1,5 @@
-#include "source_index/line_metrics.h"
+#include "source_index/source_index.h"
+#include "source_index/function_boundaries.h"
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticIDs.h"
@@ -14,15 +15,17 @@
 #include "llvm/TargetParser/Triple.h"
 
 #include <algorithm>
+#include <deque>
 #include <string>
 #include <vector>
 
 namespace lcm {
 
-LineMetrics countLines(llvm::StringRef text) {
-  LineMetrics metrics;
+SourceIndex indexSource(llvm::StringRef text) {
+  SourceIndex result;
+  auto &metrics = result.lines;
   if (text.empty())
-    return metrics;
+    return result;
 
   // Newlines are LF and CRLF only; a lone CR is whitespace inside a line.
   // Clang would end a line at a lone CR, so it is replaced by a space (same
@@ -69,6 +72,13 @@ LineMetrics countLines(llvm::StringRef text) {
 
   std::vector<bool> hasCode(lineStarts.size(), false);
   std::vector<bool> hasComment(lineStarts.size(), false);
+  std::deque<std::string> cleanedSpellings;
+  std::vector<SourceToken> tokens;
+  auto position = [&](size_t offset, size_t line) -> Position {
+    return {static_cast<uint32_t>(line + 1),
+            static_cast<uint32_t>(offset - lineStarts[line] + 1)};
+  };
+  bool commentAtLineStart = false;
   clang::Token token;
   while (true) {
     lexer.LexFromRawLexer(token);
@@ -78,13 +88,49 @@ LineMetrics countLines(llvm::StringRef text) {
     size_t last = start + token.getLength() - 1;
     std::vector<bool> &covered =
         token.is(clang::tok::comment) ? hasComment : hasCode;
-    for (size_t line = lineOf(start); line <= lineOf(last); ++line)
+    const auto firstLine = lineOf(start);
+    const auto lastLine = lineOf(last);
+    for (size_t line = firstLine; line <= lastLine; ++line)
       covered[line] = true;
+    // Retaining the comment for CLOC also consumes Clang's StartOfLine flag.
+    // In the directive view, a comment is whitespace: transfer that flag to
+    // the next non-comment token (without counting newlines inside a comment).
+    if (token.is(clang::tok::comment)) {
+      commentAtLineStart |= token.isAtStartOfLine();
+    } else {
+      llvm::StringRef spelling(buffer.data() + start, token.getLength());
+      if (token.needsCleaning()) {
+        cleanedSpellings.push_back(
+            clang::Lexer::getSpelling(token, sourceManager, langOptions));
+        spelling = cleanedSpellings.back();
+      }
+      // Clang can include leading phase-2 splices in the raw token extent.
+      // Keep that extent for physical line counts; for the declaration start,
+      // use the first byte that actually belongs to the written token.
+      size_t first = start;
+      if (token.needsCleaning()) {
+        llvm::StringRef raw(buffer.data(), last + 1);
+        while (raw[first] == '\\') {
+          const auto newline = raw.find_first_not_of(" \t\v\f\r", first + 1);
+          if (newline == llvm::StringRef::npos || raw[newline] != '\n' ||
+              newline == last)
+            break;
+          first = newline + 1;
+        }
+      }
+      tokens.push_back(
+          {token.getKind(),
+           spelling,
+           {position(first, first == start ? firstLine : lineOf(first)),
+            position(last, lastLine)},
+           commentAtLineStart || token.isAtStartOfLine()});
+      commentAtLineStart = false;
+    }
   }
 
   for (size_t line = 0; line < lineStarts.size(); ++line) {
-    const size_t end = line + 1 < lineStarts.size() ? lineStarts[line + 1]
-                                                     : buffer.size();
+    const size_t end =
+        line + 1 < lineStarts.size() ? lineStarts[line + 1] : buffer.size();
     // Some physical characters (for example a standalone escaped newline)
     // are consumed by the lexer without forming a token. They still make a
     // physical line non-blank if they are not whitespace.
@@ -96,7 +142,8 @@ LineMetrics countLines(llvm::StringRef text) {
     if (hasCode[line])
       ++metrics.sloc;
   }
-  return metrics;
+  findFunctions(tokens, result);
+  return result;
 }
 
 } // namespace lcm

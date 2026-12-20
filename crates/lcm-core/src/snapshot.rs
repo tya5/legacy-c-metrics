@@ -1,7 +1,7 @@
-//! スナップショット型（`docs/basic-design.md` §6）。`functions` は関数単位metricの実装時に追加する。
+//! スナップショット型（`docs/basic-design.md` §6）。
 
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Scope;
 
@@ -28,6 +28,23 @@ pub struct FileSnapshot {
     pub input_hash: String,
     pub analysis_status: AnalysisStatus,
     pub values: Vec<MetricValue>,
+    pub functions: Vec<FunctionSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct FunctionSnapshot {
+    pub id: String,
+    pub name: String,
+    pub source_range: SourceRange,
+    pub values: Vec<MetricValue>,
+}
+
+/// 1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRange {
+    pub start: [u32; 2],
+    pub end: [u32; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -59,6 +76,7 @@ pub struct MetricValue {
 #[serde(rename_all = "snake_case")]
 pub enum EntityKind {
     File,
+    Function,
 }
 
 /// FR-035。

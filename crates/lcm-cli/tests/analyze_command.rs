@@ -113,18 +113,38 @@ fn analyze_prints_envelope_with_snapshot() {
 /// 契約: FR-011。`lcm analyze` がsource-onlyで出すmetric IDの集合は、カタログのimplementedの集合と一致する。
 #[test]
 fn emitted_metrics_equal_the_implemented_catalog_set() {
-    let json = analyze_ok(&["mixed.c"]);
-    let emitted: BTreeSet<&str> = json["result"]["files"][0]["values"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value["metric_id"].as_str().unwrap())
-        .collect();
-    let implemented: BTreeSet<&str> = lcm_core::catalog()
+    let file_path = fixtures().join("../functions/ordinary.c");
+    let root = fixtures().join("..");
+    let json = analyze_ok(&[
+        "--root",
+        root.to_str().unwrap(),
+        file_path.to_str().unwrap(),
+    ]);
+    let file = &json["result"]["files"][0];
+    let ids = |values: &Value| -> BTreeSet<String> {
+        values
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value["metric_id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let file_ids = ids(&file["values"]);
+    let expected_file = ["LOC", "BLOC", "CLOC", "SLOC"].map(str::to_owned).into();
+    assert_eq!(file_ids, expected_file);
+    let functions = file["functions"].as_array().unwrap();
+    assert!(!functions.is_empty());
+    let mut emitted = file_ids;
+    for function in functions {
+        let function_ids = ids(&function["values"]);
+        assert_eq!(function_ids, ["FUNCTION_LOC".to_owned()].into());
+        emitted.extend(function_ids);
+    }
+    let implemented: BTreeSet<String> = lcm_core::catalog()
         .metrics
         .iter()
         .filter(|metric| metric.catalog_status == lcm_core::CatalogStatus::Implemented)
-        .map(|metric| metric.id.as_str())
+        .map(|metric| metric.id.clone())
         .collect();
     assert_eq!(emitted, implemented);
 }

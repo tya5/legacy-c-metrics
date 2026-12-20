@@ -47,7 +47,8 @@
       "description": "値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。",
       "type": "string",
       "enum": [
-        "file"
+        "file",
+        "function"
       ]
     },
     "FileSnapshot": {
@@ -55,6 +56,12 @@
       "properties": {
         "analysis_status": {
           "$ref": "#/$defs/AnalysisStatus"
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FunctionSnapshot"
+          }
         },
         "input_hash": {
           "description": "入力ファイル内容のSHA-256（`sha256:<hex>`）。",
@@ -75,6 +82,33 @@
         "path",
         "input_hash",
         "analysis_status",
+        "values",
+        "functions"
+      ]
+    },
+    "FunctionSnapshot": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_range": {
+          "$ref": "#/$defs/SourceRange"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricValue"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source_range",
         "values"
       ]
     },
@@ -150,6 +184,37 @@
         "C",
         "EMB",
         "EXT"
+      ]
+    },
+    "SourceRange": {
+      "description": "1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。",
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
       ]
     },
     "ToolInfo": {

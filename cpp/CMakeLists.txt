@@ -15,7 +15,8 @@ find_package(Clang 18.1.8 EXACT CONFIG REQUIRED)
 
 add_library(lcm_engine SHARED
   src/ffi/lcm_engine.cpp
-  src/source_index/line_metrics.cpp)
+  src/source_index/source_index.cpp
+  src/source_index/function_boundaries.cpp)
 target_include_directories(lcm_engine
   PUBLIC include
   PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
