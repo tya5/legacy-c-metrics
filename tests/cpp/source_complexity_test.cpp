@@ -124,6 +124,31 @@ std::string nestedGroups(size_t depth) {
          std::string(depth, ')') + "; }\nvoid kept(void) {}\n";
 }
 
+void operandContext(const std::filesystem::path &fixtures) {
+  // Issue #15 review: GNU keywords are not ordinary expression operands.
+  const auto result = fixture(fixtures / "source_complexity/operand_context.c");
+  require(result.functions.size() == 4 && result.diagnostics.empty(),
+          "operand context must not change proven boundaries or diagnostics");
+  unknown(result.functions[0], ComplexityFailureKind::UnprovenSyntax, {2, 15});
+  known(result.functions[1], 2);
+  known(result.functions[2], 1);
+  unknown(result.functions[3], ComplexityFailureKind::UnprovenSyntax, {15, 13});
+}
+
+void overwrittenParentExpectations() {
+  // Issue #15 review: a child's result replaces its parent's operand state.
+  // Seven independent choices must not produce 128 dead parent states.
+  std::string text = "int grouped(void) { return\n";
+  for (int i = 0; i < 7; ++i)
+    text += "#if A" + std::to_string(i) + "\n!\n#endif\n(\n";
+  text += "1))))))); }\nvoid kept(void) {}\n";
+  const auto result = indexSource(text);
+  require(result.functions.size() == 2 && result.diagnostics.empty(),
+          "overwritten operand expectations must not obscure either function");
+  known(result.functions[0], 1);
+  known(result.functions[1], 1);
+}
+
 void independentLimits(const std::filesystem::path &fixtures) {
   // 64 distinct S states fit; the 65th does not. #12's states still coalesce.
   const auto full = indexSource(nestedChoices(6, true));
@@ -180,5 +205,7 @@ int main(int argc, char **argv) {
   require(argc == 2, "pass tests/fixtures/c path");
   formulaAndPhysicalPoints(argv[1]);
   localUnknown(argv[1]);
+  overwrittenParentExpectations();
+  operandContext(argv[1]);
   independentLimits(argv[1]);
 }

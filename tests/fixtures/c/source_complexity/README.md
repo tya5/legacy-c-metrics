@@ -26,3 +26,8 @@ are for unexpanded GNU C17 tokens, not compiled configurations.
   statement expressions, complex declarators, and an incomplete `do` are
   deliberately not proved; `kept` remains **1**. The first function spans
   lines 1–7, the second 9–19, the third 21–29. No new public diagnostics.
+- `operand_context.c` (issue #15 review): an unsupported GNU `__extension__`
+  prefix cannot be a left operand for binary `&&`; this function is unknown.
+  Ordinary binary `&&` gives **2**, and direct GNU `&&label` gives **1**.
+  `sizeof` affects the child group: without it, `(x) && x` needs type-name
+  evidence to distinguish a cast and a binary expression; this S is unknown.

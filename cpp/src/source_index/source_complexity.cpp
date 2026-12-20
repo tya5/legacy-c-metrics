@@ -90,6 +90,7 @@ enum class End {
 
 enum class Expect {
   Start,
+  Child,
   Operand,
   Value,
   SingleName,
@@ -159,7 +160,10 @@ bool name(const SourceToken &token) {
               .Cases("inline", "_Noreturn", "_Static_assert", "_Alignas", true)
               .Cases("asm", "__asm__", "__asm", "__attribute__", "__attribute",
                      true)
-              .Cases("__typeof__", "__typeof", "typeof", "__label__", true)
+              // Unsupported GNU syntax is not an ordinary identifier. In
+              // particular __extension__ must not supply a left operand.
+              .Cases("__typeof__", "__typeof", "typeof", "__label__",
+                     "__extension__", true)
               .Default(false);
 }
 
@@ -321,6 +325,21 @@ private:
       return false;
     state.push_back(frame);
     return true;
+  }
+
+  bool pushOperand(State &state, Frame child) {
+    assert(state.back().kind == Kind::Expr);
+    // The child is already specialized for its role (call/group, sizeof,
+    // etc.). Every successful close overwrites the parent's expectation,
+    // so do not distinguish suspended parents by that dead information.
+    state.back().expect = Expect::Child;
+    return push(state, child);
+  }
+
+  static void acceptOperand(State &state, Expect result) {
+    assert(state.back().kind == Kind::Expr &&
+           state.back().expect == Expect::Child);
+    state.back().expect = result;
   }
 
   void pop(State &state) {
@@ -638,6 +657,7 @@ bool Scanner::expression(State &state, const SourceToken &token, Role &role) {
   auto &frame = state.back();
   const auto end = frame.end;
   const auto expect = frame.expect;
+  assert(expect != Expect::Child);
   const auto kind = token.kind;
   const auto word = token.spelling;
   const bool done = operandDone(expect);
@@ -666,7 +686,7 @@ bool Scanner::expression(State &state, const SourceToken &token, Role &role) {
       return false;
     const bool size = frame.flag;
     pop(state);
-    state.back().expect = size ? Expect::Value : Expect::CastOperand;
+    acceptOperand(state, size ? Expect::Value : Expect::CastOperand);
     return true;
   }
 
@@ -718,7 +738,7 @@ bool Scanner::expression(State &state, const SourceToken &token, Role &role) {
       const bool maybeCast =
           end == End::Group && !frame.flag && expect == Expect::SingleName;
       pop(state);
-      state.back().expect = maybeCast ? Expect::MaybeCast : Expect::Value;
+      acceptOperand(state, maybeCast ? Expect::MaybeCast : Expect::Value);
       return true;
     }
     if ((kind == tok::r_square && end == End::Subscript) ||
@@ -728,7 +748,7 @@ bool Scanner::expression(State &state, const SourceToken &token, Role &role) {
         return false;
       pop(state);
       if (state.back().kind == Kind::Expr)
-        state.back().expect = Expect::Value;
+        acceptOperand(state, Expect::Value);
       return true;
     }
     if (kind == tok::colon && end == End::Case) {
@@ -777,14 +797,14 @@ bool Scanner::expression(State &state, const SourceToken &token, Role &role) {
   if (kind == tok::l_paren) {
     Frame group{Kind::Expr, done ? End::Call : End::Group};
     group.flag = expect == Expect::SizeOperand;
-    return push(state, group);
+    return pushOperand(state, group);
   }
   if (kind == tok::l_square && done)
-    return startExpr(state, End::Subscript);
+    return pushOperand(state, {Kind::Expr, End::Subscript});
   if (kind == tok::l_brace) {
     if (expect == Expect::CastOperand ||
         (end == End::Initializer && expect == Expect::Start))
-      return startExpr(state, End::Initializer);
+      return pushOperand(state, {Kind::Expr, End::Initializer});
     return false; // e.g. a GNU statement expression requires a statement parser
                   // here.
   }
@@ -824,7 +844,7 @@ bool Scanner::expression(State &state, const SourceToken &token, Role &role) {
     return true;
   }
   if (!done && word == "_Generic")
-    return push(state, {Kind::GenericOpen});
+    return pushOperand(state, {Kind::GenericOpen});
   if (stringLiteral(kind) && (!done || expect == Expect::String)) {
     frame.expect = Expect::String;
     return true;
