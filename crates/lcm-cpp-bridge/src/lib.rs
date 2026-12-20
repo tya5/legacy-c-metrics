@@ -67,6 +67,7 @@ enum EngineRequest<'a> {
         #[schemars(schema_with = "source_snapshot_request_version_schema")]
         request_version: u32,
         /// Decoded strict UTF-8 without NUL, at most 32 MiB in bytes; empty is valid.
+        #[schemars(regex(pattern = r"^[^\u0000]*$"))]
         content: &'a str,
     },
 }

@@ -59,7 +59,8 @@
       "properties": {
         "content": {
           "description": "Decoded strict UTF-8 without NUL, at most 32 MiB in bytes; empty is valid.",
-          "type": "string"
+          "type": "string",
+          "pattern": "^[^\\u0000]*$"
         },
         "mode": {
           "type": "string",
