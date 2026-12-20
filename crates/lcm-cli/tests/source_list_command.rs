@@ -176,7 +176,7 @@ fn real_aliases_are_checked_after_resolution_but_hardlinks_are_distinct_paths() 
     #[cfg(unix)]
     let link_dir = std::os::unix::fs::symlink::<&Path, &Path>;
     #[cfg(windows)]
-    let link_dir = windows_junction::make_junction;
+    let link_dir = |target: &Path, link: &Path| windows_junction::make_junction(link, target);
     link_dir(source.parent().unwrap(), &linked).unwrap();
     link_dir(outside.parent().unwrap(), &escaped).unwrap();
     assert_eq!(
