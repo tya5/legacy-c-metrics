@@ -697,6 +697,87 @@ mod tests {
     }
 
     #[test]
+    fn frozen_v7_zero_and_no_value_match_fixed_source_facts() {
+        const ROOT: &str = "main.c";
+        let source = Engine::load()
+            .unwrap()
+            .analyze_source_snapshot(FUNCTION)
+            .unwrap();
+        assert!(source.profile.is_none());
+        for (label, target, request, response, frontend, difference) in [
+            (
+                "clean",
+                TARGET,
+                include_str!("../tests/fixtures/validated-profile/clean.v4.json"),
+                include_bytes!("../tests/fixtures/validated-profile/clean.v7.json").as_slice(),
+                Frontend::EndedWithoutError,
+                Some(0),
+            ),
+            (
+                "not-run",
+                "unknown-unknown-unknown",
+                include_str!("../tests/fixtures/validated-profile/not-run.v4.json"),
+                include_bytes!("../tests/fixtures/validated-profile/not-run.v7.json").as_slice(),
+                Frontend::NotRun,
+                None,
+            ),
+        ] {
+            let mut p = profile(FUNCTION);
+            p.target = target.into();
+            p.include_roots.clear();
+            p.files[0].path = ROOT.into();
+            let result = exchange(ROOT, &p, |sent| {
+                assert_eq!(
+                    sent.parse::<Value>().unwrap(),
+                    request.parse::<Value>().unwrap(),
+                    "{label}"
+                );
+                Ok(response.to_vec())
+            })
+            .unwrap();
+            assert_eq!(result.input_hash, source.input_hash, "{label}");
+            assert_eq!(result.values, source.values, "{label}");
+            assert_eq!(result.functions, source.functions, "{label}");
+            assert_eq!(result.diagnostics, source.diagnostics, "{label}");
+
+            let replay = result.replay;
+            assert_eq!(replay.frontend, frontend);
+            assert_eq!(replay.qualification.state, QualificationState::Unproven);
+            assert_eq!(replay.differences.len(), 1);
+            assert_eq!(replay.differences[0].value, difference);
+            if frontend == Frontend::EndedWithoutError {
+                let [pair] = replay.pairs.as_slice() else {
+                    panic!("expected one native pair")
+                };
+                assert_eq!((pair.source_index, pair.effective_index), (0, 0));
+                let [effective] = replay.effective.as_slice() else {
+                    panic!("expected one E definition")
+                };
+                assert_eq!(effective.name, source.functions[pair.source_index].name);
+                assert_eq!(effective.exact, Some(1));
+                assert_eq!(replay.differences[0].gates.same_formula, Gate::Passed);
+            } else {
+                assert!(replay.effective.is_empty() && replay.pairs.is_empty());
+                assert_eq!(replay.differences[0].gates.unique_pair, Gate::NotEvaluated);
+            }
+
+            let mut altered: Value = serde_json::from_slice(response).unwrap();
+            altered["replay"]["differences"][0]["value"] = if difference.is_some() {
+                Value::Null
+            } else {
+                json!(0)
+            };
+            assert!(
+                matches!(
+                    exchange(ROOT, &p, |_| Ok(altered.to_string().into_bytes())),
+                    Err(BridgeError::InvalidResult(_))
+                ),
+                "zero and missing D must not be interchangeable: {label}"
+            );
+        }
+    }
+
+    #[test]
     fn private_consumer_rejects_inconsistent_v7_without_a_second_abi_call() {
         let p = profile(FUNCTION);
         let error = exchange(MAIN, &p, |sent| {

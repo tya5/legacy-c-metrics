@@ -1,0 +1,1 @@
+{"request_version":4,"mode":"profile_replay","main":"main.c","profile":{"language":"gnu17","target":"x86_64-unknown-linux-gnu","directory":"/project","include_roots":[],"macros":[],"files":[{"path":"main.c","content":"int f(void) { return 0; }\r\n"}]}}
