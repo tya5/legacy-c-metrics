@@ -68,17 +68,29 @@ fn network_or_device(value: &str) -> bool {
     matches!(value.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..])
 }
 
+fn drive_absolute(value: &str) -> bool {
+    matches!(value.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
+fn driver_basename(value: &str) -> &str {
+    // Use Windows separators only for an explicitly drive-absolute path.
+    // In particular, a POSIX executable basename can contain a literal '\'.
+    if drive_absolute(value) {
+        value.rsplit(['/', '\\']).next().unwrap_or(value)
+    } else {
+        value
+            .rsplit_once('/')
+            .map_or(value, |(_, basename)| basename)
+    }
+}
+
 // Recognize absolute syntax independent of the test host. Path resolution,
 // aliases, containment and platform-specific validity are later work.
 fn absolute_directory(value: &str) -> bool {
     if !nonempty_scalar(value) || network_or_device(value) {
         return false;
     }
-    match value.as_bytes() {
-        [b'/', ..] => true,
-        [drive, b':', b'/' | b'\\', ..] => drive.is_ascii_alphabetic(),
-        _ => false,
-    }
+    value.starts_with('/') || drive_absolute(value)
 }
 
 fn path_operand(value: &str) -> bool {
@@ -91,6 +103,35 @@ fn macro_name(value: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
         && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+// Classify only the standard function parameter list here. No macro
+// replacement parsing or object-like fallback for these declarations.
+fn function_macro_name(value: &str) -> bool {
+    let Some((name, params)) = value.split_once('(') else {
+        return false;
+    };
+    let Some(params) = params.strip_suffix(')') else {
+        return false;
+    };
+    if !macro_name(name) {
+        return false;
+    }
+    if params.trim_ascii().is_empty() {
+        return true;
+    }
+    let mut names = std::collections::HashSet::new();
+    let mut parameters = params.split(',').peekable();
+    while let Some(raw) = parameters.next() {
+        let parameter = raw.trim_ascii();
+        if parameter == "..." {
+            return parameters.peek().is_none();
+        }
+        if !macro_name(parameter) || parameter == "__VA_ARGS__" || !names.insert(parameter) {
+            return false;
+        }
+    }
+    true
 }
 
 fn target_word(value: &str) -> bool {
@@ -146,12 +187,7 @@ fn normalize(entry: CompileEntry<'_>) -> Result<CompilePlan<'_>, NormalizeError<
             return Err(invalid(at, "empty or multiline argument"));
         }
     }
-    if !path_operand(driver)
-        || !matches!(
-            driver.rsplit(['/', '\\']).next(),
-            Some("clang" | "clang.exe")
-        )
-    {
+    if !path_operand(driver) || !matches!(driver_basename(driver), "clang" | "clang.exe") {
         return Err(unsupported(0, driver, "expected Clang GNU driver spelling"));
     }
 
@@ -176,6 +212,9 @@ fn normalize(entry: CompileEntry<'_>) -> Result<CompilePlan<'_>, NormalizeError<
                 return Err(invalid(at, "repeated target"));
             }
         } else if arg == "-x" {
+            if input.is_some() {
+                return Err(invalid(at, "-x must precede the source operand"));
+            }
             singleton(&mut language, at)?;
             let (value_at, value) = option_operand(args, &mut at, "")?;
             if value != "c" {
@@ -208,18 +247,18 @@ fn normalize(entry: CompileEntry<'_>) -> Result<CompilePlan<'_>, NormalizeError<
         } else if let Some(raw) = arg.strip_prefix("-D") {
             let (value_at, operand) = option_operand(args, &mut at, raw)?;
             let (name, value) = operand.split_once('=').unwrap_or((operand, "1"));
-            if name
-                .split_once('(')
-                .is_some_and(|(head, parameters)| macro_name(head) && parameters.ends_with(')'))
-            {
+            if value.trim_end().ends_with('\\') {
+                return Err(invalid(value_at, "macro replacement ends with a backslash"));
+            }
+            if function_macro_name(name) {
                 return Err(unsupported(
                     value_at,
                     operand,
                     "only object-like definitions are accepted",
                 ));
             }
-            if !macro_name(name) || value.trim_end().ends_with('\\') {
-                return Err(invalid(value_at, "malformed object-like definition"));
+            if !macro_name(name) {
+                return Err(invalid(value_at, "malformed macro definition"));
             }
             macros.push(MacroOp::Define { name, value });
         } else if let Some(raw) = arg.strip_prefix("-U") {
@@ -360,14 +399,12 @@ fn separates_invalid_input_from_unsupported_configurations() {
         (&["extra.c"], Some(4)),
         (&["-std=gnu17"], Some(4)),
         (&["--target=arm-none-eabi"], Some(4)),
-        (&["-x", "c", "-x", "c"], Some(6)),
         (&["-c", "-c"], Some(5)),
         (&["-o", "one.o", "-o", "two.o"], Some(6)),
         (&["-I"], Some(4)),
         (&["-I", "-c"], Some(4)),
         (&[r"-I\\host\include"], Some(4)),
         (&[r"\\?\C:\main.c"], Some(4)),
-        (&["-x"], Some(4)),
         (&["-o", "-c"], Some(4)),
         (&["-D"], Some(4)),
         (&["-U"], Some(4)),
@@ -391,7 +428,6 @@ fn separates_invalid_input_from_unsupported_configurations() {
         (&["-O2"], 4),
         (&["-oout.o"], 4),
         (&["-xc"], 4),
-        (&["-x", "c++"], 5),
         (&["-DF(x)=x"], 4),
         (&["-"], 4),
         (&["--"], 4),
@@ -514,4 +550,141 @@ fn validates_entry_and_required_words_without_guessing_defaults() {
             ..
         })
     ));
+}
+
+#[test]
+fn language_selection_must_precede_the_source_operand() {
+    for file in ["main.i", "main.c"] {
+        let after = [
+            "clang",
+            "-std=gnu17",
+            "--target=arm-none-eabi",
+            file,
+            "-x",
+            "c",
+        ];
+        let result = normalize(CompileEntry {
+            directory: "/project",
+            file,
+            arguments: &after,
+        });
+        assert!(
+            matches!(
+                result,
+                Err(NormalizeError::Invalid {
+                    argument: Some(4),
+                    ..
+                })
+            ),
+            "{after:?}: {result:?}"
+        );
+        let before = [
+            "clang",
+            "-std=gnu17",
+            "--target=arm-none-eabi",
+            "-x",
+            "c",
+            file,
+        ];
+        assert!(
+            normalize(CompileEntry {
+                directory: "/project",
+                file,
+                arguments: &before
+            })
+            .is_ok()
+        );
+    }
+    let base = ["clang", "-std=gnu17", "--target=arm-none-eabi"];
+    let parse = |suffix: &[&str]| {
+        let arguments = [base.as_slice(), suffix].concat();
+        let result = normalize(CompileEntry {
+            directory: "/project",
+            file: "main.c",
+            arguments: &arguments,
+        });
+        match result {
+            Ok(_) => (None, false),
+            Err(NormalizeError::Invalid { argument, .. }) => (argument, false),
+            Err(NormalizeError::Unsupported { argument, .. }) => (argument, true),
+        }
+    };
+    assert_eq!(parse(&["-x"]), (Some(3), false));
+    assert_eq!(parse(&["-x", "c", "-x", "c", "main.c"]), (Some(5), false));
+    assert_eq!(parse(&["-x", "c++", "main.c"]), (Some(4), true));
+}
+
+#[test]
+fn distinguishes_standard_function_macro_lists_from_malformed_lists() {
+    for (supported_syntax, definition) in [
+        (true, "F()=0"),
+        (true, "F( )=0"),
+        (true, "F(x)=x"),
+        (true, "F(x, y)=x+y"),
+        (true, "F(...)=0"),
+        (true, "F(x, y, ...)=0"),
+        (false, "F(x-y)=x"),
+        (false, "F(x,)=x"),
+        (false, "F(,x)=x"),
+        (false, "F(x,,y)=x"),
+        (false, "F(x,x)=x"),
+        (false, "F(...,x)=x"),
+        (false, "F(x...,y)=x"),
+        (false, "F(x y)=x"),
+        (false, "F((x))=x"),
+        (false, "F(x=x"),
+        (false, "F(x))=x"),
+    ] {
+        let joined = format!("-D{definition}");
+        let prefix = ["clang", "-std=gnu17", "--target=arm-none-eabi", "main.c"];
+        for (tail, expected_at) in [
+            ([joined.as_str()].as_slice(), 4),
+            (["-D", definition].as_slice(), 5),
+        ] {
+            let args = [prefix.as_slice(), tail].concat();
+            let result = normalize(CompileEntry {
+                directory: "/project",
+                file: "main.c",
+                arguments: &args,
+            });
+            if supported_syntax {
+                assert!(
+                    matches!(result, Err(NormalizeError::Unsupported { argument: Some(at), value, .. }) if at == expected_at && value == definition),
+                    "{args:?}: {result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(NormalizeError::Invalid { argument: Some(at), .. }) if at == expected_at),
+                    "{args:?}: {result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn driver_basename_respects_posix_and_drive_absolute_path_syntax() {
+    for (driver, valid) in [
+        (r"/opt/tools/wrap\clang", false),
+        (r"/opt/with\literal/clang", true),
+        (r"/opt/tools/clang", true),
+        (r"C:\opt\tools\clang", true),
+        (r"D:\opt\tools/clang.exe", true),
+        (r"C:\opt\tools\wrapper", false),
+    ] {
+        let args = [driver, "-std=gnu17", "--target=arm-none-eabi", "main.c"];
+        let result = normalize(CompileEntry {
+            directory: "/project",
+            file: "main.c",
+            arguments: &args,
+        });
+        if valid {
+            assert!(result.is_ok(), "{driver:?}: {result:?}");
+        } else {
+            assert!(
+                matches!(result, Err(NormalizeError::Unsupported { argument: Some(0), value, .. }) if value == driver),
+                "{driver:?}: {result:?}"
+            );
+        }
+    }
 }
