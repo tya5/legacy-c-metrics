@@ -219,3 +219,6 @@ pub enum AstDiagnosticCode {
     AstError,
     UnresolvedOrigin,
 }
+
+#[cfg(test)]
+mod observed_effective_counts;
