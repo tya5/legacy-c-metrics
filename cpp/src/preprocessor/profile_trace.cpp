@@ -17,12 +17,14 @@
 #include "clang/Basic/TargetOptions.h"
 #include "clang/Frontend/CompilerInstance.h"
 #include "clang/Frontend/CompilerInvocation.h"
+#include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/HeaderSearchOptions.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Parse/ParseAST.h"
+#include "clang/Sema/Sema.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/VirtualFileSystem.h"
@@ -170,11 +172,18 @@ class TraceDiagnostics final : public DiagnosticConsumer {
 public:
   TraceDiagnostics(Array &pp, Array &ast) : pp(pp), ast(ast) {}
 
+  // Observe the diagnostic ID only during createTarget; forwarding is
+  // unchanged.
+  bool *unknownTargetDuringInitialization = nullptr;
+
   void HandleDiagnostic(DiagnosticsEngine::Level level,
                         const Diagnostic &info) override {
     DiagnosticConsumer::HandleDiagnostic(level, info);
     if (level < DiagnosticsEngine::Error)
       return;
+    if (unknownTargetDuringInitialization &&
+        info.getID() == diag::err_target_unknown_triple)
+      *unknownTargetDuringInitialization = true;
     llvm::SmallString<128> message;
     info.FormatDiagnostic(message);
     const auto id = info.getID();
@@ -246,6 +255,62 @@ void collectComplexity(ASTContext &ctx, ConditionalRanges conditions,
   }
 }
 
+ReplayInvocationSettings
+describeReplayInvocation(const CompilerInvocation &ci) {
+  const auto &headers = ci.getHeaderSearchOpts();
+  const auto &pp = ci.getPreprocessorOpts();
+  const auto &frontend = ci.getFrontendOpts();
+  ReplayInvocationSettings result{
+      ReplayInvocationSettings::Language::GnuC17,
+      {},
+      headers.UseBuiltinIncludes != 0,
+      headers.UseStandardSystemIncludes != 0,
+      headers.UseStandardCXXIncludes != 0,
+      pp.UsePredefines,
+      !pp.Includes.empty() || !pp.MacroIncludes.empty(),
+      !pp.RemappedFiles.empty() || !pp.RemappedFileBuffers.empty(),
+      !pp.ImplicitPCHInclude.empty() || !pp.ChainedIncludes.empty() ||
+          !pp.PCHThroughHeader.empty() || pp.PCHWithHdrStop ||
+          pp.PCHWithHdrStopCreate || pp.PrecompiledPreambleBytes.first != 0,
+      !frontend.ModuleMapFiles.empty() || !frontend.ModuleFiles.empty() ||
+          !headers.PrebuiltModuleFiles.empty() ||
+          !headers.PrebuiltModulePaths.empty(),
+      headers.EnablePrebuiltImplicitModules != 0,
+      headers.ImplicitModuleMaps != 0,
+      !headers.ModuleCachePath.empty(),
+      !headers.VFSOverlayFiles.empty()};
+  for (const auto &entry : headers.UserEntries)
+    result.requestedRoots.push_back(entry.Path);
+  return result;
+}
+
+ReplayPreprocessorSettings describeReplayPreprocessor(const Preprocessor &pp) {
+  const auto &lang = pp.getLangOpts();
+  ReplayPreprocessorSettings result{lang.LangStd == LangStandard::lang_gnu17,
+                                    lang.C17 != 0,
+                                    lang.GNUMode != 0,
+                                    lang.CPlusPlus != 0,
+                                    lang.ObjC != 0,
+                                    lang.Modules != 0,
+                                    lang.CPlusPlusModules != 0,
+                                    lang.ImplicitModules != 0,
+                                    lang.APINotesModules != 0,
+                                    {}};
+  using Kind = ReplaySearchRootKind;
+  for (const DirectoryLookup &root :
+       pp.getHeaderSearchInfo().search_dir_range()) {
+    auto kind = root.isNormalDir()   ? Kind::Directory
+                : root.isHeaderMap() ? Kind::HeaderMap
+                : root.isFramework() ? Kind::Framework
+                                     : Kind::Unknown;
+    auto name = root.getName();
+    result.roots.push_back(
+        {name.empty() ? std::nullopt : std::optional<std::string>(name.str()),
+         kind});
+  }
+  return result;
+}
+
 llvm::json::Object traceProfileImpl(const BuildProfile &profile,
                                     InternalOutput *output,
                                     ProfileReplayEvidence *replay = nullptr) {
@@ -275,8 +340,12 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
       invocation->getPreprocessorOpts().addMacroUndef(macro.name);
   }
 
-  if (replay)
+  if (replay) {
     invocation->getPreprocessorOpts().SourceDateEpoch = replay->sourceDateEpoch;
+    replay->settings.target.requestedTriple =
+        invocation->getTargetOpts().Triple;
+    replay->settings.invocation = describeReplayInvocation(*invocation);
+  }
 
   auto fs = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
   for (const auto &file : profile.files)
@@ -287,8 +356,33 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
     throw std::runtime_error("invalid virtual working directory");
   compiler.setInvocation(std::move(invocation));
   compiler.createDiagnostics(&consumer, false);
-  if (compiler.createTarget()) {
+  bool unknownTarget = false;
+  if (replay)
+    consumer.unknownTargetDuringInitialization = &unknownTarget;
+  const bool targetInitialized = compiler.createTarget();
+  consumer.unknownTargetDuringInitialization = nullptr;
+  if (replay) {
+    auto &targetEvidence = replay->settings.target;
+    using Initialization = ReplayTargetInitialization;
+    targetEvidence.initialization =
+        targetInitialized ? Initialization::Initialized
+        : unknownTarget   ? Initialization::ClangUnknownTriple
+                          : Initialization::FailedUnclassified;
+    if (targetInitialized)
+      targetEvidence.actualTriple = compiler.getTarget().getTriple().str();
+  }
+  if (targetInitialized) {
     compiler.createFileManager(fs);
+    if (replay) {
+      const auto &boundVfs = compiler.getFileManager().getVirtualFileSystem();
+      ReplayVfsSettings vfs{ReplayVfsBinding::Unconfirmed, {}};
+      if (&boundVfs == fs.get()) {
+        vfs.binding = ReplayVfsBinding::SnapshotInMemory;
+        if (auto cwd = fs->getCurrentWorkingDirectory())
+          vfs.workingDirectory = std::move(*cwd);
+      }
+      replay->settings.vfs = std::move(vfs);
+    }
     compiler.createSourceManager(compiler.getFileManager());
     auto &sm = compiler.getSourceManager();
     auto main = compiler.getFileManager().getFileRef(
@@ -303,11 +397,18 @@ llvm::json::Object traceProfileImpl(const BuildProfile &profile,
     pp.addPPCallbacks(std::make_unique<TraceCallbacks>(pp, events, conditions));
     if (output)
       definitionMacros.registerWith(pp);
-    if (replay)
+    if (replay) {
+      replay->settings.preprocessor = describeReplayPreprocessor(pp);
       registerReplayCallbacks(pp, *replay);
+    }
     compiler.createASTContext();
     compiler.setASTConsumer(std::make_unique<ASTConsumer>());
     compiler.createSema(TU_Complete, nullptr);
+    if (replay)
+      replay->settings.externalSources = ReplayExternalSources{
+          compiler.getASTContext().getExternalSource() != nullptr,
+          compiler.getSema().getExternalSource() != nullptr,
+          pp.getExternalSource() != nullptr};
     // ParseAST enters/consumes the main file. Do not run a separate lexer pass.
     ParseAST(compiler.getSema());
     pp.EndSourceFile();

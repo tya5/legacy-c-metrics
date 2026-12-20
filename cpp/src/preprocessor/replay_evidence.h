@@ -1,6 +1,8 @@
 #ifndef LCM_PROFILE_REPLAY_EVIDENCE_H
 #define LCM_PROFILE_REPLAY_EVIDENCE_H
 
+#include "preprocessor/replay_settings.h"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -107,6 +109,7 @@ struct ProfileReplayEvidence {
   std::vector<ReplayBuiltinUse<ReplayTimeBuiltin>> timeBuiltins;
   std::vector<ReplayBuiltinUse<ReplayFileBuiltin>> fileBuiltins;
   ReplaySourceLocationEvidence sourceLocation;
+  ReplayEffectiveSettings settings;
 };
 
 void registerReplayCallbacks(clang::Preprocessor &pp,

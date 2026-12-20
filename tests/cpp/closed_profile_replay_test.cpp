@@ -4,6 +4,8 @@
 #include "preprocessor/replay_evidence.h"
 #include "preprocessor/replay_qualification.h"
 
+#include "clang/Lex/HeaderMapTypes.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -890,6 +892,150 @@ static void f(void) {}
   }
 }
 
+void effectiveReplaySettings(const std::filesystem::path &hostFixtureDir) {
+  // #40: initialization evidence is independent of PP actions and #38.
+  const auto makeInput = [](StringRef source, StringRef map) {
+    auto input = profile(source, "#define PICK 1\n");
+    input.includeRoots = {"second", "missing", "plain", "map", "inc", "second"};
+    input.files.push_back({"second/h.h", "#define PICK 2\n"});
+    input.files.push_back({"plain", "not a directory or map"});
+    input.files.push_back({"map", map});
+    return input;
+  };
+  // Supply a valid but empty Apple header map from memory, not from the host.
+  const clang::HMapHeader header{clang::HMAP_HeaderMagicNumber,
+                                 clang::HMAP_HeaderVersion,
+                                 0,
+                                 sizeof(clang::HMapHeader) +
+                                     sizeof(clang::HMapBucket),
+                                 0,
+                                 1,
+                                 0};
+  const clang::HMapBucket bucket{};
+  std::string map(reinterpret_cast<const char *>(&header), sizeof(header));
+  map.append(reinterpret_cast<const char *>(&bucket), sizeof(bucket));
+  map.push_back('\0');
+  constexpr auto source = R"c(int f(int x) { return x ? 1 : 0; }
+#include <h.h>
+_Static_assert(PICK == 2, "effective angle order");
+_Static_assert(__STDC_VERSION__ == 201710L, "C17");
+_Static_assert(sizeof(void *) == 8 && __x86_64__, "explicit fixture target");
+typedef __typeof__(0) gnu_int;
+_Static_assert(sizeof(gnu_int) == 4, "GNU typeof");
+#pragma once
+)c";
+  const auto input = makeInput(source, map);
+  ProfileReplayEvidence replay;
+  using Init = ReplayTargetInitialization;
+  using Kind = ReplaySearchRootKind;
+  require(replay.settings.target.initialization == Init::NotAttempted &&
+              !replay.settings.invocation && !replay.settings.vfs &&
+              !replay.settings.preprocessor && !replay.settings.externalSources,
+          "fresh evidence does not claim any configured or effective settings");
+  const IndexedMain main(input.mainContent.str());
+  ProfileComplexity complexity, ordinary;
+  const auto trace = traceProfile(input, main, complexity, replay);
+  checkClean(trace, replay);
+  require(
+      trace == traceProfile(input, main, ordinary) &&
+          complexity.source.at(0).source.value ==
+              ordinary.source.at(0).source.value &&
+          complexity.source.at(0).difference.value ==
+              ordinary.source.at(0).difference.value &&
+          complexity.effective.at(0).evidence.exact() ==
+              ordinary.effective.at(0).evidence.exact() &&
+          complexity.effective.at(0).evidence.exact() == 2,
+      "recording settings leaves ordinary JSON and internal S/E/D unchanged");
+  const auto &settings = replay.settings;
+  require(settings.target.initialization == Init::Initialized &&
+              settings.target.requestedTriple == input.target &&
+              settings.target.actualTriple == input.target &&
+              settings.invocation && settings.vfs && settings.preprocessor &&
+              settings.externalSources,
+          "an explicit fixture target and all reached initialization stages "
+          "are recorded");
+  const auto &inv = *settings.invocation;
+  require(inv.requestedLanguage == ReplayInvocationSettings::Language::GnuC17 &&
+              !inv.builtinHeaders && !inv.systemHeaders &&
+              !inv.cxxSystemHeaders && inv.predefines && !inv.forcedIncludes &&
+              !inv.remaps && !inv.pchOrPreamble && !inv.explicitModuleInputs &&
+              !inv.prebuiltImplicitModules && !inv.implicitModuleMaps &&
+              !inv.moduleCachePathConfigured && !inv.vfsOverlays &&
+              settings.vfs->binding == ReplayVfsBinding::SnapshotInMemory &&
+              settings.vfs->workingDirectory == input.nativePath("."),
+          "configured options and actual memory binding, not inferred from "
+          "callback silence");
+  const auto &pp = *settings.preprocessor;
+  require(pp.gnu17Standard && pp.c17 && pp.gnuMode && !pp.cxx && !pp.objc &&
+              !pp.modules && !pp.cxxModules && pp.implicitModules &&
+              !pp.moduleApiNotes && !settings.externalSources->ast &&
+              !settings.externalSources->sema &&
+              !settings.externalSources->preprocessor,
+          "effective PP flags and external sources at initialization only");
+  std::vector<std::string> requested;
+  for (auto root : input.includeRoots)
+    requested.push_back(input.nativePath(root));
+
+  require(inv.requestedRoots == requested && pp.roots.size() == 3 &&
+              pp.roots[0].path == input.nativePath("second") &&
+              pp.roots[0].kind == Kind::Directory && !pp.roots[1].path &&
+              pp.roots[1].kind == Kind::HeaderMap &&
+              pp.roots[2].path == input.nativePath("inc") &&
+              pp.roots[2].kind == Kind::Directory,
+          "realized order omits missing, non-map file and duplicate roots but "
+          "retains a valid map");
+  const auto decision = assessClosedReplay(replay);
+  require(
+      replay.pragmaStarts.size() == 1 && !pp.modules &&
+          countFindings(decision.proofGaps, Gap::PragmaHandlerUnproven) == 1 &&
+          countFindings(decision.proofGaps, Gap::CapabilityAuditMissing) == 1,
+      "pragma beginnings remain independent of module settings and capability "
+      "audit");
+
+  auto invalid = input;
+  invalid.target = "unknown-unknown-unknown";
+  const auto failure = traceProfile(invalid, replay);
+  require(failure == traceProfile(invalid) && replay.run == ReplayRun::NotRun &&
+              settings.target.initialization == Init::ClangUnknownTriple &&
+              settings.target.requestedTriple == invalid.target &&
+              !settings.target.actualTriple && settings.invocation &&
+              !settings.vfs && !settings.preprocessor &&
+              !settings.externalSources,
+          "typed Clang rejection retains invocation but not stale success "
+          "evidence");
+  invalid.target.clear();
+  traceProfile(invalid, replay);
+  require(settings.target.requestedTriple.empty() &&
+              !settings.target.actualTriple &&
+              settings.target.initialization != Init::Initialized &&
+              !settings.preprocessor,
+          "missing explicit target does not fall back to the host");
+
+  // Start in a host directory with header.h, then do the same lookup before
+  // and after registration in the memory snapshot. No host file is written.
+  const auto originalCwd = std::filesystem::current_path();
+  require(std::filesystem::is_regular_file(hostFixtureDir / "header.h"),
+          "host-only sentinel must exist for the fallback contrast");
+  std::filesystem::current_path(hostFixtureDir);
+  auto probe = profile(R"c(#if !__has_include("header.h")
+#error expected a snapshot header
+#endif
+)c");
+  probe.includeRoots = {".", "inc"};
+  const auto missing = traceProfile(probe, replay);
+  require(replay.run == ReplayRun::EndedWithError && settings.vfs &&
+              replay.lookups.size() == 1 && !replay.lookups[0].resolvedPath &&
+              missing == traceProfile(probe),
+          "a host-only header is not substituted for the missing memory file");
+  probe.files.push_back({"header.h", "/* snapshot-only contents */"});
+  const auto registered = traceProfile(probe, replay);
+  std::filesystem::current_path(originalCwd);
+  checkClean(registered, replay);
+  require(replay.lookups.size() == 1 &&
+              replay.lookups[0].resolvedPath == "/project/header.h",
+          "the same probe succeeds after VFS registration");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -907,4 +1053,5 @@ int main(int argc, char **argv) {
   nextHeaderEvidence(argv[3]);
   sourceLocationBuiltinEvidence(argv[4]);
   negativeQualification();
+  effectiveReplaySettings(argv[4]);
 }
