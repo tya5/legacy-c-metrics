@@ -270,6 +270,12 @@ fn staged_profile_borrows_original_main_after_replacement_and_removal() {
         .unwrap();
 
     let owned = capture_main(&plan, "./src/main.c").unwrap();
+    assert_eq!(
+        owned
+            .display_path(&tree.0.canonicalize().unwrap())
+            .as_deref(),
+        Some(MAIN)
+    );
     assert_eq!(owned.bytes(), original);
     let replacement = tree.write("replacement.c", b"int replaced(void){return 77;}\n");
     fs::rename(replacement, &path).unwrap();

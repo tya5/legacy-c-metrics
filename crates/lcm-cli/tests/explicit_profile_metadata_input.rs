@@ -254,6 +254,12 @@ fn connects_metadata_capture_logical_assembly_and_engine_without_dependency_disc
     let plan = data.plan().unwrap();
     let dependencies: Vec<_> = data.dependency_keys().collect();
     let owned = capture_main(&plan, "./src/main.c").unwrap();
+    assert_eq!(
+        owned
+            .display_path(&fixture.0.canonicalize().unwrap())
+            .as_deref(),
+        Some(MAIN)
+    );
     let input = owned.capture_profile(&dependencies).unwrap();
     assert_eq!(
         input

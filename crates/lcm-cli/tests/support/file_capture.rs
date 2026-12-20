@@ -12,13 +12,28 @@ use std::{
 use super::{
     compile_entry::CompilePlan,
     explicit_vfs::{
-        AssembledInput, AssemblyError, ExplicitFile, ExplicitInputs, MAX_BYTES, MAX_FILES,
-        SyntheticId, assemble, logical_path,
+        AssembledInput, AssemblyError, ExplicitFile, ExplicitInputs, LogicalTree, MAX_BYTES,
+        MAX_FILES, SyntheticId, assemble, logical_path,
     },
 };
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DependencyOperation {
+    InspectLeafNoFollow,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("explicit dependency {key:?} missing during {operation:?}: {source}")]
+pub(super) struct MissingDependencyLeaf {
+    pub(super) key: String,
+    pub(super) operation: DependencyOperation,
+    pub(super) source: io::Error,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CaptureError {
+    #[error(transparent)]
+    MissingDependencyLeaf(MissingDependencyLeaf),
     #[error("invalid logical input: {0:?}")]
     Logical(AssemblyError),
     #[error("unsupported root spelling")]
@@ -118,13 +133,31 @@ fn checked_root(raw: &str) -> Result<PathBuf, CaptureError> {
     Ok(resolved)
 }
 
-fn open_listed(root: &Path, key: &str) -> Result<(PathBuf, File, Metadata), CaptureError> {
+fn open_listed(
+    root: &Path,
+    key: &str,
+    report_missing_dependency_leaf: bool,
+) -> Result<(PathBuf, File, Metadata), CaptureError> {
     let mut path = root.to_owned();
     let mut components = key.split('/').peekable();
     while let Some(component) = components.next() {
         path.push(component);
-        let meta = at(&path, fs::symlink_metadata(&path))?;
-        require_kind(&path, &meta, components.peek().is_some())?;
+        let is_parent = components.peek().is_some();
+        let meta = match fs::symlink_metadata(&path) {
+            Err(source)
+                if report_missing_dependency_leaf
+                    && !is_parent
+                    && source.kind() == io::ErrorKind::NotFound =>
+            {
+                return Err(CaptureError::MissingDependencyLeaf(MissingDependencyLeaf {
+                    key: key.to_owned(),
+                    operation: DependencyOperation::InspectLeafNoFollow,
+                    source,
+                }));
+            }
+            result => at(&path, result)?,
+        };
+        require_kind(&path, &meta, is_parent)?;
     }
     let file = at(&path, platform::open(&path))?;
     let meta = at(&path, file.metadata())?;
@@ -190,7 +223,7 @@ fn open_main<'plan, 'source>(
     key: String,
 ) -> Result<OwnedMain<'plan, 'source>, CaptureError> {
     let root = checked_root(plan.directory)?;
-    let (path, mut file, meta) = open_listed(&root, &key)?;
+    let (path, mut file, meta) = open_listed(&root, &key, false)?;
     let id = at(&path, platform::identity(&file, &meta))?;
     let bytes = read_file(&path, &mut file, &meta, MAX_BYTES)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| AssemblyError::InvalidUtf8(key.clone()))?;
@@ -242,6 +275,19 @@ impl OwnedMain<'_, '_> {
         &self.bytes
     }
 
+    /// Test-only display spelling: use the already checked root and logical
+    /// main key, without resolving the main again. This is not a contract for
+    /// aliases or host-specific canonical spellings.
+    pub(super) fn display_path(&self, display_root: &Path) -> Option<String> {
+        let path = self.root.join(&self.key);
+        let relative = path.strip_prefix(display_root).ok()?;
+        let parts = relative
+            .iter()
+            .map(|part| part.to_str())
+            .collect::<Option<Vec<_>>>()?;
+        (!parts.is_empty()).then(|| parts.join("/"))
+    }
+
     /// Accept only dependencies. Borrow the fixed main, so no failure here
     /// can consume it or cause the host main to be opened again.
     pub(super) fn capture_profile(
@@ -253,7 +299,17 @@ impl OwnedMain<'_, '_> {
         }
         let keys = normalized_keys(dependencies)?;
         check_unique(&keys, Some(&self.key))?;
-        self.finish_profile(&keys, 0, &include_roots(self.plan)?)
+        let roots = include_roots(self.plan)?;
+        // Structural errors must win before interpreting any leaf I/O result.
+        let mut tree = LogicalTree::default();
+        tree.insert_file(&self.key)?;
+        for key in &keys {
+            tree.insert_file(key)?;
+        }
+        for root in &roots {
+            tree.require_root(root)?;
+        }
+        self.finish_profile(&keys, 0, &roots, keys.len() == 1)
     }
 
     fn finish_profile(
@@ -261,6 +317,7 @@ impl OwnedMain<'_, '_> {
         keys: &[String],
         main_index: usize,
         roots: &[String],
+        report_missing_dependency_leaf: bool,
     ) -> Result<AssembledInput, CaptureError> {
         let mut bytes_left = self.bytes_left;
         let mut files = Vec::with_capacity(keys.len() + 1);
@@ -275,7 +332,8 @@ impl OwnedMain<'_, '_> {
             .chain(after.iter().map(Some));
         for (index, entry) in ordered.enumerate() {
             let (key, id, opened) = if let Some(key) = entry {
-                let (path, file, meta) = open_listed(&self.root, key)?;
+                let (path, file, meta) =
+                    open_listed(&self.root, key, report_missing_dependency_leaf)?;
                 let id = at(&path, platform::identity(&file, &meta))?;
                 (key.as_str(), id, Some((path, file, meta)))
             } else {
@@ -351,7 +409,7 @@ pub(super) fn capture(
     check_unique(&keys, None)?;
     keys.remove(main_index);
     let owned = open_main(plan, main)?;
-    owned.finish_profile(&keys, main_index, &roots)
+    owned.finish_profile(&keys, main_index, &roots, false)
 }
 
 #[cfg(unix)]

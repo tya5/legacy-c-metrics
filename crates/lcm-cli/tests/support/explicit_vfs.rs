@@ -111,10 +111,10 @@ enum NodeKind {
 /// Protect the full set of exact file and ancestor spellings against swaps
 /// under ASCII folding; this index is not used to resolve include names.
 #[derive(Default)]
-struct LogicalTree(BTreeMap<String, (String, NodeKind)>);
+pub(super) struct LogicalTree(BTreeMap<String, (String, NodeKind)>);
 
 impl LogicalTree {
-    fn insert_file(&mut self, path: &str) -> Result<(), AssemblyError> {
+    pub(super) fn insert_file(&mut self, path: &str) -> Result<(), AssemblyError> {
         self.insert_node(path, NodeKind::File)?;
         for (end, _) in path.match_indices('/') {
             self.insert_node(&path[..end], NodeKind::Directory)?;
@@ -143,6 +143,13 @@ impl LogicalTree {
                     return Err(AssemblyError::DuplicateFile(path.to_owned()));
                 }
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_root(&self, key: &str) -> Result<(), AssemblyError> {
+        if key != "." && !self.has_exact(key, NodeKind::Directory) {
+            return Err(AssemblyError::IncludeRootAbsent(key.to_owned()));
         }
         Ok(())
     }
@@ -210,9 +217,7 @@ pub(super) fn assemble(
     let mut include_roots = Vec::with_capacity(plan.include_roots.len());
     for root in &plan.include_roots {
         let key = logical_path(root, true)?;
-        if key != "." && !tree.has_exact(&key, NodeKind::Directory) {
-            return Err(AssemblyError::IncludeRootAbsent(key));
-        }
+        tree.require_root(&key)?;
         include_roots.push(key);
     }
     let macros = plan
