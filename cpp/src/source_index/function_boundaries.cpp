@@ -245,27 +245,55 @@ private:
   const Header &header;
 };
 
+enum class Role {
+  Group,
+  ControlCondition,
+  FunctionBody,
+  Compound,
+  Initializer,
+  Aggregate,
+  OpaqueBrace,
+  RecoveryBlock,
+};
+
+struct Frame {
+  tok::TokenKind closing;
+  Role role;
+
+  bool operator==(const Frame &other) const {
+    return closing == other.closing && role == other.role;
+  }
+};
+
+// Only carry lexical context that changes the role of a subsequent opener.
+// A non-control ')' does not prove that a type name preceded it.
+enum class OpenerContext {
+  Plain,
+  Control,
+  Initializer,
+  TagKeyword,
+  TagName,
+  AfterParen
+};
+
 struct State {
-  // Store expected closing tokens. Each arm starts with the same state; a
-  // replacement-list delimiter never enters this stack.
-  std::vector<tok::TokenKind> closing;
+  // Each arm starts with the same frames. Replacement-list delimiters never
+  // enter them, and an initializer brace is not a compound statement brace.
+  std::vector<Frame> frames;
+  OpenerContext context = OpenerContext::Plain;
   Header header;
   Path headerPath;
   bool splitHeader = false;
   bool initializer = false;
   std::optional<size_t> body;
+  std::optional<size_t> recoveryStart;
 
   void resetHeader() {
     header.clear();
     headerPath.clear();
     splitHeader = false;
     initializer = false;
-  }
-
-  bool operator==(const State &other) const {
-    return closing == other.closing && header == other.header &&
-           headerPath == other.headerPath && splitHeader == other.splitHeader &&
-           initializer == other.initializer && body == other.body;
+    context = OpenerContext::Plain;
   }
 };
 
@@ -289,11 +317,6 @@ struct Candidate {
 
 // A bound on distinct structural states, not on source arms or configurations.
 constexpr size_t kStructureStateLimit = 64;
-
-void addState(std::vector<State> &states, State state) {
-  if (std::find(states.begin(), states.end(), state) == states.end())
-    states.push_back(std::move(state));
-}
 
 class Scanner {
 public:
@@ -323,6 +346,8 @@ public:
           auto &body = candidates[*state.body];
           body.ambiguous = true;
           body.end = tokens.size() - 1;
+        } else if (state.recoveryStart) {
+          ambiguous(*state.recoveryStart, tokens.size() - 1);
         } else if (Declaration(tokens, state.header).definitionCandidate()) {
           ambiguous(state.header.front(), tokens.size() - 1);
         }
@@ -332,6 +357,42 @@ public:
   }
 
 private:
+  bool sameHeader(const Header &a, const Header &b) const {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [&](size_t x, size_t y) {
+                        return tokens[x].kind == tokens[y].kind &&
+                               tokens[x].spelling == tokens[y].spelling;
+                      });
+  }
+
+  void addState(std::vector<State> &set, State incoming) const {
+    for (auto &prior : set) {
+      if (prior.frames != incoming.frames ||
+          prior.context != incoming.context ||
+          prior.initializer != incoming.initializer ||
+          prior.body != incoming.body ||
+          !sameHeader(prior.header, incoming.header))
+        continue;
+
+      // Spelling and roles drive the scan; physical provenance drives whether
+      // a range/ID can be published. Coalescing states never heals a split.
+      prior.splitHeader |= incoming.splitHeader ||
+                           prior.header != incoming.header ||
+                           prior.headerPath != incoming.headerPath;
+      if (!incoming.header.empty() &&
+          incoming.header.front() < prior.header.front()) {
+        prior.header = std::move(incoming.header);
+        prior.headerPath = std::move(incoming.headerPath);
+      }
+      if (incoming.recoveryStart &&
+          (!prior.recoveryStart ||
+           *incoming.recoveryStart < *prior.recoveryStart))
+        prior.recoveryStart = incoming.recoveryStart;
+      return;
+    }
+    set.push_back(std::move(incoming));
+  }
+
   void directive(size_t i, llvm::StringRef word) {
     if (word == "if" || word == "ifdef" || word == "ifndef") {
       choices.push_back({i, states, {}, false, false});
@@ -374,7 +435,8 @@ private:
         // unknowable, retain its common function-shaped prefix and each
         // distinct delimiter state, not a product of spellings. No suffix is
         // selected and this prefix is never used as an output signature.
-        if (!exit.closing.empty() && exit.closing.front() == tok::r_paren) {
+        if (!exit.frames.empty() &&
+            exit.frames.front().closing == tok::r_paren) {
           const auto fork = std::lower_bound(exit.header.begin(),
                                              exit.header.end(), choice.start);
           Header prefix(exit.header.begin(), fork);
@@ -404,15 +466,14 @@ private:
     std::optional<size_t> opened;
     if (states.size() == 1) {
       auto &state = states.front();
-      token(state, i, state.closing.empty(), opened);
+      token(state, i, state.frames.empty(), opened);
       return;
     }
     std::vector<State> next;
     const bool atTopLevel =
         std::all_of(states.begin(), states.end(), [&](const State &s) {
-          return s.closing.empty() && !s.initializer &&
-                 s.header == states.front().header &&
-                 s.headerPath == states.front().headerPath;
+          return s.frames.empty() && !s.initializer &&
+                 sameHeader(s.header, states.front().header);
         });
     for (auto &state : states) {
       token(state, i, atTopLevel, opened);
@@ -421,10 +482,44 @@ private:
     states = std::move(next);
   }
 
+  static Role innerBrace(const State &state) {
+    switch (state.context) {
+    case OpenerContext::Initializer:
+      return Role::Initializer;
+    case OpenerContext::TagKeyword:
+    case OpenerContext::TagName:
+      return Role::Aggregate;
+    case OpenerContext::AfterParen:
+      return Role::OpaqueBrace;
+    default:
+      return Role::Compound;
+    }
+  }
+
+  static OpenerContext afterToken(const State &state,
+                                  const SourceToken &token) {
+    if (token.kind == tok::equal ||
+        (token.kind == tok::comma &&
+         state.frames.back().role == Role::Initializer))
+      return OpenerContext::Initializer;
+    if (token.kind == tok::raw_identifier) {
+      const auto word = token.spelling;
+      if (word == "if" || word == "while" || word == "for" || word == "switch")
+        return OpenerContext::Control;
+      if (isTag(word))
+        return OpenerContext::TagKeyword;
+      if (state.context == OpenerContext::TagKeyword && isName(token))
+        return OpenerContext::TagName;
+    }
+    return OpenerContext::Plain;
+  }
+
   void token(State &state, size_t i, bool atTopLevel,
              std::optional<size_t> &opened) {
-    const auto kind = tokens[i].kind;
-    if (state.closing.empty()) {
+    const auto &sourceToken = tokens[i];
+    const auto kind = sourceToken.kind;
+    auto brace = Role::Compound;
+    if (state.frames.empty()) {
       if (kind == tok::semi) {
         if (Declaration(tokens, state.header).oldStyleDeclaration())
           state.header.push_back(i);
@@ -443,30 +538,45 @@ private:
         state.resetHeader();
         state.initializer = true;
       }
-      // A top-level '=' identifies an object initializer. Its delimiters
-      // still need balancing, but its tokens are not a declarator.
-      if (!state.initializer) {
-        const Declaration declaration(tokens, state.header);
-        if (kind == tok::l_brace && !state.header.empty() &&
-            !declaration.aggregateBody()) {
-          const bool shaped = declaration.definitionCandidate();
-          beginBody(state, atTopLevel && shaped, opened);
-        } else {
-          if (state.header.empty())
-            state.headerPath = path;
-          state.header.push_back(i);
-          state.splitHeader |= !atTopLevel;
-        }
+      const Declaration declaration(tokens, state.header);
+      // Initializers and recovery blocks balance their own delimiters; neither
+      // supplies tokens to the next declarator. Aggregates, by contrast, still
+      // form part of their enclosing declaration after the matching brace.
+      if (state.initializer) {
+        brace = Role::Initializer;
+      } else if (kind == tok::l_brace && state.header.empty()) {
+        brace = Role::RecoveryBlock;
+        state.recoveryStart = i;
+      } else if (kind == tok::l_brace && !declaration.aggregateBody()) {
+        brace = Role::FunctionBody;
+        beginBody(state, atTopLevel && declaration.definitionCandidate(),
+                  opened);
+      } else {
+        brace = Role::Aggregate;
+        if (state.header.empty())
+          state.headerPath = path;
+        state.header.push_back(i);
+        state.splitHeader |= !atTopLevel;
       }
-    } else if (!state.body && !state.initializer) {
-      state.header.push_back(i);
+    } else {
+      brace = innerBrace(state);
+      if (!state.body && !state.initializer && !state.recoveryStart)
+        state.header.push_back(i);
     }
 
     if (const auto closing = closingFor(kind)) {
-      state.closing.push_back(*closing);
+      auto role = Role::Group;
+      if (kind == tok::l_brace)
+        role = brace;
+      else if (kind == tok::l_paren && state.context == OpenerContext::Control)
+        role = Role::ControlCondition;
+      state.frames.push_back({*closing, role});
+      state.context = role == Role::Initializer ? OpenerContext::Initializer
+                                                : OpenerContext::Plain;
     } else if (kind == tok::r_brace || kind == tok::r_paren ||
                kind == tok::r_square) {
-      if (state.closing.back() != kind) {
+      const auto frame = state.frames.back();
+      if (frame.closing != kind) {
         // Do not manufacture a resynchronization point from a mismatched token.
         if (state.body)
           candidates[*state.body].ambiguous = true;
@@ -474,13 +584,22 @@ private:
           state.splitHeader = true;
         return;
       }
-      state.closing.pop_back();
-      if (state.closing.empty() && state.body) {
+      state.frames.pop_back();
+      state.context = !state.frames.empty() && kind == tok::r_paren &&
+                              frame.role != Role::ControlCondition
+                          ? OpenerContext::AfterParen
+                          : OpenerContext::Plain;
+      if (frame.role == Role::FunctionBody) {
         auto &body = candidates[*state.body];
         body.ambiguous |= path != body.path || (body.end && *body.end != i);
         body.end = i;
         state.body.reset();
+      } else if (frame.role == Role::RecoveryBlock) {
+        state.recoveryStart.reset();
+        state.resetHeader();
       }
+    } else if (!state.frames.empty()) {
+      state.context = afterToken(state, sourceToken);
     }
   }
 
@@ -521,6 +640,8 @@ private:
       for (const auto &state : pending) {
         if (!state.header.empty())
           start = std::min(start, state.header.front());
+        if (state.recoveryStart)
+          start = std::min(start, *state.recoveryStart);
         if (state.body) {
           auto &body = candidates[*state.body];
           start = std::min(start, body.start);

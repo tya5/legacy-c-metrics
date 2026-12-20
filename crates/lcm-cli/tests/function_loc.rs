@@ -204,7 +204,7 @@ fn choice_limit_counts_only_distinct_structure_states() {
     assert_eq!(functions(&files[0])[0]["values"][0]["value"], 46);
     assert_eq!(files[1]["analysis_status"], "partial");
     assert_eq!(files[1]["values"][0]["metric_id"], "LOC");
-    assert_eq!(files[1]["values"][0]["value"], 77);
+    assert_eq!(files[1]["values"][0]["value"], 73);
     assert_eq!(functions(&files[1]).len(), 1);
     assert_eq!(functions(&files[1])[0]["name"], "kept");
     assert_eq!(files[2]["analysis_status"], "complete");
@@ -216,8 +216,68 @@ fn choice_limit_counts_only_distinct_structure_states() {
     assert_eq!(limit["path"], "state_limit.c");
     assert_eq!(
         limit["source_range"],
-        json!({"start": [2, 1], "end": [77, 34]})
+        json!({"start": [2, 1], "end": [73, 34]})
     );
     assert!(limit["message"].as_str().unwrap().contains("38:1"));
     assert_eq!(analyze(&paths), envelope);
+}
+
+/// Issue #12 review: equivalent spelling is one state, but not proof of a
+/// unique written signature; a balanced recovery block cannot prefix a new declaration.
+#[test]
+fn equivalent_headers_and_balanced_recovery_preserve_later_definitions() {
+    let paths = ["equivalent_headers.c", "macro_recovery.c"];
+    let envelope = analyze(&paths);
+    assert_eq!(envelope["status"], "partial");
+    let files = envelope["result"]["files"].as_array().unwrap();
+    for (file, name, line, end) in [(&files[0], "kept", 38, 28), (&files[1], "ok", 3, 26)] {
+        assert_eq!(file["analysis_status"], "partial");
+        let functions = functions(file);
+        assert_eq!(functions.len(), 1);
+        assert_eq!(functions[0]["name"], name);
+        assert_eq!(
+            functions[0]["source_range"],
+            json!({"start": [line, 1], "end": [line, end]})
+        );
+        assert_eq!(functions[0]["values"][0]["value"], 1);
+    }
+    let warnings = envelope["diagnostics"].as_array().unwrap();
+    assert_eq!(warnings.len(), 5);
+    for (warning, (file, start, end)) in warnings.iter().zip([
+        ("equivalent_headers.c", [1, 1], [37, 21]),
+        ("equivalent_headers.c", [40, 1], [44, 20]),
+        ("macro_recovery.c", [2, 1], [2, 16]),
+        ("macro_recovery.c", [4, 1], [4, 27]),
+        ("macro_recovery.c", [4, 29], [5, 36]),
+    ]) {
+        assert_eq!(warning["path"], file);
+        assert_eq!(warning["code"], "ambiguous_source_range");
+        assert_eq!(warning["source_range"], json!({"start": start, "end": end}));
+    }
+}
+
+/// ADR-001 and issue #12 review: local role ambiguity/choice need not make
+/// the enclosing physical function range ambiguous after the frames converge.
+#[test]
+fn differing_inner_brace_roles_can_have_a_common_outer_range() {
+    let envelope = analyze(&["brace_roles.c"]);
+    assert_eq!(envelope["status"], "complete");
+    assert_eq!(envelope["diagnostics"], json!([]));
+    let file = &envelope["result"]["files"][0];
+    assert_eq!(file["analysis_status"], "complete");
+    let records = functions(file);
+    let expected = [
+        ("different_roles", 1, 9),
+        ("pending_roles", 10, 19),
+        ("opaque_brace", 22, 25),
+    ];
+    assert_eq!(records.len(), expected.len());
+    for (record, (name, first, last)) in records.iter().zip(expected) {
+        assert_eq!(record["name"], name);
+        assert_eq!(
+            record["source_range"],
+            json!({"start": [first, 1], "end": [last, 1]})
+        );
+        assert_eq!(record["values"][0]["value"], last - first + 1);
+    }
 }

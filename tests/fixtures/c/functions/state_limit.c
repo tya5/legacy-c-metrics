@@ -32,15 +32,11 @@ int uncertain(void) {
   [a
 #endif
 #if G
-  (a
+  { ;
 #else
-  [a
+  int items[] = { 0
 #endif
-#if G
-  )
-#else
-  ]
-#endif
+  };
 #if F
   )
 #else

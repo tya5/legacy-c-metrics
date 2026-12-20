@@ -32,6 +32,18 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   inner compound block in the same function. There is one structural state
   at each join, and the function spans all 46 lines.
 - `state_limit.c`: seven binary choices each add either a `(` or `[` frame,
-  so after six there are 64 distinct stacks and at line 38 a 65th is needed.
-  `kept` on line 1 and the 77 physical lines remain; no function record is
-  inferred for the remainder from matching condition names or delimiters.
+  for the first six choices, giving 64 distinct stacks. The seventh choice
+  adds a brace in both arms, with different roles (compound/initializer), and
+  the same trailing opener context. At line 38 a 65th state is needed. `kept`
+  on line 1 and the 73 physical lines remain; no later function is inferred.
+- `equivalent_headers.c`: seven choices change the spelling's physical
+  positions but never the `const` tokens. The split declaration at lines
+  1–37 remains ambiguous, without triggering the limit. Only `kept` on line
+  38 is certain: `alternate` starts in two places (lines 40 and 42).
+- `macro_recovery.c`: the unmatched `)` on line 2 needs expansion to pair;
+  the explicit `{…}` balances independently. `ok` is [3,1]–[3,26] (one line).
+  An unclosed recovery block on lines 4–5 cannot prove another definition.
+- `brace_roles.c`: lines 1–9 open a compound or initializer at different
+  arm sites; lines 10–19 put the different context before a shared `{`.
+  Both ranges converge and are complete. `opaque_brace` spans lines 22–25:
+  the possible compound literal does not make its outer boundary ambiguous.
