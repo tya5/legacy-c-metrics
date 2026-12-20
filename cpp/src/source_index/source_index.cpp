@@ -123,7 +123,8 @@ SourceIndex indexSource(llvm::StringRef text) {
            spelling,
            {position(first, first == start ? firstLine : lineOf(first)),
             position(last, lastLine)},
-           commentAtLineStart || token.isAtStartOfLine()});
+           commentAtLineStart || token.isAtStartOfLine(),
+           first});
       commentAtLineStart = false;
     }
   }

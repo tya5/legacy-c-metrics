@@ -4,6 +4,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -46,12 +47,22 @@ struct BranchComplexity {
   std::optional<int64_t> value;
   std::optional<ComplexityFailure> failure;
 };
+// Zero-based starts of physical tokens, never presumed locations or the
+// inclusive ends of the corresponding SourceRange.
+struct DefinitionAnchors {
+  std::size_t declaration;
+  std::size_t name;
+  std::size_t bodyOpen;
+  std::size_t bodyClose;
+};
+
 struct SourceFunction {
   std::string name;
   std::string signature;
   std::vector<Position> conditionPath;
   SourceRange range;
   BranchComplexity complexity;
+  DefinitionAnchors anchors;
 };
 struct SourceDiagnostic {
   const char *code;

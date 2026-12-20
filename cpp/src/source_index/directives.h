@@ -14,6 +14,7 @@ struct SourceToken {
   llvm::StringRef spelling;
   SourceRange range;
   bool startOfLine;
+  std::size_t physicalStart;
 };
 
 enum class DirectiveKind {

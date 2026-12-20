@@ -13,16 +13,21 @@ set(CMAKE_INSTALL_RPATH_USE_LINK_PATH ON)
 # ADR-012: LLVM/Clang 18.1.8 is located through CMAKE_PREFIX_PATH.
 find_package(Clang 18.1.8 EXACT CONFIG REQUIRED)
 
+set(LCM_SOURCE_INDEX_SOURCES
+  src/source_index/source_index.cpp
+  src/source_index/directives.cpp
+  src/source_index/function_boundaries.cpp
+  src/source_index/source_complexity.cpp)
+set(LCM_FUNCTION_CORRESPONDENCE_SOURCE src/function_correspondence/correspondence.cpp)
+
 add_library(lcm_engine SHARED
   src/ffi/lcm_engine.cpp
   src/build_profile/build_profile.cpp
   src/preprocessor/profile_trace.cpp
   src/preprocessor/profile_location.cpp
   src/effective_ast/evidence.cpp
-  src/source_index/source_index.cpp
-  src/source_index/directives.cpp
-  src/source_index/function_boundaries.cpp
-  src/source_index/source_complexity.cpp)
+  ${LCM_SOURCE_INDEX_SOURCES}
+  ${LCM_FUNCTION_CORRESPONDENCE_SOURCE})
 target_include_directories(lcm_engine
   PUBLIC include
   PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
@@ -45,19 +50,21 @@ if(LCM_BUILD_SOURCE_TESTS)
   enable_testing()
   # The native tests exercise internal source-index entry points without
   # exporting them from the shared library or changing the C ABI.
-  add_executable(lcm_source_complexity_test
-    ../tests/cpp/source_complexity_test.cpp
-    src/source_index/source_index.cpp
-    src/source_index/directives.cpp
-    src/source_index/function_boundaries.cpp
-    src/source_index/source_complexity.cpp)
-  target_include_directories(lcm_source_complexity_test
-    PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
-  target_compile_definitions(lcm_source_complexity_test PRIVATE ${LLVM_DEFINITIONS})
-  if(NOT LLVM_ENABLE_RTTI)
-    target_compile_options(lcm_source_complexity_test PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/GR-,-fno-rtti>)
-  endif()
-  target_link_libraries(lcm_source_complexity_test PRIVATE clangLex clangBasic LLVMSupport)
+  function(lcm_source_test target source)
+    add_executable(${target} ${source} ${LCM_SOURCE_INDEX_SOURCES} ${ARGN})
+    target_include_directories(${target}
+      PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
+    target_compile_definitions(${target} PRIVATE ${LLVM_DEFINITIONS})
+    if(NOT LLVM_ENABLE_RTTI)
+      target_compile_options(${target} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/GR-,-fno-rtti>)
+    endif()
+    target_link_libraries(${target} PRIVATE clangLex clangBasic LLVMSupport)
+  endfunction()
+
+  lcm_source_test(lcm_source_complexity_test ../tests/cpp/source_complexity_test.cpp)
+  lcm_source_test(lcm_function_correspondence_test ../tests/cpp/function_correspondence_test.cpp
+    ${LCM_FUNCTION_CORRESPONDENCE_SOURCE})
   add_test(NAME source_complexity
     COMMAND lcm_source_complexity_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c")
+  add_test(NAME function_correspondence COMMAND lcm_function_correspondence_test)
 endif()

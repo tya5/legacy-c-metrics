@@ -311,6 +311,7 @@ struct Candidate {
   size_t open;
   Path path;
   std::string name;
+  std::optional<size_t> nameToken;
   std::string signature;
   std::optional<size_t> end;
   bool ambiguous = false;
@@ -604,10 +605,12 @@ private:
     bool split =
         state.splitHeader || state.headerPath != path || !unambiguousShape;
     if (!opened) {
-      Candidate body{start, open, path, {}, {}, std::nullopt, split};
+      Candidate body{start,        open, path,         {},
+                     std::nullopt, {},   std::nullopt, split};
       if (!split) {
         if (auto name = declaration.supportedName()) {
-          body.name = declaration.at(*name).spelling.str();
+          body.nameToken = state.header[*name];
+          body.name = tokens[*body.nameToken].spelling.str();
           for (size_t token : state.header) {
             if (!body.signature.empty())
               body.signature += ' ';
@@ -682,11 +685,16 @@ private:
         std::vector<Position> conditionPath;
         for (size_t arm : body.path)
           conditionPath.push_back(tokens[arm].range.start);
-        result.functions.push_back(
-            {std::move(body.name), std::move(body.signature),
-             std::move(conditionPath), range(body.start, *body.end),
-             scanBranchComplexity(
-                 tokens.slice(body.open, *body.end - body.open + 1))});
+        result.functions.push_back({std::move(body.name),
+                                    std::move(body.signature),
+                                    std::move(conditionPath),
+                                    range(body.start, *body.end),
+                                    scanBranchComplexity(tokens.slice(
+                                        body.open, *body.end - body.open + 1)),
+                                    {tokens[body.start].physicalStart,
+                                     tokens[*body.nameToken].physicalStart,
+                                     tokens[body.open].physicalStart,
+                                     tokens[*body.end].physicalStart}});
       }
     }
     auto byStart = [](const auto &a, const auto &b) {
