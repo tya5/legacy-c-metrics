@@ -3,10 +3,13 @@ mod profile_input;
 mod source_list;
 
 #[cfg(test)]
+mod output_tests;
+
+#[cfg(test)]
 #[path = "../tests/support/capture_fixture.rs"]
 mod capture_fixture;
 
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -19,6 +22,7 @@ const EXIT_USAGE: u8 = 10;
 const EXIT_ANALYSIS: u8 = 20;
 /// 保存・出力エラーの終了コード。
 const EXIT_OUTPUT: u8 = 40;
+const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Parser)]
 #[command(name = "lcm", version, about = "legacy-c-metrics")]
@@ -147,11 +151,24 @@ fn success_envelope<T: Serialize>(
 }
 
 fn write_envelope(envelope: &serde_json::Value, exit: u8) -> ExitCode {
-    let mut stdout = std::io::stdout().lock();
-    match write_document(&mut stdout, envelope) {
+    emit_envelope(std::io::stdout().lock(), std::io::stderr(), envelope, exit)
+}
+
+fn emit_envelope(
+    stdout: impl Write,
+    mut stderr: impl Write,
+    envelope: &serde_json::Value,
+    exit: u8,
+) -> ExitCode {
+    let mut stdout = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
+    let result = write_document(&mut stdout, envelope).and_then(|()| stdout.flush());
+    // In particular, a failed write can leave bytes pending. Disarm BufWriter's
+    // drop flush so we neither retry the pending bytes nor append an envelope.
+    let _ = stdout.into_parts();
+    match result {
         Ok(()) => ExitCode::from(exit),
         Err(err) => {
-            eprintln!("lcm: failed to write output: {err}");
+            let _ = writeln!(stderr, "lcm: failed to write output: {err}");
             ExitCode::from(EXIT_OUTPUT)
         }
     }
