@@ -42,11 +42,13 @@ jobs:
         uses: mamba-org/setup-micromamba@v2
         with:
           environment-name: lcm-llvm
+          # Windows LLVMSupport exports ZLIB::ZLIB; libzlib alone lacks development files.
           create-args: >-
             clangdev=18.1.8
             llvmdev=18.1.8
             cmake
             ninja
+            ${{ runner.os == 'Windows' && 'zlib' || '' }}
           condarc: |
             channels:
               - conda-forge
