@@ -421,10 +421,95 @@ void combinedChannelsStayIndependent() {
           "frontend initialization failure is unobserved, not a zero result");
 }
 
+void activePragmaStarts(const std::filesystem::path &root) {
+  // #35: compare the bounded start stream against real frontend effects;
+  // neither a clean run nor a start identifies the executed handler.
+  using Kind = ReplayPragmaIntroducer;
+  const auto bytes = readFixture(root / "main.c");
+  const auto header = readFixture(root / "once.h");
+  const auto withDependency = [&](StringRef main) {
+    auto input = profile(main, header);
+    input.files.push_back({"inc/dep.h", "#error dependency was entered\n"});
+    return input;
+  };
+  const IndexedMain source(bytes);
+  const auto input = withDependency(source.bytes());
+  ProfileReplayEvidence replay;
+  ProfileComplexity complexity;
+  const auto trace = traceProfile(input, source, complexity, replay);
+  checkClean(trace, replay);
+  require(
+      trace == traceProfile(input) && complexity.astObserved &&
+          complexity.effective.size() == 1 &&
+          complexity.effective[0].evidence.exact() == 1 &&
+          complexity.source.at(0).difference.value == 0,
+      "observing starts does not change normal trace or exact internal E/D");
+  require(replay.lookups.size() == 2 &&
+              replay.lookups[0].kind == ReplayLookupKind::Include &&
+              replay.lookups[1].kind == ReplayLookupKind::Include &&
+              replay.lookups[0].lookupName == "h.h" &&
+              replay.lookups[1].lookupName == "h.h",
+          "dependency searches have no inclusion/probe event");
+
+  const StringRef main = "/project/src/main.c";
+  const StringRef h = "/project/inc/h.h";
+  const auto &starts = replay.pragmaStarts;
+  require(starts.size() == 5,
+          "observe active starts only, including one entered header");
+  const auto direct = [&](std::size_t index, Kind kind, StringRef file,
+                          std::size_t offset) {
+    const auto &start = starts[index];
+    return start.introducer == kind &&
+           at(start.location.spelling, file, offset) &&
+           at(start.location.expansion, file, offset);
+  };
+  require(direct(0, Kind::HashPragma, h, 0) &&
+              direct(1, Kind::HashPragma, main,
+                     bytes.find("#pragma GCC dependency \"dep.h\"")) &&
+              direct(2, Kind::CPragmaOperator, main,
+                     bytes.find("_Pragma(\"GCC diagnostic push\")")),
+          "direct introducers have physical spelling and expansion");
+  require(
+      starts[3].introducer == Kind::CPragmaOperator &&
+          at(starts[3].location.spelling, main, bytes.find("_Pragma(s)")) &&
+          at(starts[3].location.expansion, main,
+             bytes.find("OUTER(\"GCC dependency \\\"dep.h")) &&
+          starts[4].introducer == Kind::CPragmaOperator &&
+          !starts[4].location.spelling &&
+          at(starts[4].location.expansion, main, bytes.find("JOIN(_Pr, agma)")),
+      "macro spelling and outer expansion differ; pasted spelling is unknown");
+
+  const auto checkError = [&](const char *suffix, std::size_t expectedStarts) {
+    const IndexedMain broken(bytes + suffix);
+    const auto bad = withDependency(broken.bytes());
+    const auto failed = traceProfile(bad, broken, complexity, replay);
+    require(
+        failed == traceProfile(bad) &&
+            failed.getString("pp_status") == StringRef("partial") &&
+            replay.run == ReplayRun::EndedWithError &&
+            replay.pragmaStarts.size() == expectedStarts &&
+            replay.lookups.size() == 2 && !complexity.astObserved &&
+            complexity.effective.empty() &&
+            !complexity.source.at(0).difference.value,
+        "PP failure keeps the observed prefix without AST/E or new lookups");
+  };
+  checkError("#pragma GCC dependency \"absent.h\"\n", 6);
+  require(direct(5, Kind::HashPragma, main, bytes.size()),
+          "failed dependency reached the hash start before lookup");
+  checkError(R"c(OUTER("GCC dependency \"absent.h\"")
+)c",
+             6);
+  require(starts[5].introducer == Kind::CPragmaOperator &&
+              at(starts[5].location.expansion, main, bytes.size()),
+          "failed dependency through a macro reached the operator start");
+  checkError("_Pragma(1)\n", 5);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
-  require(argc == 2, "pass the combined profile fixture directory");
+  require(argc == 3,
+          "pass the combined and pragma profile fixture directories");
   fixedTime();
   lookups();
   pathShapesAndProbeOnly();
@@ -432,4 +517,5 @@ int main(int argc, char **argv) {
   namesAndPhysicalLocations();
   fixedTimeSelectsBothChannels(argv[1]);
   combinedChannelsStayIndependent();
+  activePragmaStarts(argv[2]);
 }

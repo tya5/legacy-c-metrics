@@ -56,6 +56,19 @@ template <typename Kind> struct ReplayBuiltinUse {
   ReplayLocations invocation;
 };
 
+// The introducer only, not a handler name, dispatch, effect or lookup result.
+enum class ReplayPragmaIntroducer {
+  HashPragma,
+  CPragmaOperator,
+  MsPragmaOperator
+};
+
+struct ReplayPragmaStart {
+  ReplayPragmaIntroducer introducer;
+  // Clang reports the '#' or operator token, not the pragma payload.
+  ReplayLocations location;
+};
+
 // Describes the frontend run, not completeness of dependency discovery.
 // Even an error-free run supplies only the callbacks listed below.
 enum class ReplayRun { NotRun, EndedWithoutError, EndedWithError };
@@ -65,6 +78,7 @@ struct ProfileReplayEvidence {
   std::uint64_t sourceDateEpoch = replaySourceDateEpoch;
   ReplayRun run = ReplayRun::NotRun;
   std::vector<ReplayLookup> lookups;
+  std::vector<ReplayPragmaStart> pragmaStarts;
   std::vector<ReplayBuiltinUse<ReplayTimeBuiltin>> timeBuiltins;
   std::vector<ReplayBuiltinUse<ReplayFileBuiltin>> fileBuiltins;
 };

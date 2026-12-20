@@ -69,6 +69,26 @@ public:
     lookup(ReplayLookupKind::HasInclude, name, angled, {}, operand, file);
   }
 
+  void PragmaDirective(SourceLocation loc,
+                       PragmaIntroducerKind introducer) override {
+    // LLVM 18.1.8 calls this before checking PragmasEnabled and before
+    // namespace/handler dispatch. Do not interpret it as a handler event.
+    const auto record = [&](ReplayPragmaIntroducer kind) {
+      evidence.pragmaStarts.push_back({kind, locations(sm, loc)});
+    };
+    switch (introducer) {
+    case PIK_HashPragma:
+      record(ReplayPragmaIntroducer::HashPragma);
+      break;
+    case PIK__Pragma:
+      record(ReplayPragmaIntroducer::CPragmaOperator);
+      break;
+    case PIK___pragma:
+      record(ReplayPragmaIntroducer::MsPragmaOperator);
+      break;
+    }
+  }
+
   void MacroExpands(const Token &name, const MacroDefinition &definition,
                     clang::SourceRange, const MacroArgs *) override {
     if (!definition.getMacroInfo()->isBuiltinMacro())
