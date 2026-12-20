@@ -65,7 +65,7 @@ fn reserved_name(component: &str) -> bool {
     )
 }
 
-fn logical_path(path: &str, directory: bool) -> Result<String, AssemblyError> {
+pub(super) fn logical_path(path: &str, directory: bool) -> Result<String, AssemblyError> {
     let invalid = || AssemblyError::InvalidPath(path.to_owned());
     if path.is_empty() || path.starts_with('/') {
         return Err(invalid());

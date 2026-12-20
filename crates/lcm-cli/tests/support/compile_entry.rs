@@ -21,7 +21,7 @@ pub(super) struct CompilePlan<'a> {
     pub(super) macros: Vec<MacroOp<'a>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MacroOp<'a> {
     Define { name: &'a str, value: &'a str },
     Undef(&'a str),
