@@ -2,10 +2,10 @@
 //! No filesystem, driver, wire types, or CLI options belong in this stage.
 
 #[derive(Debug)]
-pub(super) struct CompileEntry<'a> {
+pub(super) struct CompileEntry<'a, 'args> {
     pub(super) directory: &'a str,
     pub(super) file: &'a str,
-    pub(super) arguments: &'a [&'a str],
+    pub(super) arguments: &'args [&'a str],
 }
 
 /// An invocation in the supported GNU C17 subset, not a resolved profile.
@@ -176,7 +176,9 @@ fn singleton(seen: &mut bool, at: usize) -> Result<(), NormalizeError<'static>> 
     }
 }
 
-pub(super) fn normalize(entry: CompileEntry<'_>) -> Result<CompilePlan<'_>, NormalizeError<'_>> {
+pub(super) fn normalize<'a>(
+    entry: CompileEntry<'a, '_>,
+) -> Result<CompilePlan<'a>, NormalizeError<'a>> {
     if !absolute_directory(entry.directory) {
         return Err(invalid(None, "directory must be an explicit absolute path"));
     }

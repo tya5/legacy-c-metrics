@@ -55,6 +55,11 @@ fn separators(path: &str) -> Cow<'_, str> {
     }
 }
 
+/// Pure spelling check shared by metadata and capture; performs no I/O.
+pub(super) fn relative_key(path: &str, directory: bool) -> Result<String, AssemblyError> {
+    logical_path(&separators(path), directory)
+}
+
 fn root_path(raw: &str) -> Result<PathBuf, CaptureError> {
     let root = separators(raw);
     let prefix = if cfg!(windows) {
@@ -159,21 +164,20 @@ pub(super) fn capture(
     if listed.len() > MAX_FILES {
         return Err(AssemblyError::FileLimit.into());
     }
-    let relative = |path: &str, directory| logical_path(&separators(path), directory);
-    let main = relative(user_main, false)?;
-    let entry = relative(plan.entry_file, false)?;
-    let argv = relative(plan.argv_input, false)?;
+    let main = relative_key(user_main, false)?;
+    let entry = relative_key(plan.entry_file, false)?;
+    let argv = relative_key(plan.argv_input, false)?;
     if main != entry || main != argv {
         return Err(AssemblyError::MainMismatch.into());
     }
     let roots = plan
         .include_roots
         .iter()
-        .map(|path| relative(path, true))
+        .map(|path| relative_key(path, true))
         .collect::<Result<Vec<_>, _>>()?;
     let keys = listed
         .iter()
-        .map(|path| relative(path, false))
+        .map(|path| relative_key(path, false))
         .collect::<Result<Vec<_>, _>>()?;
     if !keys.contains(&main) {
         return Err(AssemblyError::MissingMain(main).into());

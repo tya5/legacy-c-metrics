@@ -5,13 +5,12 @@ mod explicit_vfs;
 #[path = "support/file_capture.rs"]
 mod file_capture;
 
-use std::{
-    fs,
-    io::Cursor,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
-};
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
 
+use std::{fs, io::Cursor, path::Path};
+
+use capture_fixture::Fixture;
 use compile_entry::{CompileEntry, normalize};
 use explicit_vfs::{AssembledInput, AssemblyError, MAX_BYTES, MAX_FILES};
 use file_capture::{CaptureError, capture, read_bounded};
@@ -19,41 +18,6 @@ use lcm_cpp_bridge::{Engine, ProfileDiagnosticCode, ProfileStatus};
 
 const MAIN: &str = "src/main.c";
 const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        static SEQ: AtomicUsize = AtomicUsize::new(0);
-        // A test owns its uniquely created directory; never reuse an existing
-        // candidate even if a prior process left it behind.
-        loop {
-            let path = std::env::temp_dir().join(format!(
-                "lcm-capture-{}-{}",
-                std::process::id(),
-                SEQ.fetch_add(1, Ordering::Relaxed)
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => panic!("cannot create fixture: {e}"),
-            }
-        }
-    }
-
-    fn write(&self, name: &str, contents: &[u8]) -> PathBuf {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, contents).unwrap();
-        path
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn run(
     root: &Path,
