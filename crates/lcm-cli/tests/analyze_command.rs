@@ -85,7 +85,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 1);
+    assert_eq!(snapshot["snapshot_schema_version"], 2);
     assert_eq!(
         snapshot["tool"],
         json!({
@@ -121,36 +121,47 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         file_path.to_str().unwrap(),
     ]);
     let file = &json["result"]["files"][0];
-    let ids = |values: &Value| -> BTreeSet<String> {
-        values
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|value| value["metric_id"].as_str().unwrap().to_owned())
-            .collect()
-    };
-    let file_ids = ids(&file["values"]);
-    let expected_file = [
-        "LOC",
-        "BLOC",
-        "CLOC",
-        "SLOC",
-        "PP_BRANCH_COUNT",
-        "PP_ELIF_COUNT",
-        "PP_DEPTH",
-        "P_COMPLEXITY",
-    ]
-    .map(str::to_owned)
-    .into();
-    assert_eq!(file_ids, expected_file);
+    let assert_values =
+        |entity: &Value, kind: &str, entity_id: &Value, expected: &[(&str, &str)]| {
+            let mut ids = BTreeSet::new();
+            for value in entity["values"].as_array().unwrap() {
+                let id = value["metric_id"].as_str().unwrap();
+                assert!(ids.insert(id.to_owned()), "duplicate {id} for {entity_id}");
+                let (_, scope) = expected.iter().find(|(key, _)| *key == id).unwrap();
+                assert_eq!(value["scope"], *scope);
+                assert_eq!(value["entity_kind"], kind);
+                assert_eq!(&value["entity_id"], entity_id);
+            }
+            assert_eq!(ids.len(), expected.len());
+            ids
+        };
+    let mut emitted = assert_values(
+        file,
+        "file",
+        &file["path"],
+        &[
+            ("LOC", "S"),
+            ("BLOC", "S"),
+            ("CLOC", "S"),
+            ("SLOC", "S"),
+            ("PP_BRANCH_COUNT", "P"),
+            ("PP_ELIF_COUNT", "P"),
+            ("PP_DEPTH", "P"),
+            ("P_COMPLEXITY", "P"),
+        ],
+    );
     let functions = file["functions"].as_array().unwrap();
     assert!(!functions.is_empty());
-    let mut emitted = file_ids;
     for function in functions {
-        let function_ids = ids(&function["values"]);
-        assert_eq!(function_ids, ["FUNCTION_LOC".to_owned()].into());
-        emitted.extend(function_ids);
+        emitted.extend(assert_values(
+            function,
+            "function",
+            &function["id"],
+            &[("FUNCTION_LOC", "S"), ("S_COMPLEXITY", "S")],
+        ));
     }
+    let empty = analyze_ok(&["empty.c"]);
+    assert_eq!(empty["result"]["files"][0]["functions"], json!([]));
     let implemented: BTreeSet<String> = lcm_core::catalog()
         .metrics
         .iter()

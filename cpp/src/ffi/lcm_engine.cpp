@@ -10,15 +10,17 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SHA256.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <stdexcept>
 #include <string>
 
 namespace {
 
 constexpr int64_t kRequestVersion = 2;
-constexpr int64_t kResultVersion = 5;
+constexpr int64_t kResultVersion = 6;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -30,22 +32,61 @@ lcm_status makeStatus(int32_t code, const char *message) {
   return lcm_status{code, message};
 }
 
-// The internal result carries either a numeric result or an explicit reason,
-// never a placeholder count for a metric that could not be determined.
+// An unknown measurement never has a numeric value on the wire.
+llvm::json::Object availableMeasurement(int64_t value) {
+  return llvm::json::Object{{"status", "available"}, {"value", value}};
+}
+
+llvm::json::Object unknownMeasurement(const char *reason) {
+  return llvm::json::Object{{"status", "unknown"}, {"reason", reason}};
+}
+
 llvm::json::Object sourceMetricValue(llvm::StringRef id, llvm::StringRef scope,
                                      int64_t value,
                                      const char *reason = nullptr) {
-  llvm::json::Object measurement;
-  if (reason) {
-    measurement["status"] = "unknown";
-    measurement["reason"] = reason;
-  } else {
-    measurement["status"] = "available";
-    measurement["value"] = value;
-  }
   return llvm::json::Object{{"metric_id", id},
                             {"scope", scope},
-                            {"measurement", std::move(measurement)}};
+                            {"measurement", reason
+                                                ? unknownMeasurement(reason)
+                                                : availableMeasurement(value)}};
+}
+
+struct ComplexityFailureReport {
+  const char *reason;
+  const char *code;
+  const char *message;
+};
+
+ComplexityFailureReport complexityFailure(lcm::ComplexityFailureKind kind) {
+  using Kind = lcm::ComplexityFailureKind;
+  switch (kind) {
+  case Kind::UnprovenSyntax:
+    return {"unproven_source_structure", "source_complexity_unproven_syntax",
+            "Cannot prove S_COMPLEXITY for this function's source syntax"};
+  case Kind::VaryingRole:
+    return {"unproven_source_structure", "source_complexity_varying_role",
+            "A token's structural role for S_COMPLEXITY varies across "
+            "conditional arms"};
+  case Kind::StateLimit:
+    return {"analysis_limit_exceeded", "source_complexity_state_limit",
+            "S_COMPLEXITY exceeded the source state limit"};
+  case Kind::FrameLimit:
+    return {"analysis_limit_exceeded", "source_complexity_frame_limit",
+            "S_COMPLEXITY exceeded the source frame budget"};
+  }
+  throw std::logic_error("invalid source complexity failure kind");
+}
+
+llvm::json::Object
+sourceComplexity(const lcm::BranchComplexity &metric,
+                 std::vector<lcm::SourceDiagnostic> &diagnostics) {
+  if (metric.value.has_value() == metric.failure.has_value())
+    throw std::logic_error("invalid source complexity measurement");
+  if (metric.value)
+    return availableMeasurement(*metric.value);
+  const auto report = complexityFailure(metric.failure->kind);
+  diagnostics.push_back({report.code, report.message, metric.failure->range});
+  return unknownMeasurement(report.reason);
 }
 
 lcm_status analyze(const char *requestJson, char **resultJson) {
@@ -120,12 +161,20 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     llvm::json::Array path;
     for (auto arm : function.conditionPath)
       path.push_back(position(arm));
-    functions.push_back(
-        llvm::json::Object{{"name", function.name},
-                           {"signature", function.signature},
-                           {"condition_path", std::move(path)},
-                           {"source_range", range(function.range)}});
+    functions.push_back(llvm::json::Object{
+        {"name", function.name},
+        {"signature", function.signature},
+        {"condition_path", std::move(path)},
+        {"source_range", range(function.range)},
+        {"s_complexity",
+         sourceComplexity(function.complexity, source.diagnostics)}});
   }
+  // These are common source-only diagnostics, independent of a profile's
+  // PP and AST status. Keep the existing source order (including ties).
+  std::stable_sort(source.diagnostics.begin(), source.diagnostics.end(),
+                   [](const auto &a, const auto &b) {
+                     return a.range.start < b.range.start;
+                   });
   llvm::json::Array diagnostics;
   for (const auto &diagnostic : source.diagnostics)
     diagnostics.push_back(

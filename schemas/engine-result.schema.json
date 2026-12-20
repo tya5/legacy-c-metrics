@@ -35,8 +35,7 @@
     },
     "result_version": {
       "type": "integer",
-      "format": "uint32",
-      "minimum": 0
+      "const": 6
     },
     "values": {
       "type": "array",
@@ -191,6 +190,10 @@
         "ambiguous_source_range",
         "unsupported_source_function_declarator",
         "source_structure_state_limit",
+        "source_complexity_unproven_syntax",
+        "source_complexity_varying_role",
+        "source_complexity_state_limit",
+        "source_complexity_frame_limit",
         "malformed_pp_conditional",
         "unsupported_pp_conditional"
       ]
@@ -234,6 +237,9 @@
         "name": {
           "type": "string"
         },
+        "s_complexity": {
+          "$ref": "#/$defs/Measurement"
+        },
         "signature": {
           "type": "string"
         },
@@ -246,7 +252,8 @@
         "name",
         "signature",
         "condition_path",
-        "source_range"
+        "source_range",
+        "s_complexity"
       ]
     },
     "EngineValue": {
@@ -695,6 +702,8 @@
         "unsupported_compiler_flag",
         "unsupported_language_extension",
         "ambiguous_source_range",
+        "unproven_source_structure",
+        "analysis_limit_exceeded",
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable"

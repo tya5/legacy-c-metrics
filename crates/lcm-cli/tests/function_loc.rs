@@ -20,6 +20,17 @@ fn functions(file: &Value) -> &[Value] {
     file["functions"].as_array().unwrap()
 }
 
+fn function_metric<'a>(record: &'a Value, id: &str) -> &'a Value {
+    let mut matching = record["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|value| value["metric_id"] == id);
+    let value = matching.next().expect("missing function metric");
+    assert!(matching.next().is_none(), "duplicate {id}");
+    value
+}
+
 /// ADR-004: start at the declaration, not the name; close inclusively; ignore non-definitions.
 #[test]
 fn function_records_match_physical_ranges() {
@@ -37,12 +48,12 @@ fn function_records_match_physical_ranges() {
         assert_eq!(record["name"], name);
         assert_eq!(record["source_range"], json!({"start": start, "end": end}));
         assert_eq!(
-            record["values"],
-            json!([{
+            *function_metric(record, "FUNCTION_LOC"),
+            json!({
                 "metric_id": "FUNCTION_LOC", "value": loc, "availability": "available",
                 "unavailable_reason": null, "build_profile_id": null, "formula_version": "FUNCTION_LOC/v1",
                 "entity_id": record["id"], "entity_kind": "function", "scope": "S"
-            }])
+            })
         );
     }
 }
@@ -66,7 +77,7 @@ fn choice_arms_have_distinct_stable_ids() {
         assert_eq!(record["name"], name);
         assert_eq!(record["source_range"]["start"], json!([start, 1]));
         assert_eq!(record["source_range"]["end"][0], end);
-        assert_eq!(record["values"][0]["value"], loc);
+        assert_eq!(function_metric(record, "FUNCTION_LOC")["value"], loc);
     }
     let ids = records
         .iter()
@@ -82,7 +93,7 @@ fn choice_arms_have_distinct_stable_ids() {
         demo["source_range"],
         json!({"start": [1, 1], "end": [10, 1]})
     );
-    assert_eq!(demo["values"][0]["value"], 10);
+    assert_eq!(function_metric(demo, "FUNCTION_LOC")["value"], 10);
     assert_eq!(envelope, analyze(&["arms.c", "shared_inner_close.c"]));
 }
 
@@ -202,7 +213,10 @@ fn choice_limit_counts_only_distinct_structure_states() {
     assert_eq!(files[0]["analysis_status"], "complete");
     assert_eq!(functions(&files[0]).len(), 1);
     assert_eq!(functions(&files[0])[0]["name"], "demo");
-    assert_eq!(functions(&files[0])[0]["values"][0]["value"], 46);
+    assert_eq!(
+        function_metric(&functions(&files[0])[0], "FUNCTION_LOC")["value"],
+        46
+    );
     assert_eq!(files[1]["analysis_status"], "partial");
     assert_eq!(files[1]["values"][0]["metric_id"], "LOC");
     assert_eq!(files[1]["values"][0]["value"], 73);
@@ -263,7 +277,7 @@ fn equivalent_headers_and_balanced_recovery_preserve_later_definitions() {
             functions[0]["source_range"],
             json!({"start": [line, 1], "end": [line, end]})
         );
-        assert_eq!(functions[0]["values"][0]["value"], 1);
+        assert_eq!(function_metric(&functions[0], "FUNCTION_LOC")["value"], 1);
     }
     let warnings = envelope["diagnostics"].as_array().unwrap();
     assert_eq!(warnings.len(), 5);
@@ -285,10 +299,16 @@ fn equivalent_headers_and_balanced_recovery_preserve_later_definitions() {
 #[test]
 fn differing_inner_brace_roles_can_have_a_common_outer_range() {
     let envelope = analyze(&["brace_roles.c"]);
-    assert_eq!(envelope["status"], "complete");
-    assert_eq!(envelope["diagnostics"], json!([]));
+    assert_eq!(envelope["status"], "partial");
+    let diagnostics = envelope["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3);
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic["code"] == "source_complexity_unproven_syntax")
+    );
     let file = &envelope["result"]["files"][0];
-    assert_eq!(file["analysis_status"], "complete");
+    assert_eq!(file["analysis_status"], "partial");
     let records = functions(file);
     let expected = [
         ("different_roles", 1, 9),
@@ -302,6 +322,13 @@ fn differing_inner_brace_roles_can_have_a_common_outer_range() {
             record["source_range"],
             json!({"start": [first, 1], "end": [last, 1]})
         );
-        assert_eq!(record["values"][0]["value"], last - first + 1);
+        assert_eq!(
+            function_metric(record, "FUNCTION_LOC")["value"],
+            last - first + 1
+        );
+        assert_eq!(
+            function_metric(record, "S_COMPLEXITY")["availability"],
+            "unknown"
+        );
     }
 }

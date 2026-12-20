@@ -131,7 +131,7 @@
       "definition": "全条件アームの直接記述を`LCM-BC-v1`で計数",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "S_MAX",

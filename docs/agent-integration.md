@@ -37,7 +37,8 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 
 - `status`は`complete`、`partial`、`error`のいずれか。必須
 - `status=error`の場合、`result`はnull、`error`は`{"code": "...", "message": "...", "details": {}}`
-- `result`の形はコマンドごとのJSONスキーマ（`schemas/`）で定義し、`lcm_output_version`と一緒に版管理する
+- `lcm_output_version`は封筒の版。`result`はコマンドごとのJSONスキーマ（`schemas/`）で定義する。`analyze`は封筒v1のまま、`result.snapshot_schema_version=2`を出力する。読み手は両方の版を確認し、`schemas/snapshot.schema.json`の対応版で検証する。snapshot v1の理由enumだけを許す読み手には互換でない。v1出力モードは提供しない。
+- 確定済み関数の`S_COMPLEXITY`を証明できない場合は、値を`unknown`（数値null）とし、物理位置を持つ警告を封筒に出す。対象ファイルと封筒は`partial`になるが、通常の終了コードは0であり、関数の範囲・`FUNCTION_LOC`、他ファイル、独立して確定した値は残る（ADR-006）。
 - 値がavailableでないmetricは数値を出さず、`availability`と`unavailable_reason`で状態と理由を示す。スナップショットの`value`はnullとし、0に置き換えたり、nullだけで状態と理由を代用したりしない（基本設計 §6）。
 
 ### 2.3 終了コード

@@ -8,9 +8,18 @@ use crate::Scope;
 /// `lcm analyze` の封筒の `result`。
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Snapshot {
+    #[schemars(schema_with = "snapshot_schema_version")]
     pub snapshot_schema_version: u32,
     pub tool: ToolInfo,
     pub files: Vec<FileSnapshot>,
+}
+
+impl Snapshot {
+    pub const SCHEMA_VERSION: u32 = 2;
+}
+
+fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "integer", "const": Snapshot::SCHEMA_VERSION})
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -99,6 +108,8 @@ pub enum UnavailableReason {
     UnsupportedCompilerFlag,
     UnsupportedLanguageExtension,
     AmbiguousSourceRange,
+    UnprovenSourceStructure,
+    AnalysisLimitExceeded,
     MissingExternalEvidence,
     ToolNotInstalled,
     NotApplicable,

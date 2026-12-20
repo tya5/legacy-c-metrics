@@ -315,10 +315,20 @@ missing_sysroot
 unsupported_compiler_flag
 unsupported_language_extension
 ambiguous_source_range
+unproven_source_structure
+analysis_limit_exceeded
 missing_external_evidence
 tool_not_installed
 not_applicable
 ```
+
+関数範囲は確定したが、`S_COMPLEXITY`の文法やアーム間のトークンの役割を証明できない場合は
+`unknown/unproven_source_structure`、S独自の状態数・フレーム予算を超えた場合は
+`unknown/analysis_limit_exceeded`とする。当該値以外を無効にせず、位置付きの警告
+（`source_complexity_unproven_syntax`、`source_complexity_varying_role`、
+`source_complexity_state_limit`、`source_complexity_frame_limit`）で区別する。
+標準Cを含む未対応構文を言語拡張とせず、確定した関数範囲を曖昧とは扱わない。
+この理由enumの追加は公開snapshot v2とし、CLI封筒v1を維持する。
 
 ### ホストOSの保証
 

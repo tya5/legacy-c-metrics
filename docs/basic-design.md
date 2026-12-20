@@ -340,11 +340,13 @@ Rust側はC文字列を検証し、`result_json`の所有権を`lcm_free_string`
 
 ## 6. データモデル
 
-スナップショットのJSON出力は次の形とする（`lcm analyze`の封筒の`result`）。
+スナップショットのJSON出力は次の形とする（`lcm analyze`の封筒の`result`。ファイル値は抜粋）。
+理由enumを拡張した公開snapshot v2は`result.snapshot_schema_version`で判別する。
+封筒の`lcm_output_version`は1のままとする。
 
 ```json
 {
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "tool": {"lcm_version": "0.1.0", "engine_abi_version": 1, "clang_version": "18.1.8"},
   "files": [
     {
@@ -358,13 +360,18 @@ Rust側はC文字列を検証し、`result_json`の所有権を`lcm_free_string`
       ],
       "functions": [
         {
+          "id": "[\"src/control.c\",[142,1],\"void control_update(void)\",[]]",
           "name": "control_update",
           "source_range": {"start": [142, 1], "end": [210, 1]},
           "values": [
-            {"metric_id": "S_COMPLEXITY", "scope": "S", "build_profile_id": null, "value": 8, "...": "..."},
-            {"metric_id": "E_COMPLEXITY", "scope": "E", "build_profile_id": "target-a", "value": 11, "...": "..."},
-            {"metric_id": "E_COMPLEXITY", "scope": "E", "build_profile_id": "target-b",
-             "value": null, "availability": "not_available", "unavailable_reason": "missing_header"}
+            {"metric_id": "FUNCTION_LOC", "scope": "S", "entity_kind": "function",
+             "entity_id": "[\"src/control.c\",[142,1],\"void control_update(void)\",[]]",
+             "build_profile_id": null, "value": 69, "formula_version": "FUNCTION_LOC/v1",
+             "availability": "available", "unavailable_reason": null},
+            {"metric_id": "S_COMPLEXITY", "scope": "S", "entity_kind": "function",
+             "entity_id": "[\"src/control.c\",[142,1],\"void control_update(void)\",[]]",
+             "build_profile_id": null, "value": 8, "formula_version": "LCM-BC-v1",
+             "availability": "available", "unavailable_reason": null}
           ]
         }
       ]
@@ -375,8 +382,11 @@ Rust側はC文字列を検証し、`result_json`の所有権を`lcm_free_string`
 
 - `path`はルートからの相対パス（POSIX区切り）。`input_hash`は入力ファイル内容のSHA-256。
 - 展開前・プリプロセッサ・展開後の分離は各値の`scope`と`build_profile_id`で表す（README 原則2・3）。同じmetric IDでもprofileごとに別の値になる。
-- `values`には`catalog_status=implemented`のmetricだけを出す（FR-011）。`functions`は関数単位metricの実装時に追加する。
+- `values`には`catalog_status=implemented`のmetricだけを出す（FR-011）。範囲を確定した各関数には`FUNCTION_LOC`と`S_COMPLEXITY`を1件ずつ出す。関数の範囲が確定しなければ診断だけを出す。
 - 値がavailableでないmetricは`value`をnullにし、`availability`と`unavailable_reason`で理由を示す。0で代用しない。
+
+内部engine-result v6では各関数に必須の`s_complexity`（既存の`Measurement`型）を持つ。
+C ABIとrequest v2は変更せず、Sの診断は共通結果に置き、profile専用のPP/AST状態には反映しない。
 
 値レコードはスコープに依存しない一つの型とする。スコープはmetric IDのカタログ定義と`scope`フィールドで区別し、
 E起源内訳（E_SOURCE等）は独立したmetric IDとして保持する（サブフィールドにしない）。

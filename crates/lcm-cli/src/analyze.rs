@@ -3,12 +3,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use lcm_core::{
-    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue, Scope,
-    Snapshot, SourceRange, ToolInfo,
+    AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot, FunctionSnapshot,
+    MetricValue, Scope, Snapshot, SourceRange, ToolInfo,
 };
 use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine, Measurement};
-
-const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeError {
@@ -96,15 +94,24 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
                 ))
                 .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
                 Ok(FunctionSnapshot {
-                    values: vec![metric(
-                        "FUNCTION_LOC".into(),
-                        Scope::S,
-                        EntityKind::Function,
-                        id.clone(),
-                        Measurement::Available {
-                            value: i64::from(loc) + 1,
-                        },
-                    )?],
+                    values: vec![
+                        metric(
+                            "FUNCTION_LOC".into(),
+                            Scope::S,
+                            EntityKind::Function,
+                            id.clone(),
+                            Measurement::Available {
+                                value: i64::from(loc) + 1,
+                            },
+                        )?,
+                        metric(
+                            "S_COMPLEXITY".into(),
+                            Scope::S,
+                            EntityKind::Function,
+                            id.clone(),
+                            function.s_complexity,
+                        )?,
+                    ],
                     id,
                     name: function.name,
                     source_range: range,
@@ -134,7 +141,7 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
 
     Ok(Analysis {
         snapshot: Snapshot {
-            snapshot_schema_version: SNAPSHOT_SCHEMA_VERSION,
+            snapshot_schema_version: Snapshot::SCHEMA_VERSION,
             tool: ToolInfo {
                 lcm_version: env!("CARGO_PKG_VERSION").to_string(),
                 engine_abi_version: ABI_VERSION,
@@ -161,6 +168,11 @@ fn metric(
         .ok_or_else(|| {
             AnalyzeError::Analysis(format!("engine returned unknown metric {metric_id}"))
         })?;
+    if spec.catalog_status != CatalogStatus::Implemented || !spec.scopes.contains(&scope) {
+        return Err(AnalyzeError::Analysis(format!(
+            "metric {metric_id} is not implemented for scope {scope:?}"
+        )));
+    }
     let (value, availability, unavailable_reason) = match measurement {
         Measurement::Available { value } => (Some(value.into()), Availability::Available, None),
         Measurement::Unknown { reason } => (None, Availability::Unknown, Some(reason)),

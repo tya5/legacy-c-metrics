@@ -62,11 +62,13 @@ fn observes_ast_and_pp_from_one_profile_and_main_snapshot() {
         )))
         .unwrap();
     assert!(disk.profile.is_none());
+    assert_eq!(disk.result_version, 6);
     for enabled in [true, false] {
         let result = run(MAIN, OPS, enabled);
         assert_eq!(result.input_hash, disk.input_hash);
         assert_eq!(result.values, disk.values);
         assert_eq!(result.functions, disk.functions);
+        assert_eq!(result.diagnostics, disk.diagnostics);
         let trace = result.profile.unwrap();
         assert_complete(&trace);
         assert!(trace.events.contains(&Event::Include {
@@ -249,6 +251,11 @@ fn parser_and_sema_errors_preserve_pp_once_but_discard_ast_evidence() {
             false,
         );
         assert!(!result.values.is_empty());
+        assert_eq!(
+            result.functions[0].s_complexity,
+            Measurement::Available { value: 1 }
+        );
+        assert!(result.diagnostics.is_empty());
         let trace = result.profile.unwrap();
         assert_eq!(trace.status, ProfileStatus::Partial);
         assert_eq!(trace.pp_status, ProfileStatus::Complete);
@@ -303,6 +310,11 @@ fn preprocessor_errors_keep_prefix_and_empty_valid_tu_is_complete() {
             false,
         );
         assert!(!result.values.is_empty());
+        assert_eq!(
+            result.functions[0].s_complexity,
+            Measurement::Available { value: 1 }
+        );
+        assert!(result.diagnostics.is_empty());
         let trace = result.profile.unwrap();
         assert_eq!(trace.status, ProfileStatus::Partial);
         assert_eq!(trace.pp_status, ProfileStatus::Partial);
@@ -455,4 +467,45 @@ fn mixed_vla_dimensions_ignore_constant_bound_but_keep_dynamic_and_initializer_p
                 .collect::<Vec<_>>()
         );
     }
+}
+
+/// A valid typedef declaration is outside the raw S scanner's scope,
+/// not a language error or a reason to downgrade PP/AST evidence.
+#[test]
+fn source_complexity_unknown_does_not_downgrade_profile_evidence() {
+    let path = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/c/profile/ast/source_complexity_unknown.c"
+    ));
+    let main = include_str!("../../../tests/fixtures/c/profile/ast/source_complexity_unknown.c");
+    let disk = Engine::load().unwrap().analyze_source_only(path).unwrap();
+    let observed = run(main, "", true);
+    assert_eq!(disk.input_hash, observed.input_hash);
+    assert_eq!(disk.functions, observed.functions);
+    assert_eq!(disk.values, observed.values);
+    assert_eq!(disk.diagnostics, observed.diagnostics);
+    assert_eq!(
+        disk.functions[0].s_complexity,
+        Measurement::Unknown {
+            reason: lcm_core::UnavailableReason::UnprovenSourceStructure,
+        }
+    );
+    // The independently proved `g` inventories both physical arms even
+    // though this profile activates only the `if` arm: base + if + while.
+    assert_eq!(
+        disk.functions[1].s_complexity,
+        Measurement::Available { value: 3 }
+    );
+    let [warning] = disk.diagnostics.as_slice() else {
+        panic!("{:?}", disk.diagnostics)
+    };
+    assert_eq!(warning.code, DiagnosticCode::SourceComplexityUnprovenSyntax);
+    assert_eq!(warning.source_range.start, [2, 18]);
+    let trace = observed.profile.unwrap();
+    assert_complete(&trace);
+    let [f, g] = trace.ast.functions.as_slice() else {
+        panic!("{:?}", trace.ast.functions)
+    };
+    assert_eq!(f.points.len(), 2); // Base + And
+    assert_eq!(g.points.len(), 2); // Base + active If
 }

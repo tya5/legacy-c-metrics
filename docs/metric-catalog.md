@@ -43,6 +43,7 @@ MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric 
 
 `catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
 解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
+source-onlyの`S_COMPLEXITY`（`LCM-BC-v1`）は確定した各関数に1件出力する。ファイル単位のS集計、E/Dはこの出力に含まない。
 
 未算定の場合は推定値ではなく `unknown` と未解決理由を返す。
 `aggregation_class`は§11の集約分類のいずれか一つを各metric IDへ明示する。異なるビルド構成間の暗黙の集約は禁止する。

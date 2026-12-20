@@ -17,7 +17,7 @@ mod profile;
 pub use profile::*;
 
 const REQUEST_VERSION: u32 = 2;
-const RESULT_VERSION: u32 = 5;
+const RESULT_VERSION: u32 = 6;
 
 #[repr(C)]
 struct LcmStatus {
@@ -70,6 +70,7 @@ fn request_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceOnlyResult {
+    #[schemars(schema_with = "result_version_schema")]
     pub result_version: u32,
     pub clang_version: String,
     /// `sha256:<hex>` of the file content.
@@ -81,6 +82,10 @@ pub struct SourceOnlyResult {
     pub profile: Option<ProfileTrace>,
 }
 
+fn result_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "integer", "const": RESULT_VERSION})
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EngineFunction {
@@ -88,6 +93,7 @@ pub struct EngineFunction {
     pub signature: String,
     pub condition_path: Vec<[u32; 2]>,
     pub source_range: SourceRange,
+    pub s_complexity: Measurement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -104,6 +110,10 @@ pub enum DiagnosticCode {
     AmbiguousSourceRange,
     UnsupportedSourceFunctionDeclarator,
     SourceStructureStateLimit,
+    SourceComplexityUnprovenSyntax,
+    SourceComplexityVaryingRole,
+    SourceComplexityStateLimit,
+    SourceComplexityFrameLimit,
     MalformedPpConditional,
     UnsupportedPpConditional,
 }

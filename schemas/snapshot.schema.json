@@ -12,8 +12,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "format": "uint32",
-      "minimum": 0
+      "const": 2
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -248,6 +247,8 @@
         "unsupported_compiler_flag",
         "unsupported_language_extension",
         "ambiguous_source_range",
+        "unproven_source_structure",
+        "analysis_limit_exceeded",
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable"
