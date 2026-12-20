@@ -1,4 +1,5 @@
 #include "source_index/function_boundaries.h"
+#include "source_index/source_complexity.h"
 
 #include "llvm/ADT/StringSwitch.h"
 
@@ -307,6 +308,7 @@ struct Choice {
 
 struct Candidate {
   size_t start;
+  size_t open;
   Path path;
   std::string name;
   std::string signature;
@@ -541,7 +543,7 @@ private:
         state.recoveryStart = i;
       } else if (kind == tok::l_brace && !declaration.aggregateBody()) {
         brace = Role::FunctionBody;
-        beginBody(state, atTopLevel && declaration.definitionCandidate(),
+        beginBody(state, i, atTopLevel && declaration.definitionCandidate(),
                   opened);
       } else {
         brace = Role::Aggregate;
@@ -595,14 +597,14 @@ private:
     }
   }
 
-  void beginBody(State &state, bool unambiguousShape,
+  void beginBody(State &state, size_t open, bool unambiguousShape,
                  std::optional<size_t> &opened) {
     const auto start = state.header.front();
     const Declaration declaration(tokens, state.header);
     bool split =
         state.splitHeader || state.headerPath != path || !unambiguousShape;
     if (!opened) {
-      Candidate body{start, path, {}, {}, std::nullopt, split};
+      Candidate body{start, open, path, {}, {}, std::nullopt, split};
       if (!split) {
         if (auto name = declaration.supportedName()) {
           body.name = declaration.at(*name).spelling.str();
@@ -682,7 +684,9 @@ private:
           conditionPath.push_back(tokens[arm].range.start);
         result.functions.push_back(
             {std::move(body.name), std::move(body.signature),
-             std::move(conditionPath), range(body.start, *body.end)});
+             std::move(conditionPath), range(body.start, *body.end),
+             scanBranchComplexity(
+                 tokens.slice(body.open, *body.end - body.open + 1))});
       }
     }
     auto byStart = [](const auto &a, const auto &b) {

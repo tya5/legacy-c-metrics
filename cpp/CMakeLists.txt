@@ -19,7 +19,8 @@ add_library(lcm_engine SHARED
   src/preprocessor/profile_trace.cpp
   src/source_index/source_index.cpp
   src/source_index/directives.cpp
-  src/source_index/function_boundaries.cpp)
+  src/source_index/function_boundaries.cpp
+  src/source_index/source_complexity.cpp)
 target_include_directories(lcm_engine
   PUBLIC include
   PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
@@ -36,3 +37,25 @@ install(TARGETS lcm_engine
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib)
 install(FILES include/lcm/lcm_engine.h DESTINATION include/lcm)
+
+option(LCM_BUILD_SOURCE_TESTS "Build native source-index contract tests" OFF)
+if(LCM_BUILD_SOURCE_TESTS)
+  enable_testing()
+  # The native tests exercise internal source-index entry points without
+  # exporting them from the shared library or changing the C ABI.
+  add_executable(lcm_source_complexity_test
+    ../tests/cpp/source_complexity_test.cpp
+    src/source_index/source_index.cpp
+    src/source_index/directives.cpp
+    src/source_index/function_boundaries.cpp
+    src/source_index/source_complexity.cpp)
+  target_include_directories(lcm_source_complexity_test
+    PRIVATE src ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
+  target_compile_definitions(lcm_source_complexity_test PRIVATE ${LLVM_DEFINITIONS})
+  if(NOT LLVM_ENABLE_RTTI)
+    target_compile_options(lcm_source_complexity_test PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/GR-,-fno-rtti>)
+  endif()
+  target_link_libraries(lcm_source_complexity_test PRIVATE clangLex clangBasic LLVMSupport)
+  add_test(NAME source_complexity
+    COMMAND lcm_source_complexity_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c")
+endif()

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,11 +32,26 @@ struct SourceRange {
   Position start;
   Position end;
 };
+enum class ComplexityFailureKind {
+  UnprovenSyntax,
+  VaryingRole,
+  StateLimit,
+  FrameLimit
+};
+struct ComplexityFailure {
+  ComplexityFailureKind kind;
+  SourceRange range;
+};
+struct BranchComplexity {
+  std::optional<int64_t> value;
+  std::optional<ComplexityFailure> failure;
+};
 struct SourceFunction {
   std::string name;
   std::string signature;
   std::vector<Position> conditionPath;
   SourceRange range;
+  BranchComplexity complexity;
 };
 struct SourceDiagnostic {
   const char *code;
