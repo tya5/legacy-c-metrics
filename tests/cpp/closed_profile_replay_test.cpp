@@ -1011,12 +1011,33 @@ _Static_assert(sizeof(gnu_int) == 4, "GNU typeof");
               !settings.preprocessor,
           "missing explicit target does not fall back to the host");
 
-  // Start in a host directory with header.h, then do the same lookup before
-  // and after registration in the memory snapshot. No host file is written.
-  const auto originalCwd = std::filesystem::current_path();
-  require(std::filesystem::is_regular_file(hostFixtureDir / "header.h"),
-          "host-only sentinel must exist for the fallback contrast");
-  std::filesystem::current_path(hostFixtureDir);
+  // Name a real host file directly: a relative probe would only test the
+  // virtual search roots and never present this candidate to HeaderSearch.
+  const auto hostFile = std::filesystem::canonical(hostFixtureDir / "header.h");
+  require(hostFile.is_absolute() && std::filesystem::is_regular_file(hostFile),
+          "the exact absolute host candidate must exist");
+  const auto hostName = hostFile.generic_u8string();
+  require(hostName.find_first_of("\"\\\r\n") == std::string::npos,
+          "host fixture path must be representable as a quoted header name");
+  const std::string hostSource =
+      "#if __has_include(\"" + hostName +
+      "\")\n#error host file escaped the VFS\n#endif\n";
+  const auto hostProbe = profile(hostSource);
+  const auto hostTrace = traceProfile(hostProbe, replay);
+  checkClean(hostTrace, replay);
+  require(settings.vfs &&
+              settings.vfs->binding == ReplayVfsBinding::SnapshotInMemory &&
+              replay.lookups.size() == 1 &&
+              replay.lookups[0].kind == ReplayLookupKind::HasInclude &&
+              replay.lookups[0].lookupName == hostName &&
+              (replay.lookups[0].path.rooted ||
+               replay.lookups[0].path.drivePrefixed) &&
+              !replay.lookups[0].resolvedPath &&
+              hostTrace == traceProfile(hostProbe),
+          "Clang probed the exact existing host path and got false in the "
+          "memory VFS");
+
+  // Keep the separate relative lookup as the VFS registration contrast.
   auto probe = profile(R"c(#if !__has_include("header.h")
 #error expected a snapshot header
 #endif
@@ -1026,10 +1047,9 @@ _Static_assert(sizeof(gnu_int) == 4, "GNU typeof");
   require(replay.run == ReplayRun::EndedWithError && settings.vfs &&
               replay.lookups.size() == 1 && !replay.lookups[0].resolvedPath &&
               missing == traceProfile(probe),
-          "a host-only header is not substituted for the missing memory file");
+          "the relative header is absent before VFS registration");
   probe.files.push_back({"header.h", "/* snapshot-only contents */"});
   const auto registered = traceProfile(probe, replay);
-  std::filesystem::current_path(originalCwd);
   checkClean(registered, replay);
   require(replay.lookups.size() == 1 &&
               replay.lookups[0].resolvedPath == "/project/header.h",
