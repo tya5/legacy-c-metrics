@@ -105,7 +105,7 @@ fn macro_name(value: &str) -> bool {
         && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-// Classify only the standard function parameter list here. No macro
+// Classify only the GNU C17 function parameter list here. No macro
 // replacement parsing or object-like fallback for these declarations.
 fn function_macro_name(value: &str) -> bool {
     let Some((name, params)) = value.split_once('(') else {
@@ -127,8 +127,13 @@ fn function_macro_name(value: &str) -> bool {
         if parameter == "..." {
             return parameters.peek().is_none();
         }
-        if !macro_name(parameter) || parameter == "__VA_ARGS__" || !names.insert(parameter) {
+        let named_variadic = parameter.strip_suffix("...");
+        let name = named_variadic.map_or(parameter, str::trim_ascii_end);
+        if !macro_name(name) || name == "__VA_ARGS__" || !names.insert(name) {
             return false;
+        }
+        if named_variadic.is_some() {
+            return parameters.peek().is_none();
         }
     }
     true
@@ -615,7 +620,7 @@ fn language_selection_must_precede_the_source_operand() {
 }
 
 #[test]
-fn distinguishes_standard_function_macro_lists_from_malformed_lists() {
+fn distinguishes_valid_function_macro_lists_from_malformed_lists() {
     for (supported_syntax, definition) in [
         (true, "F()=0"),
         (true, "F( )=0"),
@@ -623,6 +628,8 @@ fn distinguishes_standard_function_macro_lists_from_malformed_lists() {
         (true, "F(x, y)=x+y"),
         (true, "F(...)=0"),
         (true, "F(x, y, ...)=0"),
+        (true, "F(args...)=args"),
+        (true, "F(x, args ...)=args"),
         (false, "F(x-y)=x"),
         (false, "F(x,)=x"),
         (false, "F(,x)=x"),
@@ -630,6 +637,9 @@ fn distinguishes_standard_function_macro_lists_from_malformed_lists() {
         (false, "F(x,x)=x"),
         (false, "F(...,x)=x"),
         (false, "F(x...,y)=x"),
+        (false, "F(x,x...)=x"),
+        (false, "F(x...,x...)=x"),
+        (false, "F(x,9args...)=x"),
         (false, "F(x y)=x"),
         (false, "F((x))=x"),
         (false, "F(x=x"),
