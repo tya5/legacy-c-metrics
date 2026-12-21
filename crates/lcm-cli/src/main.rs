@@ -98,7 +98,7 @@ fn analyze_source_list(root: Option<&Path>, list: &Path) -> ExitCode {
             );
         }
     };
-    match analyze::run_jobs(
+    match analyze::run_list_jobs(
         jobs.into_iter()
             .map(|job| Ok((job.path, job.display.to_string()))),
     ) {

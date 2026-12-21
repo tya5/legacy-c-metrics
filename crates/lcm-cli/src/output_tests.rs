@@ -240,14 +240,31 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
         "a.c",
         b"int third(void) { __extension__ (0); return 0; }\nint fourth(void) { __extension__ (1); return 0; }\n",
     );
-    let complete = analyze::run_jobs([Ok((good_path.clone(), good.into()))].into_iter()).unwrap();
-    assert!(complete.diagnostics.is_empty());
-    assert_eq!(complete.snapshot.files[0].functions.len(), 2);
-    let mut partial = analyze::run_jobs(
-        [Ok((good_path, good.into())), Ok((mixed_path, "a.c".into()))].into_iter(),
-    )
-    .unwrap();
-    assert!(!partial.diagnostics.is_empty());
+    let jobs = || {
+        [
+            Ok((good_path.clone(), good.into())),
+            Ok((mixed_path.clone(), "a.c".into())),
+        ]
+    };
+    let expected_complete = analyze::run_jobs(jobs().into_iter().take(1)).unwrap();
+    let mut expected_partial = analyze::run_jobs(jobs().into_iter()).unwrap();
+    let complete = analyze::run_list_jobs(jobs().into_iter().take(1)).unwrap();
+    let partial = analyze::run_list_jobs(jobs().into_iter()).unwrap();
+    assert!(complete.diagnostics().is_empty());
+    assert_eq!(complete.files()[0].functions.len(), 2);
+    assert!(!partial.diagnostics().is_empty());
+    assert_eq!(
+        partial
+            .files()
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>(),
+        [good, "a.c"]
+    );
+    for file in partial.files() {
+        assert_eq!(file.values.len(), 8);
+        assert!(file.values.iter().all(|v| v.entity_id.capacity() == 0));
+    }
     let oracle = |analysis: &analyze::Analysis| {
         original_bytes(&success_envelope(
             "analyze",
@@ -255,9 +272,9 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
             &analysis.diagnostics,
         ))
     };
-    let short = oracle(&complete);
+    let short = oracle(&expected_complete);
     assert!(short.len() < STDOUT_BUFFER_BYTES);
-    let mixed = oracle(&partial);
+    let mixed = oracle(&expected_partial);
     assert!(
         mixed
             .windows(b"\"value\": null".len())
@@ -280,11 +297,16 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
     );
     assert_eq!(stdout.bytes, mixed);
     // Repeat the mixed records in test memory only to exercise buffer crossing.
-    let files = partial.snapshot.files.clone();
+    let files = expected_partial.snapshot.files.clone();
     for _ in 0..32 {
-        partial.snapshot.files.extend(files.iter().cloned());
+        expected_partial
+            .snapshot
+            .files
+            .extend(files.iter().cloned());
     }
-    let large = oracle(&partial);
+    let large = oracle(&expected_partial);
+    // Construct repeated retained rows, but keep the real diagnostic list once.
+    let partial = partial.repeat_files_for_writer_test(33);
     assert!(large.len() > STDOUT_BUFFER_BYTES);
     for (analysis, bytes) in [(&complete, &short), (&partial, &large)] {
         let mut stdout = Sink::default();

@@ -23,6 +23,33 @@ pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+// Only the list serializer may project these file metrics. Their entity IDs
+// are unallocated empty slots; output borrows the containing file's path.
+pub(super) struct ListAnalysis(Analysis);
+
+impl ListAnalysis {
+    pub(super) fn files(&self) -> &[FileSnapshot] {
+        &self.0.snapshot.files
+    }
+
+    pub(super) fn tool(&self) -> &ToolInfo {
+        &self.0.snapshot.tool
+    }
+
+    pub(super) fn diagnostics(&self) -> &[Diagnostic] {
+        &self.0.diagnostics
+    }
+
+    #[cfg(test)]
+    pub(super) fn repeat_files_for_writer_test(mut self, copies: usize) -> Self {
+        let files = self.0.snapshot.files.clone();
+        for _ in 1..copies {
+            self.0.snapshot.files.extend(files.iter().cloned());
+        }
+        self
+    }
+}
+
 #[derive(Serialize)]
 pub struct Diagnostic {
     pub(super) severity: &'static str,
@@ -59,6 +86,22 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
 pub(crate) fn run_jobs(
     jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
 ) -> Result<Analysis, AnalyzeError> {
+    run_jobs_with(jobs, project_source)
+}
+
+pub(super) fn run_list_jobs(
+    jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
+) -> Result<ListAnalysis, AnalyzeError> {
+    run_jobs_with(jobs, |path, result| {
+        project_source_with(path, result, |_| String::new())
+    })
+    .map(ListAnalysis)
+}
+
+fn run_jobs_with(
+    jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
+    project: impl Fn(String, SourceOnlyResult) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError>,
+) -> Result<Analysis, AnalyzeError> {
     let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
     let mut clang_version = None;
     let mut diagnostics = Vec::new();
@@ -69,7 +112,7 @@ pub(crate) fn run_jobs(
             .analyze_source_only(&absolute)
             .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
         clang_version.get_or_insert_with(|| result.clang_version.clone());
-        let (snapshot, source_diagnostics) = project_source(relative, result)?;
+        let (snapshot, source_diagnostics) = project(relative, result)?;
         snapshots.push(snapshot);
         diagnostics.extend(source_diagnostics);
     }
@@ -116,6 +159,14 @@ fn project_source(
     relative: String,
     result: SourceOnlyResult,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
+    project_source_with(relative, result, str::to_owned)
+}
+
+fn project_source_with(
+    relative: String,
+    result: SourceOnlyResult,
+    file_id: impl Fn(&str) -> String,
+) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
     let values = result
         .values
         .into_iter()
@@ -124,7 +175,7 @@ fn project_source(
                 value.metric_id,
                 value.scope,
                 EntityKind::File,
-                relative.clone(),
+                file_id(&relative),
                 value.measurement,
             )
         })

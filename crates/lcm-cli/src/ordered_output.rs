@@ -1,6 +1,6 @@
 //! Borrowed source-list output in the legacy Value map key order.
 
-use crate::analyze::{Analysis, Diagnostic};
+use crate::analyze::{Diagnostic, ListAnalysis};
 use lcm_core::{FileSnapshot, FunctionSnapshot, MetricValue, Snapshot, SourceRange, ToolInfo};
 use serde::{
     Serialize, Serializer,
@@ -33,12 +33,52 @@ macro_rules! ordered {
         }
     }
 }
-ordered!(Snapshot,3,x=>{"files":Array(&x.files),"snapshot_schema_version":x.snapshot_schema_version,"tool":Ordered(&x.tool)});
 ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.engine_abi_version,"lcm_version":x.lcm_version});
-ordered!(FileSnapshot,5,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"path":x.path,"values":Array(&x.values)});
+ordered!(FileSnapshot,5,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"path":x.path,"values":FileValues(x)});
 ordered!(FunctionSnapshot,4,x=>{"id":x.id,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
-ordered!(MetricValue,9,x=>{"availability":x.availability,"build_profile_id":x.build_profile_id,"entity_id":x.entity_id,"entity_kind":x.entity_kind,"formula_version":x.formula_version,"metric_id":x.metric_id,"scope":x.scope,"unavailable_reason":x.unavailable_reason,"value":x.value});
+struct Metric<'a>(&'a MetricValue, &'a str);
+impl Serialize for Metric<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let Self(x, entity_id) = *self;
+        let mut w = s.serialize_struct("MetricValue", 9)?;
+        w.serialize_field("availability", &x.availability)?;
+        w.serialize_field("build_profile_id", &x.build_profile_id)?;
+        w.serialize_field("entity_id", entity_id)?;
+        w.serialize_field("entity_kind", &x.entity_kind)?;
+        w.serialize_field("formula_version", &x.formula_version)?;
+        w.serialize_field("metric_id", &x.metric_id)?;
+        w.serialize_field("scope", &x.scope)?;
+        w.serialize_field("unavailable_reason", &x.unavailable_reason)?;
+        w.serialize_field("value", &x.value)?;
+        w.end()
+    }
+}
+
+impl Serialize for Ordered<'_, MetricValue> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        Metric(self.0, &self.0.entity_id).serialize(s)
+    }
+}
+
+struct FileValues<'a>(&'a FileSnapshot);
+impl Serialize for FileValues<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut seq = s.serialize_seq(Some(self.0.values.len()))?;
+        for value in &self.0.values {
+            seq.serialize_element(&Metric(value, &self.0.path))?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct ResultView<'a> {
+    files: Array<'a, FileSnapshot>,
+    snapshot_schema_version: u32,
+    tool: Ordered<'a, ToolInfo>,
+}
+
 ordered!(Diagnostic,5,x=>{"code":x.code,"message":x.message,"path":x.path,"severity":x.severity,"source_range":Ordered(&x.source_range)});
 
 #[derive(Serialize)]
@@ -47,18 +87,22 @@ struct Envelope<'a> {
     diagnostics: Array<'a, Diagnostic>,
     error: Option<()>,
     lcm_output_version: u32,
-    result: Ordered<'a, Snapshot>,
+    result: ResultView<'a>,
     status: &'static str,
 }
 
-pub(super) fn source_list(analysis: &Analysis) -> impl Serialize + '_ {
+pub(super) fn source_list(analysis: &ListAnalysis) -> impl Serialize + '_ {
     Envelope {
         command: "analyze",
-        diagnostics: Array(&analysis.diagnostics),
+        diagnostics: Array(analysis.diagnostics()),
         error: None,
         lcm_output_version: 1,
-        result: Ordered(&analysis.snapshot),
-        status: if analysis.diagnostics.is_empty() {
+        result: ResultView {
+            files: Array(analysis.files()),
+            snapshot_schema_version: Snapshot::SCHEMA_VERSION,
+            tool: Ordered(analysis.tool()),
+        },
+        status: if analysis.diagnostics().is_empty() {
             "complete"
         } else {
             "partial"
