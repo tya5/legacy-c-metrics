@@ -61,6 +61,8 @@ fn explicit_list_uses_root_not_document_parent_and_keeps_existing_projection_byt
         let listed = run(&tree.0, &list_args);
         let legacy = run(&tree.0, &argv);
         let result = data(&listed, 0);
+        // The single stdout document (agent-integration.md 2.1) ends in LF.
+        assert!(listed.stdout.ends_with(b"}\n"), "{listed:?}");
         assert_eq!(listed.stdout, legacy.stdout, "{legacy:?}");
         assert_eq!(result["status"], expected_status);
         assert_eq!(result["result"]["snapshot_schema_version"], 2);
