@@ -25,11 +25,11 @@ pub struct Analysis {
 
 #[derive(Serialize)]
 pub struct Diagnostic {
-    severity: &'static str,
-    code: DiagnosticCode,
-    message: String,
-    path: String,
-    source_range: SourceRange,
+    pub(super) severity: &'static str,
+    pub(super) code: DiagnosticCode,
+    pub(super) message: String,
+    pub(super) path: String,
+    pub(super) source_range: SourceRange,
 }
 
 /// `files` を指定順に source-only 解析し、スナップショットを組み立てる。

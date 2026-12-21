@@ -1,4 +1,5 @@
 mod analyze;
+mod ordered_output;
 mod profile_input;
 mod source_list;
 
@@ -101,7 +102,7 @@ fn analyze_source_list(root: Option<&Path>, list: &Path) -> ExitCode {
         jobs.into_iter()
             .map(|job| Ok((job.path, job.display.to_string()))),
     ) {
-        Ok(result) => print_envelope("analyze", &result.snapshot, &result.diagnostics),
+        Ok(result) => write_envelope(&ordered_output::source_list(&result), 0),
         Err(err) => print_list_error(
             EXIT_ANALYSIS,
             "analysis_failed",
@@ -150,14 +151,14 @@ fn success_envelope<T: Serialize>(
     })
 }
 
-fn write_envelope(envelope: &serde_json::Value, exit: u8) -> ExitCode {
+fn write_envelope(envelope: &impl Serialize, exit: u8) -> ExitCode {
     emit_envelope(std::io::stdout().lock(), std::io::stderr(), envelope, exit)
 }
 
 fn emit_envelope(
     stdout: impl Write,
     mut stderr: impl Write,
-    envelope: &serde_json::Value,
+    envelope: &impl Serialize,
     exit: u8,
 ) -> ExitCode {
     let mut stdout = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
@@ -176,7 +177,7 @@ fn emit_envelope(
     }
 }
 
-fn write_document(mut output: impl Write, envelope: &serde_json::Value) -> std::io::Result<()> {
+fn write_document(mut output: impl Write, envelope: &impl Serialize) -> std::io::Result<()> {
     serde_json::to_writer_pretty(&mut output, envelope)
         .map_err(std::io::Error::from)
         .and_then(|()| writeln!(output))

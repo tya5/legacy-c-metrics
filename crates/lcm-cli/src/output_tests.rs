@@ -224,3 +224,133 @@ fn legacy_and_buffered_output_leave_different_prefixes_on_the_same_fault_sequenc
         assert_eq!(sink.delivered, initial);
     }
 }
+
+// ADR-015 / agent-integration.md 2.1: one unchanged stdout envelope.
+#[test]
+fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
+    use crate::{analyze, capture_fixture::Fixture, ordered_output};
+
+    let tree = Fixture::new();
+    let good = "z \u{65e5}\u{672c}.h";
+    let good_path = tree.write(
+        good,
+        b"/* comment */\r\nint first(int a) {\r\n  if (a) return 1;\r\n  return 0;\r\n}\r\nint second(void) { return 2; }\r\n",
+    );
+    let mixed_path = tree.write(
+        "a.c",
+        b"int third(void) { __extension__ (0); return 0; }\nint fourth(void) { __extension__ (1); return 0; }\n",
+    );
+    let complete = analyze::run_jobs([Ok((good_path.clone(), good.into()))].into_iter()).unwrap();
+    assert!(complete.diagnostics.is_empty());
+    assert_eq!(complete.snapshot.files[0].functions.len(), 2);
+    let mut partial = analyze::run_jobs(
+        [Ok((good_path, good.into())), Ok((mixed_path, "a.c".into()))].into_iter(),
+    )
+    .unwrap();
+    assert!(!partial.diagnostics.is_empty());
+    let oracle = |analysis: &analyze::Analysis| {
+        original_bytes(&success_envelope(
+            "analyze",
+            &analysis.snapshot,
+            &analysis.diagnostics,
+        ))
+    };
+    let short = oracle(&complete);
+    assert!(short.len() < STDOUT_BUFFER_BYTES);
+    let mixed = oracle(&partial);
+    assert!(
+        mixed
+            .windows(b"\"value\": null".len())
+            .any(|b| b == b"\"value\": null")
+    );
+    assert!(
+        mixed
+            .windows(b"\"availability\": \"unknown\"".len())
+            .any(|b| b == b"\"availability\": \"unknown\"")
+    );
+    let mut stdout = Sink::default();
+    assert_eq!(
+        emit_envelope(
+            &mut stdout,
+            io::sink(),
+            &ordered_output::source_list(&partial),
+            0
+        ),
+        ExitCode::SUCCESS
+    );
+    assert_eq!(stdout.bytes, mixed);
+    // Repeat the mixed records in test memory only to exercise buffer crossing.
+    let files = partial.snapshot.files.clone();
+    for _ in 0..32 {
+        partial.snapshot.files.extend(files.iter().cloned());
+    }
+    let large = oracle(&partial);
+    assert!(large.len() > STDOUT_BUFFER_BYTES);
+    for (analysis, bytes) in [(&complete, &short), (&partial, &large)] {
+        let mut stdout = Sink::default();
+        let mut stderr = Vec::new();
+        assert_eq!(
+            emit_envelope(
+                &mut stdout,
+                &mut stderr,
+                &ordered_output::source_list(analysis),
+                0
+            ),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(&stdout.bytes, bytes);
+        assert!(stdout.bytes.ends_with(b"}\n"));
+        assert_eq!(stdout.flushes, 1);
+        assert!(stderr.is_empty());
+    }
+    for (analysis, mut stdout, prefix, counts, diagnostic) in [
+        (
+            &partial,
+            Sink {
+                write_limit: Some(17),
+                fail_write: Some(2),
+                ..Sink::default()
+            },
+            &large[..17],
+            (2, 0),
+            "write",
+        ),
+        (
+            &complete,
+            Sink {
+                fail_write: Some(1),
+                ..Sink::default()
+            },
+            &short[..0],
+            (1, 0),
+            "write",
+        ),
+        (
+            &complete,
+            Sink {
+                fail_flush: true,
+                ..Sink::default()
+            },
+            short.as_slice(),
+            (1, 1),
+            "flush",
+        ),
+    ] {
+        let mut stderr = Vec::new();
+        assert_eq!(
+            emit_envelope(
+                &mut stdout,
+                &mut stderr,
+                &ordered_output::source_list(analysis),
+                0
+            ),
+            ExitCode::from(EXIT_OUTPUT)
+        );
+        assert_eq!(stdout.bytes, prefix);
+        assert_eq!((stdout.writes, stdout.flushes), counts);
+        assert_eq!(
+            stderr,
+            format!("lcm: failed to write output: {diagnostic} failed\n").as_bytes()
+        );
+    }
+}
