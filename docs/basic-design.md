@@ -341,12 +341,12 @@ Rust側はC文字列を検証し、`result_json`の所有権を`lcm_free_string`
 ## 6. データモデル
 
 スナップショットのJSON出力は次の形とする（`lcm analyze`の封筒の`result`。ファイル値は抜粋）。
-理由enumを拡張した公開snapshot v2は`result.snapshot_schema_version`で判別する。
+スナップショットの版は`result.snapshot_schema_version`で判別する（現在の版は`schemas/snapshot.schema.json`が定める）。
 封筒の`lcm_output_version`は1のままとする。
 
 ```json
 {
-  "snapshot_schema_version": 2,
+  "snapshot_schema_version": 3,
   "tool": {"lcm_version": "0.1.0", "engine_abi_version": 1, "clang_version": "18.1.8"},
   "files": [
     {
