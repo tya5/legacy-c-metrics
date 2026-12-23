@@ -324,6 +324,8 @@ unsupported_compiler_flag
 unsupported_language_extension
 ambiguous_source_range
 unproven_source_structure
+unresolved_effective_structure
+unmatched_function
 analysis_limit_exceeded
 missing_external_evidence
 tool_not_installed
@@ -479,3 +481,41 @@ void lcm_free_string(char *value);
 ### 理由
 
 解析単位の境界を維持したまま、全入力の引数展開、同時に生存するClang AST、全結果のメモリ滞留という別々の制約に対処する。分散実行、ASTキャッシュ、新たなストレージは導入しない。
+
+## ADR-016: ビルド構成付き解析の公開経路（E/D）
+
+### 決定（2026-12-23、Issue #34の設計案を置き換える）
+
+**入力**
+
+- `lcm analyze --compile-commands [NAME=]PATH`でビルド構成を与える。複数回指定でき、1つの`compile_commands.json`が1つのビルド構成になる。`NAME`がbuild profile ID（`[A-Za-z0-9._-]+`、実行内で一意）で、省略時はファイルの親ディレクトリ名。
+- 位置引数のFILEを指定した場合はその翻訳単位だけ、省略した場合は各構成の全エントリを解析する。展開前（S/P）はファイルごとに一度だけ計算し、構成数分重複させない。
+- エントリは`arguments`または`command`を受け付ける。`command`はPOSIXシェルの規則で分割する。`argv[0]`のコンパイラは起動しない（ADR-005）。
+- コンパイル引数はClangのドライバでClangの解析引数へ変換する。Clangが解釈できない引数は`unsupported_compiler_flag`とし、その構成・ファイルのE/Dだけを利用不可にする（ADR-003）。
+- `--system-include DIR`（複数可、全構成に適用）で、利用者がシステムヘッダーの場所を明示できる。
+
+**ファイルの読み方**
+
+- Clangは実ファイルシステムからソースとヘッダーを読む。閉じた仮想ファイルシステム、依存ファイルの事前列挙、ファイル捕捉は使わない。
+- ヘッダーの探索先は次だけとする: コマンドのインクルード指定（`-I`、`-isystem`、`-iquote`、`-idirafter`、`-include`）、コマンドの`--sysroot`/`-isysroot`配下の標準ディレクトリ、`--system-include`、ClangのビルトインヘッダーRESOURCE_DIR。解析ホストの既定システムディレクトリ（`/usr/include`等）は探さない（sysroot指定がなければ`-nostdlibinc`相当）。構成をホストから推測しないため（ADR-006）。
+- 見つからないヘッダーは`missing_header`とし、そのファイル・構成のE/Dを利用不可にする。S/Pと他のファイル・構成は解析を続ける。
+- 読んだ全ファイルの（パス、SHA-256）を構成・ファイルごとに記録し、`dependency_hash`として出力する（FR-019、ADR-009の入力）。
+- `__DATE__`/`__TIME__`等の時刻・環境依存の組み込みマクロに特別な処理をしない。複雑度の計数はその値に依存しない。
+
+**値**
+
+- 関数ごとに`E_COMPLEXITY`、`E_SOURCE`、`E_MACRO_BODY`、`E_BUILTIN_OR_GENERATED`、`E_UNRESOLVED`、`E_CONDITIONAL_ACTIVE_COUNT`、`D_COMPLEXITY`を構成IDつきで出す（ADR-002の規則）。
+- S関数とE関数の対応はC++エンジンが関数定義の物理位置で決める。対応が取れたE値はそのS関数のレコードに付ける。
+- S関数が構成のプリプロセスで除外されたアームにある場合、その構成のE/Dは`not_applicable`とする。除外を確認できないのに対応するE関数がない場合は`unknown/unmatched_function`とする。
+- S関数に対応しないE関数（マクロ展開で生成された関数等）は、`origin: "effective_only"`の関数レコードとしてE値だけを出す。S/Dは出さない。
+- E値が確定できない場合（評価範囲が未確定等）は`unknown/unresolved_effective_structure`とし、推定値を出さない。
+- `D_COMPLEXITY = E_COMPLEXITY − S_COMPLEXITY`は両方がavailableのときだけ計算する。
+
+**出力**
+
+- スナップショットに`profiles`（ID、`compile_commands`のルート相対パス、エントリ数）を追加し、各ファイルに構成ごとの`{build_profile_id, analysis_status, command_hash, dependency_hash}`を持たせる。スナップショットのスキーマ版を上げる。
+- 構成をまたぐ統計（E_MAX、E_RANGE等）は集約（G1）で扱い、本決定には含めない。
+
+**削除するもの**
+
+- 閉じた再生・制限付きプロファイル・ファイル捕捉・明示VFSのための内部経路（エンジンのrequest v3/v4・result v7、`profile_trace`のVFS、`internal_replay`、CLIの`profile_input`）は公開経路に置き換えて削除する。二重経路を残さない。
