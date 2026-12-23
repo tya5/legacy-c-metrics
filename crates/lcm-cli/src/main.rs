@@ -3,6 +3,7 @@ mod compile_commands;
 mod failure;
 mod ordered_output;
 mod source_list;
+mod source_metrics;
 
 #[cfg(test)]
 mod output_tests;

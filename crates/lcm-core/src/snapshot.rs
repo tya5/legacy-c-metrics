@@ -17,7 +17,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 3;
+    pub const SCHEMA_VERSION: u32 = 4;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -88,6 +88,11 @@ pub struct MetricValue {
     pub build_profile_id: Option<String>,
     /// `availability=available` の場合だけ数値を持つ。
     pub value: Option<serde_json::Number>,
+    /// ratioの値だけが持つ。再計算に使う内部カウント（`docs/metric-catalog.md` §11）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numerator: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denominator: Option<i64>,
     pub formula_version: String,
     pub availability: Availability,
     pub unavailable_reason: Option<UnavailableReason>,

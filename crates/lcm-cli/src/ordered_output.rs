@@ -44,13 +44,19 @@ struct Metric<'a>(&'a MetricValue, &'a str);
 impl Serialize for Metric<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let Self(x, entity_id) = *self;
-        let mut w = s.serialize_struct("MetricValue", 9)?;
+        let mut w = s.serialize_struct("MetricValue", 11)?;
         w.serialize_field("availability", &x.availability)?;
         w.serialize_field("build_profile_id", &x.build_profile_id)?;
+        if let Some(denominator) = &x.denominator {
+            w.serialize_field("denominator", denominator)?;
+        }
         w.serialize_field("entity_id", entity_id)?;
         w.serialize_field("entity_kind", &x.entity_kind)?;
         w.serialize_field("formula_version", &x.formula_version)?;
         w.serialize_field("metric_id", &x.metric_id)?;
+        if let Some(numerator) = &x.numerator {
+            w.serialize_field("numerator", numerator)?;
+        }
         w.serialize_field("scope", &x.scope)?;
         w.serialize_field("unavailable_reason", &x.unavailable_reason)?;
         w.serialize_field("value", &x.value)?;

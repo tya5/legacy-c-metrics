@@ -28,29 +28,21 @@ enum class Role {
   Ternary,
   And,
   Or,
+  Return,
   DoTail,
   LabelAddress,
   GenericDefault,
   UnownedLabel
 };
 
-bool isPoint(Role role) {
-  switch (role) {
-  case Role::None:
-  case Role::DoTail:
-  case Role::LabelAddress:
-  case Role::GenericDefault:
-  case Role::UnownedLabel:
-    return false;
-  default:
-    return true;
-  }
-}
-
 enum class Kind {
   Block,
   Statement,
+  // A control structure's body is a persistent frame so that the nesting
+  // depth is a pure function of the frame stack (dedup then stays exact).
   MaybeElse,
+  ElseBody,
+  LoopBody,
   SwitchBody,
   DoBody,
   DoSemi,
@@ -241,7 +233,6 @@ public:
   BranchComplexity run() {
     active = {{Frame{Kind::Block}}};
     held = 1;
-    int64_t total = 1;
     for (size_t i = 1; i < tokens.size();) {
       const auto &token = tokens[i];
       current = token.range;
@@ -271,8 +262,8 @@ public:
       }
       if (unproven)
         return failed();
-      if (agreed && isPoint(*agreed))
-        ++total;
+      if (agreed)
+        count(*agreed);
       for (size_t j = 0; j < active.size(); ++j) {
         for (size_t k = j + 1; k < active.size();) {
           if (active[j] == active[k]) {
@@ -289,10 +280,65 @@ public:
         std::any_of(active.begin(), active.end(),
                     [](const State &state) { return !state.empty(); }))
       return failed();
-    return {total, std::nullopt};
+    BranchComplexity result;
+    result.value = 1 + counts.branches + counts.loops + counts.conditions;
+    result.branches = counts.branches;
+    result.loops = counts.loops;
+    result.conditions = counts.conditions;
+    result.returns = counts.returns;
+    result.nesting = counts.nesting;
+    return result;
   }
 
 private:
+  struct Counts {
+    int64_t branches = 0;
+    int64_t loops = 0;
+    int64_t conditions = 0;
+    int64_t returns = 0;
+    int64_t nesting = 0;
+  };
+
+  // Each role is a distinct textual occurrence: tokens at which several
+  // states agree are counted once (ADR-001).
+  void count(Role role) {
+    switch (role) {
+    case Role::If:
+    case Role::Case:
+    case Role::Default:
+    case Role::Ternary:
+      ++counts.branches;
+      break;
+    case Role::For:
+    case Role::While:
+    case Role::Do:
+      ++counts.loops;
+      break;
+    case Role::And:
+    case Role::Or:
+      ++counts.conditions;
+      break;
+    case Role::Return:
+      ++counts.returns;
+      break;
+    default:
+      break;
+    }
+  }
+
+  // Depth of a control structure that starts at the top Statement frame:
+  // 1 + the control bodies enclosing it. An `else if` is not enclosed by the
+  // else of the `if` it continues.
+  void structureStarts(const State &state) {
+    int64_t depth = 1;
+    for (const auto &f : state)
+      if (f.kind == Kind::MaybeElse || f.kind == Kind::ElseBody ||
+          f.kind == Kind::LoopBody || f.kind == Kind::SwitchBody ||
+          f.kind == Kind::DoBody)
+        ++depth;
+    counts.nesting = std::max(counts.nesting, depth);
+  }
+
   BranchComplexity failed() const {
     return {std::nullopt, ComplexityFailure{failure, current}};
   }
@@ -430,6 +476,7 @@ private:
   Tokens tokens;
   States active;
   std::vector<Choice> choices;
+  Counts counts;
   size_t held = 0;
   SourceRange current{};
   ComplexityFailureKind failure = ComplexityFailureKind::UnprovenSyntax;
@@ -474,7 +521,22 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
         return true;
       }
       if (word == "if" || word == "for" || word == "while" ||
-          word == "switch") {
+          word == "switch" || word == "do") {
+        if (word == "if" && state.size() >= 2 &&
+            state[state.size() - 2].kind == Kind::ElseBody) {
+          // `else if` continues the chain at the same depth: the else is
+          // not a body enclosing the if. Restart on the same token.
+          state[state.size() - 2] = state.back();
+          state.pop_back();
+          --held;
+          continue;
+        }
+        structureStarts(state);
+        if (word == "do") {
+          role = Role::Do;
+          frame = {Kind::DoBody};
+          return push(state, {Kind::Statement});
+        }
         if (word == "switch" || word == "if") {
           frame = {word == "switch" ? Kind::SwitchBody : Kind::MaybeElse};
           if (word == "if")
@@ -482,14 +544,10 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
           return push(state, {Kind::OpenHeader, End::Condition});
         }
         role = word == "for" ? Role::For : Role::While;
-        frame = {Kind::OpenHeader,
-                 role == Role::For ? End::ForInit : End::Condition};
-        return true;
-      }
-      if (word == "do") {
-        role = Role::Do;
-        frame = {Kind::DoBody};
-        return push(state, {Kind::Statement});
+        frame = {Kind::LoopBody};
+        return push(state, {Kind::OpenHeader, role == Role::For
+                                                  ? End::ForInit
+                                                  : End::Condition});
       }
       if (word == "case" || word == "default") {
         if (!hasSwitch(state)) {
@@ -506,6 +564,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
         return true;
       }
       if (word == "return") {
+        role = Role::Return;
         frame = {Kind::Expr, End::Return};
         return true;
       }
@@ -541,11 +600,13 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
       return true;
     case Kind::MaybeElse:
       if (word == "else") {
-        frame = {Kind::Statement};
-        return true;
+        frame = {Kind::ElseBody};
+        return push(state, {Kind::Statement});
       }
       pop(state);
       continue;
+    case Kind::ElseBody:
+    case Kind::LoopBody:
     case Kind::SwitchBody:
       pop(state);
       continue;

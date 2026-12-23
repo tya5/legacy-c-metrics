@@ -24,6 +24,8 @@ struct PreprocessorMetrics {
   int64_t branches = 0;
   int64_t elifs = 0;
   int64_t depth = 0;
+  // Logical directives, continued physical lines counted once (PP_DIRECTIVE_DENSITY).
+  int64_t directives = 0;
   int64_t complexity = 1;
   const char *depthReason = nullptr;
   const char *complexityReason = nullptr;
@@ -44,10 +46,18 @@ struct ComplexityFailure {
   ComplexityFailureKind kind;
   SourceRange range;
 };
+// The scanner's counts. S_COMPLEXITY = 1 + branches + loops + conditions
+// (ADR-004); returns and nesting are separate S metrics of the same scan.
 struct BranchComplexity {
   static constexpr std::string_view formula = "LCM-BC-v1";
   std::optional<int64_t> value;
   std::optional<ComplexityFailure> failure;
+  // Valid only when `value` is set.
+  int64_t branches = 0;
+  int64_t loops = 0;
+  int64_t conditions = 0;
+  int64_t returns = 0;
+  int64_t nesting = 0;
 };
 // Zero-based starts of physical tokens, never presumed locations or the
 // inclusive ends of the corresponding SourceRange.
@@ -64,6 +74,8 @@ struct SourceFunction {
   std::vector<Position> conditionPath;
   SourceRange range;
   BranchComplexity complexity;
+  // PARAMETER_COUNT: `(void)` and `()` are 0 and `...` is not counted.
+  int64_t parameters;
   DefinitionAnchors anchors;
 };
 struct SourceDiagnostic {

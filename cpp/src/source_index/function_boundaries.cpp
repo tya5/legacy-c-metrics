@@ -107,6 +107,30 @@ public:
     return i;
   }
 
+  // Formal parameters of a header accepted by supportedName(): `()` and
+  // `(void)` have none, and a trailing `...` is not a parameter (ADR-004).
+  // Commas inside parameter declarators (function pointers, array bounds)
+  // are nested and do not separate parameters.
+  int64_t parameterCount(size_t name) const {
+    const size_t begin = name + 2;
+    const size_t end = header.size() - 1;
+    if (begin == end || (begin + 1 == end && at(begin).spelling == "void"))
+      return 0;
+    int64_t count = 1;
+    size_t depth = 0;
+    for (size_t i = begin; i < end; ++i) {
+      const auto kind = at(i).kind;
+      if (closingFor(kind))
+        ++depth;
+      else if (kind == tok::r_paren || kind == tok::r_square ||
+               kind == tok::r_brace)
+        --depth;
+      else if (depth == 0 && kind == tok::comma)
+        ++count;
+    }
+    return count - (at(end - 1).kind == tok::ellipsis ? 1 : 0);
+  }
+
   // Find definite definition-shaped headers even if not in the supported
   // subset. In particular, a bare object initializer, aggregate or
   // pointer-to-function variable does not introduce a function name followed by
@@ -316,6 +340,7 @@ struct Candidate {
   std::optional<size_t> end;
   bool ambiguous = false;
   bool omitted = false;
+  int64_t parameters = 0;
 };
 
 // A bound on distinct structural states, not on source arms or configurations.
@@ -611,6 +636,7 @@ private:
         if (auto name = declaration.supportedName()) {
           body.nameToken = state.header[*name];
           body.name = tokens[*body.nameToken].spelling.str();
+          body.parameters = declaration.parameterCount(*name);
           for (size_t token : state.header) {
             if (!body.signature.empty())
               body.signature += ' ';
@@ -691,6 +717,7 @@ private:
                                     range(body.start, *body.end),
                                     scanBranchComplexity(tokens.slice(
                                         body.open, *body.end - body.open + 1)),
+                                    body.parameters,
                                     {tokens[body.start].physicalStart,
                                      tokens[*body.nameToken].physicalStart,
                                      tokens[body.open].physicalStart,

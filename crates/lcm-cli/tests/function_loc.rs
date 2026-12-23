@@ -134,7 +134,7 @@ fn partial_results_preserve_independent_functions_and_files() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|v| v["scope"] == "S")
+        .filter(|v| ["LOC", "BLOC", "CLOC", "SLOC"].contains(&v["metric_id"].as_str().unwrap()))
         .map(|v| {
             (
                 v["metric_id"].as_str().unwrap(),
@@ -225,7 +225,7 @@ fn choice_limit_counts_only_distinct_structure_states() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|v| v["scope"] == "P")
+        .filter(|v| v["scope"] == "P" && v["metric_id"] != "PP_DIRECTIVE_DENSITY")
         .map(|v| {
             (
                 v["metric_id"].as_str().unwrap(),

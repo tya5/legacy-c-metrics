@@ -54,6 +54,7 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
       continue;
     }
     i += directive->tokens.size();
+    ++pp.directives;
     const auto kind = directive->kind;
     switch (kind) {
     case DirectiveKind::If:

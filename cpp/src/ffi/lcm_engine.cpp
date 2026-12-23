@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 5;
-constexpr int64_t kResultVersion = 9;
+constexpr int64_t kResultVersion = 10;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -81,16 +81,28 @@ ComplexityFailureReport complexityFailure(lcm::ComplexityFailureKind kind) {
   throw std::logic_error("invalid source complexity failure kind");
 }
 
-llvm::json::Object
-sourceComplexity(const lcm::BranchComplexity &metric,
-                 std::vector<lcm::SourceDiagnostic> &diagnostics) {
+// S_COMPLEXITY and the S metrics counted by the same scan. Either all are
+// available or all are unknown for the same reason, with one diagnostic.
+void sourceStructure(llvm::json::Object &function,
+                     const lcm::BranchComplexity &metric,
+                     std::vector<lcm::SourceDiagnostic> &diagnostics) {
   if (metric.value.has_value() == metric.failure.has_value())
     throw std::logic_error("invalid source complexity measurement");
-  if (metric.value)
-    return availableMeasurement(*metric.value);
-  const auto report = complexityFailure(metric.failure->kind);
-  diagnostics.push_back({report.code, report.message, metric.failure->range});
-  return unknownMeasurement(report.reason);
+  std::optional<ComplexityFailureReport> report;
+  if (metric.failure) {
+    report = complexityFailure(metric.failure->kind);
+    diagnostics.push_back({report->code, report->message, metric.failure->range});
+  }
+  auto measure = [&](int64_t value) {
+    return report ? unknownMeasurement(report->reason)
+                  : availableMeasurement(value);
+  };
+  function["s_complexity"] = measure(metric.value.value_or(0));
+  function["s_branch_count"] = measure(metric.branches);
+  function["s_loop_count"] = measure(metric.loops);
+  function["s_condition_count"] = measure(metric.conditions);
+  function["nesting_depth"] = measure(metric.nesting);
+  function["return_count"] = measure(metric.returns);
 }
 
 const char *unavailableName(lcm::EffectiveUnavailable reason) {
@@ -281,13 +293,13 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     llvm::json::Array path;
     for (auto arm : function.conditionPath)
       path.push_back(position(arm));
-    functions.push_back(llvm::json::Object{
-        {"name", function.name},
-        {"signature", function.signature},
-        {"condition_path", std::move(path)},
-        {"source_range", range(function.range)},
-        {"s_complexity",
-         sourceComplexity(function.complexity, source.diagnostics)}});
+    llvm::json::Object record{{"name", function.name},
+                              {"signature", function.signature},
+                              {"condition_path", std::move(path)},
+                              {"source_range", range(function.range)},
+                              {"parameter_count", function.parameters}};
+    sourceStructure(record, function.complexity, source.diagnostics);
+    functions.push_back(std::move(record));
   }
   // These are common source-only diagnostics, independent of a profile's
   // PP and AST status. Keep the existing source order (including ties).
@@ -307,6 +319,7 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   result["clang_version"] = CLANG_VERSION_STRING;
   result["input_hash"] = "sha256:" + llvm::toHex(digest, /*LowerCase=*/true);
   result["values"] = std::move(values);
+  result["directive_count"] = pp.directives;
   result["functions"] = std::move(functions);
   result["diagnostics"] = std::move(diagnostics);
   result["profile"] = profileRequest

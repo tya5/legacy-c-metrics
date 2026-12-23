@@ -4,10 +4,14 @@ use serde::Serialize;
 use serde_json::json;
 
 use lcm_core::{
-    AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot, FunctionSnapshot,
-    MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
+    AnalysisStatus, CatalogStatus, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue,
+    ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
 };
-use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine, Measurement, SourceOnlyResult};
+use lcm_cpp_bridge::{
+    ABI_VERSION, DiagnosticCode, Engine, EngineFunction, Measurement, SourceOnlyResult,
+};
+
+use crate::source_metrics::{self, Reading};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeError {
@@ -189,7 +193,18 @@ fn project_source_with(
     result: SourceOnlyResult,
     file_id: impl Fn(&str) -> String,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
-    let values = result
+    let file_entity = file_id(&relative);
+    let sloc = result
+        .values
+        .iter()
+        .find_map(
+            |value| match (value.metric_id.as_str(), &value.measurement) {
+                ("SLOC", Measurement::Available { value }) => Some(*value),
+                _ => None,
+            },
+        )
+        .ok_or_else(|| AnalyzeError::Analysis("engine returned no SLOC".into()))?;
+    let mut values = result
         .values
         .into_iter()
         .map(|value| {
@@ -197,11 +212,13 @@ fn project_source_with(
                 value.metric_id,
                 value.scope,
                 EntityKind::File,
-                file_id(&relative),
-                value.measurement,
+                file_entity.clone(),
+                value.measurement.into(),
             )
         })
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
+    let mut function_loc = Vec::new();
+    let mut s_complexity = Vec::new();
     let functions = result
         .functions
         .into_iter()
@@ -223,31 +240,85 @@ fn project_source_with(
                 &function.condition_path,
             ))
             .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            let loc = Measurement::Available {
+                value: i64::from(loc) + 1,
+            };
+            function_loc.push(loc.clone());
+            s_complexity.push(function.s_complexity.clone());
+            check_complexity_terms(&function)?;
+            let function_metrics = [
+                ("FUNCTION_LOC", loc),
+                ("S_COMPLEXITY", function.s_complexity),
+                ("S_BRANCH_COUNT", function.s_branch_count),
+                ("S_LOOP_COUNT", function.s_loop_count),
+                ("S_CONDITION_COUNT", function.s_condition_count),
+                ("NESTING_DEPTH", function.nesting_depth),
+                ("RETURN_COUNT", function.return_count),
+                (
+                    "PARAMETER_COUNT",
+                    Measurement::Available {
+                        value: function.parameter_count,
+                    },
+                ),
+            ];
             Ok(FunctionSnapshot {
-                values: vec![
-                    metric(
-                        "FUNCTION_LOC".into(),
-                        Scope::S,
-                        EntityKind::Function,
-                        id.clone(),
-                        Measurement::Available {
-                            value: i64::from(loc) + 1,
-                        },
-                    )?,
-                    metric(
-                        "S_COMPLEXITY".into(),
-                        Scope::S,
-                        EntityKind::Function,
-                        id.clone(),
-                        function.s_complexity,
-                    )?,
-                ],
+                values: function_metrics
+                    .into_iter()
+                    .map(|(metric_id, measurement)| {
+                        metric(
+                            metric_id.into(),
+                            Scope::S,
+                            EntityKind::Function,
+                            id.clone(),
+                            measurement.into(),
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
                 id,
                 name: function.name,
                 source_range: range,
             })
         })
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
+    let count = i64::try_from(functions.len())
+        .map_err(|_| AnalyzeError::Analysis("too many functions".into()))?;
+    for (metric_id, scope, reading) in [
+        (
+            "FUNCTION_COUNT",
+            Scope::S,
+            Measurement::Available { value: count }.into(),
+        ),
+        ("S_TOTAL", Scope::S, source_metrics::total(&s_complexity)),
+        ("S_MAX", Scope::S, source_metrics::maximum(&s_complexity)),
+        (
+            "S_AVERAGE",
+            Scope::S,
+            source_metrics::average(&s_complexity),
+        ),
+        (
+            "MAX_FUNCTION_LOC",
+            Scope::S,
+            source_metrics::maximum(&function_loc),
+        ),
+        (
+            "AVG_FUNCTION_LOC",
+            Scope::S,
+            source_metrics::average(&function_loc),
+        ),
+        (
+            "PP_DIRECTIVE_DENSITY",
+            Scope::P,
+            source_metrics::density(result.directive_count, sloc),
+        ),
+    ] {
+        values.push(metric(
+            metric_id.into(),
+            scope,
+            EntityKind::File,
+            file_entity.clone(),
+            reading,
+        )?);
+    }
     let analysis_status = if result.diagnostics.is_empty() {
         AnalysisStatus::Complete
     } else {
@@ -274,12 +345,35 @@ fn project_source_with(
     Ok((snapshot, diagnostics))
 }
 
+/// ADR-004: S_COMPLEXITY = 1 + branches + loops + conditions. The engine
+/// derives the first from the other three, so a disagreement is an engine bug.
+fn check_complexity_terms(function: &EngineFunction) -> Result<(), AnalyzeError> {
+    if let (
+        Measurement::Available { value: total },
+        Measurement::Available { value: branches },
+        Measurement::Available { value: loops },
+        Measurement::Available { value: conditions },
+    ) = (
+        &function.s_complexity,
+        &function.s_branch_count,
+        &function.s_loop_count,
+        &function.s_condition_count,
+    ) && *total != 1 + branches + loops + conditions
+    {
+        return Err(AnalyzeError::Analysis(format!(
+            "engine S_COMPLEXITY {total} is not 1 + {branches} + {loops} + {conditions} for {}",
+            function.name
+        )));
+    }
+    Ok(())
+}
+
 fn metric(
     metric_id: String,
     scope: Scope,
     entity_kind: EntityKind,
     entity_id: String,
-    measurement: Measurement,
+    reading: Reading,
 ) -> Result<MetricValue, AnalyzeError> {
     let spec = lcm_core::catalog()
         .metrics
@@ -293,20 +387,18 @@ fn metric(
             "metric {metric_id} is not implemented for scope {scope:?}"
         )));
     }
-    let (value, availability, unavailable_reason) = match measurement {
-        Measurement::Available { value } => (Some(value.into()), Availability::Available, None),
-        Measurement::Unknown { reason } => (None, Availability::Unknown, Some(reason)),
-    };
     Ok(MetricValue {
         metric_id,
         scope,
         entity_kind,
         entity_id,
         build_profile_id: None,
-        value,
+        value: reading.value,
+        numerator: reading.numerator,
+        denominator: reading.denominator,
         formula_version: spec.formula_version.clone(),
-        availability,
-        unavailable_reason,
+        availability: reading.availability,
+        unavailable_reason: reading.reason,
     })
 }
 

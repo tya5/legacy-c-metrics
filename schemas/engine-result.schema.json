@@ -13,6 +13,11 @@
         "$ref": "#/$defs/EngineDiagnostic"
       }
     },
+    "directive_count": {
+      "description": "Logical preprocessing directives (numerator of PP_DIRECTIVE_DENSITY).",
+      "type": "integer",
+      "format": "int64"
+    },
     "functions": {
       "type": "array",
       "items": {
@@ -35,7 +40,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 9
+      "const": 10
     },
     "values": {
       "type": "array",
@@ -50,6 +55,7 @@
     "clang_version",
     "input_hash",
     "values",
+    "directive_count",
     "functions",
     "diagnostics"
   ],
@@ -222,7 +228,28 @@
         "name": {
           "type": "string"
         },
+        "nesting_depth": {
+          "$ref": "#/$defs/Measurement"
+        },
+        "parameter_count": {
+          "description": "PARAMETER_COUNT is proven by the declarator, not by the body scan.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "return_count": {
+          "$ref": "#/$defs/Measurement"
+        },
+        "s_branch_count": {
+          "$ref": "#/$defs/Measurement"
+        },
         "s_complexity": {
+          "description": "The body scan yields all six measurements, or all unknown for one reason.",
+          "$ref": "#/$defs/Measurement"
+        },
+        "s_condition_count": {
+          "$ref": "#/$defs/Measurement"
+        },
+        "s_loop_count": {
           "$ref": "#/$defs/Measurement"
         },
         "signature": {
@@ -238,7 +265,13 @@
         "signature",
         "condition_path",
         "source_range",
-        "s_complexity"
+        "parameter_count",
+        "s_complexity",
+        "s_branch_count",
+        "s_loop_count",
+        "s_condition_count",
+        "nesting_depth",
+        "return_count"
       ]
     },
     "EngineValue": {

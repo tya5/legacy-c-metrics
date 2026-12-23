@@ -85,7 +85,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 3);
+    assert_eq!(snapshot["snapshot_schema_version"], 4);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -149,6 +149,13 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             ("PP_ELIF_COUNT", "P"),
             ("PP_DEPTH", "P"),
             ("P_COMPLEXITY", "P"),
+            ("FUNCTION_COUNT", "S"),
+            ("S_TOTAL", "S"),
+            ("S_MAX", "S"),
+            ("S_AVERAGE", "S"),
+            ("MAX_FUNCTION_LOC", "S"),
+            ("AVG_FUNCTION_LOC", "S"),
+            ("PP_DIRECTIVE_DENSITY", "P"),
         ],
     );
     let functions = file["functions"].as_array().unwrap();
@@ -158,7 +165,16 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             function,
             "function",
             &function["id"],
-            &[("FUNCTION_LOC", "S"), ("S_COMPLEXITY", "S")],
+            &[
+                ("FUNCTION_LOC", "S"),
+                ("S_COMPLEXITY", "S"),
+                ("S_BRANCH_COUNT", "S"),
+                ("S_LOOP_COUNT", "S"),
+                ("S_CONDITION_COUNT", "S"),
+                ("NESTING_DEPTH", "S"),
+                ("RETURN_COUNT", "S"),
+                ("PARAMETER_COUNT", "S"),
+            ],
         ));
     }
     let empty = analyze_ok(&["empty.c"]);

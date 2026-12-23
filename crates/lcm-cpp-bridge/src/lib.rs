@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 5;
-const RESULT_VERSION: u32 = 9;
+const RESULT_VERSION: u32 = 10;
 
 #[repr(C)]
 struct LcmStatus {
@@ -90,6 +90,8 @@ pub struct SourceOnlyResult {
     /// `sha256:<hex>` of the file content.
     pub input_hash: String,
     pub values: Vec<EngineValue>,
+    /// Logical preprocessing directives (numerator of PP_DIRECTIVE_DENSITY).
+    pub directive_count: i64,
     pub functions: Vec<EngineFunction>,
     pub diagnostics: Vec<EngineDiagnostic>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -107,7 +109,15 @@ pub struct EngineFunction {
     pub signature: String,
     pub condition_path: Vec<[u32; 2]>,
     pub source_range: SourceRange,
+    /// PARAMETER_COUNT is proven by the declarator, not by the body scan.
+    pub parameter_count: i64,
+    /// The body scan yields all six measurements, or all unknown for one reason.
     pub s_complexity: Measurement,
+    pub s_branch_count: Measurement,
+    pub s_loop_count: Measurement,
+    pub s_condition_count: Measurement,
+    pub nesting_depth: Measurement,
+    pub return_count: Measurement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

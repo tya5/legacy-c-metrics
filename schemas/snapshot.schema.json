@@ -19,7 +19,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 3
+      "const": 4
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -133,6 +133,13 @@
             "null"
           ]
         },
+        "denominator": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
         "entity_id": {
           "type": "string"
         },
@@ -144,6 +151,14 @@
         },
         "metric_id": {
           "type": "string"
+        },
+        "numerator": {
+          "description": "ratioの値だけが持つ。再計算に使う内部カウント（`docs/metric-catalog.md` §11）。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
         },
         "scope": {
           "$ref": "#/$defs/Scope"

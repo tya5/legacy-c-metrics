@@ -125,11 +125,9 @@ fn unavailable_metrics_preserve_counts_and_diagnostic_causes() {
             }
         );
         check_values(file, counts);
-        let line_values = file["values"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|v| v["scope"] == "S");
+        let line_values = file["values"].as_array().unwrap().iter().filter(|v| {
+            ["LOC", "BLOC", "CLOC", "SLOC"].contains(&v["metric_id"].as_str().unwrap())
+        });
         assert_eq!(line_values.clone().count(), 4);
         for value in line_values {
             assert_eq!(value["availability"], "available");

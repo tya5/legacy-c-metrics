@@ -79,7 +79,7 @@
       "definition": "定義を検出した関数数",
       "formula_version": "FUNCTION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "AVG_FUNCTION_LOC",
@@ -92,7 +92,7 @@
       "definition": "関数LOC合計 / 関数数",
       "formula_version": "AVG_FUNCTION_LOC/v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "MAX_FUNCTION_LOC",
@@ -105,7 +105,7 @@
       "definition": "最大関数LOC",
       "formula_version": "MAX_FUNCTION_LOC/v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "FUNCTION_LOC",
@@ -144,7 +144,7 @@
       "definition": "関数Sの最大値",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "S_AVERAGE",
@@ -157,7 +157,7 @@
       "definition": "関数Sの算術平均",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "S_TOTAL",
@@ -170,7 +170,7 @@
       "definition": "関数Sの合計",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "S_BRANCH_COUNT",
@@ -183,7 +183,7 @@
       "definition": "if文数 + switch内case/defaultラベル数 + 三項演算子数",
       "formula_version": "S_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "S_LOOP_COUNT",
@@ -196,7 +196,7 @@
       "definition": "while文数 + do文数 + for文数",
       "formula_version": "S_LOOP_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "S_CONDITION_COUNT",
@@ -209,7 +209,7 @@
       "definition": "論理演算子（&&と論理OR）の数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT",
       "formula_version": "S_CONDITION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_COMPLEXITY",
@@ -449,7 +449,7 @@
       "definition": "if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0",
       "formula_version": "NESTING_DEPTH/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PARAMETER_COUNT",
@@ -462,7 +462,7 @@
       "definition": "関数定義の仮引数数。`(void)`は0、`...`は数えない",
       "formula_version": "PARAMETER_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "LOCAL_VARIABLE_COUNT",
@@ -516,7 +516,7 @@
       "definition": "関数内return文数",
       "formula_version": "RETURN_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "EXIT_POINT_COUNT",
@@ -729,7 +729,7 @@
       "definition": "ディレクティブ数 / SLOC",
       "formula_version": "PP_DIRECTIVE_DENSITY/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_REFERENCE_COUNT",
