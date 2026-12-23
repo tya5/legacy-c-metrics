@@ -521,3 +521,14 @@ void lcm_free_string(char *value);
 **削除するもの**
 
 - 閉じた再生・制限付きプロファイル・ファイル捕捉・明示VFSのための内部経路（エンジンのrequest v3/v4・result v7、`profile_trace`のVFS、`internal_replay`、CLIの`profile_input`）は公開経路に置き換えて削除する。二重経路を残さない。
+
+## ADR-017: SQLiteスナップショット保存の最初の形
+
+### 決定（2026-12-24）
+
+- `lcm analyze ... --db PATH`で、解析結果のスナップショットをSQLiteファイルへ追加保存する。PATHがなければ作る。stdoutのJSON封筒は`--db`の有無で変えない。
+- `lcm-storage`クレートが保存を担う。SQLiteは`rusqlite`（`bundled`機能、SQLite本体はパブリックドメイン）で同梱し、ホストのSQLiteに依存しない。
+- スキーマの版は`PRAGMA user_version`で管理し、版ごとの移行関数で上げる（最初は1）。ツールより新しい版のファイルは開かず、終了コード40で拒否する。
+- 1回の`analyze`は1つのトランザクションで1スナップショットを書き、完了したときだけコミットする（ADR-015の原子的公開）。保存に失敗したら終了コード40とし、stdoutに結果の封筒を出さない。
+- 最初の版のテーブルは、基本設計書 §6に沿って次だけとする: `snapshot`（ID、スナップショットのスキーマ版、ツール版、作成時刻UTC）、`build_profile`、`source_file`（パス、入力ハッシュ、解析状態）、`function_record`（ファイル、関数の順番、名前、範囲）、`metric_value`（entity_kind、entity_id、build_profile_id、metric_id、value、numerator、denominator、formula_version、availability、unavailable_reason）。カタログ・集約・証跡・マクロ対応のテーブルは、それを使う機能で追加する。
+- 作成時刻はスナップショットの識別のための記録で、メトリクス値の決定性（NFR-001）には含めない。
