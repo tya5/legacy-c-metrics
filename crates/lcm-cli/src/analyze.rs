@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use serde_json::json;
 
 use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot, FunctionSnapshot,
@@ -11,11 +12,28 @@ use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine, Measurement, SourceOnl
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeError {
     /// 入力・使用法エラー（終了コード10）。
-    #[error("{0}")]
-    Usage(String),
+    #[error("{message}")]
+    Usage {
+        code: &'static str,
+        message: String,
+        details: serde_json::Value,
+    },
     /// 解析エラー（終了コード20）。
     #[error("{0}")]
     Analysis(String),
+}
+
+impl From<AnalyzeError> for crate::failure::Failure {
+    fn from(err: AnalyzeError) -> Self {
+        match err {
+            AnalyzeError::Usage {
+                code,
+                message,
+                details,
+            } => Self::input(code, message, details),
+            AnalyzeError::Analysis(message) => Self::analysis(message),
+        }
+    }
 }
 
 pub struct Analysis {
@@ -78,18 +96,22 @@ pub struct Diagnostic {
 pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeError> {
     let root = match root {
         Some(root) => root.to_path_buf(),
-        None => std::env::current_dir().map_err(|err| {
-            AnalyzeError::Usage(format!("cannot read the current directory: {err}"))
+        None => std::env::current_dir().map_err(|err| AnalyzeError::Usage {
+            code: "invalid_root",
+            message: format!("cannot read the current directory: {err}"),
+            details: json!({"path": null}),
         })?,
     };
-    let root = root
-        .canonicalize()
-        .map_err(|err| AnalyzeError::Usage(format!("root {}: {err}", root.display())))?;
+    let root = root.canonicalize().map_err(|err| AnalyzeError::Usage {
+        code: "invalid_root",
+        message: format!("root {}: {err}", root.display()),
+        details: json!({"path": root.to_string_lossy()}),
+    })?;
 
     let jobs = files.iter().map(|file| {
         let relative = root_relative(&root, file)?;
         let absolute = std::path::absolute(file)
-            .map_err(|err| AnalyzeError::Usage(format!("{}: {err}", file.display())))?;
+            .map_err(|err| source_path_invalid(file, "io", err.to_string()))?;
         Ok((absolute, relative))
     });
     run_jobs(jobs)
@@ -288,29 +310,49 @@ fn metric(
     })
 }
 
+/// `source_path_invalid` (`docs/agent-integration.md` §2.3): the path as the
+/// user gave it, and why it cannot be analyzed.
+fn source_path_invalid(file: &Path, reason: &str, message: String) -> AnalyzeError {
+    AnalyzeError::Usage {
+        code: "source_path_invalid",
+        message,
+        details: json!({"path": file.to_string_lossy(), "reason": reason}),
+    }
+}
+
 /// ルートからの相対パス（POSIX区切り）。ルート外・存在しないファイルは使用法エラー。
 fn root_relative(root: &Path, file: &Path) -> Result<String, AnalyzeError> {
-    let canonical = file
-        .canonicalize()
-        .map_err(|err| AnalyzeError::Usage(format!("{}: {err}", file.display())))?;
+    let canonical = file.canonicalize().map_err(|err| {
+        let reason = if err.kind() == std::io::ErrorKind::NotFound {
+            "missing"
+        } else {
+            "io"
+        };
+        source_path_invalid(file, reason, format!("{}: {err}", file.display()))
+    })?;
     if !canonical.is_file() {
-        return Err(AnalyzeError::Usage(format!(
-            "{} is not a file",
-            file.display()
-        )));
+        return Err(source_path_invalid(
+            file,
+            "not_a_file",
+            format!("{} is not a file", file.display()),
+        ));
     }
     let relative = canonical.strip_prefix(root).map_err(|_| {
-        AnalyzeError::Usage(format!(
-            "{} is outside the root {}",
-            file.display(),
-            root.display()
-        ))
+        source_path_invalid(
+            file,
+            "outside_root",
+            format!("{} is outside the root {}", file.display(), root.display()),
+        )
     })?;
     relative
         .components()
         .map(|component| {
             component.as_os_str().to_str().ok_or_else(|| {
-                AnalyzeError::Usage(format!("{} is not valid UTF-8", file.display()))
+                source_path_invalid(
+                    file,
+                    "not_utf8",
+                    format!("{} is not valid UTF-8", file.display()),
+                )
             })
         })
         .collect::<Result<Vec<_>, _>>()

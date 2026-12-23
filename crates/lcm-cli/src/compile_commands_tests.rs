@@ -36,7 +36,7 @@ fn database_entries_are_accepted_or_rejected_by_name() {
         ("empty database", "[]".to_owned(), Vec::new()),
     ];
     for (name, text, files) in accept {
-        let database = parse(&text).unwrap_or_else(|err| panic!("{name}: {err}"));
+        let database = parse(&text).unwrap_or_else(|err| panic!("{name}: {}", err.message));
         assert_eq!(database.files, files, "{name}");
         assert_eq!(database.entry_count, files.len(), "{name}");
     }
@@ -117,7 +117,7 @@ fn database_entries_are_accepted_or_rejected_by_name() {
         ),
     ];
     for (name, text, expected) in reject {
-        let err = parse(&text).expect_err(name);
+        let err = parse(&text).expect_err(name).message;
         assert!(err.contains(expected), "{name}: `{err}` lacks `{expected}`");
     }
 }

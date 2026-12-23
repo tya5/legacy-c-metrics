@@ -129,7 +129,7 @@ fn file_arguments_replace_the_selection_and_need_no_database_entry() {
 }
 
 /// ADR-016 入力 / agent-integration §2.3: 入力・設定エラーは終了コード10で、
-/// stdoutに何も出さず、原因（エントリ番号や名前）をstderrに示す。
+/// 原因（エントリ番号や名前）をstderrに示す。
 #[test]
 fn bad_compile_commands_input_exits_with_10() {
     let tree = tree();
@@ -173,7 +173,6 @@ fn bad_compile_commands_input_exits_with_10() {
         full.extend(args);
         let out = analyze(&tree.0, &full);
         assert_eq!(out.status.code(), Some(10), "{args:?}: {out:?}");
-        assert!(out.stdout.is_empty(), "{args:?}");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(stderr.contains(message), "{args:?}: {stderr}");
     }

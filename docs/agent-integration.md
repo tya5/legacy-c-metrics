@@ -56,6 +56,32 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 通常のpartialは終了コード0だが、`status=partial`と各値のavailabilityで必ず区別できる。`--require-complete`で必須範囲が未完了の場合は、部分スナップショットではなく`status=error`の封筒を返し、終了30とする。
 エージェントは終了コードだけでなく`status`を確認する。
 
+#### エラー封筒とエラーコード
+
+プロセス開始後のすべての失敗（引数解析のエラーを含む）は、stdoutに`status=error`の封筒を1つだけ出し、
+同じ`message`を1件の人間向けの行（`lcm: <message>`）としてstderrにも出す。終了コードは下表のとおり。
+`command`は実行したサブコマンドで、サブコマンドが決まらない使用法エラーでは`null`。
+`--help`と`--version`はエラーではなく、プレーンテキストで終了コード0。
+`details`のキーは`error.code`ごとに固定し、該当する値がないキーは`null`とする。
+stdoutへの書き込み自体が失敗した場合は終了40とし、第二の封筒は出さない（ADR-015）。
+
+| `error.code` | 終了 | `details`のキー | 原因 |
+|---|---|---|---|
+| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む） |
+| `conflicting_options` | 10 | なし | 併用できないオプション（`--source-list`と位置引数、`--source-list`と`--compile-commands`） |
+| `invalid_root` | 10 | `path` | `--root`（または既定のカレントディレクトリ）を解決できない。カレントディレクトリが読めない場合`path`は`null` |
+| `source_path_invalid` | 10 | `path`, `reason` | 位置引数・データベースのファイルが使えない。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io` |
+| `invalid_source_list` / `source_list_io` / `source_list_limit` / `duplicate_source_list_path` | 10 | `line`, `first_line` | §2.5。値は1始まりの行番号または`null` |
+| `compile_commands_io` | 10 | `path` | `--compile-commands`のファイルを読めない（存在しない、通常ファイルでない、UTF-8でない） |
+| `invalid_compile_commands` | 10 | `path`, `entry`, `entries` | データベースの内容が不正。`entry`は不正なエントリの番号、同じファイルを指す2エントリでは`entries`が`[先, 後]`、特定できなければ`null` |
+| `invalid_compile_commands_option` | 10 | `option` | `--compile-commands`の値の形が不正（PATHが空など） |
+| `invalid_build_profile_name` | 10 | `name`, `option` | NAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
+| `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
+| `invalid_system_include` | 10 | `path` | `--system-include`が存在するディレクトリでない |
+| `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない |
+| `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
+| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存できなかった（開けない、ツールより新しいスキーマ版など。ADR-017） |
+
 ### 2.4 結果サイズ制御
 
 | オプション | 効果 |
@@ -102,7 +128,7 @@ canonicalキーが重複すれば、両方の行番号を示して失敗する�
 `result:null`・`diagnostics:[]` の単一エラー封筒を返す。入力エラーの `error.code` は
 `invalid_source_list` / `source_list_io` / `source_list_limit` / `duplicate_source_list_path`、
 `details.line` と `details.first_line` は該当する1始まりの行番号または `null`。
-解析エラーは `analysis_failed`。引数解析段階と従来の位置引数モードのエラー経路は変更しない。
+解析エラーは `analysis_failed`。
 成功と `partial` は従来と同じ封筒v1・snapshot v2で終了0。出力失敗は終了40で第二封筒は出さない。
 
 上限は入力文書と入力計画に対するもので、**結果メモリは有界化していない**。

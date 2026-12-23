@@ -206,9 +206,9 @@ fn a_second_run_appends_without_touching_the_first_snapshot() {
 }
 
 /// ADR-017 / agent-integration §2.3: a storage failure is exit 40 with a message on
-/// stderr and nothing on stdout — a newer schema version, or a path that cannot be opened.
+/// stderr (and no snapshot on stdout) — a newer schema version, or a path that cannot be opened.
 #[test]
-fn storage_failures_exit_with_40_and_print_no_envelope() {
+fn storage_failures_exit_with_40_and_print_no_snapshot() {
     let tree = tree();
     let newer = tree.0.join("newer.sqlite");
     Connection::open(&newer)
@@ -225,7 +225,8 @@ fn storage_failures_exit_with_40_and_print_no_envelope() {
         };
         let out = analyze(&tree.0, args);
         assert_eq!(out.status.code(), Some(40), "{args:?}: {out:?}");
-        assert!(out.stdout.is_empty(), "{args:?}");
+        let stdout: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(stdout["result"], Value::Null, "{args:?}");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(stderr.contains("cannot store the snapshot"), "{stderr}");
     }

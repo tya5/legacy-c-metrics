@@ -193,6 +193,5 @@ fn retired_profile_input_option_is_not_exposed_by_the_cli() {
     assert!(!help.contains("--profile-inputs"));
     let rejected = analyze(&["--profile-inputs", "one.json", "main.c"]);
     assert_eq!(rejected.status.code(), Some(10));
-    assert!(rejected.stdout.is_empty());
     assert!(!rejected.stderr.is_empty());
 }

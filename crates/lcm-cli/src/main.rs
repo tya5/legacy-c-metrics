@@ -1,5 +1,6 @@
 mod analyze;
 mod compile_commands;
+mod failure;
 mod ordered_output;
 mod source_list;
 
@@ -14,15 +15,12 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
+use serde_json::json;
 
-/// 入力または設定エラーの終了コード（`docs/agent-integration.md` §2.3）。
-const EXIT_USAGE: u8 = 10;
-/// 解析エラーの終了コード。
-const EXIT_ANALYSIS: u8 = 20;
-/// 保存・出力エラーの終了コード。
-const EXIT_OUTPUT: u8 = 40;
+use failure::{EXIT_OUTPUT, Failure};
+
 const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Parser)]
@@ -67,15 +65,43 @@ enum Command {
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(err) => {
-            let code = if err.use_stderr() { EXIT_USAGE } else { 0 };
+        // `--help` and `--version` are not errors: plain text, exit 0.
+        Err(err) if !err.use_stderr() => {
             // 出力先が閉じている場合に報告できる先はないため無視する。
             let _ = err.print();
-            return ExitCode::from(code);
+            return ExitCode::SUCCESS;
         }
+        Err(err) => return report(subcommand_in_args().as_deref(), Failure::usage(&err)),
     };
-    match cli.command {
-        Command::Catalog => print_envelope("catalog", lcm_core::catalog(), &[]),
+    let command = match cli.command {
+        Command::Catalog => "catalog",
+        Command::Analyze { .. } => "analyze",
+    };
+    match run(cli.command) {
+        Ok(code) => code,
+        Err(failure) => report(Some(command), failure),
+    }
+}
+
+/// The subcommand named by argv, for a parse error that happens after it.
+fn subcommand_in_args() -> Option<String> {
+    let name = std::env::args().nth(1)?;
+    Cli::command()
+        .get_subcommands()
+        .any(|subcommand| subcommand.get_name() == name)
+        .then_some(name)
+}
+
+/// The one error path: a single envelope on stdout, the same message as one
+/// line on stderr, and the exit code of the failure (§2.3).
+fn report(command: Option<&str>, failure: Failure) -> ExitCode {
+    eprintln!("lcm: {}", failure.message);
+    write_envelope(&error_envelope(command, &failure), failure.exit)
+}
+
+fn run(command: Command) -> Result<ExitCode, Failure> {
+    match command {
+        Command::Catalog => Ok(print_envelope("catalog", lcm_core::catalog(), &[])),
         Command::Analyze {
             root,
             source_list: Some(list),
@@ -90,14 +116,7 @@ fn main() -> ExitCode {
             system_include,
             db,
         } => {
-            let mut input = match compile_commands::Input::load(&compile_commands, &system_include)
-            {
-                Ok(input) => input,
-                Err(message) => {
-                    eprintln!("lcm: {message}");
-                    return ExitCode::from(EXIT_USAGE);
-                }
-            };
+            let mut input = compile_commands::Input::load(&compile_commands, &system_include)?;
             // ADR-016: FILE arguments select the files; without them the
             // databases do. S/P are per file, so each file appears once.
             let files = if files.is_empty() {
@@ -106,87 +125,66 @@ fn main() -> ExitCode {
                 files
             };
             if files.is_empty() {
-                eprintln!("lcm: the compilation databases list no files to analyze");
-                return ExitCode::from(EXIT_USAGE);
+                return Err(Failure::input(
+                    "no_source_files",
+                    "the compilation databases list no files to analyze",
+                    json!({}),
+                ));
             }
-            match analyze::run(root.as_deref(), &files) {
-                Ok(mut result) => {
-                    result.snapshot.profiles = input.profiles;
-                    if let Some(db) = &db
-                        && let Err(code) = store(db, &result.snapshot)
-                    {
-                        return code;
-                    }
-                    print_envelope("analyze", &result.snapshot, &result.diagnostics)
-                }
-                Err(err) => {
-                    eprintln!("lcm: {err}");
-                    ExitCode::from(match err {
-                        analyze::AnalyzeError::Usage(_) => EXIT_USAGE,
-                        analyze::AnalyzeError::Analysis(_) => EXIT_ANALYSIS,
-                    })
-                }
+            let mut result = analyze::run(root.as_deref(), &files)?;
+            result.snapshot.profiles = input.profiles;
+            if let Some(db) = &db {
+                store(db, &result.snapshot)?;
             }
+            Ok(print_envelope(
+                "analyze",
+                &result.snapshot,
+                &result.diagnostics,
+            ))
         }
     }
 }
 
-fn analyze_source_list(root: Option<&Path>, list: &Path, db: Option<&Path>) -> ExitCode {
-    let jobs = match source_list::prepare(root, list) {
-        Ok(jobs) => jobs,
-        Err(err) => {
-            return print_list_error(
-                EXIT_USAGE,
-                err.code,
-                &err.message,
-                serde_json::json!({"line": err.line, "first_line": err.first_line}),
-            );
-        }
-    };
-    match analyze::run_list_jobs(
+fn analyze_source_list(
+    root: Option<&Path>,
+    list: &Path,
+    db: Option<&Path>,
+) -> Result<ExitCode, Failure> {
+    let jobs = source_list::prepare(root, list)?;
+    let mut result = analyze::run_list_jobs(
         jobs.into_iter()
             .map(|job| Ok((job.path, job.display.to_string()))),
-    ) {
-        Ok(mut result) => {
-            if let Some(db) = db
-                && let Err(code) = store(db, result.snapshot_with_entity_ids())
-            {
-                return code;
-            }
-            write_envelope(&ordered_output::source_list(&result), 0)
-        }
-        Err(err) => print_list_error(
-            EXIT_ANALYSIS,
-            "analysis_failed",
-            &err.to_string(),
-            serde_json::json!({}),
-        ),
+    )?;
+    if let Some(db) = db {
+        store(db, result.snapshot_with_entity_ids())?;
     }
+    Ok(write_envelope(&ordered_output::source_list(&result), 0))
 }
 
-/// ADR-017: append the snapshot before anything is printed. A failure is
-/// exit 40 with a message on stderr and no envelope on stdout.
-fn store(db: &Path, snapshot: &lcm_core::Snapshot) -> Result<(), ExitCode> {
+/// ADR-017: append the snapshot before anything is printed.
+fn store(db: &Path, snapshot: &lcm_core::Snapshot) -> Result<(), Failure> {
     lcm_storage::save_snapshot(db, snapshot)
         .map(drop)
         .map_err(|err| {
-            eprintln!("lcm: cannot store the snapshot in {}: {err}", db.display());
-            ExitCode::from(EXIT_OUTPUT)
+            Failure::storage(
+                format!("cannot store the snapshot in {}: {err}", db.display()),
+                json!({"path": db.to_string_lossy()}),
+            )
         })
 }
 
-fn print_list_error(exit: u8, code: &str, message: &str, details: serde_json::Value) -> ExitCode {
-    write_envelope(&error_envelope(code, message, details), exit)
-}
-
-fn error_envelope(code: &str, message: &str, details: serde_json::Value) -> serde_json::Value {
-    serde_json::json!({
+fn error_envelope(command: Option<&str>, failure: &Failure) -> serde_json::Value {
+    json!({
         "lcm_output_version": 1,
-        "command": "analyze",
+        "command": command,
         "status": "error",
         "result": null,
         "diagnostics": [],
-        "error": {"code": code, "message": message, "details": details},
+        "error": {
+            "code": failure.code,
+            "message": failure.message,
+            "details": failure.details,
+        },
     })
 }
 

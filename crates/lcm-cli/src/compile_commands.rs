@@ -9,8 +9,10 @@ use std::path::{Component, Path, PathBuf};
 use lcm_core::ProfileSnapshot;
 use serde::Deserialize;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
-use serde_json::Value;
 use serde_json::value::RawValue;
+use serde_json::{Value, json};
+
+use crate::failure::Failure;
 
 /// The resolved `--compile-commands` and `--system-include` input. Without
 /// either option it is empty.
@@ -28,13 +30,17 @@ pub(crate) struct Input {
 impl Input {
     /// `specs` are the `[NAME=]PATH` values. Every failure is an input error
     /// (exit 10) whose message names the offending option value or entry.
-    pub(crate) fn load(specs: &[String], system_includes: &[PathBuf]) -> Result<Self, String> {
+    pub(crate) fn load(specs: &[String], system_includes: &[PathBuf]) -> Result<Self, Failure> {
         let mut named = Vec::with_capacity(specs.len());
         let mut names = BTreeSet::new();
         for spec in specs {
             let (name, path) = parse_spec(spec)?;
             if !names.insert(name.clone()) {
-                return Err(format!("build profile NAME `{name}` is given twice"));
+                return Err(Failure::input(
+                    "duplicate_build_profile",
+                    format!("build profile NAME `{name}` is given twice"),
+                    json!({"name": name}),
+                ));
             }
             named.push((name, path, spec));
         }
@@ -47,7 +53,7 @@ impl Input {
         let mut files = Vec::new();
         let mut seen = BTreeSet::new();
         for (name, path, spec) in named {
-            let database = read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+            let database = read(&path)?;
             profiles.push(ProfileSnapshot {
                 build_profile_id: name,
                 compile_commands: posix_separators(path_of(spec)),
@@ -91,47 +97,79 @@ fn valid_name(name: &str) -> bool {
 
 /// Split at the first `=`: what precedes it is the NAME. Without `=` the NAME
 /// is the database's parent directory name.
-fn parse_spec(spec: &str) -> Result<(String, PathBuf), String> {
+fn parse_spec(spec: &str) -> Result<(String, PathBuf), Failure> {
     let (name, path) = match spec.split_once('=') {
         Some((name, path)) => (Some(name), path),
         None => (None, spec),
     };
     if path.is_empty() {
-        return Err(format!("--compile-commands `{spec}` has no PATH"));
+        return Err(Failure::input(
+            "invalid_compile_commands_option",
+            format!("--compile-commands `{spec}` has no PATH"),
+            json!({"option": spec}),
+        ));
     }
     let path = PathBuf::from(path);
+    let bad_name = |name: Option<&str>, message: String| {
+        Failure::input(
+            "invalid_build_profile_name",
+            message,
+            json!({"name": name, "option": spec}),
+        )
+    };
     let name = match name {
         Some(name) => name.to_owned(),
-        None => std::path::absolute(&path)
-            .map_err(|err| format!("{}: {err}", path.display()))
-            .map(|absolute| normalize(&absolute))?
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                format!(
-                    "{}: the parent directory gives no build profile NAME; write NAME=PATH",
-                    path.display()
+        None => {
+            let absolute = std::path::absolute(&path).map_err(|err| {
+                Failure::input(
+                    "invalid_compile_commands_option",
+                    format!("{}: {err}", path.display()),
+                    json!({"option": spec}),
                 )
-            })?,
+            })?;
+            normalize(&absolute)
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    bad_name(
+                        None,
+                        format!(
+                            "{}: the parent directory gives no build profile NAME; write NAME=PATH",
+                            path.display()
+                        ),
+                    )
+                })?
+        }
     };
     if !valid_name(&name) {
-        return Err(format!(
-            "build profile NAME `{name}` must match [A-Za-z0-9._-]+ (--compile-commands `{spec}`)"
+        return Err(bad_name(
+            Some(&name),
+            format!(
+                "build profile NAME `{name}` must match [A-Za-z0-9._-]+ (--compile-commands `{spec}`)"
+            ),
         ));
     }
     Ok((name, path))
 }
 
-fn resolve_system_include(dir: &Path) -> Result<PathBuf, String> {
+fn resolve_system_include(dir: &Path) -> Result<PathBuf, Failure> {
+    let invalid = |message: String| {
+        Failure::input(
+            "invalid_system_include",
+            message,
+            json!({"path": dir.to_string_lossy()}),
+        )
+    };
     if !dir.is_dir() {
-        return Err(format!(
+        return Err(invalid(format!(
             "--system-include {} is not an existing directory",
             dir.display()
-        ));
+        )));
     }
-    std::path::absolute(dir).map_err(|err| format!("--system-include {}: {err}", dir.display()))
+    std::path::absolute(dir)
+        .map_err(|err| invalid(format!("--system-include {}: {err}", dir.display())))
 }
 
 #[derive(Debug)]
@@ -141,26 +179,62 @@ struct Database {
     files: Vec<PathBuf>,
 }
 
-fn read(path: &Path) -> Result<Database, String> {
-    if !fs::metadata(path).map_err(|err| err.to_string())?.is_file() {
-        return Err("not a regular file".into());
+fn read(path: &Path) -> Result<Database, Failure> {
+    let io = |message: String| {
+        Failure::input(
+            "compile_commands_io",
+            format!("{}: {message}", path.display()),
+            json!({"path": path.to_string_lossy()}),
+        )
+    };
+    if !fs::metadata(path)
+        .map_err(|err| io(err.to_string()))?
+        .is_file()
+    {
+        return Err(io("not a regular file".into()));
     }
-    let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
-    parse(&text)
+    let text = fs::read_to_string(path).map_err(|err| io(err.to_string()))?;
+    parse(&text).map_err(|err| {
+        Failure::input(
+            "invalid_compile_commands",
+            format!("{}: {}", path.display(), err.message),
+            json!({"path": path.to_string_lossy(), "entry": err.entry, "entries": err.entries}),
+        )
+    })
 }
 
-fn parse(text: &str) -> Result<Database, String> {
-    let entries: Vec<Box<RawValue>> =
-        serde_json::from_str(text).map_err(|err| format!("not a JSON array of entries: {err}"))?;
+/// A database that cannot be used, with the entry (or the two entries) at fault
+/// when known.
+#[derive(Debug)]
+struct ParseError {
+    message: String,
+    entry: Option<usize>,
+    entries: Option<[usize; 2]>,
+}
+
+fn parse(text: &str) -> Result<Database, ParseError> {
+    let entries: Vec<Box<RawValue>> = serde_json::from_str(text).map_err(|err| ParseError {
+        message: format!("not a JSON array of entries: {err}"),
+        entry: None,
+        entries: None,
+    })?;
     let mut files = Vec::with_capacity(entries.len());
     let mut first_index = BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
-        let file = parse_entry(entry.get()).map_err(|err| format!("entry {index}: {err}"))?;
+        let file = parse_entry(entry.get()).map_err(|err| ParseError {
+            message: format!("entry {index}: {err}"),
+            entry: Some(index),
+            entries: None,
+        })?;
         if let Some(first) = first_index.insert(file.clone(), index) {
-            return Err(format!(
-                "entries {first} and {index} are the same file {}",
-                file.display()
-            ));
+            return Err(ParseError {
+                message: format!(
+                    "entries {first} and {index} are the same file {}",
+                    file.display()
+                ),
+                entry: None,
+                entries: Some([first, index]),
+            });
         }
         files.push(file);
     }

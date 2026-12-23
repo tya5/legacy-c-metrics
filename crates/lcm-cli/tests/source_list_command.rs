@@ -24,7 +24,8 @@ fn run(cwd: &Path, args: &[&str]) -> Output {
 
 fn data(out: &Output, exit: i32) -> Value {
     assert_eq!(out.status.code(), Some(exit), "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
+    // A failure also puts its message on stderr (agent-integration §2.3).
+    assert_eq!(out.stderr.is_empty(), exit == 0, "{out:?}");
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
@@ -145,7 +146,7 @@ fn bad_recognized_input_never_produces_a_success_envelope() {
 }
 
 #[test]
-fn clap_and_legacy_argv_errors_still_use_stderr_without_envelopes() {
+fn clap_and_argv_errors_exit_10_and_name_the_usage_on_stderr() {
     let tree = Fixture::new();
     for args in [
         &[][..],
@@ -156,7 +157,6 @@ fn clap_and_legacy_argv_errors_still_use_stderr_without_envelopes() {
     ] {
         let out = run(&tree.0, args);
         assert_eq!(out.status.code(), Some(10), "{out:?}");
-        assert!(out.stdout.is_empty(), "{out:?}");
         assert!(!out.stderr.is_empty(), "{out:?}");
         if args == ["--bad-option"] {
             let stderr = String::from_utf8(out.stderr).unwrap();

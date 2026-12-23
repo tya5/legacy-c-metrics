@@ -5,10 +5,8 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{
-    EXIT_ANALYSIS, EXIT_OUTPUT, EXIT_USAGE, STDOUT_BUFFER_BYTES, emit_envelope, error_envelope,
-    success_envelope, write_document,
-};
+use super::{STDOUT_BUFFER_BYTES, emit_envelope, error_envelope, success_envelope, write_document};
+use crate::failure::{EXIT_ANALYSIS, EXIT_OUTPUT, EXIT_USAGE, Failure};
 
 #[derive(Default)]
 struct Sink {
@@ -48,7 +46,10 @@ fn original_bytes(envelope: &Value) -> Vec<u8> {
 }
 
 fn input_error() -> Value {
-    error_envelope("invalid_source_list", "invalid record", json!({"line": 2}))
+    error_envelope(
+        Some("analyze"),
+        &Failure::input("invalid_source_list", "invalid record", json!({"line": 2})),
+    )
 }
 
 #[test]
@@ -67,7 +68,7 @@ fn buffer_preserves_original_pretty_bytes_and_exit_codes() {
         ),
         (input_error(), EXIT_USAGE),
         (
-            error_envelope("analysis_failed", "cannot read file", json!({})),
+            error_envelope(Some("analyze"), &Failure::analysis("cannot read file")),
             EXIT_ANALYSIS,
         ),
         // Cross the capacity using small serializer writes, not only a single large slice.
