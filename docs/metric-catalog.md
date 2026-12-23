@@ -81,7 +81,7 @@ source-onlyの`S_COMPLEXITY`（`LCM-BC-v1`）は確定した各関数に1件出�
 | S_TOTAL | 展開前複雑度合計 | S | points | P1 | 関数Sの合計 |
 | S_BRANCH_COUNT | 展開前分岐数 | S | count | P1 | if文数 + switch内case/defaultラベル数 + 三項演算子数 |
 | S_LOOP_COUNT | 展開前ループ数 | S | count | P1 | while文数 + do文数 + for文数 |
-| S_CONDITION_COUNT | 展開前条件数 | S | count | P1 | &&/||演算子数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT |
+| S_CONDITION_COUNT | 展開前条件数 | S | count | P1 | 論理演算子（&&と論理OR）の数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT |
 | E_COMPLEXITY | 展開後実効分岐複雑度 | E | points | P1 | ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数 |
 | E_SOURCE | ソース記述トークン由来分岐 | E | points | P1 | 判定トークンが入力ソースに記述されている |
 | E_MACRO_BODY | マクロ置換リスト由来分岐 | E/M | points | P1 | 判定トークンがマクロ置換リストから生成 |

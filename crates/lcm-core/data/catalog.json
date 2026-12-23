@@ -180,7 +180,7 @@
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "if、三項、論理演算等の分岐数",
+      "definition": "if文数 + switch内case/defaultラベル数 + 三項演算子数",
       "formula_version": "S_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "planned"
@@ -193,7 +193,7 @@
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "while、do、for数",
+      "definition": "while文数 + do文数 + for文数",
       "formula_version": "S_LOOP_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "planned"
@@ -206,7 +206,7 @@
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "制御式の条件数",
+      "definition": "論理演算子（&&と論理OR）の数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT",
       "formula_version": "S_CONDITION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "planned"
@@ -446,7 +446,7 @@
       ],
       "unit": "depth",
       "phase": "P1",
-      "definition": "制御構造の最大ネスト",
+      "definition": "if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0",
       "formula_version": "NESTING_DEPTH/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "planned"
@@ -459,7 +459,7 @@
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "関数宣言の引数数",
+      "definition": "関数定義の仮引数数。`(void)`は0、`...`は数えない",
       "formula_version": "PARAMETER_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "planned"
