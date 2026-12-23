@@ -79,9 +79,9 @@ source-onlyの`S_COMPLEXITY`（`LCM-BC-v1`）は確定した各関数に1件出�
 | S_MAX | 最大展開前複雑度 | S | points | P1 | 関数Sの最大値 |
 | S_AVERAGE | 平均展開前複雑度 | S | points | P1 | 関数Sの算術平均 |
 | S_TOTAL | 展開前複雑度合計 | S | points | P1 | 関数Sの合計 |
-| S_BRANCH_COUNT | 展開前分岐数 | S | count | P1 | if、三項、論理演算等の分岐数 |
-| S_LOOP_COUNT | 展開前ループ数 | S | count | P1 | while、do、for数 |
-| S_CONDITION_COUNT | 展開前条件数 | S | count | P1 | 制御式の条件数 |
+| S_BRANCH_COUNT | 展開前分岐数 | S | count | P1 | if文数 + switch内case/defaultラベル数 + 三項演算子数 |
+| S_LOOP_COUNT | 展開前ループ数 | S | count | P1 | while文数 + do文数 + for文数 |
+| S_CONDITION_COUNT | 展開前条件数 | S | count | P1 | &&/||演算子数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT |
 | E_COMPLEXITY | 展開後実効分岐複雑度 | E | points | P1 | ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数 |
 | E_SOURCE | ソース記述トークン由来分岐 | E | points | P1 | 判定トークンが入力ソースに記述されている |
 | E_MACRO_BODY | マクロ置換リスト由来分岐 | E/M | points | P1 | 判定トークンがマクロ置換リストから生成 |
@@ -107,8 +107,8 @@ source-onlyの`S_COMPLEXITY`（`LCM-BC-v1`）は確定した各関数に1件出�
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
 |---|---|---|---|---|---|
 | COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | P2 | `LCM-COG-v1`。制御ネストと論理演算列を加味 |
-| NESTING_DEPTH | 最大ネスト深度 | S/E | depth | P1 | 制御構造の最大ネスト |
-| PARAMETER_COUNT | 引数数 | S | count | P1 | 関数宣言の引数数 |
+| NESTING_DEPTH | 最大ネスト深度 | S/E | depth | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
+| PARAMETER_COUNT | 引数数 | S | count | P1 | 関数定義の仮引数数。`(void)`は0、`...`は数えない |
 | LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | P2 | スコープ内のローカル宣言数 |
 | GLOBAL_ACCESS_COUNT | グローバル参照数 | S/I | count | P2 | グローバルシンボル参照数 |
 | STATE_MUTATION_COUNT | 状態変更数 | S/E | count | P2 | 代入・インクリメント・ポインタ更新数 |
