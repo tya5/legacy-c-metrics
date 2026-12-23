@@ -96,6 +96,7 @@ macro_trace_coverage =
 分母が0ならnullとする。non-macro由来点を分母へ含めない。
 
 各関数の基準点`1`も必ず一つの起源へ帰属させる。関数宣言の起源を解決できればその起源、解決できなければ`E_UNRESOLVED`へ置く。
+基準点のactivationは関数定義の位置で決める。関数定義そのものが選択された条件アームの中にあれば、基準点も`selected_conditional_arm`として`E_CONDITIONAL_ACTIVE_COUNT`に数える（2026-12-24明確化）。
 
 ### 検証例
 
