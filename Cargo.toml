@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lcm-core", "crates/lcm-cli", "crates/lcm-cpp-bridge"]
+members = ["crates/lcm-core", "crates/lcm-cli", "crates/lcm-cpp-bridge", "crates/lcm-storage"]
 resolver = "2"
 
 [workspace.package]
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 clap = { version = "4", features = ["derive"] }
 cmake = "0.1"
+rusqlite = { version = "0.40", features = ["bundled"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

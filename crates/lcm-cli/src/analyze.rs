@@ -32,6 +32,17 @@ impl ListAnalysis {
         &self.0.snapshot.files
     }
 
+    /// The snapshot with each file value's entity ID filled in (the file's
+    /// path), for storage. Output still borrows the path, so it is unchanged.
+    pub(super) fn snapshot_with_entity_ids(&mut self) -> &Snapshot {
+        for file in &mut self.0.snapshot.files {
+            for value in &mut file.values {
+                value.entity_id.clone_from(&file.path);
+            }
+        }
+        &self.0.snapshot
+    }
+
     pub(super) fn profiles(&self) -> &[ProfileSnapshot] {
         &self.0.snapshot.profiles
     }

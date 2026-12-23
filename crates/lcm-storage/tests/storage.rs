@@ -1,0 +1,300 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use lcm_core::{
+    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue,
+    ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+};
+use lcm_storage::{Error, save_snapshot};
+use rusqlite::Connection;
+
+struct TempDb(PathBuf);
+
+impl TempDb {
+    fn new() -> Self {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        Self(std::env::temp_dir().join(format!(
+            "lcm-storage-{}-{}.sqlite",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        )))
+    }
+
+    fn open(&self) -> Connection {
+        Connection::open(&self.0).unwrap()
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn value(
+    kind: EntityKind,
+    entity_id: &str,
+    metric_id: &str,
+    number: Option<serde_json::Number>,
+    reason: Option<UnavailableReason>,
+) -> MetricValue {
+    MetricValue {
+        metric_id: metric_id.into(),
+        scope: Scope::S,
+        entity_kind: kind,
+        entity_id: entity_id.into(),
+        build_profile_id: None,
+        availability: if number.is_some() {
+            Availability::Available
+        } else {
+            Availability::Unknown
+        },
+        value: number,
+        formula_version: format!("{metric_id}/v1"),
+        unavailable_reason: reason,
+    }
+}
+
+fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) -> FileSnapshot {
+    FileSnapshot {
+        path: path.into(),
+        input_hash: format!("sha256:{path}"),
+        analysis_status: AnalysisStatus::Partial,
+        values,
+        functions,
+    }
+}
+
+fn snapshot() -> Snapshot {
+    let function = FunctionSnapshot {
+        id: "f-id".into(),
+        name: "f".into(),
+        source_range: SourceRange {
+            start: [3, 1],
+            end: [9, 2],
+        },
+        values: vec![
+            value(
+                EntityKind::Function,
+                "f-id",
+                "FUNCTION_LOC",
+                Some(7.into()),
+                None,
+            ),
+            value(
+                EntityKind::Function,
+                "f-id",
+                "S_COMPLEXITY",
+                None,
+                Some(UnavailableReason::UnprovenSourceStructure),
+            ),
+        ],
+    };
+    Snapshot {
+        snapshot_schema_version: Snapshot::SCHEMA_VERSION,
+        tool: ToolInfo {
+            lcm_version: "0.1.0".into(),
+            engine_abi_version: 1,
+            clang_version: "18.1.8".into(),
+        },
+        profiles: vec![ProfileSnapshot {
+            build_profile_id: "debug".into(),
+            compile_commands: "out/compile_commands.json".into(),
+            entry_count: 2,
+        }],
+        files: vec![
+            file(
+                "a.c",
+                vec![
+                    value(EntityKind::File, "a.c", "LOC", Some(10.into()), None),
+                    value(
+                        EntityKind::File,
+                        "a.c",
+                        "RATIO",
+                        serde_json::Number::from_f64(0.5),
+                        None,
+                    ),
+                ],
+                vec![function],
+            ),
+            file(
+                "b.c",
+                vec![value(EntityKind::File, "b.c", "LOC", Some(0.into()), None)],
+                vec![],
+            ),
+        ],
+    }
+}
+
+type Row = (String, String, String, Option<f64>, String, Option<String>);
+
+fn values_of(db: &Connection, snapshot_id: i64) -> Vec<Row> {
+    db.prepare(
+        "SELECT entity_kind, entity_id, metric_id, value, availability, unavailable_reason \
+         FROM metric_value WHERE snapshot_id = ?1 ORDER BY rowid",
+    )
+    .unwrap()
+    .query_map([snapshot_id], |row| {
+        Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+        ))
+    })
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+/// ADR-017: スナップショットのすべてのMetricValue（ファイル・関数）を一度ずつ保存し、
+/// 欠けた値・理由はNULLにする。追加保存は既存のスナップショットを変更しない。
+#[test]
+fn every_value_is_stored_once_and_a_second_save_appends() {
+    let temp = TempDb::new();
+    let snapshot = snapshot();
+    assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 1);
+    let db = temp.open();
+    let first = values_of(&db, 1);
+    assert_eq!(
+        first,
+        [
+            ("file", "a.c", "LOC", Some(10.0), "available", None),
+            ("file", "a.c", "RATIO", Some(0.5), "available", None),
+            (
+                "function",
+                "f-id",
+                "FUNCTION_LOC",
+                Some(7.0),
+                "available",
+                None
+            ),
+            (
+                "function",
+                "f-id",
+                "S_COMPLEXITY",
+                None,
+                "unknown",
+                Some("unproven_source_structure")
+            ),
+            ("file", "b.c", "LOC", Some(0.0), "available", None),
+        ]
+        .map(|(kind, id, metric, value, availability, reason)| (
+            kind.to_owned(),
+            id.to_owned(),
+            metric.to_owned(),
+            value,
+            availability.to_owned(),
+            reason.map(str::to_owned)
+        ))
+    );
+    let typed: (String, String, Option<String>) = db
+        .query_row(
+            "SELECT typeof(value), typeof(numerator), build_profile_id FROM metric_value \
+             WHERE metric_id = 'RATIO'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(typed, ("real".into(), "null".into(), None));
+    let function: (i64, String, String, [u32; 4]) = db
+        .query_row(
+            "SELECT ordinal, function_id, name, 0 FROM function_record",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, [0; 4])),
+        )
+        .unwrap();
+    assert_eq!(function, (0, "f-id".into(), "f".into(), [0; 4]));
+    let range: [i64; 4] = db
+        .query_row(
+            "SELECT start_line, start_column, end_line, end_column FROM function_record",
+            [],
+            |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+        )
+        .unwrap();
+    assert_eq!(range, [3, 1, 9, 2]);
+    let profile: (String, String, i64) = db
+        .query_row(
+            "SELECT build_profile_id, compile_commands, entry_count FROM build_profile",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        profile,
+        ("debug".into(), "out/compile_commands.json".into(), 2)
+    );
+    let files: Vec<(String, String, String)> = db
+        .prepare("SELECT path, input_hash, analysis_status FROM source_file ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        files,
+        [
+            ("a.c".into(), "sha256:a.c".into(), "partial".into()),
+            ("b.c".into(), "sha256:b.c".into(), "partial".into())
+        ]
+    );
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+    drop(db);
+
+    assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
+    let db = temp.open();
+    assert_eq!(values_of(&db, 1), first);
+    assert_eq!(values_of(&db, 2), first);
+    let snapshots: i64 = db
+        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(snapshots, 2);
+}
+
+/// ADR-017: ツールより新しい版のファイルは開かず、何も変更しない。
+#[test]
+fn a_newer_schema_version_is_refused_and_left_untouched() {
+    let temp = TempDb::new();
+    temp.open().pragma_update(None, "user_version", 99).unwrap();
+    match save_snapshot(&temp.0, &snapshot()) {
+        Err(Error::NewerSchema {
+            found: 99,
+            supported: 1,
+        }) => {}
+        other => panic!("{other:?}"),
+    }
+    let db = temp.open();
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let tables: i64 = db
+        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!((version, tables), (99, 0));
+}
+
+/// ADR-017/ADR-015: 書き込みの途中で失敗したら、何も残らない（原子的公開）。
+#[test]
+fn a_failed_write_leaves_nothing_behind() {
+    let temp = TempDb::new();
+    let mut broken = snapshot();
+    // The same path twice violates UNIQUE (snapshot_id, path) after other rows exist.
+    broken.files.push(broken.files[0].clone());
+    assert!(matches!(
+        save_snapshot(&temp.0, &broken),
+        Err(Error::Sqlite(_))
+    ));
+    let db = temp.open();
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let tables: i64 = db
+        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!((version, tables), (0, 0));
+}

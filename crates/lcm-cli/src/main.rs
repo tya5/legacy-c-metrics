@@ -45,6 +45,9 @@ enum Command {
         /// UTF-8の入力文書（1行につきroot相対ファイル名1件）
         #[arg(long)]
         source_list: Option<PathBuf>,
+        /// スナップショットを追加保存するSQLiteファイル（なければ作る）
+        #[arg(long, value_name = "PATH")]
+        db: Option<PathBuf>,
         /// ビルド構成を与えるcompile_commands.json（複数可）。NAMEの既定は親ディレクトリ名
         #[arg(long, value_name = "[NAME=]PATH", conflicts_with = "source_list")]
         compile_commands: Vec<String>,
@@ -77,14 +80,16 @@ fn main() -> ExitCode {
         Command::Analyze {
             root,
             source_list: Some(list),
+            db,
             ..
-        } => analyze_source_list(root.as_deref(), &list),
+        } => analyze_source_list(root.as_deref(), &list, db.as_deref()),
         Command::Analyze {
             root,
             source_list: None,
             files,
             compile_commands,
             system_include,
+            db,
         } => {
             let mut input = match compile_commands::Input::load(&compile_commands, &system_include)
             {
@@ -108,6 +113,11 @@ fn main() -> ExitCode {
             match analyze::run(root.as_deref(), &files) {
                 Ok(mut result) => {
                     result.snapshot.profiles = input.profiles;
+                    if let Some(db) = &db
+                        && let Err(code) = store(db, &result.snapshot)
+                    {
+                        return code;
+                    }
                     print_envelope("analyze", &result.snapshot, &result.diagnostics)
                 }
                 Err(err) => {
@@ -122,7 +132,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn analyze_source_list(root: Option<&Path>, list: &Path) -> ExitCode {
+fn analyze_source_list(root: Option<&Path>, list: &Path, db: Option<&Path>) -> ExitCode {
     let jobs = match source_list::prepare(root, list) {
         Ok(jobs) => jobs,
         Err(err) => {
@@ -138,7 +148,14 @@ fn analyze_source_list(root: Option<&Path>, list: &Path) -> ExitCode {
         jobs.into_iter()
             .map(|job| Ok((job.path, job.display.to_string()))),
     ) {
-        Ok(result) => write_envelope(&ordered_output::source_list(&result), 0),
+        Ok(mut result) => {
+            if let Some(db) = db
+                && let Err(code) = store(db, result.snapshot_with_entity_ids())
+            {
+                return code;
+            }
+            write_envelope(&ordered_output::source_list(&result), 0)
+        }
         Err(err) => print_list_error(
             EXIT_ANALYSIS,
             "analysis_failed",
@@ -146,6 +163,17 @@ fn analyze_source_list(root: Option<&Path>, list: &Path) -> ExitCode {
             serde_json::json!({}),
         ),
     }
+}
+
+/// ADR-017: append the snapshot before anything is printed. A failure is
+/// exit 40 with a message on stderr and no envelope on stdout.
+fn store(db: &Path, snapshot: &lcm_core::Snapshot) -> Result<(), ExitCode> {
+    lcm_storage::save_snapshot(db, snapshot)
+        .map(drop)
+        .map_err(|err| {
+            eprintln!("lcm: cannot store the snapshot in {}: {err}", db.display());
+            ExitCode::from(EXIT_OUTPUT)
+        })
 }
 
 fn print_list_error(exit: u8, code: &str, message: &str, details: serde_json::Value) -> ExitCode {
