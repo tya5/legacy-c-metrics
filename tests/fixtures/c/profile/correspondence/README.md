@@ -1,7 +1,9 @@
 # Real frontend correspondence fixtures (#21)
 
-`ast_function_correspondence` runs one Clang `ParseAST` per profile and checks
-its typed PP/AST observations and matches. The separate
+`ast_function_correspondence` runs the public profile analysis (ADR-016) once
+per profile (`--target=x86_64-unknown-linux-gnu`, `-DENABLE=0/1`) and checks
+which source functions correspond to an E function, which are
+`not_applicable`, and which E functions are `effective_only`. The separate
 `function_correspondence` test exercises the matcher using synthetic E inputs.
 Neither test checks E point totals or derives D.
 
@@ -21,5 +23,6 @@ Neither test checks E point totals or derives D.
 - `braces.c`: either brace being macro-generated prevents correspondence.
 - `split.c`: the AST in either profile sees a definition of `split`, but #12
   cannot determine a unique source boundary. The independent `kept` matches.
-- `error.c`: AST analysis fails; the internal output has no AST candidates or
-  pairs, even though the first definition is valid on its own.
+- `error.c`: AST analysis fails; every function is `frontend_error` and there
+  is no `effective_only` entry, even though the first definition is valid on
+  its own.

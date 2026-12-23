@@ -27,165 +27,49 @@
       ]
     },
     {
-      "description": "Relative virtual file in the profile's explicit snapshot.",
+      "description": "One translation unit of one build profile (ADR-016). The main file is\n`path`; the compile command's own input argument is not reread.",
       "type": "object",
       "properties": {
-        "mode": {
-          "type": "string",
-          "const": "profile_trace"
-        },
-        "path": {
-          "type": "string"
-        },
-        "profile": {
-          "$ref": "#/$defs/BuildProfile"
-        },
-        "request_version": {
-          "type": "integer",
-          "const": 2
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "mode",
-        "request_version",
-        "path",
-        "profile"
-      ]
-    },
-    {
-      "description": "Frozen bytes for independent S/P; never reads a path or creates a profile.",
-      "type": "object",
-      "properties": {
-        "content": {
-          "description": "Decoded strict UTF-8 without NUL, at most 32 MiB in bytes; empty is valid.",
-          "type": "string",
-          "pattern": "^[^\\u0000]*$"
-        },
-        "mode": {
-          "type": "string",
-          "const": "source_snapshot"
-        },
-        "request_version": {
-          "description": "The ABI requires the JSON integer spelling `3`.",
-          "type": "integer",
-          "const": 3
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "mode",
-        "request_version",
-        "content"
-      ]
-    }
-  ],
-  "$defs": {
-    "BuildProfile": {
-      "type": "object",
-      "properties": {
-        "directory": {
-          "description": "`/project` or a virtual subdirectory. Entries and roots below are relative to it.",
-          "type": "string"
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/VirtualFile"
-          }
-        },
-        "include_roots": {
+        "arguments": {
+          "description": "Full compile command, `argv[0]` included; never executed. Non-empty.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
-        "language": {
-          "$ref": "#/$defs/Language"
-        },
-        "macros": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/MacroOperation"
-          }
-        },
-        "target": {
+        "directory": {
+          "description": "Absolute compile directory.",
           "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "language",
-        "target",
-        "directory",
-        "include_roots",
-        "macros",
-        "files"
-      ]
-    },
-    "Language": {
-      "type": "string",
-      "enum": [
-        "gnu17"
-      ]
-    },
-    "MacroOperation": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "definition": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
-            },
-            "op": {
-              "type": "string",
-              "const": "define"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "op",
-            "name",
-            "definition"
-          ]
         },
-        {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "op": {
-              "type": "string",
-              "const": "undef"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "op",
-            "name"
-          ]
-        }
-      ]
-    },
-    "VirtualFile": {
-      "type": "object",
-      "properties": {
-        "content": {
-          "type": "string"
+        "mode": {
+          "type": "string",
+          "const": "profile"
         },
         "path": {
+          "description": "Absolute.",
           "type": "string"
+        },
+        "request_version": {
+          "type": "integer",
+          "const": 5
+        },
+        "system_include": {
+          "description": "Absolute directories searched as `-isystem` after the command's own.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
+        "mode",
+        "request_version",
         "path",
-        "content"
+        "directory",
+        "arguments",
+        "system_include"
       ]
     }
-  }
+  ]
 }

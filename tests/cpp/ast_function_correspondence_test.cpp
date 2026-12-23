@@ -1,16 +1,21 @@
-#include "function_correspondence/profile_evidence.h"
-#include "preprocessor/profile_trace.h"
+#include "function_correspondence/correspondence.h"
+#include "profile/profile_analysis.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
+
+// Real-frontend S<->E correspondence (#21) through the public profile
+// analysis (ADR-016). Fixture contracts: tests/fixtures/c/profile/
+// correspondence/README.md.
 
 namespace {
 
 using namespace lcm;
-using Macro = HeaderMacroEvidence;
 
 void require(bool ok, const char *message) {
   if (!ok) {
@@ -25,36 +30,38 @@ std::string read(const std::filesystem::path &path) {
   return {std::istreambuf_iterator<char>(file), {}};
 }
 
-void run(llvm::StringRef bytes, const IndexedMain &source, bool enabled,
-         ProfileCorrespondence &result) {
-  BuildProfile profile;
-  profile.target = "x86_64-unknown-linux-gnu";
-  profile.directory = "/project";
-  profile.mainPath = "main.c";
-  profile.mainContent = bytes;
-  profile.files = {{profile.mainPath, bytes}};
-  profile.macros = {{"ENABLE", enabled ? "1" : "0"}};
-  traceProfile(profile, source, result); // Deliberately do not read the JSON.
+ProfileAnalysis run(const std::filesystem::path &file, const IndexedMain &main,
+                    bool enabled) {
+  return analyzeProfile(
+      {file.string(),
+       file.parent_path().string(),
+       {"clang", "--target=x86_64-unknown-linux-gnu",
+        enabled ? "-DENABLE=1" : "-DENABLE=0", "-c", file.string()},
+       {}},
+      main);
 }
 
-std::size_t effective(const ProfileCorrespondence &result,
-                      llvm::StringRef name) {
-  for (std::size_t i = 0; i < result.definitions.size(); ++i)
-    if (result.definitions[i].name == name)
-      return i;
-  std::cerr << "missing AST definition evidence: " << name.str() << '\n';
-  std::exit(1);
+// Paired with an E function: E counts, or E withheld as inexact.
+bool matched(const EffectiveValue &value) {
+  const auto *reason = std::get_if<EffectiveUnavailable>(&value);
+  return !reason || *reason == EffectiveUnavailable::UnresolvedEffectiveStructure;
 }
 
-bool paired(const ProfileCorrespondence &result, std::size_t s, std::size_t e) {
-  for (const auto &pair : result.pairs)
-    if (pair.sourceIndex == s && pair.effectiveIndex == e)
-      return true;
-  return false;
+bool is(const EffectiveValue &value, EffectiveUnavailable reason) {
+  const auto *actual = std::get_if<EffectiveUnavailable>(&value);
+  return actual && *actual == reason;
+}
+
+std::set<std::string> effectiveOnly(const ProfileAnalysis &result) {
+  std::set<std::string> names;
+  for (const auto &function : result.effectiveOnly)
+    names.insert(function.name);
+  return names;
 }
 
 void selectedDefinitions(const std::filesystem::path &root) {
-  const IndexedMain source(read(root / "arms.c"));
+  const auto file = root / "arms.c";
+  const IndexedMain source(read(file));
   require(source.index().functions.size() == 4,
           "expected both physical arms and shared definitions");
   require(source.index().functions[0].conditionPath ==
@@ -66,107 +73,84 @@ void selectedDefinitions(const std::filesystem::path &root) {
   require(!source.index().functions[3].complexity.value,
           "identity can be proved independently of an S measurement");
   for (const bool enabled : {true, false}) {
-    ProfileCorrespondence result;
-    run(source.bytes(), source, enabled, result);
-    require(result.astObserved && result.definitions.size() == 3 &&
-                result.pairs.size() == 3,
+    const auto result = run(file, source, enabled);
+    require(result.complete() && result.effectiveOnly.empty(),
             "one active definition per name, no prototype candidate");
-    require(
-        paired(result, enabled ? 0 : 1, effective(result, "alternative")),
-        "match only the selected physical arm, without using names as a key");
-    const auto shared = effective(result, "shared");
-    require(paired(result, 2, shared) &&
-                result.definitions[shared].headerMacros == Macro::NoExpansion,
+    require(matched(result.source[enabled ? 0 : 1]) &&
+                is(result.source[enabled ? 1 : 0],
+                   EffectiveUnavailable::NotApplicable),
+            "match only the selected physical arm, without using names as a "
+            "key; the skipped arm is not applicable");
+    require(matched(result.source[2]),
             "selecting a body macro or another arm does not affect the "
             "definition identity");
-    require(paired(result, 3, effective(result, "undecided_s")),
+    require(matched(result.source[3]),
             "a failed S measurement is not a failed definition match");
   }
 }
 
 void physicalLocations(const std::filesystem::path &root) {
-  const IndexedMain source(read(root / "physical.c"));
-  ProfileCorrespondence result;
-  run(source.bytes(), source, true, result);
-  require(result.astObserved && result.pairs.size() == 2,
+  const auto file = root / "physical.c";
+  const IndexedMain source(read(file));
+  const auto result = run(file, source, true);
+  require(result.source.size() == 2 && matched(result.source[0]) &&
+              matched(result.source[1]) && result.effectiveOnly.empty(),
           "CRLF, phase-2 splices, #line and brace digraphs must match");
-  const auto &spliced = result.definitions[effective(result, "spliced")];
-  require(spliced.directAnchors.has_value(),
-          "spliced name still has physical anchors");
-  const auto &a = *spliced.directAnchors;
-  require(a.declaration == source.bytes().find("int ") &&
-              a.name == source.bytes().find("sp\\\r\nliced") &&
-              a.bodyOpen == source.bytes().find("<%") &&
-              a.bodyClose == source.bytes().find("%>"),
-          "anchor tokens start after leading splices and before a digraph's "
-          "trailing byte");
   require(source.index().functions[0].range.start == Position{3, 1} &&
               source.index().functions[0].range.end == Position{7, 2},
           "source physical range is not the #line file or the presumed line "
           "number");
-
-  auto differentBytes = source.bytes().str();
-  differentBytes[differentBytes.find("900")] = '8';
-  run(differentBytes, source, true, result);
-  require(
-      result.astObserved && result.definitions.size() == 2 &&
-          result.pairs.empty(),
-      "the exact same main bytes, not equal offsets, are required for a match");
 }
 
 void rejectedMacroEvidence(const std::filesystem::path &root) {
-  const IndexedMain source(read(root / "headers.c"));
-  ProfileCorrespondence result;
-  run(source.bytes(), source, true, result);
-  require(result.astObserved && result.definitions.size() == 6 &&
-              result.pairs.size() == 1,
-          "only the independently direct later definition may match");
-  require(result.definitions[result.pairs[0].effectiveIndex].name == "kept",
-          "the direct later definition must retain correspondence");
-  const auto &plain = result.definitions[effective(result, "direct_type")];
-  const auto &mixed = result.definitions[effective(result, "mixed_range")];
-  const auto &erased =
-      result.definitions[effective(result, "erased_parameter")];
-  require(
-      plain.directAnchors && plain.headerMacros == Macro::Expansion,
-      "ordinary macro expansion in the header disqualifies all-direct anchors");
-  require(mixed.directAnchors && mixed.headerMacros == Macro::Unproven,
-          "macro-produced callee with written arguments lacks an exact "
-          "contiguous range");
-  require(erased.directAnchors && erased.headerMacros == Macro::Expansion,
-          "empty replacement still counts as header expansion");
-  require(!result.definitions[effective(result, "generated")].directAnchors &&
-              !result.definitions[effective(result, "renamed")].directAnchors,
-          "expansion locations cannot substitute for original direct anchors");
+  const auto file = root / "headers.c";
+  const IndexedMain source(read(file));
+  const auto result = run(file, source, true);
+  const auto pairs = std::count_if(result.source.begin(), result.source.end(),
+                                   matched);
+  require(pairs == 1 && effectiveOnly(result) ==
+                            std::set<std::string>{"direct_type", "mixed_range",
+                                                  "erased_parameter",
+                                                  "generated", "renamed"},
+          "macro expansion in the header (even empty, or a macro-produced "
+          "callee with written arguments) and macro-generated names prevent "
+          "correspondence; only the direct later definition matches");
+  const auto &functions = source.index().functions;
+  for (std::size_t i = 0; i < functions.size(); ++i)
+    require(matched(result.source[i]) == (functions[i].name == "kept"),
+            "the direct later definition must retain correspondence");
 
-  const IndexedMain braces(read(root / "braces.c"));
-  run(braces.bytes(), braces, true, result);
-  require(
-      result.astObserved && result.definitions.size() == 2 &&
-          result.pairs.empty() &&
-          !result.definitions[effective(result, "open_macro")].directAnchors &&
-          !result.definitions[effective(result, "close_macro")].directAnchors,
-      "both opening and closing brace locations must be direct");
+  const auto bracesFile = root / "braces.c";
+  const IndexedMain braces(read(bracesFile));
+  const auto bracesResult = run(bracesFile, braces, true);
+  require(std::none_of(bracesResult.source.begin(), bracesResult.source.end(),
+                       matched) &&
+              effectiveOnly(bracesResult) ==
+                  std::set<std::string>{"open_macro", "close_macro"},
+          "both opening and closing brace locations must be direct");
 }
 
 void incompleteSourceOrAst(const std::filesystem::path &root) {
-  const IndexedMain split(read(root / "split.c"));
+  const auto file = root / "split.c";
+  const IndexedMain split(read(file));
   require(split.index().functions.size() == 1 &&
               !split.index().diagnostics.empty(),
           "#12 must reject the branch-dependent boundary");
-  ProfileCorrespondence result;
   for (const bool enabled : {true, false}) {
-    run(split.bytes(), split, enabled, result);
-    require(result.astObserved && result.definitions.size() == 2 &&
-                result.pairs.size() == 1 &&
-                paired(result, 0, effective(result, "kept")) &&
-                result.definitions[effective(result, "split")].directAnchors,
+    const auto result = run(file, split, enabled);
+    require(matched(result.source[0]) &&
+                effectiveOnly(result) == std::set<std::string>{"split"},
             "a selected AST boundary cannot supply a missing source record");
   }
-  const IndexedMain bad(read(root / "error.c"));
-  run(bad.bytes(), bad, true, result);
-  require(!result.astObserved && result.definitions.empty() &&
-              result.pairs.empty(),
+  const auto errorFile = root / "error.c";
+  const IndexedMain bad(read(errorFile));
+  const auto result = run(errorFile, bad, true);
+  require(!result.complete() && result.effectiveOnly.empty() &&
+              std::all_of(result.source.begin(), result.source.end(),
+                          [](const auto &value) {
+                            return is(value,
+                                      EffectiveUnavailable::FrontendError);
+                          }),
           "no partial or stale correspondence after a failed AST parse");
 }
 

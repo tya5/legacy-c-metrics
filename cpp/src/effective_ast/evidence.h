@@ -2,8 +2,8 @@
 #define LCM_EFFECTIVE_AST_EVIDENCE_H
 
 #include "effective_ast/complexity.h"
-#include "llvm/ADT/STLFunctionalExtras.h"
-#include "llvm/Support/JSON.h"
+
+#include "clang/Basic/SourceLocation.h"
 
 #include <utility>
 #include <vector>
@@ -18,13 +18,20 @@ namespace lcm {
 // Matched conditional directive pairs in the main file, as byte offsets.
 using ConditionalRanges = std::vector<std::pair<unsigned, unsigned>>;
 
-using ComplexityObserver =
-    llvm::function_ref<void(const clang::FunctionDecl &, EffectiveComplexity)>;
+struct FunctionEvidence {
+  const clang::FunctionDecl *definition;
+  EffectiveComplexity complexity;
+};
 
-llvm::json::Array collectAstEvidence(clang::ASTContext &ctx,
-                                     ConditionalRanges conditions,
-                                     llvm::json::Array &diagnostics,
-                                     ComplexityObserver observe = nullptr);
+struct AstEvidence {
+  // Definitions whose name is expanded in the main file, in TU order.
+  std::vector<FunctionEvidence> functions;
+  // Outer expansion locations of points whose spelling origin is unresolved.
+  std::vector<clang::SourceLocation> unresolved;
+};
+
+AstEvidence collectAstEvidence(clang::ASTContext &ctx,
+                               ConditionalRanges conditions);
 
 } // namespace lcm
 #endif

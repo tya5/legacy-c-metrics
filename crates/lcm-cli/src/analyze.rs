@@ -152,23 +152,6 @@ fn tool_info(clang_version: String) -> ToolInfo {
     }
 }
 
-pub(crate) fn project_single_source(
-    display: String,
-    result: SourceOnlyResult,
-) -> Result<Analysis, AnalyzeError> {
-    let tool = tool_info(result.clang_version.clone());
-    let (file, diagnostics) = project_source(display, result)?;
-    Ok(Analysis {
-        snapshot: Snapshot {
-            snapshot_schema_version: Snapshot::SCHEMA_VERSION,
-            tool,
-            profiles: Vec::new(),
-            files: vec![file],
-        },
-        diagnostics,
-    })
-}
-
 /// Project source-only S/P evidence using the caller's already resolved display
 /// name. Neither the host path nor the input mechanism participates in IDs or
 /// diagnostic locations here.

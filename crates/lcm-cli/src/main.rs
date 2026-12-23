@@ -1,7 +1,6 @@
 mod analyze;
 mod compile_commands;
 mod ordered_output;
-mod profile_input;
 mod source_list;
 
 #[cfg(test)]

@@ -33,6 +33,9 @@ struct PhysicalEvaluationIssue {
 
 struct EffectiveComplexity {
   std::optional<OriginCounts> observed;
+  // ADR-002: points whose activation is selected_conditional_arm. An
+  // attribute of counted points, never added to the origin total.
+  int64_t conditionalActive = 0;
   std::vector<PhysicalEvaluationIssue> issues;
 
   std::optional<int64_t> exact() const {
@@ -43,7 +46,7 @@ struct EffectiveComplexity {
 
 // An empty observation is absent evidence, not a zero-point function.
 EffectiveComplexity
-summarizeEffective(OriginCounts counts,
+summarizeEffective(OriginCounts counts, int64_t conditionalActive,
                    std::vector<PhysicalEvaluationIssue> issues);
 
 } // namespace lcm

@@ -1,44 +1,22 @@
-use std::fs;
-
 use serde_json::{Value, json};
 
 use super::{Engine, project_source};
 use crate::capture_fixture::Fixture;
 
-/// ADR-001/004/006: the display name keys S/P, not the input mechanism.
+/// ADR-001/004/006: the display name keys S/P.
 /// Expected physical ranges, IDs and warning are from the pre-refactor CLI
 /// for these BOM + CRLF bytes, with no newline following the last directive.
 #[test]
-fn v2_and_fixed_v3_share_the_source_projection() {
+fn source_projection_of_bom_crlf_arms() {
     const DISPLAY: &str = "proj/arms.c";
     let bytes = b"\xef\xbb\xbf#if FLAG\r\nint both(void) { if (1) return 1; return 0; }\r\n\
                   #else\r\nint both(void) { __extension__ (0); return 0; }\r\n#endif";
     let tree = Fixture::new();
     let file = tree.write(DISPLAY, bytes);
     let engine = Engine::load().unwrap();
-    let from_path = engine.analyze_source_only(&file).unwrap();
-    let fixed = fs::read(&file).unwrap();
-    assert_eq!(fixed, bytes);
-    fs::rename(
-        tree.write("replacement.c", b"int unrelated(void) { return 9; }"),
-        &file,
-    )
-    .unwrap();
-    let from_snapshot = engine
-        .analyze_source_snapshot(std::str::from_utf8(&fixed).unwrap())
-        .unwrap();
-    assert_ne!(
-        engine.analyze_source_only(&file).unwrap().input_hash,
-        from_snapshot.input_hash
-    );
-
-    let project = |source| {
-        let (file, diagnostics) = project_source(DISPLAY.into(), source).unwrap();
-        (json!(file), json!(diagnostics))
-    };
-    let projected = project(from_snapshot);
-    assert_eq!(projected, project(from_path));
-    let (file, diagnostics) = projected;
+    let (file, diagnostics) =
+        project_source(DISPLAY.into(), engine.analyze_source_only(&file).unwrap()).unwrap();
+    let (file, diagnostics) = (json!(file), json!(diagnostics));
     assert_eq!(file["path"], DISPLAY);
     assert_eq!(file["analysis_status"], "partial");
     assert_eq!(

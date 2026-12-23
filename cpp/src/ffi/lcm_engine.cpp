@@ -1,14 +1,16 @@
 #include "lcm/lcm_engine.h"
 
-#include "ffi/profile_replay_wire.h"
-#include "preprocessor/profile_trace.h"
+#include "function_correspondence/correspondence.h"
+#include "profile/profile_analysis.h"
 #include "source_index/source_index.h"
 
 #include "clang/Basic/Version.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/SHA256.h"
 
 #include <algorithm>
@@ -20,12 +22,9 @@
 
 namespace {
 
-constexpr int64_t kPathRequestVersion = 2;
-constexpr int64_t kSourceSnapshotRequestVersion = 3;
-constexpr size_t kSourceSnapshotMaxBytes = 32 * 1024 * 1024;
-constexpr int64_t kResultVersion = 6;
-constexpr int64_t kReplayRequestVersion = 4;
-constexpr int64_t kReplayResultVersion = 7;
+constexpr int64_t kSourceOnlyRequestVersion = 2;
+constexpr int64_t kProfileRequestVersion = 5;
+constexpr int64_t kResultVersion = 9;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -94,54 +93,120 @@ sourceComplexity(const lcm::BranchComplexity &metric,
   return unknownMeasurement(report.reason);
 }
 
-// LLVM already checked the JSON syntax and wire UTF-8. For the flat v3 object
-// retain two distinctions its parsed value loses: duplicate member names and
-// unpaired UTF-16 escapes (which LLVM silently replaces with U+FFFD). Also
-// require the literal integer version, not a floating/relaxed JSON spelling.
-bool strictSourceSnapshotSpelling(llvm::StringRef raw) {
-  unsigned members = 0;
-  while (!raw.empty()) {
-    const char c = raw.front();
-    raw = raw.drop_front();
-    if (c == ':') {
-      if (++members > 3)
-        return false;
-    } else if (c == '"') {
-      for (;;) {
-        const auto next = raw.find_first_of("\"\\");
-        if (next == llvm::StringRef::npos)
-          return false;
-        raw = raw.drop_front(next);
-        if (raw.consume_front("\""))
-          break;
-        if (!raw.consume_front("\\u")) {
-          // Any other escape (including an escaped backslash) is already
-          // valid according to the JSON parser and consumes two bytes.
-          raw = raw.drop_front(2);
-          continue;
-        }
-        uint16_t unit;
-        if (raw.substr(0, 4).getAsInteger(16, unit))
-          return false;
-        raw = raw.drop_front(4);
-        if (unit >= 0xD800 && unit <= 0xDFFF) {
-          uint16_t low;
-          if (unit >= 0xDC00 || !raw.consume_front("\\u") ||
-              raw.substr(0, 4).getAsInteger(16, low) || low < 0xDC00 ||
-              low > 0xDFFF)
-            return false;
-          raw = raw.drop_front(4);
-        }
-      }
-    } else if (c == '+' || c == '-' || c == '.' || llvm::isDigit(c)) {
-      // Once the parsed v3 shape is validated, only its version can be a
-      // number. A duplicate would contribute an extra member delimiter.
-      if (c != '3' ||
-          (!raw.empty() && !llvm::StringRef(" \t\r\n,}").contains(raw.front())))
-        return false;
-    }
+const char *unavailableName(lcm::EffectiveUnavailable reason) {
+  using Reason = lcm::EffectiveUnavailable;
+  switch (reason) {
+  case Reason::NotApplicable:
+    return "not_applicable";
+  case Reason::UnmatchedFunction:
+    return "unmatched_function";
+  case Reason::UnresolvedEffectiveStructure:
+    return "unresolved_effective_structure";
+  case Reason::MissingHeader:
+    return "missing_header";
+  case Reason::UnsupportedCompilerFlag:
+    return "unsupported_compiler_flag";
+  case Reason::FrontendError:
+    return "frontend_error";
   }
-  return members == 3;
+  throw std::logic_error("invalid E unavailability");
+}
+
+const char *diagnosticName(lcm::ProfileDiagnosticCode code) {
+  using Code = lcm::ProfileDiagnosticCode;
+  switch (code) {
+  case Code::MissingHeader:
+    return "missing_header";
+  case Code::UnsupportedCompilerFlag:
+    return "unsupported_compiler_flag";
+  case Code::FrontendError:
+    return "frontend_error";
+  case Code::UnresolvedOrigin:
+    return "unresolved_origin";
+  }
+  throw std::logic_error("invalid profile diagnostic code");
+}
+
+llvm::json::Object effective(const lcm::EffectiveValue &value) {
+  if (const auto *reason = std::get_if<lcm::EffectiveUnavailable>(&value))
+    return llvm::json::Object{{"status", "unavailable"},
+                              {"reason", unavailableName(*reason)}};
+  const auto &counts = std::get<lcm::EffectiveCounts>(value);
+  return llvm::json::Object{{"status", "available"},
+                            {"total", counts.total},
+                            {"source", counts.source},
+                            {"macro_body", counts.macroBody},
+                            {"builtin_or_generated", counts.builtinOrGenerated},
+                            {"unresolved", counts.unresolved},
+                            {"conditional_active", counts.conditionalActive}};
+}
+
+// All strings, none containing NUL; `absolute` also requires absolute paths.
+std::optional<std::vector<std::string>> strings(const llvm::json::Array *array,
+                                                bool absolute) {
+  if (!array)
+    return std::nullopt;
+  std::vector<std::string> result;
+  for (const auto &item : *array) {
+    const auto text = item.getAsString();
+    if (!text || text->empty() || text->contains('\0') ||
+        (absolute && !llvm::sys::path::is_absolute(*text)))
+      return std::nullopt;
+    result.push_back(text->str());
+  }
+  return result;
+}
+
+std::optional<lcm::ProfileInput> profileInput(const llvm::json::Object &request,
+                                              llvm::StringRef path) {
+  const auto directory = request.getString("directory");
+  auto arguments = strings(request.getArray("arguments"), false);
+  auto systemIncludes = strings(request.getArray("system_include"), true);
+  if (request.size() != 6 || !directory || directory->contains('\0') ||
+      !llvm::sys::path::is_absolute(*directory) ||
+      !llvm::sys::path::is_absolute(path) || !arguments ||
+      arguments->empty() || !systemIncludes)
+    return std::nullopt;
+  return lcm::ProfileInput{path.str(), directory->str(), std::move(*arguments),
+                           std::move(*systemIncludes)};
+}
+
+template <typename Range>
+llvm::json::Object profileRecord(const lcm::ProfileAnalysis &analysis,
+                                 const Range &range) {
+  llvm::json::Array diagnostics;
+  for (const auto &diagnostic : analysis.diagnostics) {
+    llvm::json::Object record{{"code", diagnosticName(diagnostic.code)},
+                              {"severity",
+                               diagnostic.error ? "error" : "warning"},
+                              {"message", diagnostic.message}};
+    if (diagnostic.path)
+      record["path"] = *diagnostic.path;
+    if (diagnostic.position) {
+      record["line"] = static_cast<int64_t>(diagnostic.position->first);
+      record["column"] = static_cast<int64_t>(diagnostic.position->second);
+    }
+    diagnostics.push_back(std::move(record));
+  }
+  llvm::json::Array dependencies;
+  for (const auto &dependency : analysis.dependencies)
+    dependencies.push_back(llvm::json::Object{
+        {"path", dependency.path}, {"sha256", "sha256:" + dependency.sha256}});
+  llvm::json::Array functions;
+  for (const auto &value : analysis.source)
+    functions.push_back(effective(value));
+  llvm::json::Array effectiveOnly;
+  for (const auto &function : analysis.effectiveOnly)
+    effectiveOnly.push_back(
+        llvm::json::Object{{"name", function.name},
+                           {"source_range", range(function.range)},
+                           {"effective", effective(function.value)}});
+  return llvm::json::Object{
+      {"status", analysis.complete() ? "complete" : "partial"},
+      {"diagnostics", std::move(diagnostics)},
+      {"dependencies", std::move(dependencies)},
+      {"functions", std::move(functions)},
+      {"effective_only", std::move(effectiveOnly)}};
 }
 
 lcm_status analyze(const char *requestJson, char **resultJson) {
@@ -158,64 +223,35 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   if (request == nullptr)
     return makeStatus(kInvalidRequest, "request must be a JSON object");
   const auto version = request->getInteger("request_version");
-  if (version != kPathRequestVersion &&
-      version != kSourceSnapshotRequestVersion &&
-      version != kReplayRequestVersion)
-    return makeStatus(kInvalidRequest, "unsupported request_version");
   const auto mode = request->getString("mode");
-  std::unique_ptr<llvm::MemoryBuffer> disk;
-  std::optional<lcm::BuildProfile> profile;
-  llvm::StringRef text;
-  const bool replay = version == kReplayRequestVersion;
-  if (replay) {
-    profile = lcm::parseProfileReplay(requestJson, *request);
-    if (!profile)
-      return makeStatus(kInvalidRequest, "invalid profile replay request");
-    text = profile->mainContent;
-  } else if (version == kSourceSnapshotRequestVersion) {
-    const auto content = request->getString("content");
-    if (mode != llvm::StringRef("source_snapshot") || request->size() != 3 ||
-        !content)
-      return makeStatus(kInvalidRequest, "unsupported request shape or mode");
-    if (content->size() > kSourceSnapshotMaxBytes)
-      return makeStatus(kInvalidRequest, "source snapshot exceeds 32 MiB");
-    if (content->contains('\0'))
+  const auto path = request->getString("path");
+  if (!path || path->empty() || path->contains('\0'))
+    return makeStatus(kInvalidRequest, "path must be a non-empty string");
+  std::optional<lcm::ProfileInput> profileRequest;
+  if (version == kProfileRequestVersion &&
+      mode == llvm::StringRef("profile")) {
+    profileRequest = profileInput(*request, *path);
+    if (!profileRequest)
+      return makeStatus(kInvalidRequest, "invalid profile request");
+    if (!llvm::sys::fs::is_directory(profileRequest->directory))
       return makeStatus(kInvalidRequest,
-                        "source snapshot must not contain NUL");
-    if (!strictSourceSnapshotSpelling(requestJson))
-      return makeStatus(kInvalidRequest,
-                        "invalid source snapshot JSON spelling");
-    // The parsed JSON owns the decoded bytes until result serialization ends.
-    text = *content;
-  } else {
-    const auto path = request->getString("path");
-    if (!path || path->empty() || path->contains('\0'))
-      return makeStatus(kInvalidRequest, "path must be a non-empty string");
-    if (mode == llvm::StringRef("source_only") && request->size() == 3) {
-      // Source-only retains the real-file path and reads the bytes once.
-      auto file = llvm::MemoryBuffer::getFile(*path, /*IsText=*/false,
-                                              /*RequiresNullTerminator=*/false);
-      if (!file)
-        return makeStatus(kUnreadableFile, "cannot read the source file");
-      disk = std::move(*file);
-      text = disk->getBuffer();
-    } else if (mode == llvm::StringRef("profile_trace") &&
-               request->size() == 4) {
-      const auto *data = request->getObject("profile");
-      if (!data || !(profile = lcm::BuildProfile::parse(*data, *path)))
-        return makeStatus(kInvalidRequest,
-                          "invalid profile or missing virtual main file");
-      text = profile->mainContent;
-    } else {
-      return makeStatus(kInvalidRequest, "unsupported request shape or mode");
-    }
+                        "compile directory is not a directory");
+  } else if (version != kSourceOnlyRequestVersion ||
+             mode != llvm::StringRef("source_only") || request->size() != 3) {
+    return makeStatus(kInvalidRequest, "unsupported request version or shape");
   }
+  // Read the main file once; S/P and the profile's E use these bytes.
+  auto file = llvm::MemoryBuffer::getFile(*path, /*IsText=*/false,
+                                          /*RequiresNullTerminator=*/false);
+  if (!file)
+    return makeStatus(kUnreadableFile, "cannot read the source file");
+  const llvm::StringRef text = (*file)->getBuffer();
 
   auto digest = llvm::SHA256::hash(llvm::arrayRefFromStringRef(text));
   std::optional<lcm::IndexedMain> indexed;
-  if (replay)
+  if (profileRequest)
     indexed.emplace(text.str());
-  auto source = replay ? indexed->index() : lcm::indexSource(text);
+  auto source = indexed ? indexed->index() : lcm::indexSource(text);
   const auto &lines = source.lines;
 
   llvm::json::Array values;
@@ -267,17 +303,17 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
                            {"source_range", range(diagnostic.range)}});
 
   llvm::json::Object result;
-  result["result_version"] = replay ? kReplayResultVersion : kResultVersion;
+  result["result_version"] = kResultVersion;
   result["clang_version"] = CLANG_VERSION_STRING;
   result["input_hash"] = "sha256:" + llvm::toHex(digest, /*LowerCase=*/true);
   result["values"] = std::move(values);
   result["functions"] = std::move(functions);
   result["diagnostics"] = std::move(diagnostics);
-  if (replay)
-    result["replay"] = lcm::profileReplayRecord(*profile, *indexed);
-  else
-    result["profile"] = profile ? llvm::json::Value(lcm::traceProfile(*profile))
-                                : llvm::json::Value(nullptr);
+  result["profile"] = profileRequest
+                          ? llvm::json::Value(profileRecord(
+                                lcm::analyzeProfile(*profileRequest, *indexed),
+                                range))
+                          : llvm::json::Value(nullptr);
 
   std::string serialized =
       llvm::formatv("{0}", llvm::json::Value(std::move(result))).str();

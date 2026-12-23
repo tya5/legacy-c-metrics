@@ -22,8 +22,5 @@ thiserror.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.101.0", features = ["Win32_Storage_FileSystem"] }
-
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "=0.101.0", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }

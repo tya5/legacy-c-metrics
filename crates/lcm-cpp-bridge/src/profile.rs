@@ -1,50 +1,46 @@
-//! Internal preprocessor evidence; not a public snapshot or a metric.
+//! Build-profile analysis of one translation unit (ADR-016).
 
+use std::path::PathBuf;
+
+use lcm_core::SourceRange;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Debug, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BuildProfile {
-    pub language: Language,
-    pub target: String,
-    /// `/project` or a virtual subdirectory. Entries and roots below are relative to it.
-    pub directory: String,
-    pub include_roots: Vec<String>,
-    pub macros: Vec<MacroOperation>,
-    pub files: Vec<VirtualFile>,
+/// One `compile_commands.json` entry of one build profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileRequest {
+    /// The translation unit's main file (absolute).
+    pub path: PathBuf,
+    /// The entry's compile directory (absolute); relative paths in
+    /// `arguments` resolve against it.
+    pub directory: PathBuf,
+    /// The full compile command, `argv[0]` included. It is never executed.
+    pub arguments: Vec<String>,
+    /// `--system-include` directories (absolute), searched after the
+    /// command's own include directories.
+    pub system_include: Vec<PathBuf>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Language {
-    Gnu17,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MacroOperation {
-    Define { name: String, definition: String },
-    Undef { name: String },
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VirtualFile {
-    pub path: String,
-    pub content: String,
+/// Engine result for a profile request: S/P exactly as for source-only
+/// analysis, plus this profile's E.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileAnalysis {
+    pub source: crate::SourceOnlyResult,
+    pub profile: ProfileResult,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ProfileTrace {
-    pub target: String,
+pub struct ProfileResult {
+    /// `partial` when any error diagnostic withheld E for this translation unit.
     pub status: ProfileStatus,
-    /// PP-only outcome, independently of parsing/sema and origin completeness.
-    pub pp_status: ProfileStatus,
-    pub events: Vec<Event>,
     pub diagnostics: Vec<ProfileDiagnostic>,
-    pub ast: AstEvidence,
+    /// Every file Clang read, sorted by path (input of `dependency_hash`).
+    pub dependencies: Vec<ProfileDependency>,
+    /// One entry per source function of the result, in the same order.
+    pub functions: Vec<EffectiveMeasurement>,
+    /// E functions with no source function counterpart.
+    pub effective_only: Vec<EffectiveOnlyFunction>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -55,170 +51,86 @@ pub enum ProfileStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Event {
-    Include {
-        name: String,
-        location: Location,
-        resolved_path: Option<String>,
-    },
-    Condition {
-        directive: ConditionalDirective,
-        location: Location,
-        evaluation: Evaluation,
-    },
-    MacroDefinition {
-        name: String,
-        location: Location,
-    },
-    MacroExpansion {
-        name: String,
-        definition: Location,
-        invocation: Option<WrittenRange>,
-        /// Immediate caller ranges, innermost first, as reported by SourceManager.
-        callers: Vec<Option<WrittenRange>>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ConditionalDirective {
-    If,
-    Ifdef,
-    Ifndef,
-    Elif,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Evaluation {
-    True,
-    False,
-    NotEvaluated,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Location {
-    File { path: String, position: [u32; 2] },
-    Builtin,
-    CommandLine,
-    Unresolved,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WrittenRange {
-    pub start: Location,
-    pub end: Location,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileDiagnostic {
     pub code: ProfileDiagnosticCode,
+    pub severity: Severity,
     pub message: String,
-    pub location: Location,
+    /// Absolute path of the file the diagnostic points into, if any.
+    pub path: Option<String>,
+    /// One-based physical line, present with `path`.
+    pub line: Option<u32>,
+    /// One-based byte column, present with `path`.
+    pub column: Option<u32>,
 }
 
+/// Errors withhold E for the whole translation unit (`missing_header`,
+/// `unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a
+/// warning for a point counted in `E_UNRESOLVED` (ADR-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileDiagnosticCode {
     MissingHeader,
-    PreprocessorError,
-}
-
-/// Expanded evidence only; this is not a public metric or a source-function ID.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AstEvidence {
-    pub status: ProfileStatus,
-    pub functions: Vec<AstFunction>,
-    pub diagnostics: Vec<AstDiagnostic>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AstFunction {
-    pub name: String,
-    pub name_location: Location,
-    pub points: Vec<AstPoint>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AstPoint {
-    pub kind: PointKind,
-    pub origin: Origin,
-    pub activation: Activation,
-    pub spelling: Location,
-    pub expansion: Location,
-    /// Outward expansion ancestry; argument frames are not replacement origin.
-    pub frames: Vec<ExpansionFrame>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PointKind {
-    Base,
-    If,
-    For,
-    While,
-    Do,
-    Case,
-    Default,
-    Conditional,
-    LogicalAnd,
-    LogicalOr,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Origin {
-    SourceFile,
-    MacroReplacement,
-    BuiltinOrGenerated,
-    Unresolved,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Activation {
-    Unconditional,
-    SelectedConditionalArm,
-    ConditionUnknown,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExpansionFrame {
-    pub kind: ExpansionFrameKind,
-    pub spelling: Location,
-    pub caller_spelling: Location,
-    pub expansion: Location,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ExpansionFrameKind {
-    Argument,
-    Replacement,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AstDiagnostic {
-    pub code: AstDiagnosticCode,
-    pub message: String,
-    pub location: Location,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AstDiagnosticCode {
-    AstError,
+    UnsupportedCompilerFlag,
+    FrontendError,
     UnresolvedOrigin,
 }
 
-#[cfg(test)]
-mod observed_effective_counts;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileDependency {
+    /// Absolute, lexically normalized path with native separators.
+    pub path: String,
+    /// `sha256:<hex>` of the bytes Clang read.
+    pub sha256: String,
+}
+
+/// ADR-002 E counts of one function, or why it has none in this profile.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EffectiveMeasurement {
+    /// `total = source + macro_body + builtin_or_generated + unresolved`;
+    /// `conditional_active` is a separate count, not part of `total`.
+    Available {
+        total: i64,
+        source: i64,
+        macro_body: i64,
+        builtin_or_generated: i64,
+        unresolved: i64,
+        conditional_active: i64,
+    },
+    Unavailable {
+        reason: EffectiveUnavailableReason,
+    },
+}
+
+/// ADR-006 reasons that apply to E of one function in one profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectiveUnavailableReason {
+    /// The source function lies in an arm this profile's preprocessing skipped.
+    NotApplicable,
+    /// Not skipped, but no E function corresponds to it.
+    UnmatchedFunction,
+    /// The E function's evaluation range is not exact (ADR-004).
+    UnresolvedEffectiveStructure,
+    MissingHeader,
+    UnsupportedCompilerFlag,
+    FrontendError,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EffectiveOnlyFunction {
+    pub name: String,
+    /// Main-file range of the definition (its macro invocation if generated).
+    pub source_range: SourceRange,
+    pub effective: EffectiveMeasurement,
+}

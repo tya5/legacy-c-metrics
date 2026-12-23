@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "SourceOnlyResult",
-  "description": "Result of a source-only `lcm_analyze_file` (`schemas/engine-result.schema.json`).",
+  "description": "Result of `lcm_analyze_file` (`schemas/engine-result.schema.json`). S/P are\nthe same for both request modes; `profile` is present only for a profile\nrequest.",
   "type": "object",
   "properties": {
     "clang_version": {
@@ -26,7 +26,7 @@
     "profile": {
       "anyOf": [
         {
-          "$ref": "#/$defs/ProfileTrace"
+          "$ref": "#/$defs/ProfileResult"
         },
         {
           "type": "null"
@@ -35,7 +35,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 6
+      "const": 9
     },
     "values": {
       "type": "array",
@@ -54,136 +54,6 @@
     "diagnostics"
   ],
   "$defs": {
-    "Activation": {
-      "type": "string",
-      "enum": [
-        "unconditional",
-        "selected_conditional_arm",
-        "condition_unknown"
-      ]
-    },
-    "AstDiagnostic": {
-      "type": "object",
-      "properties": {
-        "code": {
-          "$ref": "#/$defs/AstDiagnosticCode"
-        },
-        "location": {
-          "$ref": "#/$defs/Location"
-        },
-        "message": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "code",
-        "message",
-        "location"
-      ]
-    },
-    "AstDiagnosticCode": {
-      "type": "string",
-      "enum": [
-        "ast_error",
-        "unresolved_origin"
-      ]
-    },
-    "AstEvidence": {
-      "description": "Expanded evidence only; this is not a public metric or a source-function ID.",
-      "type": "object",
-      "properties": {
-        "diagnostics": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/AstDiagnostic"
-          }
-        },
-        "functions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/AstFunction"
-          }
-        },
-        "status": {
-          "$ref": "#/$defs/ProfileStatus"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "status",
-        "functions",
-        "diagnostics"
-      ]
-    },
-    "AstFunction": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "name_location": {
-          "$ref": "#/$defs/Location"
-        },
-        "points": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/AstPoint"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "name_location",
-        "points"
-      ]
-    },
-    "AstPoint": {
-      "type": "object",
-      "properties": {
-        "activation": {
-          "$ref": "#/$defs/Activation"
-        },
-        "expansion": {
-          "$ref": "#/$defs/Location"
-        },
-        "frames": {
-          "description": "Outward expansion ancestry; argument frames are not replacement origin.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ExpansionFrame"
-          }
-        },
-        "kind": {
-          "$ref": "#/$defs/PointKind"
-        },
-        "origin": {
-          "$ref": "#/$defs/Origin"
-        },
-        "spelling": {
-          "$ref": "#/$defs/Location"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "origin",
-        "activation",
-        "spelling",
-        "expansion",
-        "frames"
-      ]
-    },
-    "ConditionalDirective": {
-      "type": "string",
-      "enum": [
-        "if",
-        "ifdef",
-        "ifndef",
-        "elif"
-      ]
-    },
     "DiagnosticCode": {
       "type": "string",
       "enum": [
@@ -196,6 +66,121 @@
         "source_complexity_frame_limit",
         "malformed_pp_conditional",
         "unsupported_pp_conditional"
+      ]
+    },
+    "EffectiveMeasurement": {
+      "description": "ADR-002 E counts of one function, or why it has none in this profile.",
+      "oneOf": [
+        {
+          "description": "`total = source + macro_body + builtin_or_generated + unresolved`;\n`conditional_active` is a separate count, not part of `total`.",
+          "type": "object",
+          "properties": {
+            "builtin_or_generated": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "conditional_active": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "macro_body": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "source": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "status": {
+              "type": "string",
+              "const": "available"
+            },
+            "total": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "unresolved": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "total",
+            "source",
+            "macro_body",
+            "builtin_or_generated",
+            "unresolved",
+            "conditional_active"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/EffectiveUnavailableReason"
+            },
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "EffectiveOnlyFunction": {
+      "type": "object",
+      "properties": {
+        "effective": {
+          "$ref": "#/$defs/EffectiveMeasurement"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_range": {
+          "description": "Main-file range of the definition (its macro invocation if generated).",
+          "$ref": "#/$defs/SourceRange"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source_range",
+        "effective"
+      ]
+    },
+    "EffectiveUnavailableReason": {
+      "description": "ADR-006 reasons that apply to E of one function in one profile.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "missing_header",
+            "unsupported_compiler_flag",
+            "frontend_error"
+          ]
+        },
+        {
+          "description": "The source function lies in an arm this profile's preprocessing skipped.",
+          "type": "string",
+          "const": "not_applicable"
+        },
+        {
+          "description": "Not skipped, but no E function corresponds to it.",
+          "type": "string",
+          "const": "unmatched_function"
+        },
+        {
+          "description": "The E function's evaluation range is not exact (ADR-004).",
+          "type": "string",
+          "const": "unresolved_effective_structure"
+        }
       ]
     },
     "EngineDiagnostic": {
@@ -276,239 +261,6 @@
         "measurement"
       ]
     },
-    "Evaluation": {
-      "type": "string",
-      "enum": [
-        "true",
-        "false",
-        "not_evaluated"
-      ]
-    },
-    "Event": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "include"
-            },
-            "location": {
-              "$ref": "#/$defs/Location"
-            },
-            "name": {
-              "type": "string"
-            },
-            "resolved_path": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "name",
-            "location"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "directive": {
-              "$ref": "#/$defs/ConditionalDirective"
-            },
-            "evaluation": {
-              "$ref": "#/$defs/Evaluation"
-            },
-            "kind": {
-              "type": "string",
-              "const": "condition"
-            },
-            "location": {
-              "$ref": "#/$defs/Location"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "directive",
-            "location",
-            "evaluation"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "macro_definition"
-            },
-            "location": {
-              "$ref": "#/$defs/Location"
-            },
-            "name": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "name",
-            "location"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "callers": {
-              "description": "Immediate caller ranges, innermost first, as reported by SourceManager.",
-              "type": "array",
-              "items": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/WrittenRange"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "definition": {
-              "$ref": "#/$defs/Location"
-            },
-            "invocation": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/WrittenRange"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "const": "macro_expansion"
-            },
-            "name": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "name",
-            "definition",
-            "callers"
-          ]
-        }
-      ]
-    },
-    "ExpansionFrame": {
-      "type": "object",
-      "properties": {
-        "caller_spelling": {
-          "$ref": "#/$defs/Location"
-        },
-        "expansion": {
-          "$ref": "#/$defs/Location"
-        },
-        "kind": {
-          "$ref": "#/$defs/ExpansionFrameKind"
-        },
-        "spelling": {
-          "$ref": "#/$defs/Location"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "spelling",
-        "caller_spelling",
-        "expansion"
-      ]
-    },
-    "ExpansionFrameKind": {
-      "type": "string",
-      "enum": [
-        "argument",
-        "replacement"
-      ]
-    },
-    "Location": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "file"
-            },
-            "path": {
-              "type": "string"
-            },
-            "position": {
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "format": "uint32",
-                "minimum": 0
-              },
-              "maxItems": 2,
-              "minItems": 2
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "path",
-            "position"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "builtin"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "command_line"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "unresolved"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ]
-        }
-      ]
-    },
     "Measurement": {
       "description": "The engine result cannot encode an unknown measurement with a numeric value.",
       "oneOf": [
@@ -549,28 +301,22 @@
         }
       ]
     },
-    "Origin": {
-      "type": "string",
-      "enum": [
-        "source_file",
-        "macro_replacement",
-        "builtin_or_generated",
-        "unresolved"
-      ]
-    },
-    "PointKind": {
-      "type": "string",
-      "enum": [
-        "base",
-        "if",
-        "for",
-        "while",
-        "do",
-        "case",
-        "default",
-        "conditional",
-        "logical_and",
-        "logical_or"
+    "ProfileDependency": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Absolute, lexically normalized path with native separators.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "`sha256:<hex>` of the bytes Clang read.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
       ]
     },
     "ProfileDiagnostic": {
@@ -579,39 +325,64 @@
         "code": {
           "$ref": "#/$defs/ProfileDiagnosticCode"
         },
-        "location": {
-          "$ref": "#/$defs/Location"
+        "column": {
+          "description": "One-based byte column, present with `path`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "line": {
+          "description": "One-based physical line, present with `path`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
         },
         "message": {
           "type": "string"
+        },
+        "path": {
+          "description": "Absolute path of the file the diagnostic points into, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
         }
       },
       "additionalProperties": false,
       "required": [
         "code",
-        "message",
-        "location"
+        "severity",
+        "message"
       ]
     },
     "ProfileDiagnosticCode": {
+      "description": "Errors withhold E for the whole translation unit (`missing_header`,\n`unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a\nwarning for a point counted in `E_UNRESOLVED` (ADR-002).",
       "type": "string",
       "enum": [
         "missing_header",
-        "preprocessor_error"
+        "unsupported_compiler_flag",
+        "frontend_error",
+        "unresolved_origin"
       ]
     },
-    "ProfileStatus": {
-      "type": "string",
-      "enum": [
-        "complete",
-        "partial"
-      ]
-    },
-    "ProfileTrace": {
+    "ProfileResult": {
       "type": "object",
       "properties": {
-        "ast": {
-          "$ref": "#/$defs/AstEvidence"
+        "dependencies": {
+          "description": "Every file Clang read, sorted by path (input of `dependency_hash`).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfileDependency"
+          }
         },
         "diagnostics": {
           "type": "array",
@@ -619,31 +390,39 @@
             "$ref": "#/$defs/ProfileDiagnostic"
           }
         },
-        "events": {
+        "effective_only": {
+          "description": "E functions with no source function counterpart.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Event"
+            "$ref": "#/$defs/EffectiveOnlyFunction"
           }
         },
-        "pp_status": {
-          "description": "PP-only outcome, independently of parsing/sema and origin completeness.",
-          "$ref": "#/$defs/ProfileStatus"
+        "functions": {
+          "description": "One entry per source function of the result, in the same order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EffectiveMeasurement"
+          }
         },
         "status": {
+          "description": "`partial` when any error diagnostic withheld E for this translation unit.",
           "$ref": "#/$defs/ProfileStatus"
-        },
-        "target": {
-          "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
-        "target",
         "status",
-        "pp_status",
-        "events",
         "diagnostics",
-        "ast"
+        "dependencies",
+        "functions",
+        "effective_only"
+      ]
+    },
+    "ProfileStatus": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "partial"
       ]
     },
     "Scope": {
@@ -659,6 +438,13 @@
         "C",
         "EMB",
         "EXT"
+      ]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning"
       ]
     },
     "SourceRange": {
@@ -707,22 +493,6 @@
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable"
-      ]
-    },
-    "WrittenRange": {
-      "type": "object",
-      "properties": {
-        "end": {
-          "$ref": "#/$defs/Location"
-        },
-        "start": {
-          "$ref": "#/$defs/Location"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "start",
-        "end"
       ]
     }
   }
