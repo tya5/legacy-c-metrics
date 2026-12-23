@@ -10,10 +10,12 @@
 #include "clang/Driver/Job.h"
 #include "clang/Driver/Options.h"
 #include "clang/Driver/Tool.h"
+#include "clang/Driver/ToolChain.h"
 #include "clang/Frontend/CompilerInvocation.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Option/ArgList.h"
 #include "llvm/Option/OptTable.h"
+#include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/TargetParser/Host.h"
 
@@ -66,6 +68,17 @@ void renderWithoutHostIncludes(const llvm::opt::InputArgList &frontend,
   }
 }
 
+// Clang's compiler driver takes the target from a compiler-name prefix
+// (arm-none-eabi-gcc) when the prefix names a registered target. Only the
+// target infos are registered for that check; analysis generates no code.
+void registerTargetInfos() {
+  static const bool registered = [] {
+    llvm::InitializeAllTargetInfos();
+    return true;
+  }();
+  (void)registered;
+}
+
 } // namespace
 
 std::shared_ptr<CompilerInvocation>
@@ -109,6 +122,13 @@ createCompileInvocation(const ProfileInput &input,
   const auto at = argv.insert(end, added.size(), nullptr);
   for (std::size_t i = 0; i < added.size(); ++i)
     at[i] = added[i].c_str();
+
+  // As Clang's own driver does, put the name's target first so that a
+  // --target in the command overrides it.
+  registerTargetInfos();
+  const auto name = driver::ToolChain::getTargetAndModeFromProgramName(argv.front());
+  if (name.TargetIsValid)
+    argv.insert(argv.begin() + 1, {"-target", name.TargetPrefix.c_str()});
 
   driver::Driver driver(argv.front(), llvm::sys::getDefaultTargetTriple(),
                         diagnostics, "lcm", fs);

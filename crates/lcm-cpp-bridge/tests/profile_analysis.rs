@@ -44,7 +44,8 @@ struct Case {
 }
 
 /// 契約: ADR-002 検証例、ADR-016（構成ごとのE、除外アームのnot_applicable、
-/// ヘッダー探索先、読んだファイルの依存、Clangが拒否する引数）。
+/// ヘッダー探索先、読んだファイルの依存、Clangが拒否する引数）、Issue #54
+/// （コンパイラ名の接頭辞によるターゲット）。
 /// S/Pは同じファイルのsource-only結果と一致する。
 #[test]
 fn profile_effective_complexity_golden() {
@@ -121,6 +122,34 @@ fn profile_effective_complexity_golden() {
             system_include: true,
             error: None,
             functions: vec![counts([1, 1, 0, 0, 0, 0])],
+        },
+        // A target prefix in the compiler name selects the target (Issue #54);
+        // an explicit --target overrides it.
+        Case {
+            file: "target.c",
+            argv: &["arm-none-eabi-gcc", "-c", "target.c"],
+            system_include: false,
+            error: None,
+            functions: vec![counts([3, 3, 0, 0, 0, 2])],
+        },
+        Case {
+            file: "target.c",
+            argv: &["gcc", "-c", "target.c"],
+            system_include: false,
+            error: None,
+            functions: vec![counts([2, 2, 0, 0, 0, 1])],
+        },
+        Case {
+            file: "target.c",
+            argv: &[
+                "arm-none-eabi-gcc",
+                "--target=x86_64-linux-gnu",
+                "-c",
+                "target.c",
+            ],
+            system_include: false,
+            error: None,
+            functions: vec![counts([2, 2, 0, 0, 0, 1])],
         },
         Case {
             file: "update.c",

@@ -23,3 +23,11 @@ and ADR-004 (one base point per function, one point per `if`/`for`).
   host system directory is searched, so it is `missing_header` on every host.
   With `system/` as a system include directory the stub `system/stdio.h` is
   read (it is a dependency) and `print` has E = 1 (base only).
+- `target.c` selects its arm from the target's predefined `__arm__`
+  (Issue #54). `arm-none-eabi-gcc` names a target Clang knows, so the driver
+  uses it as the target: E = base + the two `if`s of the `__arm__` arm = 3,
+  all `source`, and the two `if`s are `selected_conditional_arm` (the
+  definition itself is not in an arm, so its base point is unconditional):
+  `conditional_active` = 2. `gcc` has no target prefix, and an explicit
+  `--target=x86_64-linux-gnu` overrides the name's prefix; both select the
+  other arm: E = base + one `if` = 2, `conditional_active` = 1. S = 4.

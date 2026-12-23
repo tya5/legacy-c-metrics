@@ -50,7 +50,13 @@ endif()
 target_compile_options(lcm_engine PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>)
 # The LLVM/Clang libraries are linked statically so the engine has no runtime
 # dependency on the LLVM installation.
-target_link_libraries(lcm_engine PRIVATE clangFrontend clangDriver clangParse clangSema clangAST clangLex clangBasic LLVMSupport)
+# Target infos only (no MC or code generation): the driver checks a
+# compiler-name target prefix against the registered targets.
+set(LCM_TARGET_INFO_LIBS)
+foreach(target IN LISTS LLVM_TARGETS_TO_BUILD)
+  list(APPEND LCM_TARGET_INFO_LIBS LLVM${target}Info)
+endforeach()
+target_link_libraries(lcm_engine PRIVATE clangFrontend clangDriver clangParse clangSema clangAST clangLex clangBasic ${LCM_TARGET_INFO_LIBS} LLVMSupport)
 
 install(TARGETS lcm_engine
   RUNTIME DESTINATION bin
@@ -89,7 +95,7 @@ if(LCM_BUILD_SOURCE_TESTS)
     ${LCM_PROFILE_TEST_SOURCES})
   target_compile_definitions(lcm_ast_function_correspondence_test PRIVATE
     LCM_CLANG_RESOURCE_DIR="${LCM_CLANG_RESOURCE_DIR}")
-  target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangDriver clangParse clangSema clangAST)
+  target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangDriver clangParse clangSema clangAST ${LCM_TARGET_INFO_LIBS})
   add_test(NAME ast_function_correspondence
     COMMAND lcm_ast_function_correspondence_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
 endif()
