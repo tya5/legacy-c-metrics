@@ -45,6 +45,9 @@ target_compile_definitions(lcm_engine PRIVATE LCM_ENGINE_BUILDING ${LLVM_DEFINIT
 if(NOT LLVM_ENABLE_RTTI)
   target_compile_options(lcm_engine PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/GR-,-fno-rtti>)
 endif()
+# Clang's generated driver option tables need MSVC's conforming preprocessor,
+# as in LLVM's own MSVC build.
+target_compile_options(lcm_engine PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>)
 # The LLVM/Clang libraries are linked statically so the engine has no runtime
 # dependency on the LLVM installation.
 target_link_libraries(lcm_engine PRIVATE clangFrontend clangDriver clangParse clangSema clangAST clangLex clangBasic LLVMSupport)
@@ -68,6 +71,7 @@ if(LCM_BUILD_SOURCE_TESTS)
     if(NOT LLVM_ENABLE_RTTI)
       target_compile_options(${target} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/GR-,-fno-rtti>)
     endif()
+    target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>)
     target_link_libraries(${target} PRIVATE clangLex clangBasic LLVMSupport)
   endfunction()
 
