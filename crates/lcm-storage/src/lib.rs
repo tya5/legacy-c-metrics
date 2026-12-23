@@ -136,7 +136,7 @@ fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64
     let mut insert_value = transaction.prepare(
         "INSERT INTO metric_value (snapshot_id, entity_kind, entity_id, build_profile_id, \
          metric_id, scope, value, numerator, denominator, formula_version, availability, \
-         unavailable_reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10)",
+         unavailable_reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
     let mut insert_values = |values: &[MetricValue]| -> Result<(), Error> {
         for value in values {
@@ -148,6 +148,8 @@ fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64
                 value.metric_id,
                 tag(&value.scope),
                 value.value.as_ref().map(number),
+                value.numerator,
+                value.denominator,
                 value.formula_version,
                 tag(&value.availability),
                 value.unavailable_reason.as_ref().map(tag),

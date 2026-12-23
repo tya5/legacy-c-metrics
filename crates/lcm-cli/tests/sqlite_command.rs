@@ -47,6 +47,9 @@ type Row = (
     String,
     String,
     String,
+    // The value as text: whole numbers and ratios compare in one type.
+    Option<String>,
+    Option<i64>,
     Option<i64>,
     String,
     Option<String>,
@@ -63,7 +66,9 @@ fn json_values(stdout: &[u8]) -> (Vec<Row>, Value) {
             text("entity_id"),
             text("metric_id"),
             text("scope"),
-            value["value"].as_i64(),
+            value["value"].as_f64().map(|v| v.to_string()),
+            value["numerator"].as_i64(),
+            value["denominator"].as_i64(),
             text("availability"),
             value["unavailable_reason"].as_str().map(str::to_owned),
         ));
@@ -85,8 +90,8 @@ fn json_values(stdout: &[u8]) -> (Vec<Row>, Value) {
 fn db_values(db: &Connection, snapshot_id: i64) -> Vec<Row> {
     let mut rows: Vec<Row> = db
         .prepare(
-            "SELECT entity_kind, entity_id, metric_id, scope, value, availability, \
-             unavailable_reason FROM metric_value WHERE snapshot_id = ?1",
+            "SELECT entity_kind, entity_id, metric_id, scope, value, numerator, \
+             denominator, availability, unavailable_reason FROM metric_value WHERE snapshot_id = ?1",
         )
         .unwrap()
         .query_map([snapshot_id], |row| {
@@ -95,9 +100,11 @@ fn db_values(db: &Connection, snapshot_id: i64) -> Vec<Row> {
                 row.get(1)?,
                 row.get(2)?,
                 row.get(3)?,
-                row.get(4)?,
+                row.get::<_, Option<f64>>(4)?.map(|v| v.to_string()),
                 row.get(5)?,
                 row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
             ))
         })
         .unwrap()
@@ -152,7 +159,7 @@ fn the_database_holds_exactly_the_stdout_snapshot_in_every_input_mode() {
         assert!(
             values
                 .iter()
-                .any(|row| row.4.is_none() && row.5 == "unknown"),
+                .any(|row| row.4.is_none() && row.7 == "unknown"),
             "{mode}"
         );
         let functions = values.iter().filter(|row| row.2 == "FUNCTION_LOC").count() as i64;

@@ -50,6 +50,8 @@ fn value(
             Availability::Unknown
         },
         value: number,
+        numerator: None,
+        denominator: None,
         formula_version: format!("{metric_id}/v1"),
         unavailable_reason: reason,
     }
@@ -107,13 +109,17 @@ fn snapshot() -> Snapshot {
                 "a.c",
                 vec![
                     value(EntityKind::File, "a.c", "LOC", Some(10.into()), None),
-                    value(
-                        EntityKind::File,
-                        "a.c",
-                        "RATIO",
-                        serde_json::Number::from_f64(0.5),
-                        None,
-                    ),
+                    MetricValue {
+                        numerator: Some(1),
+                        denominator: Some(2),
+                        ..value(
+                            EntityKind::File,
+                            "a.c",
+                            "RATIO",
+                            serde_json::Number::from_f64(0.5),
+                            None,
+                        )
+                    },
                 ],
                 vec![function],
             ),
@@ -198,7 +204,24 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(typed, ("real".into(), "null".into(), None));
+    assert_eq!(typed, ("real".into(), "integer".into(), None));
+    let counts: (i64, i64) = db
+        .query_row(
+            "SELECT numerator, denominator FROM metric_value WHERE metric_id = 'RATIO'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (1, 2));
+    let plain: i64 = db
+        .query_row(
+            "SELECT count(*) FROM metric_value WHERE metric_id <> 'RATIO' \
+             AND (numerator IS NOT NULL OR denominator IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(plain, 0);
     let function: (i64, String, String, [u32; 4]) = db
         .query_row(
             "SELECT ordinal, function_id, name, 0 FROM function_record",
