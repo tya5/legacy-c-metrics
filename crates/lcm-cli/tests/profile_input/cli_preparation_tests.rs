@@ -102,7 +102,7 @@ fn explicit_metadata_cli_shape_reuses_argv_projection_and_distinguishes_both_con
     assert_eq!(exit, 0);
     assert_eq!(bytes, old_bytes);
     assert_eq!(full["status"], "complete");
-    assert_eq!(full["result"]["snapshot_schema_version"], 2);
+    assert_eq!(full["result"]["snapshot_schema_version"], 3);
     let file = &full["result"]["files"][0];
     assert_eq!(file["path"], DISPLAY);
     assert_eq!(
@@ -181,7 +181,7 @@ fn fixed_source_acceptance_matches_argv_and_list_without_profile() {
         assert_eq!(record["lcm_output_version"], 1);
         assert_eq!(record["status"], "partial");
         assert_eq!(record["error"], Value::Null);
-        assert_eq!(record["result"]["snapshot_schema_version"], 2);
+        assert_eq!(record["result"]["snapshot_schema_version"], 3);
     }
     // Full typed projection, including metric availability, formula, entity
     // IDs, and absence of profile values, must be identical to the old modes.

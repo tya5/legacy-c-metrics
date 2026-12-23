@@ -10,9 +10,16 @@
         "$ref": "#/$defs/FileSnapshot"
       }
     },
+    "profiles": {
+      "description": "`--compile-commands` で与えたビルド構成。与えなければ空（ADR-016）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProfileSnapshot"
+      }
+    },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 2
+      "const": 3
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -21,6 +28,7 @@
   "required": [
     "snapshot_schema_version",
     "tool",
+    "profiles",
     "files"
   ],
   "$defs": {
@@ -168,6 +176,31 @@
         "formula_version",
         "availability",
         "unavailable_reason"
+      ]
+    },
+    "ProfileSnapshot": {
+      "description": "ビルド構成。1つの`compile_commands.json`が1つの構成になる（ADR-016）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "description": "`[A-Za-z0-9._-]+`、実行内で一意。",
+          "type": "string"
+        },
+        "compile_commands": {
+          "description": "利用者が指定したパス（POSIX区切りに正規化）。",
+          "type": "string"
+        },
+        "entry_count": {
+          "description": "データベースのエントリ数。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "compile_commands",
+        "entry_count"
       ]
     },
     "Scope": {

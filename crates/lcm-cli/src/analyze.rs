@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot, FunctionSnapshot,
-    MetricValue, Scope, Snapshot, SourceRange, ToolInfo,
+    MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
 };
 use lcm_cpp_bridge::{ABI_VERSION, DiagnosticCode, Engine, Measurement, SourceOnlyResult};
 
@@ -30,6 +30,10 @@ pub(super) struct ListAnalysis(Analysis);
 impl ListAnalysis {
     pub(super) fn files(&self) -> &[FileSnapshot] {
         &self.0.snapshot.files
+    }
+
+    pub(super) fn profiles(&self) -> &[ProfileSnapshot] {
+        &self.0.snapshot.profiles
     }
 
     pub(super) fn tool(&self) -> &ToolInfo {
@@ -122,6 +126,7 @@ fn run_jobs_with(
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
             // Both input adapters require a nonempty plan.
             tool: tool_info(clang_version.expect("at least one file")),
+            profiles: Vec::new(),
             files: snapshots,
         },
         diagnostics,
@@ -146,6 +151,7 @@ pub(crate) fn project_single_source(
         snapshot: Snapshot {
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
             tool,
+            profiles: Vec::new(),
             files: vec![file],
         },
         diagnostics,

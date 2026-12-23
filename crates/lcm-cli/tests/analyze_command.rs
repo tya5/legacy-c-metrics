@@ -85,7 +85,8 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 2);
+    assert_eq!(snapshot["snapshot_schema_version"], 3);
+    assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
         json!({
@@ -183,16 +184,15 @@ fn bad_inputs_exit_with_10() {
 }
 
 #[test]
-fn single_profile_preparation_is_not_exposed_by_the_cli() {
+fn retired_profile_input_option_is_not_exposed_by_the_cli() {
     let help = analyze(&["--help"]);
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
     assert!(help.contains("--source-list"));
-    for option in ["--compile-commands", "--profile-inputs"] {
-        assert!(!help.contains(option));
-        let rejected = analyze(&[option, "one.json", "main.c"]);
-        assert_eq!(rejected.status.code(), Some(10));
-        assert!(rejected.stdout.is_empty());
-        assert!(!rejected.stderr.is_empty());
-    }
+    assert!(help.contains("--compile-commands"));
+    assert!(!help.contains("--profile-inputs"));
+    let rejected = analyze(&["--profile-inputs", "one.json", "main.c"]);
+    assert_eq!(rejected.status.code(), Some(10));
+    assert!(rejected.stdout.is_empty());
+    assert!(!rejected.stderr.is_empty());
 }

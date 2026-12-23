@@ -1,0 +1,338 @@
+//! `--compile-commands` / `--system-include` input (ADR-016 §入力). A
+//! compilation database selects the files and names one build profile each.
+//! Nothing here starts a compiler or reads a source file.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use lcm_core::ProfileSnapshot;
+use serde::Deserialize;
+use serde::de::{self, Deserializer, MapAccess, Visitor};
+use serde_json::Value;
+use serde_json::value::RawValue;
+
+/// The resolved `--compile-commands` and `--system-include` input. Without
+/// either option it is empty.
+#[derive(Debug, Default)]
+pub(crate) struct Input {
+    /// One per database, in command-line order.
+    pub(crate) profiles: Vec<ProfileSnapshot>,
+    /// The union of all databases' files, once each, in first-seen order.
+    pub(crate) files: Vec<PathBuf>,
+    /// Absolute, existing directories applying to every profile.
+    #[expect(dead_code, reason = "consumed by the E/D wiring of the next task")]
+    system_includes: Vec<PathBuf>,
+}
+
+impl Input {
+    /// `specs` are the `[NAME=]PATH` values. Every failure is an input error
+    /// (exit 10) whose message names the offending option value or entry.
+    pub(crate) fn load(specs: &[String], system_includes: &[PathBuf]) -> Result<Self, String> {
+        let mut named = Vec::with_capacity(specs.len());
+        let mut names = BTreeSet::new();
+        for spec in specs {
+            let (name, path) = parse_spec(spec)?;
+            if !names.insert(name.clone()) {
+                return Err(format!("build profile NAME `{name}` is given twice"));
+            }
+            named.push((name, path, spec));
+        }
+        let system_includes = system_includes
+            .iter()
+            .map(|dir| resolve_system_include(dir))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut profiles = Vec::with_capacity(named.len());
+        let mut files = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (name, path, spec) in named {
+            let database = read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+            profiles.push(ProfileSnapshot {
+                build_profile_id: name,
+                compile_commands: posix_separators(path_of(spec)),
+                entry_count: database.entry_count as u64,
+            });
+            for file in database.files {
+                // Aliases of one file (symlinks) count as the same file.
+                let key = file.canonicalize().unwrap_or_else(|_| file.clone());
+                if seen.insert(key) {
+                    files.push(file);
+                }
+            }
+        }
+        Ok(Self {
+            profiles,
+            files,
+            system_includes,
+        })
+    }
+}
+
+/// The PATH part of a `[NAME=]PATH` value.
+fn path_of(spec: &str) -> &str {
+    spec.split_once('=').map_or(spec, |(_, path)| path)
+}
+
+fn posix_separators(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Split at the first `=`: what precedes it is the NAME. Without `=` the NAME
+/// is the database's parent directory name.
+fn parse_spec(spec: &str) -> Result<(String, PathBuf), String> {
+    let (name, path) = match spec.split_once('=') {
+        Some((name, path)) => (Some(name), path),
+        None => (None, spec),
+    };
+    if path.is_empty() {
+        return Err(format!("--compile-commands `{spec}` has no PATH"));
+    }
+    let path = PathBuf::from(path);
+    let name = match name {
+        Some(name) => name.to_owned(),
+        None => std::path::absolute(&path)
+            .map_err(|err| format!("{}: {err}", path.display()))
+            .map(|absolute| normalize(&absolute))?
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                format!(
+                    "{}: the parent directory gives no build profile NAME; write NAME=PATH",
+                    path.display()
+                )
+            })?,
+    };
+    if !valid_name(&name) {
+        return Err(format!(
+            "build profile NAME `{name}` must match [A-Za-z0-9._-]+ (--compile-commands `{spec}`)"
+        ));
+    }
+    Ok((name, path))
+}
+
+fn resolve_system_include(dir: &Path) -> Result<PathBuf, String> {
+    if !dir.is_dir() {
+        return Err(format!(
+            "--system-include {} is not an existing directory",
+            dir.display()
+        ));
+    }
+    std::path::absolute(dir).map_err(|err| format!("--system-include {}: {err}", dir.display()))
+}
+
+#[derive(Debug)]
+struct Database {
+    entry_count: usize,
+    /// Resolved files in entry order, never repeated.
+    files: Vec<PathBuf>,
+}
+
+fn read(path: &Path) -> Result<Database, String> {
+    if !fs::metadata(path).map_err(|err| err.to_string())?.is_file() {
+        return Err("not a regular file".into());
+    }
+    let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
+    parse(&text)
+}
+
+fn parse(text: &str) -> Result<Database, String> {
+    let entries: Vec<Box<RawValue>> =
+        serde_json::from_str(text).map_err(|err| format!("not a JSON array of entries: {err}"))?;
+    let mut files = Vec::with_capacity(entries.len());
+    let mut first_index = BTreeMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let file = parse_entry(entry.get()).map_err(|err| format!("entry {index}: {err}"))?;
+        if let Some(first) = first_index.insert(file.clone(), index) {
+            return Err(format!(
+                "entries {first} and {index} are the same file {}",
+                file.display()
+            ));
+        }
+        files.push(file);
+    }
+    Ok(Database {
+        entry_count: entries.len(),
+        files,
+    })
+}
+
+/// An entry's keys in document order. Unlike `serde_json::Value`, duplicate
+/// keys are kept, so they can be rejected.
+struct Keys(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for Keys {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeysVisitor;
+        impl<'de> Visitor<'de> for KeysVisitor {
+            type Value = Keys;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Keys, A::Error> {
+                let mut pairs: Vec<(String, Value)> = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if pairs.iter().any(|(seen, _)| *seen == key) {
+                        return Err(de::Error::custom(format!("duplicate key `{key}`")));
+                    }
+                    pairs.push((key, map.next_value()?));
+                }
+                Ok(Keys(pairs))
+            }
+        }
+        deserializer.deserialize_map(KeysVisitor)
+    }
+}
+
+/// Validate one entry and return its resolved `file`.
+fn parse_entry(text: &str) -> Result<PathBuf, String> {
+    let Keys(pairs) = serde_json::from_str(text).map_err(|err| err.to_string())?;
+    if let Some((key, _)) = pairs.iter().find(|(key, _)| {
+        !matches!(
+            key.as_str(),
+            "directory" | "file" | "arguments" | "command" | "output"
+        )
+    }) {
+        return Err(format!("unknown key `{key}`"));
+    }
+    let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let string = |key: &str| -> Result<Option<&str>, String> {
+        get(key)
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or_else(|| format!("`{key}` must be a string"))
+            })
+            .transpose()
+    };
+    let require = |key: &str| -> Result<&str, String> {
+        string(key)?
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| format!("missing or empty key `{key}`"))
+    };
+
+    let directory = Path::new(require("directory")?);
+    if !directory.is_absolute() {
+        return Err("`directory` must be an absolute path".into());
+    }
+    let file = normalize(&directory.join(require("file")?));
+    string("output")?;
+
+    let argv = match (get("arguments"), string("command")?) {
+        (Some(Value::Array(arguments)), None) => arguments
+            .iter()
+            .map(|argument| {
+                argument
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "`arguments` must contain only strings".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        (Some(_), None) => return Err("`arguments` must be an array".into()),
+        (None, Some(command)) => split_command(command)?,
+        _ => return Err("exactly one of `arguments` and `command` is required".into()),
+    };
+    if argv.is_empty() {
+        return Err("the compile command is empty".into());
+    }
+    Ok(file)
+}
+
+/// POSIX shell word splitting without expansion: whitespace separates words;
+/// single quotes are literal; in double quotes a backslash escapes only
+/// `$`, `` ` ``, `"`, `\` and a newline; elsewhere a backslash escapes the
+/// next character, and backslash-newline continues the line.
+fn split_command(command: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\n' => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            '\\' => match chars.next() {
+                None => return Err("`command` ends with a backslash".into()),
+                Some('\n') => {}
+                Some(next) => {
+                    word.push(next);
+                    in_word = true;
+                }
+            },
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        None => return Err("`command` has an unterminated single quote".into()),
+                        Some('\'') => break,
+                        Some(next) => word.push(next),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next() {
+                        None => return Err("`command` has an unterminated double quote".into()),
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            None => return Err("`command` has an unterminated double quote".into()),
+                            Some('\n') => {}
+                            Some(next @ ('$' | '`' | '"' | '\\')) => word.push(next),
+                            Some(next) => {
+                                word.push('\\');
+                                word.push(next);
+                            }
+                        },
+                        Some(next) => word.push(next),
+                    }
+                }
+            }
+            _ => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    Ok(words)
+}
+
+/// Drop `.` and apply `..` without touching the file system (no symlink
+/// resolution).
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "compile_commands_tests.rs"]
+mod tests;

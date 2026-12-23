@@ -1,4 +1,5 @@
 mod analyze;
+mod compile_commands;
 mod ordered_output;
 mod profile_input;
 mod source_list;
@@ -44,10 +45,19 @@ enum Command {
         /// UTF-8の入力文書（1行につきroot相対ファイル名1件）
         #[arg(long)]
         source_list: Option<PathBuf>,
-        /// 解析するファイル（指定順に出力する）
+        /// ビルド構成を与えるcompile_commands.json（複数可）。NAMEの既定は親ディレクトリ名
+        #[arg(long, value_name = "[NAME=]PATH", conflicts_with = "source_list")]
+        compile_commands: Vec<String>,
+        /// システムヘッダーの場所（複数可、全構成に適用）
+        #[arg(long, value_name = "DIR", requires = "compile_commands")]
+        system_include: Vec<PathBuf>,
+        /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
-        #[arg(required = true, conflicts_with = "source_list")]
+        #[arg(
+            required_unless_present_any = ["source_list", "compile_commands"],
+            conflicts_with = "source_list"
+        )]
         files: Vec<PathBuf>,
     },
 }
@@ -73,16 +83,42 @@ fn main() -> ExitCode {
             root,
             source_list: None,
             files,
-        } => match analyze::run(root.as_deref(), &files) {
-            Ok(result) => print_envelope("analyze", &result.snapshot, &result.diagnostics),
-            Err(err) => {
-                eprintln!("lcm: {err}");
-                ExitCode::from(match err {
-                    analyze::AnalyzeError::Usage(_) => EXIT_USAGE,
-                    analyze::AnalyzeError::Analysis(_) => EXIT_ANALYSIS,
-                })
+            compile_commands,
+            system_include,
+        } => {
+            let mut input = match compile_commands::Input::load(&compile_commands, &system_include)
+            {
+                Ok(input) => input,
+                Err(message) => {
+                    eprintln!("lcm: {message}");
+                    return ExitCode::from(EXIT_USAGE);
+                }
+            };
+            // ADR-016: FILE arguments select the files; without them the
+            // databases do. S/P are per file, so each file appears once.
+            let files = if files.is_empty() {
+                std::mem::take(&mut input.files)
+            } else {
+                files
+            };
+            if files.is_empty() {
+                eprintln!("lcm: the compilation databases list no files to analyze");
+                return ExitCode::from(EXIT_USAGE);
             }
-        },
+            match analyze::run(root.as_deref(), &files) {
+                Ok(mut result) => {
+                    result.snapshot.profiles = input.profiles;
+                    print_envelope("analyze", &result.snapshot, &result.diagnostics)
+                }
+                Err(err) => {
+                    eprintln!("lcm: {err}");
+                    ExitCode::from(match err {
+                        analyze::AnalyzeError::Usage(_) => EXIT_USAGE,
+                        analyze::AnalyzeError::Analysis(_) => EXIT_ANALYSIS,
+                    })
+                }
+            }
+        }
     }
 }
 

@@ -11,11 +11,13 @@ pub struct Snapshot {
     #[schemars(schema_with = "snapshot_schema_version")]
     pub snapshot_schema_version: u32,
     pub tool: ToolInfo,
+    /// `--compile-commands` で与えたビルド構成。与えなければ空（ADR-016）。
+    pub profiles: Vec<ProfileSnapshot>,
     pub files: Vec<FileSnapshot>,
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 2;
+    pub const SCHEMA_VERSION: u32 = 3;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -27,6 +29,17 @@ pub struct ToolInfo {
     pub lcm_version: String,
     pub engine_abi_version: u32,
     pub clang_version: String,
+}
+
+/// ビルド構成。1つの`compile_commands.json`が1つの構成になる（ADR-016）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ProfileSnapshot {
+    /// `[A-Za-z0-9._-]+`、実行内で一意。
+    pub build_profile_id: String,
+    /// 利用者が指定したパス（POSIX区切りに正規化）。
+    pub compile_commands: String,
+    /// データベースのエントリ数。
+    pub entry_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]

@@ -1,7 +1,9 @@
 //! Borrowed source-list output in the legacy Value map key order.
 
 use crate::analyze::{Diagnostic, ListAnalysis};
-use lcm_core::{FileSnapshot, FunctionSnapshot, MetricValue, Snapshot, SourceRange, ToolInfo};
+use lcm_core::{
+    FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+};
 use serde::{
     Serialize, Serializer,
     ser::{SerializeSeq, SerializeStruct},
@@ -36,6 +38,7 @@ macro_rules! ordered {
 ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.engine_abi_version,"lcm_version":x.lcm_version});
 ordered!(FileSnapshot,5,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"path":x.path,"values":FileValues(x)});
 ordered!(FunctionSnapshot,4,x=>{"id":x.id,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
+ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
 struct Metric<'a>(&'a MetricValue, &'a str);
 impl Serialize for Metric<'_> {
@@ -75,6 +78,7 @@ impl Serialize for FileValues<'_> {
 #[derive(Serialize)]
 struct ResultView<'a> {
     files: Array<'a, FileSnapshot>,
+    profiles: Array<'a, ProfileSnapshot>,
     snapshot_schema_version: u32,
     tool: Ordered<'a, ToolInfo>,
 }
@@ -99,6 +103,7 @@ pub(super) fn source_list(analysis: &ListAnalysis) -> impl Serialize + '_ {
         lcm_output_version: 1,
         result: ResultView {
             files: Array(analysis.files()),
+            profiles: Array(analysis.profiles()),
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
             tool: Ordered(analysis.tool()),
         },

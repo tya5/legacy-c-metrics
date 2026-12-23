@@ -65,7 +65,7 @@ fn explicit_list_uses_root_not_document_parent_and_keeps_existing_projection_byt
         assert!(listed.stdout.ends_with(b"}\n"), "{listed:?}");
         assert_eq!(listed.stdout, legacy.stdout, "{legacy:?}");
         assert_eq!(result["status"], expected_status);
-        assert_eq!(result["result"]["snapshot_schema_version"], 2);
+        assert_eq!(result["result"]["snapshot_schema_version"], 3);
         assert_eq!(result["result"]["files"][0]["path"], "z 日本.h");
         assert_eq!(result["result"]["files"][1]["path"], "a.c");
         tree.write("root/a.c", b"int second(void) { return 0; }");
@@ -160,7 +160,7 @@ fn clap_and_legacy_argv_errors_still_use_stderr_without_envelopes() {
         assert!(!out.stderr.is_empty(), "{out:?}");
         if args == ["--bad-option"] {
             let stderr = String::from_utf8(out.stderr).unwrap();
-            assert!(stderr.contains(" analyze [OPTIONS] <FILES>..."), "{stderr}");
+            assert!(stderr.contains(" analyze [OPTIONS] [FILES]..."), "{stderr}");
         }
     }
     tree.write("a.c", b"int ok(void) { return 0; }");

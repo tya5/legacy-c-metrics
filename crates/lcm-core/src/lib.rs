@@ -8,5 +8,5 @@ pub use catalog::{
 };
 pub use snapshot::{
     AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue,
-    Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    ProfileSnapshot, Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };
