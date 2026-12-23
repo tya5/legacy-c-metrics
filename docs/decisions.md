@@ -326,6 +326,7 @@ ambiguous_source_range
 unproven_source_structure
 unresolved_effective_structure
 unmatched_function
+frontend_error
 analysis_limit_exceeded
 missing_external_evidence
 tool_not_installed
@@ -499,6 +500,7 @@ void lcm_free_string(char *value);
 - Clangは実ファイルシステムからソースとヘッダーを読む。閉じた仮想ファイルシステム、依存ファイルの事前列挙、ファイル捕捉は使わない。
 - ヘッダーの探索先は次だけとする: コマンドのインクルード指定（`-I`、`-isystem`、`-iquote`、`-idirafter`、`-include`）、コマンドの`--sysroot`/`-isysroot`配下の標準ディレクトリ、`--system-include`、ClangのビルトインヘッダーRESOURCE_DIR。解析ホストの既定システムディレクトリ（`/usr/include`等）は探さない（sysroot指定がなければ`-nostdlibinc`相当）。構成をホストから推測しないため（ADR-006）。
 - 見つからないヘッダーは`missing_header`とし、そのファイル・構成のE/Dを利用不可にする。S/Pと他のファイル・構成は解析を続ける。
+- それ以外のClangのエラー（`#error`、構文エラー、Clangが解釈できない処理系独自の構文等）が1つでもあれば、ASTに復旧用ノードが入りE値を信頼できないため、その翻訳単位・構成のE/Dをすべて`frontend_error`で利用不可にし、Clangのメッセージと位置を診断として出す。警告はE/Dに影響しない。
 - 読んだ全ファイルの（パス、SHA-256）を構成・ファイルごとに記録し、`dependency_hash`として出力する（FR-019、ADR-009の入力）。
 - `__DATE__`/`__TIME__`等の時刻・環境依存の組み込みマクロに特別な処理をしない。複雑度の計数はその値に依存しない。
 
