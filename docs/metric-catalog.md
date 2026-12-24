@@ -151,6 +151,8 @@ source-onlyの`S_COMPLEXITY`（`LCM-BC-v1`）は確定した各関数に1件出�
 | M_MULTIPLE_EVALUATION_COUNT | 多重評価数 | M | count | P2 | 引数が複数回展開される箇所数 |
 | PP_CONDITIONAL_RATIO | 条件付き行比率 | P | ratio | P2 | 条件付きソース行数 / 線形ソース行数 |
 
+P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関数の両方で出す。関数の値は、関数の物理範囲（開始宣言トークンから対応する終端`}`まで、ADR-004）の中にある条件ディレクティブだけで計算する。PP_DEPTHは範囲内で開始した`#if`グループの最大入れ子数とし、範囲の外で開いたグループ（関数定義全体を囲む`#if`等）は数えない。範囲内に条件ディレクティブがなければP_COMPLEXITYは1、ほかは0。
+
 ## 7. 依存・結合
 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
