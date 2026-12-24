@@ -192,6 +192,24 @@ unavailable_reason
 Eや外部証跡は必要入力がないと明示する。商用toolを起動せず、利用可能なmetricだけを返す。
 これは「完全解析できる」という主張ではなく、利用可能な解析結果を失わない運用上の差別化である。
 
+### 4.10 展開前解析の先行事例との違い
+
+プリプロセス前のCを構文解析・計測する先行事例は、研究と実用ツールの2系統がある（調査日: 2026-12-24）。
+
+| 系統 | 事例 | 内容 |
+|---|---|---|
+| 研究: 可変性を保った完全構文解析 | TypeChef（OOPSLA 2011） | 展開前の入力を条件付きトークン列に変換し、`#if`の分岐を保ったまま構文解析する |
+| 研究: 可変性を保った完全構文解析 | SuperC（PLDI 2012）、Kmax | LR構文解析を条件ごとに分岐・合流させ、x86 Linuxカーネル全体を解析したと報告。Kmaxと組み合わせて構成情報を扱う |
+| 実用: 展開前の見た目の複雑度 | Lizard、pmccabe、GNU Complexity | プリプロセス・マクロ展開をせずに循環的複雑度を数える。`#if`は片側を無視するか、区別せずに数える |
+| 実用: 展開前ソースの構造化 | srcML / srcMetrics、cppstats | ディレクティブを残したまま展開前ソースをXML化し、計測や可変性分析に使う |
+
+本ツールとの違い:
+
+- 展開前のS（ADR-001）は、全アームを選択肢として保持して数える点でTypeChef/SuperCの考え方に近い。ただし目的は制御構造の計数に限り、完全な構文木を作らない。構文を確定できない関数は推定せず`unproven_source_structure`、状態数の上限を超えた場合は`analysis_limit_exceeded`として返す。
+- Lizard等の実用ツールが返す「見た目の複雑度」はSに相当する。本ツールは`#if`の全アームを数える規則を式として固定し、未確定をunknownとして区別する。
+- 主な差別化は、展開前のSと、Clangでビルド構成ごとに計測した展開後のEを関数単位で対応づけ、差分Dとマクロ起源の内訳まで出す点にある。調べた範囲の先行事例は、展開前か展開後のどちらか一方だけを扱う。
+- 実プロジェクトで`unproven_source_structure`や`analysis_limit_exceeded`が多い場合は、SuperCの分岐・合流による状態管理を改善の参考にする。
+
 ## 5. 弱点と対策
 
 | 弱点候補 | リスク | 必須対策 |
@@ -266,6 +284,13 @@ LLM、Clang診断、MISRAプラグイン、リンカツール、Sonar等を置�
 - [clang-tidy](https://clang.llvm.org/extra/clang-tidy/)
 - [JSON Compilation Database](https://clang.llvm.org/docs/JSONCompilationDatabase.html)
 - [LLVM license](https://llvm.org/LICENSE.txt)
+- [TypeChef: Variability-Aware Parsing（OOPSLA 2011）](https://www.pl.informatik.uni-mainz.de/files/2019/04/oopsla11_typechef.pdf)
+- [SuperC: Parsing All of C by Taming the Preprocessor（PLDI 2012）](https://paulgazzillo.com/papers/pldi12.pdf)
+- [Lizard](https://pypi.org/pypi/lizard)
+- [pmccabe](https://github.com/edadell/pmccabe)
+- [GNU Complexity](https://www.gnu.org/software/complexity/manual/html_section/parsing.html)
+- [srcMetrics](https://github.com/srcML/srcMetrics)
+- [cppstats](https://www.se.cs.uni-saarland.de/projects/cppstats)
 
 調査時点では外部ネットワークで公式ページ本文を取得できず、
 各競合が本モデルを提供しないという証明はできない。
