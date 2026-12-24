@@ -279,6 +279,12 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
       sourceMetricValue("PP_DEPTH", "P", pp.depth, pp.depthReason));
   values.push_back(sourceMetricValue("P_COMPLEXITY", "P", pp.complexity,
                                      pp.complexityReason));
+  // Lexical counts of the same directive scan; names in unscannable
+  // directives make the dependency set unknown like P_COMPLEXITY.
+  values.push_back(sourceMetricValue("PP_DEPENDENCY_COUNT", "P",
+                                     pp.dependencies, pp.complexityReason));
+  values.push_back(
+      sourceMetricValue("M_DEFINITION_COUNT", "M", pp.definitions));
 
   auto position = [](lcm::Position p) {
     return llvm::json::Array{static_cast<int64_t>(p[0]),

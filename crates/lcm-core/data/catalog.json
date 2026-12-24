@@ -658,10 +658,10 @@
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "条件式に現れるマクロ名数",
+      "definition": "ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く",
       "formula_version": "PP_DEPENDENCY_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_DEPTH",
@@ -752,10 +752,10 @@
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "同名再定義を含む",
+      "definition": "ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない",
       "formula_version": "M_DEFINITION_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_REDEFINITION_COUNT",

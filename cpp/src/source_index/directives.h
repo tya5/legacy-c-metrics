@@ -23,6 +23,7 @@ enum class DirectiveKind {
   Ifndef,
   Elif,
   Else,
+  Define,
   Endif,
   UnsupportedConditional,
   Other

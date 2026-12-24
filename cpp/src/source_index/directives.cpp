@@ -1,5 +1,6 @@
 #include "source_index/directives.h"
 
+#include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 
 #include <algorithm>
@@ -23,6 +24,7 @@ std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining) {
                      .Case("ifndef", DirectiveKind::Ifndef)
                      .Case("elif", DirectiveKind::Elif)
                      .Case("else", DirectiveKind::Else)
+                     .Case("define", DirectiveKind::Define)
                      .Case("endif", DirectiveKind::Endif)
                      .Cases("elifdef", "elifndef",
                             DirectiveKind::UnsupportedConditional)
@@ -31,6 +33,31 @@ std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining) {
 }
 
 namespace {
+
+// Identifiers an #if/#elif expression depends on. `defined` and the `__has_*`
+// operators are not macro names; the operand of `__has_include` is a header
+// name, whose raw tokens (`<a.h>`) are not identifiers.
+void collectDependencies(llvm::ArrayRef<SourceToken> operands,
+                         llvm::StringSet<> &names) {
+  for (size_t i = 0; i < operands.size(); ++i) {
+    const auto &token = operands[i];
+    if (token.kind != tok::raw_identifier || token.spelling == "defined")
+      continue;
+    if (token.spelling == "__has_include" ||
+        token.spelling == "__has_include_next") {
+      int depth = 0;
+      for (++i; i < operands.size(); ++i) {
+        depth += operands[i].kind == tok::l_paren;
+        depth -= operands[i].kind == tok::r_paren;
+        if (depth <= 0 && operands[i].kind != tok::l_paren)
+          break;
+      }
+      continue;
+    }
+    if (!token.spelling.starts_with("__has_"))
+      names.insert(token.spelling);
+  }
+}
 
 // The one conditional-directive scan behind P_COMPLEXITY, PP_BRANCH_COUNT,
 // PP_ELIF_COUNT and PP_DEPTH. A whole file (`diagnostics` set) must be
@@ -47,6 +74,7 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
   };
   std::vector<Choice> choices;
   PreprocessorMetrics pp;
+  llvm::StringSet<> dependencies;
   int64_t logicalOperators = 0;
   bool badStructure = false;
   bool missingOperand = false;
@@ -106,6 +134,9 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
              "Unsupported conditional directive in GNU C17 source analysis",
              directive->range()});
       break;
+    case DirectiveKind::Define:
+      ++pp.definitions;
+      break;
     case DirectiveKind::Other:
       break;
     }
@@ -118,11 +149,14 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
       for (const auto &token : operands)
         if (token.kind == tok::ampamp || token.kind == tok::pipepipe)
           ++logicalOperators;
+      collectDependencies(operands, dependencies);
     } else if (kind == DirectiveKind::Ifdef || kind == DirectiveKind::Ifndef) {
       const auto operands = directive->operands();
       if (operands.empty() || operands.front().kind != tok::raw_identifier)
         malformed(directive->range(), "Missing macro identifier",
                   missingOperand);
+      else
+        dependencies.insert(operands.front().spelling);
     }
   }
 
@@ -131,6 +165,7 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
       malformed({choice.start, tokens.back().range.end},
                 "Conditional directive not closed by #endif", badStructure);
 
+  pp.dependencies = static_cast<int64_t>(dependencies.size());
   pp.complexity = 1 + pp.branches + pp.elifs + logicalOperators;
   // Affected metrics prefer the malformed reason; other diagnostics are
   // still emitted even though a value can carry only one reason.

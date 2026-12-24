@@ -26,6 +26,11 @@ struct PreprocessorMetrics {
   int64_t depth = 0;
   // Logical directives, continued physical lines counted once (PP_DIRECTIVE_DENSITY).
   int64_t directives = 0;
+  // M_DEFINITION_COUNT: #define directives in every arm, redefinitions included.
+  int64_t definitions = 0;
+  // PP_DEPENDENCY_COUNT: distinct identifiers in #if/#elif expressions and
+  // #ifdef/#ifndef operands (not `defined`, not `__has_*` operators).
+  int64_t dependencies = 0;
   int64_t complexity = 1;
   const char *depthReason = nullptr;
   const char *complexityReason = nullptr;

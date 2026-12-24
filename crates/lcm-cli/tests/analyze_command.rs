@@ -149,6 +149,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             ("PP_ELIF_COUNT", "P"),
             ("PP_DEPTH", "P"),
             ("P_COMPLEXITY", "P"),
+            ("PP_DEPENDENCY_COUNT", "P"),
+            ("M_DEFINITION_COUNT", "M"),
             ("FUNCTION_COUNT", "S"),
             ("S_TOTAL", "S"),
             ("S_MAX", "S"),

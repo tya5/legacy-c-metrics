@@ -240,7 +240,9 @@ fn choice_limit_counts_only_distinct_structure_states() {
             ("PP_BRANCH_COUNT", 13, "available"),
             ("PP_ELIF_COUNT", 0, "available"),
             ("PP_DEPTH", 1, "available"),
-            ("P_COMPLEXITY", 14, "available")
+            ("P_COMPLEXITY", 14, "available"),
+            // The conditions name A..G (seven distinct), each repeated.
+            ("PP_DEPENDENCY_COUNT", 7, "available")
         ]
     );
     assert_eq!(functions(&files[1]).len(), 1);

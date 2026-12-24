@@ -128,14 +128,14 @@ source-onlyの`S_COMPLEXITY`（`LCM-BC-v1`）は確定した各関数に1件出�
 | P_COMPLEXITY | プリプロセッサ複雑度 | P | points | P1 | `LCM-PC-v1`で条件ディレクティブと論理演算子を算出 |
 | PP_BRANCH_COUNT | プリプロセッサ分岐数 | P | count | P1 | if/ifdef/ifndef数 |
 | PP_ELIF_COUNT | elif数 | P | count | P1 | #elifディレクティブ数 |
-| PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P/M | count | P1 | 条件式に現れるマクロ名数 |
+| PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P/M | count | P1 | ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く |
 | PP_DEPTH | プリプロセッサネスト深度 | P | depth | P1 | 最大ネスト |
 | PP_ACTIVE_BRANCH_COUNT | 有効分岐数 | P/E | count | P1 | 特定構成で選択された分岐数 |
 | PP_VARIANT_COUNT | プリプロセッサバリアント数 | P/E | count | P2 | 定義集合から生成可能な有効バリアント数 |
 | PP_UNDEFINED_MACRO_COUNT | 未定義参照数 | P/M | count | P1 | 展開または条件式で未解決となるマクロ数 |
 | PP_DIRECTIVE_DENSITY | ディレクティブ密度 | P | ratio | P1 | ディレクティブ数 / SLOC |
 | M_REFERENCE_COUNT | マクロ参照数 | M | count | P1 | 展開前呼び出し回数 |
-| M_DEFINITION_COUNT | マクロ定義数 | M | count | P1 | 同名再定義を含む |
+| M_DEFINITION_COUNT | マクロ定義数 | M | count | P1 | ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない |
 | M_REDEFINITION_COUNT | 再定義数 | M | count | P2 | 同一スコープでの再定義回数 |
 | M_PARAMETER_COUNT | マクロ引数数 | M | count | P1 | function-likeマクロ引数数 |
 | M_EXPANSION_TOKENS | 展開トークン数 | M/E | count | P1 | 展開後トークン数 |

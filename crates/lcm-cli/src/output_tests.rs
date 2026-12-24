@@ -263,8 +263,8 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
         [good, "a.c"]
     );
     for file in partial.files() {
-        // Engine file values plus the seven source-derived file values.
-        assert_eq!(file.values.len(), 15);
+        // Engine file values (with the two macro counts) plus seven derived values.
+        assert_eq!(file.values.len(), 17);
         assert!(file.values.iter().all(|v| v.entity_id.capacity() == 0));
     }
     let oracle = |analysis: &analyze::Analysis| {
