@@ -421,8 +421,13 @@ fn macro_generated_functions_are_effective_only_records() {
                 .unwrap()
                 .starts_with(r#"["effective_only","p","braces.c","#)
         );
-        let e: Vec<_> = values_of(function, "p");
-        assert_eq!(e, [Some(1), Some(1), Some(0), Some(0), Some(0), Some(0)]);
+        // ADR-002: the base point's origin is the body's `{`, which OPEN
+        // writes for open_macro and the source writes for close_macro.
+        let expected = match function["name"].as_str().unwrap() {
+            "open_macro" => [Some(1), Some(0), Some(1), Some(0), Some(0), Some(0)],
+            _ => [Some(1), Some(1), Some(0), Some(0), Some(0), Some(0)],
+        };
+        assert_eq!(values_of(function, "p"), expected);
     }
 }
 

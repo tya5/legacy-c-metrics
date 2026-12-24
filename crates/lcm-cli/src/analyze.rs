@@ -676,6 +676,7 @@ fn effective_values(
             builtin_or_generated,
             unresolved,
             conditional_active,
+            macro_trace_coverage: _,
         }) => (
             Some([
                 *total,

@@ -36,6 +36,9 @@ struct EffectiveComplexity {
   // ADR-002: points whose activation is selected_conditional_arm. An
   // attribute of counted points, never added to the origin total.
   int64_t conditionalActive = 0;
+  // ADR-002 macro_trace_coverage: unresolved points whose location is a
+  // macro expansion. A subset of observed->unresolved.
+  int64_t unresolvedMacro = 0;
   std::vector<PhysicalEvaluationIssue> issues;
 
   std::optional<int64_t> exact() const {
@@ -47,6 +50,7 @@ struct EffectiveComplexity {
 // An empty observation is absent evidence, not a zero-point function.
 EffectiveComplexity
 summarizeEffective(OriginCounts counts, int64_t conditionalActive,
+                   int64_t unresolvedMacro,
                    std::vector<PhysicalEvaluationIssue> issues);
 
 } // namespace lcm

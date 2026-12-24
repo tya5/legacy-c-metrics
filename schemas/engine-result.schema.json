@@ -40,7 +40,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 11
+      "const": 12
     },
     "values": {
       "type": "array",
@@ -92,6 +92,17 @@
             "macro_body": {
               "type": "integer",
               "format": "int64"
+            },
+            "macro_trace_coverage": {
+              "description": "MACRO_TRACE_COVERAGE: `macro_body` over `macro_body` plus the\nunresolved points located in a macro expansion; `None` when that\ndenominator is 0 (ADR-002).",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Ratio"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "source": {
               "type": "integer",
@@ -457,6 +468,14 @@
         "status": {
           "description": "`partial` when any error diagnostic withheld E for this translation unit.",
           "$ref": "#/$defs/ProfileStatus"
+        },
+        "unresolved_expansion_count": {
+          "description": "M_UNRESOLVED_EXPANSION_COUNT: macro expansions in the main file whose\nexpansion range Clang cannot map back to a file location. `None` when\nan error withheld E.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
         }
       },
       "additionalProperties": false,
@@ -473,6 +492,25 @@
       "enum": [
         "complete",
         "partial"
+      ]
+    },
+    "Ratio": {
+      "description": "A ratio kept as its counts, so groups recompute it (metric catalog).",
+      "type": "object",
+      "properties": {
+        "denominator": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "numerator": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "numerator",
+        "denominator"
       ]
     },
     "Scope": {

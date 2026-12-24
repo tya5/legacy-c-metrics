@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
-    EffectiveMeasurement, EffectiveUnavailableReason, Engine, ProfileDiagnosticCode,
-    ProfileRequest, ProfileStatus,
+    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
+    ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio,
 };
 
 fn fixtures() -> PathBuf {
@@ -20,7 +21,8 @@ fn fixtures() -> PathBuf {
 }
 
 /// `[total, source, macro_body, builtin_or_generated, unresolved, conditional_active]`
-fn counts(e: [i64; 6]) -> EffectiveMeasurement {
+/// and MACRO_TRACE_COVERAGE as `[numerator, denominator]`.
+fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
     EffectiveMeasurement::Available {
         total: e[0],
         source: e[1],
@@ -28,6 +30,23 @@ fn counts(e: [i64; 6]) -> EffectiveMeasurement {
         builtin_or_generated: e[3],
         unresolved: e[4],
         conditional_active: e[5],
+        macro_trace_coverage: coverage.map(|[numerator, denominator]| Ratio {
+            numerator,
+            denominator,
+        }),
+    }
+}
+
+fn effective_only(
+    name: &str,
+    start: [u32; 2],
+    end: [u32; 2],
+    effective: EffectiveMeasurement,
+) -> EffectiveOnlyFunction {
+    EffectiveOnlyFunction {
+        name: name.to_string(),
+        source_range: SourceRange { start, end },
+        effective,
     }
 }
 
@@ -41,11 +60,14 @@ struct Case {
     system_include: bool,
     error: Option<ProfileDiagnosticCode>,
     functions: Vec<EffectiveMeasurement>,
+    effective_only: Vec<EffectiveOnlyFunction>,
 }
 
 /// 契約: ADR-002 検証例、ADR-016（構成ごとのE、除外アームのnot_applicable、
 /// ヘッダー探索先、読んだファイルの依存、Clangが拒否する引数）、Issue #54
-/// （コンパイラ名の接頭辞によるターゲット）。
+/// （コンパイラ名の接頭辞によるターゲット）、ADR-002 追跡率と
+/// M_UNRESOLVED_EXPANSION_COUNT（入れ子マクロ、マクロ引数のトークン、
+/// マクロが生成する関数定義）。
 /// S/Pは同じファイルのsource-only結果と一致する。
 #[test]
 fn profile_effective_complexity_golden() {
@@ -57,14 +79,16 @@ fn profile_effective_complexity_golden() {
             argv: &["clang", "-std=gnu17", "-DTARGET_A=1", "-c", "update.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([3, 3, 0, 0, 0, 1])],
+            functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
+            effective_only: vec![],
         },
         Case {
             file: "update.c",
             argv: &["clang", "-std=gnu17", "-c", "update.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([3, 3, 0, 0, 0, 1])],
+            functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
+            effective_only: vec![],
         },
         // The same profile written as a clang-cl command (ADR-003).
         Case {
@@ -72,35 +96,40 @@ fn profile_effective_complexity_golden() {
             argv: &["clang-cl", "/c", "/DTARGET_A=1", "update.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([3, 3, 0, 0, 0, 1])],
+            functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
+            effective_only: vec![],
         },
         Case {
             file: "check.c",
             argv: &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([3, 2, 1, 0, 0, 1])],
+            functions: vec![counts([3, 2, 1, 0, 0, 1], Some([1, 1]))],
+            effective_only: vec![],
         },
         Case {
             file: "check.c",
             argv: &["clang", "-c", "check.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([2, 1, 1, 0, 0, 0])],
+            functions: vec![counts([2, 1, 1, 0, 0, 0], Some([1, 1]))],
+            effective_only: vec![],
         },
         Case {
             file: "arms.c",
             argv: &["clang", "-DTARGET_A=1", "-c", "arms.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([2, 2, 0, 0, 0, 2]), unavailable(NotApplicable)],
+            functions: vec![counts([2, 2, 0, 0, 0, 2], None), unavailable(NotApplicable)],
+            effective_only: vec![],
         },
         Case {
             file: "arms.c",
             argv: &["clang", "-c", "arms.c"],
             system_include: false,
             error: None,
-            functions: vec![unavailable(NotApplicable), counts([1, 1, 0, 0, 0, 1])],
+            functions: vec![unavailable(NotApplicable), counts([1, 1, 0, 0, 0, 1], None)],
+            effective_only: vec![],
         },
         Case {
             file: "missing.c",
@@ -108,6 +137,7 @@ fn profile_effective_complexity_golden() {
             system_include: false,
             error: missing_header,
             functions: vec![unavailable(MissingHeader)],
+            effective_only: vec![],
         },
         Case {
             file: "host.c",
@@ -115,13 +145,15 @@ fn profile_effective_complexity_golden() {
             system_include: false,
             error: missing_header,
             functions: vec![unavailable(MissingHeader)],
+            effective_only: vec![],
         },
         Case {
             file: "host.c",
             argv: &["clang", "-c", "host.c"],
             system_include: true,
             error: None,
-            functions: vec![counts([1, 1, 0, 0, 0, 0])],
+            functions: vec![counts([1, 1, 0, 0, 0, 0], None)],
+            effective_only: vec![],
         },
         // A target prefix in the compiler name selects the target (Issue #54);
         // an explicit --target overrides it.
@@ -130,14 +162,16 @@ fn profile_effective_complexity_golden() {
             argv: &["arm-none-eabi-gcc", "-c", "target.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([3, 3, 0, 0, 0, 2])],
+            functions: vec![counts([3, 3, 0, 0, 0, 2], None)],
+            effective_only: vec![],
         },
         Case {
             file: "target.c",
             argv: &["gcc", "-c", "target.c"],
             system_include: false,
             error: None,
-            functions: vec![counts([2, 2, 0, 0, 0, 1])],
+            functions: vec![counts([2, 2, 0, 0, 0, 1], None)],
+            effective_only: vec![],
         },
         Case {
             file: "target.c",
@@ -149,7 +183,45 @@ fn profile_effective_complexity_golden() {
             ],
             system_include: false,
             error: None,
-            functions: vec![counts([2, 2, 0, 0, 0, 1])],
+            functions: vec![counts([2, 2, 0, 0, 0, 1], None)],
+            effective_only: vec![],
+        },
+        // ADR-002: the `if` and `&&` of CHECK's replacement are macro_body,
+        // also through the nested IS_POS; a `&&` written in the argument is
+        // source in each of its two expansions.
+        Case {
+            file: "nested.c",
+            argv: &["clang", "-c", "nested.c"],
+            system_include: false,
+            error: None,
+            functions: vec![
+                counts([3, 1, 2, 0, 0, 0], Some([2, 2])),
+                counts([5, 3, 2, 0, 0, 0], Some([2, 2])),
+            ],
+            effective_only: vec![],
+        },
+        // Definitions generated by a macro have no source function; the base
+        // point's `{` and the `?:` are both in GETTER's replacement.
+        Case {
+            file: "generated.c",
+            argv: &["clang", "-c", "generated.c"],
+            system_include: false,
+            error: None,
+            functions: vec![],
+            effective_only: vec![
+                effective_only(
+                    "get_a",
+                    [6, 1],
+                    [6, 9],
+                    counts([2, 0, 2, 0, 0, 0], Some([2, 2])),
+                ),
+                effective_only(
+                    "get_b",
+                    [7, 1],
+                    [7, 9],
+                    counts([2, 0, 2, 0, 0, 0], Some([2, 2])),
+                ),
+            ],
         },
         Case {
             file: "update.c",
@@ -157,6 +229,7 @@ fn profile_effective_complexity_golden() {
             system_include: false,
             error: Some(ProfileDiagnosticCode::UnsupportedCompilerFlag),
             functions: vec![unavailable(UnsupportedCompilerFlag)],
+            effective_only: vec![],
         },
     ];
 
@@ -193,7 +266,14 @@ fn profile_effective_complexity_golden() {
         };
         assert_eq!(profile.status, status, "{label}");
         assert_eq!(profile.functions, case.functions, "{label}");
-        assert!(profile.effective_only.is_empty(), "{label}");
+        assert_eq!(profile.effective_only, case.effective_only, "{label}");
+        // Every expansion in these fixtures is written in a file, so none is
+        // unresolved; an error leaves the count unknown.
+        assert_eq!(
+            profile.unresolved_expansion_count,
+            case.error.is_none().then_some(0),
+            "{label}"
+        );
         if case.error.is_none() {
             let mut expected = vec![path.clone()];
             if case.system_include {

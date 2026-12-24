@@ -26,6 +26,8 @@ struct ProfileInput {
 
 // ADR-002 per-function E counts. `total` is the sum of the four origins;
 // `conditionalActive` is a separate count and never part of `total`.
+// MACRO_TRACE_COVERAGE is macroBody / (macroBody + unresolvedMacro), null
+// when that denominator is 0: points of other origins are not in it.
 struct EffectiveCounts {
   int64_t total;
   int64_t source;
@@ -33,6 +35,7 @@ struct EffectiveCounts {
   int64_t builtinOrGenerated;
   int64_t unresolved;
   int64_t conditionalActive;
+  int64_t unresolvedMacro; // Unresolved points located in a macro expansion.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.
@@ -78,6 +81,10 @@ struct ProfileAnalysis {
   std::vector<ProfileDependency> dependencies; // Sorted by path.
   std::vector<EffectiveValue> source; // Aligned with the S function index.
   std::vector<EffectiveOnlyFunction> effectiveOnly;
+  // M_UNRESOLVED_EXPANSION_COUNT: macro expansions while lexing the main file
+  // whose expansion range the SourceManager cannot map back to a file
+  // location. Absent when an error withheld E.
+  std::optional<int64_t> unresolvedExpansions;
 
   bool complete() const;
 };

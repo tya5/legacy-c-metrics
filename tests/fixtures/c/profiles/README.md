@@ -2,6 +2,7 @@
 
 Each request analyses one file with the compile directory set to this
 directory. Expected values are derived by hand from ADR-002 (origin, activation,
+the base point's origin taken from the body's `{`,
 `E_TOTAL = E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED + E_UNRESOLVED`)
 and ADR-004 (one base point per function, one point per `if`/`for`).
 
@@ -35,3 +36,23 @@ and ADR-004 (one base point per function, one point per `if`/`for`).
   with a `frontend_error` located at line 1 of `bad.h` (the diagnostic
   `location`), while the translation unit's own `#include` line is not where
   Clang reported it.
+- `nested.c` nests `IS_POS` inside `CHECK`. In `nested`, `CHECK(v)` gives
+  the `if` and the `&&` of `CHECK`'s replacement: both `macro_body` (the
+  `IS_POS` expansion adds no point), so E = base + 2 = 3 (source 1,
+  macro_body 2). In `argument`, `CHECK(a && b)` puts the argument's `&&` into
+  the expansion twice (inside `IS_POS(x)` and in `(x) < 10`). Tokens written in
+  a macro argument are `source_file` (ADR-002), so each is one `source` point:
+  E = base + `if` + `CHECK`'s `&&` + 2 = 5 (source 3, macro_body 2).
+- `generated.c` defines `get_a` and `get_b` only through `GETTER`: there is no
+  source function, so both are `effective_only`, each ranging over its
+  `GETTER(...)` invocation. The base point's origin is the body's `{`
+  (ADR-002), spelled in `GETTER`'s replacement, so it is `macro_body` (the
+  name pasted by `##` does not decide it). The `?:` is `macro_body` too.
+  E = 2 (macro_body 2).
+
+`macro_trace_coverage` (ADR-002 追跡率) is `macro_body` over `macro_body` plus
+the unresolved points located in a macro expansion, and null when that
+denominator is 0. No point in these fixtures is unresolved, so it is 1/1 for
+`check.c`, 2/2 for `nested.c` and `generated.c`, and null everywhere else.
+`unresolved_expansion_count` is 0 for every complete profile here (every
+expansion's range lies in a file), and null when an error withheld E.

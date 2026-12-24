@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 5;
-constexpr int64_t kResultVersion = 11;
+constexpr int64_t kResultVersion = 12;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -139,6 +139,16 @@ const char *diagnosticName(lcm::ProfileDiagnosticCode code) {
   throw std::logic_error("invalid profile diagnostic code");
 }
 
+// ADR-002: resolved macro-origin points over resolved plus unresolved ones;
+// null when there are none.
+llvm::json::Value macroTraceCoverage(const lcm::EffectiveCounts &counts) {
+  const auto denominator = counts.macroBody + counts.unresolvedMacro;
+  if (denominator == 0)
+    return nullptr;
+  return llvm::json::Object{{"numerator", counts.macroBody},
+                            {"denominator", denominator}};
+}
+
 llvm::json::Object effective(const lcm::EffectiveValue &value) {
   if (const auto *reason = std::get_if<lcm::EffectiveUnavailable>(&value))
     return llvm::json::Object{{"status", "unavailable"},
@@ -150,7 +160,8 @@ llvm::json::Object effective(const lcm::EffectiveValue &value) {
                             {"macro_body", counts.macroBody},
                             {"builtin_or_generated", counts.builtinOrGenerated},
                             {"unresolved", counts.unresolved},
-                            {"conditional_active", counts.conditionalActive}};
+                            {"conditional_active", counts.conditionalActive},
+                            {"macro_trace_coverage", macroTraceCoverage(counts)}};
 }
 
 // All strings, none containing NUL; `absolute` also requires absolute paths.
@@ -218,7 +229,11 @@ llvm::json::Object profileRecord(const lcm::ProfileAnalysis &analysis,
       {"diagnostics", std::move(diagnostics)},
       {"dependencies", std::move(dependencies)},
       {"functions", std::move(functions)},
-      {"effective_only", std::move(effectiveOnly)}};
+      {"effective_only", std::move(effectiveOnly)},
+      {"unresolved_expansion_count",
+       analysis.unresolvedExpansions
+           ? llvm::json::Value(*analysis.unresolvedExpansions)
+           : llvm::json::Value(nullptr)}};
 }
 
 lcm_status analyze(const char *requestJson, char **resultJson) {

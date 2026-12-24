@@ -21,9 +21,10 @@ void OriginCounts::add(PointOrigin origin) {
 
 EffectiveComplexity
 summarizeEffective(OriginCounts counts, int64_t conditionalActive,
+                   int64_t unresolvedMacro,
                    std::vector<PhysicalEvaluationIssue> issues) {
   return {counts.total() > 0 ? std::optional{counts} : std::nullopt,
-          conditionalActive, std::move(issues)};
+          conditionalActive, unresolvedMacro, std::move(issues)};
 }
 
 } // namespace lcm

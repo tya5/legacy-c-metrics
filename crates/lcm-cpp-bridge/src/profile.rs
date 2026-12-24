@@ -41,6 +41,10 @@ pub struct ProfileResult {
     pub functions: Vec<EffectiveMeasurement>,
     /// E functions with no source function counterpart.
     pub effective_only: Vec<EffectiveOnlyFunction>,
+    /// M_UNRESOLVED_EXPANSION_COUNT: macro expansions in the main file whose
+    /// expansion range Clang cannot map back to a file location. `None` when
+    /// an error withheld E.
+    pub unresolved_expansion_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -105,10 +109,22 @@ pub enum EffectiveMeasurement {
         builtin_or_generated: i64,
         unresolved: i64,
         conditional_active: i64,
+        /// MACRO_TRACE_COVERAGE: `macro_body` over `macro_body` plus the
+        /// unresolved points located in a macro expansion; `None` when that
+        /// denominator is 0 (ADR-002).
+        macro_trace_coverage: Option<Ratio>,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,
     },
+}
+
+/// A ratio kept as its counts, so groups recompute it (metric catalog).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ratio {
+    pub numerator: i64,
+    pub denominator: i64,
 }
 
 /// ADR-006 reasons that apply to E of one function in one profile.
