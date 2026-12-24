@@ -129,7 +129,7 @@ canonicalキーが重複すれば、両方の行番号を示して失敗する�
 `invalid_source_list` / `source_list_io` / `source_list_limit` / `duplicate_source_list_path`、
 `details.line` と `details.first_line` は該当する1始まりの行番号または `null`。
 解析エラーは `analysis_failed`。
-成功と `partial` は従来と同じ封筒v1・snapshot v2で終了0。出力失敗は終了40で第二封筒は出さない。
+成功と `partial` は従来と同じ封筒v1・現行のsnapshot版で終了0。出力失敗は終了40で第二封筒は出さない。
 
 上限は入力文書と入力計画に対するもので、**結果メモリは有界化していない**。
 確定までファイル結果・診断を全件保持し、従来どおりJSON全体を組み立てる。

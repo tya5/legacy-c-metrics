@@ -385,8 +385,7 @@ Rust側はC文字列を検証し、`result_json`の所有権を`lcm_free_string`
 - `values`には`catalog_status=implemented`のmetricだけを出す（FR-011）。範囲を確定した各関数には`FUNCTION_LOC`と`S_COMPLEXITY`を1件ずつ出す。関数の範囲が確定しなければ診断だけを出す。
 - 値がavailableでないmetricは`value`をnullにし、`availability`と`unavailable_reason`で理由を示す。0で代用しない。
 
-内部engine-result v6では各関数に必須の`s_complexity`（既存の`Measurement`型）を持つ。
-C ABIとrequest v2は変更せず、Sの診断は共通結果に置き、profile専用のPP/AST状態には反映しない。
+エンジンの結果では各関数がS系の値（`s_complexity`ほか）を持つ。Sの診断は共通結果に置き、構成付き解析（`profile`）の状態には反映しない。
 
 値レコードはスコープに依存しない一つの型とする。スコープはmetric IDのカタログ定義と`scope`フィールドで区別し、
 E起源内訳（E_SOURCE等）は独立したmetric IDとして保持する（サブフィールドにしない）。

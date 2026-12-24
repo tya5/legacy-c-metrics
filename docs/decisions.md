@@ -340,7 +340,7 @@ not_applicable
 （`source_complexity_unproven_syntax`、`source_complexity_varying_role`、
 `source_complexity_state_limit`、`source_complexity_frame_limit`）で区別する。
 標準Cを含む未対応構文を言語拡張とせず、確定した関数範囲を曖昧とは扱わない。
-この理由enumの追加は公開snapshot v2とし、CLI封筒v1を維持する。
+この理由enumの追加でスナップショットの版を上げ、CLI封筒v1は維持する。
 
 ### ホストOSの保証
 
@@ -424,11 +424,9 @@ void lcm_free_string(char *value);
 - ブリッジは起動時に`lcm_abi_version()`とビルド時の`LCM_ABI_VERSION`を比較し、不一致なら解析せずエラーにする。
 - ABIの変更は`LCM_ABI_VERSION`を上げる。1.0以降の非互換変更はメジャーバージョン変更とする（製品化マイルストーン §11）。
 
-### 固定済みソースの内部入口
+### 要求・結果の形式
 
-- ABI v1の既存 `lcm_analyze_file` にrequest v3を追加し、新しいシンボルは追加しない。既存のrequest v2の `source_only` と `profile_trace` は、入力形・送信版・挙動を変更しない。
-- v3は `{"request_version":3,"mode":"source_snapshot","content":"..."}` の形に限る。版はJSON整数 `3` として記述し、キーの欠落・余剰・重複や型違いを拒否する。`content` は厳密なUTF-8で、復号後にNULを含まず、32 MiB以下のバイト列とする。空本文は許容し、BOM・改行・終端は変換しない。
-- 固定済みのバイト列から独立にsource-onlyのS/Pを計算する。ファイルの再読取りやClang前処理は行わず、既存のresult v6で `profile: null` を返す。旧エンジンの版エラーはそのまま返し、v2への再送や実パスの再読取りにはフォールバックしない。この入口はCLIに公開しない。
+`request_json`/`result_json`の形は`schemas/engine-request.schema.json`・`schemas/engine-result.schema.json`が定め、形を変えるたびに`request_version`/`result_version`を上げる。現在の要求は`source_only`と`profile`（ADR-016）の2つ。旧`source_snapshot`・`profile_trace`・再生用の要求はADR-016で削除した。
 
 ## ADR-011: 外部証跡アダプターの配置
 
