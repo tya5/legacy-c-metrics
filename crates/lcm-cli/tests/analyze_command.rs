@@ -174,6 +174,10 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 ("NESTING_DEPTH", "S"),
                 ("RETURN_COUNT", "S"),
                 ("PARAMETER_COUNT", "S"),
+                ("PP_BRANCH_COUNT", "P"),
+                ("PP_ELIF_COUNT", "P"),
+                ("PP_DEPTH", "P"),
+                ("P_COMPLEXITY", "P"),
             ],
         ));
     }

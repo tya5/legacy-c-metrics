@@ -243,7 +243,20 @@ fn source_metric_values_match_the_hand_derivation() {
                 .iter()
                 .map(|value| value["metric_id"].as_str().unwrap())
                 .collect();
-            assert_eq!(ids, FUNCTION_METRICS, "{name}");
+            // The function-level P values follow the S values (their numbers are
+            // owned by function_p_metrics.rs).
+            let (s_ids, p_ids) = ids.split_at(FUNCTION_METRICS.len());
+            assert_eq!(s_ids, FUNCTION_METRICS, "{name}");
+            assert_eq!(
+                p_ids,
+                [
+                    "PP_BRANCH_COUNT",
+                    "PP_ELIF_COUNT",
+                    "PP_DEPTH",
+                    "P_COMPLEXITY"
+                ],
+                "{name}"
+            );
             for (id, expect) in FUNCTION_METRICS.into_iter().zip(*row) {
                 let value = assert_value(function, id, expect);
                 assert_eq!(value["scope"], "S");

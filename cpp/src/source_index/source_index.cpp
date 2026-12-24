@@ -141,6 +141,8 @@ SourceIndex indexSource(llvm::StringRef text) {
   // P scans every directive even if the function scanner reaches its limit.
   countPreprocessorStructure(tokens, result);
   findFunctions(tokens, result);
+  for (auto &function : result.functions)
+    function.pp = measureFunctionPreprocessor(tokens, function.anchors);
   std::stable_sort(result.diagnostics.begin(), result.diagnostics.end(),
                    [](const auto &a, const auto &b) {
                      return a.range.start < b.range.start;

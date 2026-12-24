@@ -247,27 +247,32 @@ fn project_source_with(
             s_complexity.push(function.s_complexity.clone());
             check_complexity_terms(&function)?;
             let function_metrics = [
-                ("FUNCTION_LOC", loc),
-                ("S_COMPLEXITY", function.s_complexity),
-                ("S_BRANCH_COUNT", function.s_branch_count),
-                ("S_LOOP_COUNT", function.s_loop_count),
-                ("S_CONDITION_COUNT", function.s_condition_count),
-                ("NESTING_DEPTH", function.nesting_depth),
-                ("RETURN_COUNT", function.return_count),
+                (Scope::S, "FUNCTION_LOC", loc),
+                (Scope::S, "S_COMPLEXITY", function.s_complexity),
+                (Scope::S, "S_BRANCH_COUNT", function.s_branch_count),
+                (Scope::S, "S_LOOP_COUNT", function.s_loop_count),
+                (Scope::S, "S_CONDITION_COUNT", function.s_condition_count),
+                (Scope::S, "NESTING_DEPTH", function.nesting_depth),
+                (Scope::S, "RETURN_COUNT", function.return_count),
                 (
+                    Scope::S,
                     "PARAMETER_COUNT",
                     Measurement::Available {
                         value: function.parameter_count,
                     },
                 ),
+                (Scope::P, "PP_BRANCH_COUNT", function.pp_branch_count),
+                (Scope::P, "PP_ELIF_COUNT", function.pp_elif_count),
+                (Scope::P, "PP_DEPTH", function.pp_depth),
+                (Scope::P, "P_COMPLEXITY", function.p_complexity),
             ];
             Ok(FunctionSnapshot {
                 values: function_metrics
                     .into_iter()
-                    .map(|(metric_id, measurement)| {
+                    .map(|(scope, metric_id, measurement)| {
                         metric(
                             metric_id.into(),
-                            Scope::S,
+                            scope,
                             EntityKind::Function,
                             id.clone(),
                             measurement.into(),

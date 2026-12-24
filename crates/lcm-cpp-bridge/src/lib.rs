@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 5;
-const RESULT_VERSION: u32 = 10;
+const RESULT_VERSION: u32 = 11;
 
 #[repr(C)]
 struct LcmStatus {
@@ -118,6 +118,12 @@ pub struct EngineFunction {
     pub s_condition_count: Measurement,
     pub nesting_depth: Measurement,
     pub return_count: Measurement,
+    /// The conditional directives physically inside the function's range
+    /// (ADR-004); the same scan as the file's P metrics.
+    pub pp_branch_count: Measurement,
+    pub pp_elif_count: Measurement,
+    pub pp_depth: Measurement,
+    pub p_complexity: Measurement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

@@ -30,21 +30,31 @@ std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining) {
   return Directive{kind, remaining.take_front(end)};
 }
 
-void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
-                                SourceIndex &result) {
+namespace {
+
+// The one conditional-directive scan behind P_COMPLEXITY, PP_BRANCH_COUNT,
+// PP_ELIF_COUNT and PP_DEPTH. A whole file (`diagnostics` set) must be
+// balanced and reports what is not. A function range (`diagnostics` null)
+// counts only the groups that start inside it: an #else/#elif/#endif of a
+// group opened outside the range is not an error and opens nothing, and a
+// group still open at the end of the range is closed by the range.
+PreprocessorMetrics
+scanConditionals(llvm::ArrayRef<SourceToken> tokens,
+                 std::vector<SourceDiagnostic> *diagnostics) {
   struct Choice {
     Position start;
     bool hasElse;
   };
   std::vector<Choice> choices;
-  auto &pp = result.pp;
+  PreprocessorMetrics pp;
   int64_t logicalOperators = 0;
   bool badStructure = false;
   bool missingOperand = false;
   bool unsupported = false;
   auto malformed = [&](SourceRange range, const char *message, bool &flag) {
     flag = true;
-    result.diagnostics.push_back({"malformed_pp_conditional", message, range});
+    if (diagnostics)
+      diagnostics->push_back({"malformed_pp_conditional", message, range});
   };
 
   for (size_t i = 0; i < tokens.size();) {
@@ -69,8 +79,10 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
       [[fallthrough]];
     case DirectiveKind::Else:
       if (choices.empty()) {
-        malformed(directive->range(),
-                  "Conditional arm without an opening directive", badStructure);
+        if (diagnostics)
+          malformed(directive->range(),
+                    "Conditional arm without an opening directive",
+                    badStructure);
       } else if (choices.back().hasElse) {
         malformed(directive->range(), "Conditional arm after #else",
                   badStructure);
@@ -79,18 +91,20 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
       }
       break;
     case DirectiveKind::Endif:
-      if (choices.empty())
-        malformed(directive->range(), "#endif without an opening directive",
-                  badStructure);
-      else
+      if (choices.empty()) {
+        if (diagnostics)
+          malformed(directive->range(), "#endif without an opening directive",
+                    badStructure);
+      } else
         choices.pop_back();
       break;
     case DirectiveKind::UnsupportedConditional:
       unsupported = true;
-      result.diagnostics.push_back(
-          {"unsupported_pp_conditional",
-           "Unsupported conditional directive in GNU C17 source analysis",
-           directive->range()});
+      if (diagnostics)
+        diagnostics->push_back(
+            {"unsupported_pp_conditional",
+             "Unsupported conditional directive in GNU C17 source analysis",
+             directive->range()});
       break;
     case DirectiveKind::Other:
       break;
@@ -112,9 +126,10 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
     }
   }
 
-  for (const auto &choice : choices)
-    malformed({choice.start, tokens.back().range.end},
-              "Conditional directive not closed by #endif", badStructure);
+  if (diagnostics)
+    for (const auto &choice : choices)
+      malformed({choice.start, tokens.back().range.end},
+                "Conditional directive not closed by #endif", badStructure);
 
   pp.complexity = 1 + pp.branches + pp.elifs + logicalOperators;
   // Affected metrics prefer the malformed reason; other diagnostics are
@@ -124,6 +139,26 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
                                  : nullptr;
   pp.complexityReason =
       missingOperand ? "ambiguous_source_range" : pp.depthReason;
+  return pp;
+}
+
+} // namespace
+
+void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
+                                SourceIndex &result) {
+  result.pp = scanConditionals(tokens, &result.diagnostics);
+}
+
+PreprocessorMetrics
+measureFunctionPreprocessor(llvm::ArrayRef<SourceToken> tokens,
+                            const DefinitionAnchors &anchors) {
+  const auto byStart = [](const SourceToken &token, size_t start) {
+    return token.physicalStart < start;
+  };
+  const auto first =
+      std::lower_bound(tokens.begin(), tokens.end(), anchors.declaration, byStart);
+  const auto last = std::lower_bound(first, tokens.end(), anchors.bodyClose, byStart);
+  return scanConditionals(llvm::ArrayRef<SourceToken>(first, last), nullptr);
 }
 
 } // namespace lcm

@@ -77,6 +77,8 @@ struct SourceFunction {
   // PARAMETER_COUNT: `(void)` and `()` are 0 and `...` is not counted.
   int64_t parameters;
   DefinitionAnchors anchors;
+  // Conditional directives inside the range; `directives` is not used here.
+  PreprocessorMetrics pp;
 };
 struct SourceDiagnostic {
   const char *code;

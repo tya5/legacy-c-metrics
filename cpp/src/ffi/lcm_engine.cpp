@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 5;
-constexpr int64_t kResultVersion = 10;
+constexpr int64_t kResultVersion = 11;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -299,6 +299,15 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
                               {"source_range", range(function.range)},
                               {"parameter_count", function.parameters}};
     sourceStructure(record, function.complexity, source.diagnostics);
+    // Same directive scan as the file's P metrics, over the function's range.
+    auto preprocessor = [&](int64_t value, const char *reason) {
+      return reason ? unknownMeasurement(reason) : availableMeasurement(value);
+    };
+    const auto &fp = function.pp;
+    record["pp_branch_count"] = preprocessor(fp.branches, nullptr);
+    record["pp_elif_count"] = preprocessor(fp.elifs, nullptr);
+    record["pp_depth"] = preprocessor(fp.depth, fp.depthReason);
+    record["p_complexity"] = preprocessor(fp.complexity, fp.complexityReason);
     functions.push_back(std::move(record));
   }
   // These are common source-only diagnostics, independent of a profile's

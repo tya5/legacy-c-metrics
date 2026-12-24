@@ -40,7 +40,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 10
+      "const": 11
     },
     "values": {
       "type": "array",
@@ -231,10 +231,23 @@
         "nesting_depth": {
           "$ref": "#/$defs/Measurement"
         },
+        "p_complexity": {
+          "$ref": "#/$defs/Measurement"
+        },
         "parameter_count": {
           "description": "PARAMETER_COUNT is proven by the declarator, not by the body scan.",
           "type": "integer",
           "format": "int64"
+        },
+        "pp_branch_count": {
+          "description": "The conditional directives physically inside the function's range\n(ADR-004); the same scan as the file's P metrics.",
+          "$ref": "#/$defs/Measurement"
+        },
+        "pp_depth": {
+          "$ref": "#/$defs/Measurement"
+        },
+        "pp_elif_count": {
+          "$ref": "#/$defs/Measurement"
         },
         "return_count": {
           "$ref": "#/$defs/Measurement"
@@ -271,7 +284,11 @@
         "s_loop_count",
         "s_condition_count",
         "nesting_depth",
-        "return_count"
+        "return_count",
+        "pp_branch_count",
+        "pp_elif_count",
+        "pp_depth",
+        "p_complexity"
       ]
     },
     "EngineValue": {

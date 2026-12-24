@@ -46,6 +46,11 @@ std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining);
 void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
                                 SourceIndex &result);
 
+// P metrics of the conditional directives physically inside one function
+// (declaration start .. closing brace, ADR-004). `tokens` is the whole file.
+PreprocessorMetrics measureFunctionPreprocessor(llvm::ArrayRef<SourceToken> tokens,
+                                                const DefinitionAnchors &anchors);
+
 } // namespace lcm
 
 #endif
