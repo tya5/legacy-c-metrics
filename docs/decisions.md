@@ -514,7 +514,7 @@ void lcm_free_string(char *value);
 
 **出力**
 
-- スナップショットに`profiles`（ID、`compile_commands`のルート相対パス、エントリ数）を追加し、各ファイルに構成ごとの`{build_profile_id, analysis_status, command_hash, dependency_hash}`を持たせる。スナップショットのスキーマ版を上げる。
+- スナップショットに`profiles`（ID、利用者が指定した`compile_commands`のパス（POSIX区切り）、エントリ数）を追加し、各ファイルに構成ごとの`{build_profile_id, analysis_status, command_hash, dependency_hash}`を持たせる。スナップショットのスキーマ版を上げる。
 - 構成をまたぐ統計（E_MAX、E_RANGE等）は集約（G1）で扱い、本決定には含めない。
 
 **削除するもの**
