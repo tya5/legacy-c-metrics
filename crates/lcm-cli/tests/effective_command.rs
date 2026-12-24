@@ -223,7 +223,15 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     }
 
     // Per-file profile records: status and the two hashes.
-    let main = |path: &str| dir.join(path).to_str().unwrap().to_owned();
+    // The engine reports dependency paths with native separators.
+    let main = |path: &str| {
+        let path = dir.join(path).to_str().unwrap().to_owned();
+        if cfg!(windows) {
+            path.replace('/', "\\")
+        } else {
+            path
+        }
+    };
     let update = file(&json, "update.c");
     assert_eq!(
         update["profiles"],
