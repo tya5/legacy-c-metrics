@@ -531,6 +531,7 @@ void lcm_free_string(char *value);
 - 1回の`analyze`は1つのトランザクションで1スナップショットを書き、完了したときだけコミットする（ADR-015の原子的公開）。保存に失敗したら終了コード40とし、stdoutに結果の封筒を出さない。
 - 最初の版のテーブルは、基本設計書 §6に沿って次だけとする: `snapshot`（ID、スナップショットのスキーマ版、ツール版、作成時刻UTC）、`build_profile`、`source_file`（パス、入力ハッシュ、解析状態）、`function_record`（ファイル、関数の順番、名前、範囲）、`metric_value`（entity_kind、entity_id、build_profile_id、metric_id、scope、value、numerator、denominator、formula_version、availability、unavailable_reason。scopeは複数スコープを持つmetricの値を元の形に戻すために要る）。カタログ・集約・証跡・マクロ対応のテーブルは、それを使う機能で追加する。
 - 作成時刻はスナップショットの識別のための記録で、メトリクス値の決定性（NFR-001）には含めない。
+- スキーマ版2（2026-12-24追加）: ファイルごとのビルド構成の記録（`file_profile`: source_file、build_profile_id、analysis_status、command_hash、dependency_hash）と、関数レコードの`origin`（`source`/`effective_only`）を保存する。スナップショットのJSONにある事実は、SQLiteからも同じ値で読み戻せるようにする。
 
 ## ADR-018: 展開前Sの走査は計数に必要な構造だけを確定する
 

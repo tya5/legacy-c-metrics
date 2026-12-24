@@ -39,6 +39,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 - `status=error`の場合、`result`はnull、`error`は`{"code": "...", "message": "...", "details": {}}`
 - `lcm_output_version`は封筒の版。`result`はコマンドごとのJSONスキーマ（`schemas/`）で定義する。`analyze`は封筒v1のまま`result.snapshot_schema_version`を出力する。現在の版は`schemas/snapshot.schema.json`が定め、スナップショットのスキーマを変えるたびに上げる。読み手は両方の版を確認する。旧版の出力モードは提供しない。
 - 確定済み関数の`S_COMPLEXITY`を証明できない場合は、値を`unknown`（数値null）とし、物理位置を持つ警告を封筒に出す。対象ファイルと封筒は`partial`になるが、通常の終了コードは0であり、関数の範囲・`FUNCTION_LOC`、他ファイル、独立して確定した値は残る（ADR-006）。
+- 各診断は`severity`、`code`、`message`、`path`（解析したファイル）、`build_profile_id`（構成付き解析の診断ならそのID、そうでなければnull）、`source_range`（解析したファイル内の位置、なければnull）、`location`（Clangが報告した位置`{path, line, column}`。ヘッダー内の位置も含む。`path`は`--root`配下ならルート相対のPOSIX形式、それ以外は絶対パス。位置がなければnull）を持つ。
 - 値がavailableでないmetricは数値を出さず、`availability`と`unavailable_reason`で状態と理由を示す。スナップショットの`value`はnullとし、0に置き換えたり、nullだけで状態と理由を代用したりしない（基本設計 §6）。
 
 ### 2.3 終了コード
