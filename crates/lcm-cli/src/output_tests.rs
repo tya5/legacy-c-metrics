@@ -248,8 +248,9 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
         ]
     };
     let expected_complete =
-        analyze::run_jobs(jobs().into_iter().take(1), &Input::default()).unwrap();
-    let mut expected_partial = analyze::run_jobs(jobs().into_iter(), &Input::default()).unwrap();
+        analyze::run_jobs(jobs().into_iter().take(1), &Input::default(), None).unwrap();
+    let mut expected_partial =
+        analyze::run_jobs(jobs().into_iter(), &Input::default(), None).unwrap();
     let complete = analyze::run_list_jobs(jobs().into_iter().take(1)).unwrap();
     let partial = analyze::run_list_jobs(jobs().into_iter()).unwrap();
     assert!(complete.diagnostics().is_empty());

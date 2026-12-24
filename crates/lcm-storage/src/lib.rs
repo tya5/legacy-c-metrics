@@ -7,7 +7,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -42,6 +42,9 @@ fn migrate(transaction: &Transaction) -> Result<(), Error> {
     }
     if found < 1 {
         migrate_to_1(transaction)?;
+    }
+    if found < 2 {
+        migrate_to_2(transaction)?;
     }
     Ok(())
 }
@@ -105,6 +108,26 @@ fn migrate_to_1(transaction: &Transaction) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-017 版2: ファイルごとのビルド構成の記録と、関数レコードの由来。
+/// 版1のファイルの関数はすべて入力ソースの関数だった。
+fn migrate_to_2(transaction: &Transaction) -> Result<(), Error> {
+    transaction.execute_batch(
+        "
+        CREATE TABLE file_profile (
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            build_profile_id TEXT NOT NULL,
+            analysis_status TEXT NOT NULL,
+            command_hash TEXT,
+            dependency_hash TEXT,
+            PRIMARY KEY (source_file_id, build_profile_id)
+        );
+        ALTER TABLE function_record ADD COLUMN origin TEXT NOT NULL DEFAULT 'source';
+        PRAGMA user_version = 2;
+        ",
+    )?;
+    Ok(())
+}
+
 fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64, Error> {
     // 作成時刻はスナップショットの識別用で、メトリクス値には影響しない（ADR-017）。
     transaction.execute(
@@ -160,17 +183,31 @@ fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64
     for file in &snapshot.files {
         let file_id = insert_file(transaction, snapshot_id, file)?;
         insert_values(&file.values)?;
+        for profile in &file.profiles {
+            transaction.execute(
+                "INSERT INTO file_profile (source_file_id, build_profile_id, analysis_status, \
+                 command_hash, dependency_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    file_id,
+                    profile.build_profile_id,
+                    tag(&profile.analysis_status),
+                    profile.command_hash,
+                    profile.dependency_hash,
+                ],
+            )?;
+        }
         for (ordinal, function) in file.functions.iter().enumerate() {
             let range = function.source_range;
             transaction.execute(
                 "INSERT INTO function_record (source_file_id, ordinal, function_id, name, \
-                 start_line, start_column, end_line, end_column) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 origin, start_line, start_column, end_line, end_column) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     file_id,
                     int(ordinal)?,
                     function.id,
                     function.name,
+                    tag(&function.origin),
                     range.start[0],
                     range.start[1],
                     range.end[0],

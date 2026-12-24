@@ -1,6 +1,6 @@
 //! Borrowed source-list output in the legacy Value map key order.
 
-use crate::analyze::{Diagnostic, ListAnalysis};
+use crate::analyze::{Diagnostic, ListAnalysis, Location};
 use lcm_core::{
     FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot,
     SourceRange, ToolInfo,
@@ -91,7 +91,8 @@ struct ResultView<'a> {
     tool: Ordered<'a, ToolInfo>,
 }
 
-ordered!(Diagnostic,6,x=>{"build_profile_id":x.build_profile_id,"code":x.code,"message":x.message,"path":x.path,"severity":x.severity,"source_range":x.source_range.as_ref().map(Ordered)});
+ordered!(Location,3,x=>{"column":x.column,"line":x.line,"path":x.path});
+ordered!(Diagnostic,7,x=>{"build_profile_id":x.build_profile_id,"code":x.code,"location":x.location.as_ref().map(Ordered),"message":x.message,"path":x.path,"severity":x.severity,"source_range":x.source_range.as_ref().map(Ordered)});
 
 #[derive(Serialize)]
 struct Envelope<'a> {

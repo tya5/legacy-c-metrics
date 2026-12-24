@@ -31,3 +31,7 @@ and ADR-004 (one base point per function, one point per `if`/`for`).
   `conditional_active` = 2. `gcc` has no target prefix, and an explicit
   `--target=x86_64-linux-gnu` overrides the name's prefix; both select the
   other arm: E = base + one `if` = 2, `conditional_active` = 1. S = 4.
+- `badheader.c` includes `bad.h`, which is `#error x`: the profile is partial
+  with a `frontend_error` located at line 1 of `bad.h` (the diagnostic
+  `location`), while the translation unit's own `#include` line is not where
+  Clang reported it.

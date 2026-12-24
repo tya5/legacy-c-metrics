@@ -19,6 +19,7 @@ fn source_projection_of_bom_crlf_arms() {
         engine.analyze_source_only(&file).unwrap(),
         str::to_owned,
         Vec::new(),
+        None,
     )
     .unwrap();
     let (file, diagnostics) = (json!(file), json!(diagnostics));
@@ -84,6 +85,7 @@ fn source_projection_of_bom_crlf_arms() {
         diagnostics,
         json!([{
             "build_profile_id": null,
+            "location": null,
             "severity": "warning",
             "code": "source_complexity_unproven_syntax",
             "message": "Cannot prove S_COMPLEXITY for this function's source syntax",

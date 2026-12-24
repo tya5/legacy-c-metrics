@@ -53,6 +53,8 @@ type Row = (
     Option<i64>,
     String,
     Option<String>,
+    // `build_profile_id`: null for S/P values, the profile for E/D.
+    Option<String>,
 );
 
 /// Every value of the stdout snapshot (files and functions), sorted.
@@ -71,6 +73,7 @@ fn json_values(stdout: &[u8]) -> (Vec<Row>, Value) {
             value["denominator"].as_i64(),
             text("availability"),
             value["unavailable_reason"].as_str().map(str::to_owned),
+            value["build_profile_id"].as_str().map(str::to_owned),
         ));
     };
     for file in json["result"]["files"].as_array().unwrap() {
@@ -91,7 +94,8 @@ fn db_values(db: &Connection, snapshot_id: i64) -> Vec<Row> {
     let mut rows: Vec<Row> = db
         .prepare(
             "SELECT entity_kind, entity_id, metric_id, scope, value, numerator, \
-             denominator, availability, unavailable_reason FROM metric_value WHERE snapshot_id = ?1",
+             denominator, availability, unavailable_reason, build_profile_id FROM metric_value \
+             WHERE snapshot_id = ?1",
         )
         .unwrap()
         .query_map([snapshot_id], |row| {
@@ -105,6 +109,7 @@ fn db_values(db: &Connection, snapshot_id: i64) -> Vec<Row> {
                 row.get(6)?,
                 row.get(7)?,
                 row.get(8)?,
+                row.get(9)?,
             ))
         })
         .unwrap()
@@ -242,4 +247,158 @@ fn storage_failures_exit_with_40_and_print_no_snapshot() {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     assert_eq!(version, 99);
+}
+
+/// (file, profile, status, command hash, dependency hash)
+type ProfileRow = (String, String, String, Option<String>, Option<String>);
+/// (file, ordinal, id, name, origin, range as JSON)
+type FunctionRow = (String, i64, String, String, String, String);
+
+fn fixture_dir(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c")
+        .join(name)
+}
+
+/// ADR-017 版2: ビルド構成の記録・関数の由来・E/D値（構成IDつき）も、stdoutのJSONと
+/// 同じ値でSQLiteから読み戻せる。E/Dのゴールデンと同じ入力（2構成、除外アーム、
+/// missing_header、effective_only）で、JSONの各事実をSQLiteと突き合わせる。
+#[test]
+fn profile_records_origin_and_effective_values_read_back_from_sqlite() {
+    let tree = Fixture::new();
+    let database = |name: &str, dir: &Path, entries: &[(&str, &[&str])]| {
+        let entries: Vec<Value> = entries
+            .iter()
+            .map(|(file, argv)| {
+                serde_json::json!({"directory": dir.to_str().unwrap(), "file": file, "arguments": argv})
+            })
+            .collect();
+        tree.write(
+            &format!("{name}/compile_commands.json"),
+            serde_json::to_string(&entries).unwrap().as_bytes(),
+        )
+        .to_str()
+        .unwrap()
+        .to_owned()
+    };
+    let profiles = fixture_dir("profiles");
+    let a = database(
+        "a",
+        &profiles,
+        &[
+            ("update.c", &["clang", "-DTARGET_A=1", "-c", "update.c"]),
+            ("arms.c", &["clang", "-DTARGET_A=1", "-c", "arms.c"]),
+            ("missing.c", &["clang", "-c", "missing.c"]),
+        ],
+    );
+    let b = database(
+        "b",
+        &profiles,
+        &[
+            ("update.c", &["clang", "-c", "update.c"]),
+            ("arms.c", &["clang", "-c", "arms.c"]),
+        ],
+    );
+    let correspondence = fixture_dir("profile/correspondence");
+    let braces = database(
+        "p",
+        &correspondence,
+        &[("braces.c", &["clang", "-c", "braces.c"])],
+    );
+    let cases: [(&Path, Vec<String>); 2] = [
+        (&profiles, vec![format!("a={a}"), format!("b={b}")]),
+        (&correspondence, vec![format!("p={braces}")]),
+    ];
+    for (index, (root, specs)) in cases.iter().enumerate() {
+        let db_path = tree.0.join(format!("effective-{index}.sqlite"));
+        let mut args = vec![
+            "--root",
+            root.to_str().unwrap(),
+            "--db",
+            db_path.to_str().unwrap(),
+        ];
+        for spec in specs {
+            args.extend(["--compile-commands", spec]);
+        }
+        let out = analyze(root, &args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let (values, result) = json_values(&out.stdout);
+        let db = Connection::open(&db_path).unwrap();
+        assert_eq!(db_values(&db, 1), values, "case {index}");
+        assert!(
+            values.iter().any(|row| row.9.is_some()),
+            "E/D values carry a profile"
+        );
+
+        let mut json_profiles = Vec::new();
+        let mut json_functions = Vec::new();
+        for file in result["files"].as_array().unwrap() {
+            let path = file["path"].as_str().unwrap();
+            for record in file["profiles"].as_array().unwrap() {
+                json_profiles.push((
+                    path.to_owned(),
+                    record["build_profile_id"].as_str().unwrap().to_owned(),
+                    record["analysis_status"].as_str().unwrap().to_owned(),
+                    record["command_hash"].as_str().map(str::to_owned),
+                    record["dependency_hash"].as_str().map(str::to_owned),
+                ));
+            }
+            for (ordinal, function) in file["functions"].as_array().unwrap().iter().enumerate() {
+                json_functions.push((
+                    path.to_owned(),
+                    ordinal as i64,
+                    function["id"].as_str().unwrap().to_owned(),
+                    function["name"].as_str().unwrap().to_owned(),
+                    function["origin"].as_str().unwrap().to_owned(),
+                    function["source_range"].to_string(),
+                ));
+            }
+        }
+        let db_profiles: Vec<ProfileRow> = db
+            .prepare(
+                "SELECT f.path, p.build_profile_id, p.analysis_status, p.command_hash, \
+                 p.dependency_hash FROM file_profile p JOIN source_file f ON f.id = p.source_file_id \
+                 ORDER BY p.rowid",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(db_profiles, json_profiles, "case {index}");
+        assert!(!json_profiles.is_empty());
+        let db_functions: Vec<FunctionRow> = db
+            .prepare(
+                "SELECT f.path, r.ordinal, r.function_id, r.name, r.origin, \
+                 json_object('start', json_array(r.start_line, r.start_column), \
+                 'end', json_array(r.end_line, r.end_column)) \
+                 FROM function_record r JOIN source_file f ON f.id = r.source_file_id ORDER BY r.id",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // Compare the ranges as JSON values, not as text.
+        let as_value = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(db_functions.len(), json_functions.len(), "case {index}");
+        for (stored, expected) in db_functions.iter().zip(&json_functions) {
+            assert_eq!(&stored.0, &expected.0);
+            assert_eq!(
+                (stored.1, &stored.2, &stored.3, &stored.4),
+                (expected.1, &expected.2, &expected.3, &expected.4)
+            );
+            assert_eq!(as_value(&stored.5), as_value(&expected.5));
+        }
+        if index == 1 {
+            assert!(json_functions.iter().any(|f| f.4 == "effective_only"));
+        }
+    }
 }

@@ -19,7 +19,7 @@ fn analyze(paths: &[String]) -> Value {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(envelope["result"]["snapshot_schema_version"], 5);
+    assert_eq!(envelope["result"]["snapshot_schema_version"], 6);
     envelope
 }
 

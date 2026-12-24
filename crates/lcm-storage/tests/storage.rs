@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
-    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
+    FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
+    UnavailableReason,
 };
 use lcm_storage::{Error, save_snapshot};
 use rusqlite::Connection;
@@ -268,7 +269,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -289,7 +290,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 1,
+            supported: 2,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -322,4 +323,135 @@ fn a_failed_write_leaves_nothing_behind() {
         .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
         .unwrap();
     assert_eq!((version, tables), (0, 0));
+}
+
+/// ADR-017 版2: ファイルごとのビルド構成の記録（NULLのハッシュを含む）と、関数レコードの
+/// 由来（source / effective_only）を、JSONと同じ値で保存する。
+#[test]
+fn profile_records_and_function_origin_are_stored() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    let a = &mut snapshot.files[0];
+    a.profiles = vec![
+        FileProfile {
+            build_profile_id: "debug".into(),
+            analysis_status: AnalysisStatus::Complete,
+            command_hash: Some("sha256:c".into()),
+            dependency_hash: Some("sha256:d".into()),
+        },
+        FileProfile {
+            build_profile_id: "release".into(),
+            analysis_status: AnalysisStatus::NotAnalyzed,
+            command_hash: None,
+            dependency_hash: None,
+        },
+    ];
+    a.functions.push(FunctionSnapshot {
+        id: "only".into(),
+        name: "generated".into(),
+        origin: FunctionOrigin::EffectiveOnly,
+        source_range: SourceRange {
+            start: [20, 1],
+            end: [20, 9],
+        },
+        values: vec![],
+    });
+    save_snapshot(&temp.0, &snapshot).unwrap();
+    let db = temp.open();
+    type Profile = (String, String, Option<String>, Option<String>);
+    let profiles: Vec<Profile> = db
+        .prepare(
+            "SELECT f.path, p.build_profile_id || ':' || p.analysis_status, p.command_hash, \
+             p.dependency_hash FROM file_profile p JOIN source_file f ON f.id = p.source_file_id \
+             ORDER BY p.rowid",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        profiles,
+        [
+            (
+                "a.c".to_owned(),
+                "debug:complete".to_owned(),
+                Some("sha256:c".to_owned()),
+                Some("sha256:d".to_owned())
+            ),
+            (
+                "a.c".to_owned(),
+                "release:not_analyzed".to_owned(),
+                None,
+                None
+            ),
+        ]
+    );
+    let origins: Vec<(String, String)> = db
+        .prepare("SELECT function_id, origin FROM function_record ORDER BY ordinal")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        origins,
+        [
+            ("f-id".to_owned(), "source".to_owned()),
+            ("only".to_owned(), "effective_only".to_owned())
+        ]
+    );
+}
+
+/// ADR-017: 版1のファイルを開くと版2へ移行し、既存の関数はsourceになり、既存の行は変わらない。
+/// `V1`は版1の確定したスキーマ（以後変えない）。
+#[test]
+fn a_version_1_file_is_migrated_in_place() {
+    const V1: &str = "
+        CREATE TABLE snapshot (id INTEGER PRIMARY KEY, snapshot_schema_version INTEGER NOT NULL,
+            lcm_version TEXT NOT NULL, engine_abi_version INTEGER NOT NULL,
+            clang_version TEXT NOT NULL, created_at_utc TEXT NOT NULL);
+        CREATE TABLE build_profile (snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+            build_profile_id TEXT NOT NULL, compile_commands TEXT NOT NULL,
+            entry_count INTEGER NOT NULL, PRIMARY KEY (snapshot_id, build_profile_id));
+        CREATE TABLE source_file (id INTEGER PRIMARY KEY,
+            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id), path TEXT NOT NULL,
+            input_hash TEXT NOT NULL, analysis_status TEXT NOT NULL, UNIQUE (snapshot_id, path));
+        CREATE TABLE function_record (id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id), ordinal INTEGER NOT NULL,
+            function_id TEXT NOT NULL, name TEXT NOT NULL, start_line INTEGER NOT NULL,
+            start_column INTEGER NOT NULL, end_line INTEGER NOT NULL,
+            end_column INTEGER NOT NULL, UNIQUE (source_file_id, ordinal));
+        CREATE TABLE metric_value (snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+            entity_kind TEXT NOT NULL, entity_id TEXT NOT NULL, build_profile_id TEXT,
+            metric_id TEXT NOT NULL, scope TEXT NOT NULL, value NUMERIC, numerator NUMERIC,
+            denominator NUMERIC, formula_version TEXT NOT NULL, availability TEXT NOT NULL,
+            unavailable_reason TEXT);
+        INSERT INTO snapshot VALUES (1, 3, '0.1.0', 1, '18.1.8', '2026-12-01T00:00:00Z');
+        INSERT INTO source_file VALUES (1, 1, 'old.c', 'sha256:o', 'complete');
+        INSERT INTO function_record VALUES (1, 1, 0, 'old-id', 'old', 1, 1, 2, 2);
+        PRAGMA user_version = 1;
+    ";
+    let temp = TempDb::new();
+    temp.open().execute_batch(V1).unwrap();
+    assert_eq!(save_snapshot(&temp.0, &snapshot()).unwrap(), 2);
+    let db = temp.open();
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    let old: (String, String) = db
+        .query_row(
+            "SELECT name, origin FROM function_record WHERE function_id = 'old-id'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(old, ("old".into(), "source".into()));
+    let snapshots: i64 = db
+        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(snapshots, 2);
 }

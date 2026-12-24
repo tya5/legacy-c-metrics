@@ -104,6 +104,40 @@ pub struct Diagnostic {
     pub(super) build_profile_id: Option<String>,
     /// Null when the diagnostic does not point into the analyzed file itself.
     pub(super) source_range: Option<SourceRange>,
+    /// Where Clang reported a profile diagnostic, a header included. Null for
+    /// source-only diagnostics, which no compiler reported.
+    pub(super) location: Option<Location>,
+}
+
+/// `path` is root-relative (POSIX) under the root, else absolute.
+#[derive(Serialize)]
+pub(super) struct Location {
+    pub(super) path: String,
+    pub(super) line: u32,
+    pub(super) column: u32,
+}
+
+/// The location of an engine diagnostic, with its path made root-relative when
+/// it lies under the root (symlinks resolved, as for the analyzed files).
+fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> Location {
+    let engine_path = Path::new(path);
+    let relative = root.and_then(|root| {
+        let resolved = engine_path.canonicalize().ok();
+        let under = resolved
+            .as_deref()
+            .and_then(|resolved| resolved.strip_prefix(root).ok())
+            .or_else(|| engine_path.strip_prefix(root).ok())?;
+        under
+            .components()
+            .map(|component| component.as_os_str().to_str())
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join("/"))
+    });
+    Location {
+        path: relative.unwrap_or_else(|| path.to_owned()),
+        line,
+        column: column.unwrap_or(1),
+    }
 }
 
 #[derive(Serialize)]
@@ -161,7 +195,7 @@ pub fn run(
             .map_err(|err| source_path_invalid(file, "io", err.to_string()))?;
         Ok((absolute, relative))
     });
-    run_jobs(jobs, input)
+    run_jobs(jobs, input, Some(&root))
 }
 
 /// Execute a nonempty list of jobs in input order. The argv adapter resolves
@@ -170,11 +204,14 @@ pub fn run(
 pub(crate) fn run_jobs(
     jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
     input: &Input,
+    root: Option<&Path>,
 ) -> Result<Analysis, AnalyzeError> {
     run_jobs_with(
         jobs,
         input.profiles.iter().map(|p| p.snapshot()).collect(),
-        |engine, absolute, relative| analyze_file(engine, absolute, relative, input, str::to_owned),
+        |engine, absolute, relative| {
+            analyze_file(engine, absolute, relative, input, root, str::to_owned)
+        },
     )
 }
 
@@ -183,7 +220,9 @@ pub(super) fn run_list_jobs(
 ) -> Result<ListAnalysis, AnalyzeError> {
     let no_profiles = Input::default();
     run_jobs_with(jobs, Vec::new(), |engine, absolute, relative| {
-        analyze_file(engine, absolute, relative, &no_profiles, |_| String::new())
+        analyze_file(engine, absolute, relative, &no_profiles, None, |_| {
+            String::new()
+        })
     })
     .map(ListAnalysis)
 }
@@ -238,6 +277,7 @@ fn analyze_file(
     absolute: &Path,
     relative: String,
     input: &Input,
+    root: Option<&Path>,
     file_id: impl Fn(&str) -> String,
 ) -> Result<FileResult, AnalyzeError> {
     let fail = |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
@@ -280,7 +320,7 @@ fn analyze_file(
             .map_err(|err| fail(&err))?,
     };
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics) = project_source_with(relative, source, file_id, runs)?;
+    let (file, diagnostics) = project_source_with(relative, source, file_id, runs, root)?;
     Ok(FileResult {
         file,
         diagnostics,
@@ -304,6 +344,7 @@ fn project_source_with(
     result: SourceOnlyResult,
     file_id: impl Fn(&str) -> String,
     runs: Vec<ProfileRun>,
+    root: Option<&Path>,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
     let file_entity = file_id(&relative);
     let sloc = result
@@ -484,6 +525,7 @@ fn project_source_with(
             path: relative.clone(),
             build_profile_id: None,
             source_range: Some(d.source_range),
+            location: None,
         })
         .collect();
     let mut analysis_status = if diagnostics.is_empty() {
@@ -531,6 +573,11 @@ fn project_source_with(
                                     end: point,
                                 }
                             }),
+                        location: d
+                            .path
+                            .as_deref()
+                            .zip(d.line)
+                            .map(|(path, line)| location(root, path, line, d.column)),
                     }
                 }));
                 FileProfile {

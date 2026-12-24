@@ -166,7 +166,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 5);
+    assert_eq!(json["result"]["snapshot_schema_version"], 6);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()
@@ -296,6 +296,58 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     assert_eq!(diagnostics[0]["severity"], "error");
     assert_eq!(diagnostics[0]["path"], "missing.c");
     assert_eq!(diagnostics[0]["build_profile_id"], "a");
+    // Clang reported the missing header at the #include line of the main file
+    // (the file name token `"nothere.h"` starts at column 10).
+    assert_eq!(
+        diagnostics[0]["location"],
+        json!({"path": "missing.c", "line": 1, "column": 10})
+    );
+}
+
+/// 契約: agent-integration §2.2 `location`。Clangが報告した位置（ヘッダー内も）。
+/// `path`は`--root`配下ならルート相対、それ以外は絶対パス。
+#[test]
+fn a_diagnostic_location_names_the_header_clang_reported() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let db = database(
+        &tree,
+        "p",
+        &dir,
+        &[("badheader.c", &["clang", "-c", "badheader.c"])],
+    );
+    let json = ok(lcm(&dir, &["--compile-commands", &format!("p={db}")]));
+    let diagnostics = json["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["code"], "frontend_error");
+    assert_eq!(diagnostics[0]["path"], "badheader.c");
+    // The `error` token of `#error x`.
+    assert_eq!(
+        diagnostics[0]["location"],
+        json!({"path": "bad.h", "line": 1, "column": 2})
+    );
+    assert_eq!(diagnostics[0]["source_range"], Value::Null);
+
+    // The same header reached from a root that does not contain it: absolute.
+    let header = dir.join("bad.h").to_str().unwrap().to_owned();
+    let outside = Fixture::new();
+    outside.write("outside.c", format!("#include \"{header}\"\n").as_bytes());
+    let root = outside.0.clone();
+    let db = database(
+        &tree,
+        "q",
+        &root,
+        &[("outside.c", &["clang", "-c", "outside.c"])],
+    );
+    let json = ok(lcm(&root, &["--compile-commands", &format!("q={db}")]));
+    let location = &json["diagnostics"][0]["location"];
+    let native = if cfg!(windows) {
+        header.replace('/', "\\")
+    } else {
+        header
+    };
+    assert_eq!(location["path"], native.as_str());
+    assert_eq!(location["line"], 1);
 }
 
 /// 契約: ADR-016 入力。FILEにデータベースにないファイルを指定しても、S/Pは出て、

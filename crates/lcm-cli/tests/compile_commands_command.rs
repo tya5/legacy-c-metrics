@@ -89,7 +89,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
         ],
     ));
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 5);
+    assert_eq!(json["result"]["snapshot_schema_version"], 6);
     assert_eq!(
         json["result"]["profiles"],
         json!([
