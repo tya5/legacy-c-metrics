@@ -1,0 +1,377 @@
+//! E/D through `lcm analyze --compile-commands` (ADR-016, ADR-002 verification
+//! examples). Expected values are hand-derived in
+//! `tests/fixtures/c/profiles/README.md` and ADR-002, not taken from a run.
+
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use capture_fixture::Fixture;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const METRICS: [&str; 7] = [
+    "E_COMPLEXITY",
+    "E_SOURCE",
+    "E_MACRO_BODY",
+    "E_BUILTIN_OR_GENERATED",
+    "E_UNRESOLVED",
+    "E_CONDITIONAL_ACTIVE_COUNT",
+    "D_COMPLEXITY",
+];
+
+fn fixture_dir(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c")
+        .join(name)
+}
+
+/// Writes a database whose entries are `(file, argv)` compiled in `directory`.
+fn database(tree: &Fixture, name: &str, directory: &Path, entries: &[(&str, &[&str])]) -> String {
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|(file, argv)| {
+            json!({"directory": directory.to_str().unwrap(), "file": file, "arguments": argv})
+        })
+        .collect();
+    tree.write(
+        &format!("{name}/compile_commands.json"),
+        serde_json::to_string(&entries).unwrap().as_bytes(),
+    )
+    .to_str()
+    .unwrap()
+    .to_owned()
+}
+
+fn lcm(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .arg("analyze")
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn ok(out: Output) -> Value {
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn file<'a>(json: &'a Value, path: &str) -> &'a Value {
+    json["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == path)
+        .unwrap_or_else(|| panic!("{path} is missing"))
+}
+
+/// The cell of one metric of one function in one profile.
+type Cell = (Option<i64>, &'static str, Option<&'static str>);
+
+fn values(function: &Value, profile: &str) -> Vec<Cell> {
+    METRICS
+        .iter()
+        .map(|metric| {
+            let value = function["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["metric_id"] == *metric && v["build_profile_id"] == profile)
+                .unwrap_or_else(|| panic!("{metric} for {profile} is missing"));
+            let text = |key: &str| {
+                value[key]
+                    .as_str()
+                    .map(|s| &*Box::leak(s.to_owned().into()))
+            };
+            (
+                value["value"].as_i64(),
+                text("availability").unwrap(),
+                text("unavailable_reason"),
+            )
+        })
+        .collect()
+}
+
+/// `[E, source, macro_body, builtin, unresolved, conditional_active, D]`.
+/// (file, function index, S, profile a, profile b)
+type Expected = (&'static str, usize, i64, Vec<Cell>, Vec<Cell>);
+
+/// `[E, source, macro_body, builtin, unresolved, conditional_active, D]`.
+fn counts(e: [i64; 7]) -> Vec<Cell> {
+    e.iter().map(|&n| (Some(n), "available", None)).collect()
+}
+
+fn none(availability: &'static str, reason: &'static str) -> Vec<Cell> {
+    vec![(None, availability, Some(reason)); 7]
+}
+
+fn s_complexity(function: &Value) -> i64 {
+    function["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["metric_id"] == "S_COMPLEXITY")
+        .unwrap()["value"]
+        .as_i64()
+        .unwrap()
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+/// 契約: ADR-016 値・出力、ADR-002 検証例。2つの構成それぞれのE/Dを関数に付け、
+/// 除外アームはnot_applicable、missing_headerはその構成だけ利用不可でS/Pは残り、
+/// データベースにないファイルはmissing_build_profile。Dは両方がavailableのときだけ。
+#[test]
+fn profiles_give_each_function_e_and_d_per_profile() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[
+            ("update.c", &["clang", "-DTARGET_A=1", "-c", "update.c"]),
+            ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
+            ("arms.c", &["clang", "-DTARGET_A=1", "-c", "arms.c"]),
+            ("missing.c", &["clang", "-c", "missing.c"]),
+        ],
+    );
+    let b = database(
+        &tree,
+        "b",
+        &dir,
+        &[
+            ("update.c", &["clang", "-c", "update.c"]),
+            ("check.c", &["clang", "-c", "check.c"]),
+            ("arms.c", &["clang", "-c", "arms.c"]),
+        ],
+    );
+    let json = ok(lcm(
+        &dir,
+        &[
+            "--compile-commands",
+            &format!("a={a}"),
+            "--compile-commands",
+            &format!("b={b}"),
+        ],
+    ));
+
+    assert_eq!(json["status"], "partial");
+    assert_eq!(json["result"]["snapshot_schema_version"], 5);
+    let paths: Vec<_> = json["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["update.c", "check.c", "arms.c", "missing.c"]);
+
+    let not_applicable = || none("not_applicable", "not_applicable");
+    // (file, function index, S, profile a, profile b)
+    let functions: Vec<Expected> = vec![
+        (
+            "update.c",
+            0,
+            4,
+            counts([3, 3, 0, 0, 0, 1, -1]),
+            counts([3, 3, 0, 0, 0, 1, -1]),
+        ),
+        (
+            "check.c",
+            0,
+            2,
+            counts([3, 2, 1, 0, 0, 1, 1]),
+            counts([2, 1, 1, 0, 0, 0, 0]),
+        ),
+        (
+            "arms.c",
+            0,
+            2,
+            counts([2, 2, 0, 0, 0, 2, 0]),
+            not_applicable(),
+        ),
+        (
+            "arms.c",
+            1,
+            1,
+            not_applicable(),
+            counts([1, 1, 0, 0, 0, 1, 0]),
+        ),
+        (
+            "missing.c",
+            0,
+            2,
+            none("not_available", "missing_header"),
+            none("not_available", "missing_build_profile"),
+        ),
+    ];
+    for (path, index, s, expected_a, expected_b) in functions {
+        let function = &file(&json, path)["functions"][index];
+        assert_eq!(function["origin"], "source", "{path}");
+        assert_eq!(s_complexity(function), s, "{path}[{index}]: S");
+        assert_eq!(values(function, "a"), expected_a, "{path}[{index}] a");
+        assert_eq!(values(function, "b"), expected_b, "{path}[{index}] b");
+    }
+
+    // Per-file profile records: status and the two hashes.
+    let main = |path: &str| dir.join(path).to_str().unwrap().to_owned();
+    let update = file(&json, "update.c");
+    assert_eq!(
+        update["profiles"],
+        json!([
+            {
+                "build_profile_id": "a",
+                "analysis_status": "complete",
+                "command_hash": "sha256:ecb8aa8e65781f36f90da111c62ff8cdcba025af3a63a24c7ad33f945ffdaec9",
+                "dependency_hash": sha256(
+                    format!("{}\0{}\n", main("update.c"), update["input_hash"].as_str().unwrap()).as_bytes()
+                ),
+            },
+            {
+                "build_profile_id": "b",
+                "analysis_status": "complete",
+                "command_hash": "sha256:e785439d126214acb4e16548ab63ef8635e83a80901f18d213d1b2549d3c0718",
+                "dependency_hash": sha256(
+                    format!("{}\0{}\n", main("update.c"), update["input_hash"].as_str().unwrap()).as_bytes()
+                ),
+            },
+        ])
+    );
+    for path in ["check.c", "arms.c"] {
+        let records = file(&json, path)["profiles"].as_array().unwrap();
+        assert_eq!(records.len(), 2, "{path}");
+        for record in records {
+            assert_eq!(record["analysis_status"], "complete", "{path}");
+            assert!(
+                record["command_hash"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("sha256:")
+            );
+            assert!(
+                record["dependency_hash"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("sha256:")
+            );
+        }
+        assert_eq!(file(&json, path)["analysis_status"], "complete", "{path}");
+    }
+    let missing = file(&json, "missing.c");
+    assert_eq!(missing["analysis_status"], "partial");
+    assert_eq!(missing["profiles"][0]["analysis_status"], "partial");
+    assert_eq!(missing["profiles"][1]["analysis_status"], "not_analyzed");
+    assert_eq!(missing["profiles"][1]["command_hash"], Value::Null);
+    assert_eq!(missing["profiles"][1]["dependency_hash"], Value::Null);
+    // S/P stay available although the profile could not be analyzed.
+    assert!(
+        missing["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["metric_id"] == "LOC" && v["availability"] == "available")
+    );
+
+    // The one profile error is a diagnostic with the file and the profile.
+    let diagnostics = json["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["code"], "missing_header");
+    assert_eq!(diagnostics[0]["severity"], "error");
+    assert_eq!(diagnostics[0]["path"], "missing.c");
+    assert_eq!(diagnostics[0]["build_profile_id"], "a");
+}
+
+/// 契約: ADR-016 入力。FILEにデータベースにないファイルを指定しても、S/Pは出て、
+/// 各構成のE/Dはmissing_build_profile、構成の記録はnot_analyzed。
+#[test]
+fn a_file_in_no_database_has_s_p_and_missing_build_profile() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let db = database(
+        &tree,
+        "a",
+        &dir,
+        &[("update.c", &["clang", "-c", "update.c"])],
+    );
+    let json = ok(lcm(
+        &dir,
+        &[
+            "--compile-commands",
+            &format!("a={db}"),
+            dir.join("host.c").to_str().unwrap(),
+        ],
+    ));
+    let host = file(&json, "host.c");
+    assert_eq!(host["analysis_status"], "complete");
+    assert_eq!(
+        host["profiles"],
+        json!([{"build_profile_id": "a", "analysis_status": "not_analyzed", "command_hash": null, "dependency_hash": null}])
+    );
+    assert_eq!(
+        values(&host["functions"][0], "a"),
+        none("not_available", "missing_build_profile")
+    );
+    assert_eq!(json["status"], "complete");
+}
+
+/// 契約: ADR-016 値。S関数に対応しないE関数は`origin: "effective_only"`の関数
+/// レコードで、その構成のE値だけを持つ（S・Dは出さない）。
+/// braces.cは波括弧をマクロが作るので、どちらの関数も対応せず、基準点1（ソース宣言）だけ。
+#[test]
+fn macro_generated_functions_are_effective_only_records() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profile/correspondence");
+    let db = database(
+        &tree,
+        "p",
+        &dir,
+        &[("braces.c", &["clang", "-c", "braces.c"])],
+    );
+    let json = ok(lcm(&dir, &["--compile-commands", &format!("p={db}")]));
+    let braces = file(&json, "braces.c");
+    let only: Vec<&Value> = braces["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["origin"] == "effective_only")
+        .collect();
+    let mut names: Vec<_> = only.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["close_macro", "open_macro"]);
+    for function in only {
+        let ids: Vec<_> = function["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["metric_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, &METRICS[..6], "E values only");
+        assert!(
+            function["id"]
+                .as_str()
+                .unwrap()
+                .starts_with(r#"["effective_only","p","braces.c","#)
+        );
+        let e: Vec<_> = values_of(function, "p");
+        assert_eq!(e, [Some(1), Some(1), Some(0), Some(0), Some(0), Some(0)]);
+    }
+}
+
+fn values_of(function: &Value, profile: &str) -> Vec<Option<i64>> {
+    function["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["build_profile_id"] == profile)
+        .map(|v| v["value"].as_i64())
+        .collect()
+}

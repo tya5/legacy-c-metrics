@@ -19,12 +19,50 @@ use crate::failure::Failure;
 #[derive(Debug, Default)]
 pub(crate) struct Input {
     /// One per database, in command-line order.
-    pub(crate) profiles: Vec<ProfileSnapshot>,
+    pub(crate) profiles: Vec<Profile>,
     /// The union of all databases' files, once each, in first-seen order.
     pub(crate) files: Vec<PathBuf>,
     /// Absolute, existing directories applying to every profile.
-    #[expect(dead_code, reason = "consumed by the E/D wiring of the next task")]
-    system_includes: Vec<PathBuf>,
+    pub(crate) system_includes: Vec<PathBuf>,
+}
+
+/// One build profile: a database's entries by file.
+#[derive(Debug)]
+pub(crate) struct Profile {
+    pub(crate) id: String,
+    /// The database path as the user gave it, with POSIX separators.
+    compile_commands: String,
+    entry_count: u64,
+    entries: BTreeMap<PathBuf, Entry>,
+}
+
+impl Profile {
+    pub(crate) fn snapshot(&self) -> ProfileSnapshot {
+        ProfileSnapshot {
+            build_profile_id: self.id.clone(),
+            compile_commands: self.compile_commands.clone(),
+            entry_count: self.entry_count,
+        }
+    }
+
+    /// The entry of `file`, if the database has one. Aliases of one file
+    /// (symlinks) are the same file.
+    pub(crate) fn entry_for(&self, file: &Path) -> Option<&Entry> {
+        self.entries.get(&file_key(file))
+    }
+}
+
+/// One `compile_commands.json` entry; `file` is resolved against `directory`
+/// and lexically normalized.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) file: PathBuf,
+    pub(crate) directory: PathBuf,
+    pub(crate) arguments: Vec<String>,
+}
+
+fn file_key(file: &Path) -> PathBuf {
+    file.canonicalize().unwrap_or_else(|_| file.to_path_buf())
 }
 
 impl Input {
@@ -54,18 +92,24 @@ impl Input {
         let mut seen = BTreeSet::new();
         for (name, path, spec) in named {
             let database = read(&path)?;
-            profiles.push(ProfileSnapshot {
-                build_profile_id: name,
-                compile_commands: posix_separators(path_of(spec)),
-                entry_count: database.entry_count as u64,
-            });
-            for file in database.files {
-                // Aliases of one file (symlinks) count as the same file.
-                let key = file.canonicalize().unwrap_or_else(|_| file.clone());
-                if seen.insert(key) {
-                    files.push(file);
+            let mut entries = BTreeMap::new();
+            let entry_count = database.entries.len() as u64;
+            for entry in database.entries {
+                let key = file_key(&entry.file);
+                if seen.insert(key.clone()) {
+                    files.push(entry.file.clone());
                 }
+                // Within one database two entries for the same file are
+                // rejected as the same lexical path; symlink aliases keep the
+                // later entry.
+                entries.insert(key, entry);
             }
+            profiles.push(Profile {
+                id: name,
+                compile_commands: posix_separators(path_of(spec)),
+                entry_count,
+                entries,
+            });
         }
         Ok(Self {
             profiles,
@@ -174,9 +218,8 @@ fn resolve_system_include(dir: &Path) -> Result<PathBuf, Failure> {
 
 #[derive(Debug)]
 struct Database {
-    entry_count: usize,
-    /// Resolved files in entry order, never repeated.
-    files: Vec<PathBuf>,
+    /// Entries in document order; no two have the same resolved file.
+    entries: Vec<Entry>,
 }
 
 fn read(path: &Path) -> Result<Database, Failure> {
@@ -218,30 +261,27 @@ fn parse(text: &str) -> Result<Database, ParseError> {
         entry: None,
         entries: None,
     })?;
-    let mut files = Vec::with_capacity(entries.len());
+    let mut parsed = Vec::with_capacity(entries.len());
     let mut first_index = BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
-        let file = parse_entry(entry.get()).map_err(|err| ParseError {
+        let entry = parse_entry(entry.get()).map_err(|err| ParseError {
             message: format!("entry {index}: {err}"),
             entry: Some(index),
             entries: None,
         })?;
-        if let Some(first) = first_index.insert(file.clone(), index) {
+        if let Some(first) = first_index.insert(entry.file.clone(), index) {
             return Err(ParseError {
                 message: format!(
                     "entries {first} and {index} are the same file {}",
-                    file.display()
+                    entry.file.display()
                 ),
                 entry: None,
                 entries: Some([first, index]),
             });
         }
-        files.push(file);
+        parsed.push(entry);
     }
-    Ok(Database {
-        entry_count: entries.len(),
-        files,
-    })
+    Ok(Database { entries: parsed })
 }
 
 /// An entry's keys in document order. Unlike `serde_json::Value`, duplicate
@@ -271,8 +311,8 @@ impl<'de> Deserialize<'de> for Keys {
     }
 }
 
-/// Validate one entry and return its resolved `file`.
-fn parse_entry(text: &str) -> Result<PathBuf, String> {
+/// Validate one entry.
+fn parse_entry(text: &str) -> Result<Entry, String> {
     let Keys(pairs) = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if let Some((key, _)) = pairs.iter().find(|(key, _)| {
         !matches!(
@@ -298,7 +338,7 @@ fn parse_entry(text: &str) -> Result<PathBuf, String> {
             .ok_or_else(|| format!("missing or empty key `{key}`"))
     };
 
-    let directory = Path::new(require("directory")?);
+    let directory = PathBuf::from(require("directory")?);
     if !directory.is_absolute() {
         return Err("`directory` must be an absolute path".into());
     }
@@ -322,7 +362,11 @@ fn parse_entry(text: &str) -> Result<PathBuf, String> {
     if argv.is_empty() {
         return Err("the compile command is empty".into());
     }
-    Ok(file)
+    Ok(Entry {
+        file,
+        directory,
+        arguments: argv,
+    })
 }
 
 /// POSIX shell word splitting without expansion: whitespace separates words;

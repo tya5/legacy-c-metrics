@@ -222,7 +222,7 @@
       "definition": "ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_SOURCE",
@@ -235,7 +235,7 @@
       "definition": "判定トークンが入力ソースに記述されている",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_MACRO_BODY",
@@ -249,7 +249,7 @@
       "definition": "判定トークンがマクロ置換リストから生成",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_BUILTIN_OR_GENERATED",
@@ -262,7 +262,7 @@
       "definition": "コンパイラ組み込み等から生成され、別起源へ分類不能",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_UNRESOLVED",
@@ -275,7 +275,7 @@
       "definition": "判定トークンの起源を確定できない",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_CONDITIONAL_ACTIVE_COUNT",
@@ -289,7 +289,7 @@
       "definition": "選択された条件アーム内の分岐。E加算内訳ではない",
       "formula_version": "E_CONDITIONAL_ACTIVE_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_MAX",
@@ -367,7 +367,7 @@
       "definition": "E_COMPLEXITY - S_COMPLEXITY",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "D_POSITIVE_COUNT",

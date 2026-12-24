@@ -2,15 +2,20 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use lcm_core::{
-    AnalysisStatus, CatalogStatus, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue,
-    ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
+    AnalysisStatus, Availability, CatalogStatus, EntityKind, FileProfile, FileSnapshot,
+    FunctionOrigin, FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange,
+    ToolInfo, UnavailableReason,
 };
 use lcm_cpp_bridge::{
-    ABI_VERSION, DiagnosticCode, Engine, EngineFunction, Measurement, SourceOnlyResult,
+    ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveUnavailableReason, Engine,
+    EngineFunction, Measurement, ProfileDiagnosticCode, ProfileRequest, ProfileResult,
+    ProfileStatus, Severity, SourceOnlyResult,
 };
 
+use crate::compile_commands::{Entry, Input};
 use crate::source_metrics::{self, Reading};
 
 #[derive(Debug, thiserror::Error)]
@@ -87,17 +92,55 @@ impl ListAnalysis {
     }
 }
 
+/// An envelope diagnostic: a source-only warning, or a build profile's
+/// diagnostic (which carries `build_profile_id`).
 #[derive(Serialize)]
 pub struct Diagnostic {
     pub(super) severity: &'static str,
-    pub(super) code: DiagnosticCode,
+    pub(super) code: Code,
     pub(super) message: String,
+    /// The analyzed file (root-relative), also for a profile diagnostic.
     pub(super) path: String,
-    pub(super) source_range: SourceRange,
+    pub(super) build_profile_id: Option<String>,
+    /// Null when the diagnostic does not point into the analyzed file itself.
+    pub(super) source_range: Option<SourceRange>,
 }
 
-/// `files` を指定順に source-only 解析し、スナップショットを組み立てる。
-pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeError> {
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Code {
+    Source(DiagnosticCode),
+    Profile(ProfileCode),
+}
+
+/// `ProfileDiagnosticCode` as serialized in the envelope.
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ProfileCode {
+    MissingHeader,
+    UnsupportedCompilerFlag,
+    FrontendError,
+    UnresolvedOrigin,
+}
+
+impl From<ProfileDiagnosticCode> for ProfileCode {
+    fn from(code: ProfileDiagnosticCode) -> Self {
+        match code {
+            ProfileDiagnosticCode::MissingHeader => Self::MissingHeader,
+            ProfileDiagnosticCode::UnsupportedCompilerFlag => Self::UnsupportedCompilerFlag,
+            ProfileDiagnosticCode::FrontendError => Self::FrontendError,
+            ProfileDiagnosticCode::UnresolvedOrigin => Self::UnresolvedOrigin,
+        }
+    }
+}
+
+/// `files` を指定順に解析し、スナップショットを組み立てる。`input`の構成ごとに、
+/// そのデータベースにエントリのあるファイルのE/Dを出す（ADR-016）。
+pub fn run(
+    root: Option<&Path>,
+    files: &[PathBuf],
+    input: &Input,
+) -> Result<Analysis, AnalyzeError> {
     let root = match root {
         Some(root) => root.to_path_buf(),
         None => std::env::current_dir().map_err(|err| AnalyzeError::Usage {
@@ -118,7 +161,7 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
             .map_err(|err| source_path_invalid(file, "io", err.to_string()))?;
         Ok((absolute, relative))
     });
-    run_jobs(jobs)
+    run_jobs(jobs, input)
 }
 
 /// Execute a nonempty list of jobs in input order. The argv adapter resolves
@@ -126,22 +169,36 @@ pub fn run(root: Option<&Path>, files: &[PathBuf]) -> Result<Analysis, AnalyzeEr
 /// prepares every job before entering this pipeline.
 pub(crate) fn run_jobs(
     jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
+    input: &Input,
 ) -> Result<Analysis, AnalyzeError> {
-    run_jobs_with(jobs, project_source)
+    run_jobs_with(
+        jobs,
+        input.profiles.iter().map(|p| p.snapshot()).collect(),
+        |engine, absolute, relative| analyze_file(engine, absolute, relative, input, str::to_owned),
+    )
 }
 
 pub(super) fn run_list_jobs(
     jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
 ) -> Result<ListAnalysis, AnalyzeError> {
-    run_jobs_with(jobs, |path, result| {
-        project_source_with(path, result, |_| String::new())
+    let no_profiles = Input::default();
+    run_jobs_with(jobs, Vec::new(), |engine, absolute, relative| {
+        analyze_file(engine, absolute, relative, &no_profiles, |_| String::new())
     })
     .map(ListAnalysis)
 }
 
+/// One analyzed file.
+struct FileResult {
+    file: FileSnapshot,
+    diagnostics: Vec<Diagnostic>,
+    clang_version: String,
+}
+
 fn run_jobs_with(
     jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
-    project: impl Fn(String, SourceOnlyResult) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError>,
+    profiles: Vec<ProfileSnapshot>,
+    analyze: impl Fn(&Engine, &Path, String) -> Result<FileResult, AnalyzeError>,
 ) -> Result<Analysis, AnalyzeError> {
     let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
     let mut clang_version = None;
@@ -149,13 +206,10 @@ fn run_jobs_with(
     let mut snapshots = Vec::with_capacity(jobs.len());
     for job in jobs {
         let (absolute, relative) = job?;
-        let result = engine
-            .analyze_source_only(&absolute)
-            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
-        clang_version.get_or_insert_with(|| result.clang_version.clone());
-        let (snapshot, source_diagnostics) = project(relative, result)?;
-        snapshots.push(snapshot);
-        diagnostics.extend(source_diagnostics);
+        let result = analyze(&engine, &absolute, relative)?;
+        clang_version.get_or_insert(result.clang_version);
+        snapshots.push(result.file);
+        diagnostics.extend(result.diagnostics);
     }
 
     Ok(Analysis {
@@ -163,10 +217,74 @@ fn run_jobs_with(
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
             // Both input adapters require a nonempty plan.
             tool: tool_info(clang_version.expect("at least one file")),
-            profiles: Vec::new(),
+            profiles,
             files: snapshots,
         },
         diagnostics,
+    })
+}
+
+/// One profile's outcome for one file: the database's entry and the engine's
+/// result, or none when the database has no entry for the file.
+struct ProfileRun<'a> {
+    id: &'a str,
+    analyzed: Option<(&'a Entry, ProfileResult)>,
+}
+
+/// S/P come from one engine call per file, never per profile: from the first
+/// profile with an entry, or from a source-only call when there is none.
+fn analyze_file(
+    engine: &Engine,
+    absolute: &Path,
+    relative: String,
+    input: &Input,
+    file_id: impl Fn(&str) -> String,
+) -> Result<FileResult, AnalyzeError> {
+    let fail = |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
+    let mut source: Option<SourceOnlyResult> = None;
+    let mut runs = Vec::with_capacity(input.profiles.len());
+    for profile in &input.profiles {
+        let Some(entry) = profile.entry_for(absolute) else {
+            runs.push(ProfileRun {
+                id: &profile.id,
+                analyzed: None,
+            });
+            continue;
+        };
+        let analysis = engine
+            .analyze_profile(&ProfileRequest {
+                path: entry.file.clone(),
+                directory: entry.directory.clone(),
+                arguments: entry.arguments.clone(),
+                system_include: input.system_includes.clone(),
+            })
+            .map_err(|err| fail(&err))?;
+        match &source {
+            None => source = Some(analysis.source),
+            Some(first) if *first == analysis.source => {}
+            Some(_) => {
+                return Err(fail(
+                    &"profiles disagree on the file's S/P (the engine must not depend on the profile)",
+                ));
+            }
+        }
+        runs.push(ProfileRun {
+            id: &profile.id,
+            analyzed: Some((entry, analysis.profile)),
+        });
+    }
+    let source = match source {
+        Some(source) => source,
+        None => engine
+            .analyze_source_only(absolute)
+            .map_err(|err| fail(&err))?,
+    };
+    let clang_version = source.clang_version.clone();
+    let (file, diagnostics) = project_source_with(relative, source, file_id, runs)?;
+    Ok(FileResult {
+        file,
+        diagnostics,
+        clang_version,
     })
 }
 
@@ -178,20 +296,14 @@ fn tool_info(clang_version: String) -> ToolInfo {
     }
 }
 
-/// Project source-only S/P evidence using the caller's already resolved display
-/// name. Neither the host path nor the input mechanism participates in IDs or
-/// diagnostic locations here.
-fn project_source(
-    relative: String,
-    result: SourceOnlyResult,
-) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
-    project_source_with(relative, result, str::to_owned)
-}
-
+/// Project the file's S/P evidence, and each profile's E/D, using the caller's
+/// already resolved display name. Neither the host path nor the input
+/// mechanism participates in IDs or diagnostic locations here.
 fn project_source_with(
     relative: String,
     result: SourceOnlyResult,
     file_id: impl Fn(&str) -> String,
+    runs: Vec<ProfileRun>,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
     let file_entity = file_id(&relative);
     let sloc = result
@@ -222,7 +334,8 @@ fn project_source_with(
     let functions = result
         .functions
         .into_iter()
-        .map(|function| {
+        .enumerate()
+        .map(|(index, function)| {
             let range = function.source_range;
             let loc = range.end[0]
                 .checked_sub(range.start[0])
@@ -246,6 +359,7 @@ fn project_source_with(
             function_loc.push(loc.clone());
             s_complexity.push(function.s_complexity.clone());
             check_complexity_terms(&function)?;
+            let s_measurement = function.s_complexity.clone();
             let function_metrics = [
                 (Scope::S, "FUNCTION_LOC", loc),
                 (Scope::S, "S_COMPLEXITY", function.s_complexity),
@@ -266,21 +380,32 @@ fn project_source_with(
                 (Scope::P, "PP_DEPTH", function.pp_depth),
                 (Scope::P, "P_COMPLEXITY", function.p_complexity),
             ];
+            let mut values = function_metrics
+                .into_iter()
+                .map(|(scope, metric_id, measurement)| {
+                    metric(
+                        metric_id.into(),
+                        scope,
+                        EntityKind::Function,
+                        id.clone(),
+                        measurement.into(),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            for run in &runs {
+                let effective = run.analyzed.as_ref().map(|(_, p)| &p.functions[index]);
+                values.extend(effective_values(
+                    &id,
+                    run.id,
+                    effective,
+                    Some(&s_measurement),
+                )?);
+            }
             Ok(FunctionSnapshot {
-                values: function_metrics
-                    .into_iter()
-                    .map(|(scope, metric_id, measurement)| {
-                        metric(
-                            metric_id.into(),
-                            scope,
-                            EntityKind::Function,
-                            id.clone(),
-                            measurement.into(),
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
+                values,
                 id,
                 name: function.name,
+                origin: FunctionOrigin::Source,
                 source_range: range,
             })
         })
@@ -324,30 +449,273 @@ fn project_source_with(
             reading,
         )?);
     }
-    let analysis_status = if result.diagnostics.is_empty() {
-        AnalysisStatus::Complete
-    } else {
-        AnalysisStatus::Partial
-    };
-    let diagnostics = result
+    let mut functions = functions;
+    for run in &runs {
+        let Some((_, profile)) = &run.analyzed else {
+            continue;
+        };
+        for (index, function) in profile.effective_only.iter().enumerate() {
+            let id = serde_json::to_string(&(
+                "effective_only",
+                run.id,
+                &relative,
+                function.source_range.start,
+                &function.name,
+                index,
+            ))
+            .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            functions.push(FunctionSnapshot {
+                values: effective_values(&id, run.id, Some(&function.effective), None)?,
+                id,
+                name: function.name.clone(),
+                origin: FunctionOrigin::EffectiveOnly,
+                source_range: function.source_range,
+            });
+        }
+    }
+
+    let mut diagnostics: Vec<Diagnostic> = result
         .diagnostics
         .into_iter()
         .map(|d| Diagnostic {
             severity: "warning",
-            code: d.code,
+            code: Code::Source(d.code),
             message: d.message,
             path: relative.clone(),
-            source_range: d.source_range,
+            build_profile_id: None,
+            source_range: Some(d.source_range),
         })
         .collect();
+    let mut analysis_status = if diagnostics.is_empty() {
+        AnalysisStatus::Complete
+    } else {
+        AnalysisStatus::Partial
+    };
+    let mut file_profiles = Vec::with_capacity(runs.len());
+    for run in runs {
+        file_profiles.push(match run.analyzed {
+            None => FileProfile {
+                build_profile_id: run.id.to_owned(),
+                analysis_status: AnalysisStatus::NotAnalyzed,
+                command_hash: None,
+                dependency_hash: None,
+            },
+            Some((entry, profile)) => {
+                let status = match profile.status {
+                    ProfileStatus::Complete => AnalysisStatus::Complete,
+                    ProfileStatus::Partial => {
+                        analysis_status = AnalysisStatus::Partial;
+                        AnalysisStatus::Partial
+                    }
+                };
+                diagnostics.extend(profile.diagnostics.iter().map(|d| {
+                    Diagnostic {
+                        severity: match d.severity {
+                            Severity::Error => "error",
+                            Severity::Warning => "warning",
+                        },
+                        code: Code::Profile(d.code.into()),
+                        message: d.message.clone(),
+                        path: relative.clone(),
+                        build_profile_id: Some(run.id.to_owned()),
+                        // Only a point in the analyzed file itself has a range here.
+                        source_range: d
+                            .path
+                            .as_deref()
+                            .filter(|path| Path::new(path) == entry.file)
+                            .zip(d.line)
+                            .map(|(_, line)| {
+                                let point = [line, d.column.unwrap_or(1)];
+                                SourceRange {
+                                    start: point,
+                                    end: point,
+                                }
+                            }),
+                    }
+                }));
+                FileProfile {
+                    build_profile_id: run.id.to_owned(),
+                    analysis_status: status,
+                    command_hash: Some(command_hash(&entry.arguments)?),
+                    dependency_hash: Some(dependency_hash(&profile)),
+                }
+            }
+        });
+    }
     let snapshot = FileSnapshot {
         path: relative,
         input_hash: result.input_hash,
         analysis_status,
+        profiles: file_profiles,
         values,
         functions,
     };
     Ok((snapshot, diagnostics))
+}
+
+fn sha256_tag(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+/// SHA-256 of the argv as a compact JSON array of strings.
+fn command_hash(arguments: &[String]) -> Result<String, AnalyzeError> {
+    serde_json::to_vec(arguments)
+        .map(|json| sha256_tag(&json))
+        .map_err(|err| AnalyzeError::Analysis(err.to_string()))
+}
+
+/// SHA-256 over the lines `path NUL sha256 LF` of every file Clang read,
+/// sorted by path.
+fn dependency_hash(profile: &ProfileResult) -> String {
+    let mut dependencies: Vec<_> = profile.dependencies.iter().collect();
+    dependencies.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut lines = String::new();
+    for dependency in dependencies {
+        lines.push_str(&dependency.path);
+        lines.push('\0');
+        lines.push_str(&dependency.sha256);
+        lines.push('\n');
+    }
+    sha256_tag(lines.as_bytes())
+}
+
+/// What a metric value is: a number, or why there is none.
+enum Outcome {
+    Value(i64),
+    Unavailable(Availability, UnavailableReason),
+}
+
+fn reading_of(outcome: Outcome) -> Reading {
+    match outcome {
+        Outcome::Value(value) => Reading {
+            value: Some(value.into()),
+            availability: Availability::Available,
+            reason: None,
+            numerator: None,
+            denominator: None,
+        },
+        Outcome::Unavailable(availability, reason) => Reading {
+            value: None,
+            availability,
+            reason: Some(reason),
+            numerator: None,
+            denominator: None,
+        },
+    }
+}
+
+/// The six E values of one entity in one profile, and D when `s` is given
+/// (functions of the source). `effective` is `None` when the profile's database
+/// has no entry for the file. D needs both S and E (ADR-016): otherwise it is
+/// unavailable for the same reason as the operand that is.
+fn effective_values(
+    entity_id: &str,
+    profile_id: &str,
+    effective: Option<&EffectiveMeasurement>,
+    s: Option<&Measurement>,
+) -> Result<Vec<MetricValue>, AnalyzeError> {
+    let (counts, e_unavailable) = match effective {
+        None => (
+            None,
+            Some((
+                Availability::NotAvailable,
+                UnavailableReason::MissingBuildProfile,
+            )),
+        ),
+        Some(EffectiveMeasurement::Available {
+            total,
+            source,
+            macro_body,
+            builtin_or_generated,
+            unresolved,
+            conditional_active,
+        }) => (
+            Some([
+                *total,
+                *source,
+                *macro_body,
+                *builtin_or_generated,
+                *unresolved,
+                *conditional_active,
+            ]),
+            None,
+        ),
+        Some(EffectiveMeasurement::Unavailable { reason }) => (None, Some(unavailable(*reason))),
+    };
+    let ids = [
+        "E_COMPLEXITY",
+        "E_SOURCE",
+        "E_MACRO_BODY",
+        "E_BUILTIN_OR_GENERATED",
+        "E_UNRESOLVED",
+        "E_CONDITIONAL_ACTIVE_COUNT",
+    ];
+    let outcome = |i: usize| match (counts, e_unavailable) {
+        (Some(counts), _) => Outcome::Value(counts[i]),
+        (None, Some((availability, reason))) => Outcome::Unavailable(availability, reason),
+        (None, None) => unreachable!("E is either counted or unavailable"),
+    };
+    let mut values = Vec::with_capacity(ids.len() + 1);
+    for (i, id) in ids.iter().enumerate() {
+        values.push(build_metric(
+            id,
+            Scope::E,
+            EntityKind::Function,
+            entity_id,
+            Some(profile_id),
+            reading_of(outcome(i)),
+        )?);
+    }
+    if let Some(s) = s {
+        let d = match (counts, s, e_unavailable) {
+            (Some(counts), Measurement::Available { value }, _) => {
+                Outcome::Value(counts[0] - value)
+            }
+            (Some(_), Measurement::Unknown { reason }, _) => {
+                Outcome::Unavailable(Availability::Unknown, *reason)
+            }
+            (None, _, Some((availability, reason))) => Outcome::Unavailable(availability, reason),
+            (None, _, None) => unreachable!("E is either counted or unavailable"),
+        };
+        values.push(build_metric(
+            "D_COMPLEXITY",
+            Scope::D,
+            EntityKind::Function,
+            entity_id,
+            Some(profile_id),
+            reading_of(d),
+        )?);
+    }
+    Ok(values)
+}
+
+/// ADR-016 値: a skipped arm is `not_applicable`; an unmatched or unresolved
+/// function is `unknown`; a profile that cannot be analyzed (missing header,
+/// unsupported flag, frontend error) is `not_available`.
+fn unavailable(reason: EffectiveUnavailableReason) -> (Availability, UnavailableReason) {
+    match reason {
+        EffectiveUnavailableReason::NotApplicable => (
+            Availability::NotApplicable,
+            UnavailableReason::NotApplicable,
+        ),
+        EffectiveUnavailableReason::UnmatchedFunction => {
+            (Availability::Unknown, UnavailableReason::UnmatchedFunction)
+        }
+        EffectiveUnavailableReason::UnresolvedEffectiveStructure => (
+            Availability::Unknown,
+            UnavailableReason::UnresolvedEffectiveStructure,
+        ),
+        EffectiveUnavailableReason::MissingHeader => {
+            (Availability::NotAvailable, UnavailableReason::MissingHeader)
+        }
+        EffectiveUnavailableReason::UnsupportedCompilerFlag => (
+            Availability::NotAvailable,
+            UnavailableReason::UnsupportedCompilerFlag,
+        ),
+        EffectiveUnavailableReason::FrontendError => {
+            (Availability::NotAvailable, UnavailableReason::FrontendError)
+        }
+    }
 }
 
 /// ADR-004: S_COMPLEXITY = 1 + branches + loops + conditions. The engine
@@ -380,6 +748,17 @@ fn metric(
     entity_id: String,
     reading: Reading,
 ) -> Result<MetricValue, AnalyzeError> {
+    build_metric(&metric_id, scope, entity_kind, &entity_id, None, reading)
+}
+
+fn build_metric(
+    metric_id: &str,
+    scope: Scope,
+    entity_kind: EntityKind,
+    entity_id: &str,
+    build_profile_id: Option<&str>,
+    reading: Reading,
+) -> Result<MetricValue, AnalyzeError> {
     let spec = lcm_core::catalog()
         .metrics
         .iter()
@@ -393,11 +772,11 @@ fn metric(
         )));
     }
     Ok(MetricValue {
-        metric_id,
+        metric_id: metric_id.to_owned(),
         scope,
         entity_kind,
-        entity_id,
-        build_profile_id: None,
+        entity_id: entity_id.to_owned(),
+        build_profile_id: build_profile_id.map(str::to_owned),
         value: reading.value,
         numerator: reading.numerator,
         denominator: reading.denominator,

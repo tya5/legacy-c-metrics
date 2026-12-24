@@ -1,3 +1,6 @@
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -85,7 +88,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 4);
+    assert_eq!(snapshot["snapshot_schema_version"], 5);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -111,7 +114,8 @@ fn analyze_prints_envelope_with_snapshot() {
     );
 }
 
-/// 契約: FR-011。`lcm analyze` がsource-onlyで出すmetric IDの集合は、カタログのimplementedの集合と一致する。
+/// 契約: FR-011。`lcm analyze` が出すmetric IDの集合は、カタログのimplementedの集合と一致する。
+/// ビルド構成がなければS/P、構成があれば関数ごとにE/Dが加わる（ADR-016）。
 #[test]
 fn emitted_metrics_equal_the_implemented_catalog_set() {
     let file_path = fixtures().join("../functions/ordinary.c");
@@ -191,7 +195,50 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         .filter(|metric| metric.catalog_status == lcm_core::CatalogStatus::Implemented)
         .map(|metric| metric.id.clone())
         .collect();
-    assert_eq!(emitted, implemented);
+    let effective = [
+        "E_COMPLEXITY",
+        "E_SOURCE",
+        "E_MACRO_BODY",
+        "E_BUILTIN_OR_GENERATED",
+        "E_UNRESOLVED",
+        "E_CONDITIONAL_ACTIVE_COUNT",
+        "D_COMPLEXITY",
+    ];
+    assert!(effective.iter().all(|id| implemented.contains(*id)));
+    let source_only: BTreeSet<String> = implemented
+        .iter()
+        .filter(|id| !effective.contains(&id.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(emitted, source_only);
+
+    // With a build profile each function also carries E and D.
+    let tree = capture_fixture::Fixture::new();
+    let entry = json!([{
+        "directory": root.canonicalize().unwrap().join("functions").to_str().unwrap(),
+        "file": "ordinary.c",
+        "arguments": ["clang", "-c", "ordinary.c"],
+    }]);
+    let database = tree.write("p/compile_commands.json", entry.to_string().as_bytes());
+    let profiled = analyze_ok(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--compile-commands",
+        database.to_str().unwrap(),
+    ]);
+    let file = &profiled["result"]["files"][0];
+    let mut all = emitted.clone();
+    for function in file["functions"].as_array().unwrap() {
+        for value in function["values"].as_array().unwrap() {
+            let id = value["metric_id"].as_str().unwrap();
+            if effective.contains(&id) {
+                assert_eq!(value["scope"], if id == "D_COMPLEXITY" { "D" } else { "E" });
+                assert_eq!(value["build_profile_id"], "p");
+                all.insert(id.to_owned());
+            }
+        }
+    }
+    assert_eq!(all, implemented);
 }
 
 /// 契約: docs/agent-integration.md §2.3。存在しないファイル、ルート外のファイル、

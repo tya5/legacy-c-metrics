@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
-    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue,
-    ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionOrigin, FunctionSnapshot,
+    MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, save_snapshot};
 use rusqlite::Connection;
@@ -62,6 +62,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         path: path.into(),
         input_hash: format!("sha256:{path}"),
         analysis_status: AnalysisStatus::Partial,
+        profiles: vec![],
         values,
         functions,
     }
@@ -71,6 +72,7 @@ fn snapshot() -> Snapshot {
     let function = FunctionSnapshot {
         id: "f-id".into(),
         name: "f".into(),
+        origin: FunctionOrigin::Source,
         source_range: SourceRange {
             start: [3, 1],
             end: [9, 2],

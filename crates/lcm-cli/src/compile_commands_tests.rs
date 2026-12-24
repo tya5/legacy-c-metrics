@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use super::{Input, parse, parse_spec, resolve_system_include, split_command};
 use crate::capture_fixture::Fixture;
 
+/// A resolved file and its argv.
+type Expected<'a> = (PathBuf, Vec<&'a str>);
+
 /// An absolute `directory` on every host, as a JSON string literal.
 fn dir_json(dir: &Path) -> String {
     serde_json::to_string(dir.to_str().unwrap()).unwrap()
@@ -15,30 +18,47 @@ fn dir_json(dir: &Path) -> String {
 fn database_entries_are_accepted_or_rejected_by_name() {
     let dir = std::env::temp_dir();
     let d = dir_json(&dir);
-    let accept: [(&str, String, Vec<PathBuf>); 4] = [
+    let accept: [(&str, String, Vec<Expected>); 4] = [
         (
             "arguments",
             format!(r#"[{{"directory":{d},"file":"a.c","arguments":["cc","-c","a.c"]}}]"#),
-            vec![dir.join("a.c")],
+            vec![(dir.join("a.c"), vec!["cc", "-c", "a.c"])],
         ),
         (
             "command with quotes, plus output",
             format!(
                 r#"[{{"directory":{d},"file":"a.c","command":"cc -DX=\"a b\" -c a.c","output":"a.o"}}]"#
             ),
-            vec![dir.join("a.c")],
+            vec![(dir.join("a.c"), vec!["cc", "-DX=a b", "-c", "a.c"])],
         ),
         (
             "file is resolved lexically against directory",
             format!(r#"[{{"directory":{d},"file":"s/../b/./a.c","arguments":["cc"]}}]"#),
-            vec![dir.join("b").join("a.c")],
+            vec![(dir.join("b").join("a.c"), vec!["cc"])],
         ),
         ("empty database", "[]".to_owned(), Vec::new()),
     ];
-    for (name, text, files) in accept {
+    for (name, text, expected) in accept {
         let database = parse(&text).unwrap_or_else(|err| panic!("{name}: {}", err.message));
-        assert_eq!(database.files, files, "{name}");
-        assert_eq!(database.entry_count, files.len(), "{name}");
+        let actual: Vec<_> = database
+            .entries
+            .iter()
+            .map(|entry| (entry.file.clone(), entry.arguments.clone()))
+            .collect();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(file, argv)| {
+                (
+                    file,
+                    argv.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "{name}");
+        assert!(
+            database.entries.iter().all(|entry| entry.directory == dir),
+            "{name}"
+        );
     }
 
     let entry = |keys: &str| format!("{{\"directory\":{d},\"file\":\"a.c\",{keys}}}");
@@ -200,7 +220,7 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
         input
             .profiles
             .iter()
-            .map(|p| (p.build_profile_id.as_str(), p.entry_count))
+            .map(|p| (p.id.as_str(), p.entry_count))
             .collect::<Vec<_>>(),
         [("two", 2), ("x", 2)]
     );

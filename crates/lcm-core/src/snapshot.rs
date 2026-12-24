@@ -17,7 +17,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 4;
+    pub const SCHEMA_VERSION: u32 = 5;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -49,16 +49,41 @@ pub struct FileSnapshot {
     /// 入力ファイル内容のSHA-256（`sha256:<hex>`）。
     pub input_hash: String,
     pub analysis_status: AnalysisStatus,
+    /// 構成ごとの解析記録。`Snapshot.profiles`と同じ順で、構成が無ければ空（ADR-016）。
+    pub profiles: Vec<FileProfile>,
     pub values: Vec<MetricValue>,
     pub functions: Vec<FunctionSnapshot>,
+}
+
+/// 1ファイルの1構成での解析記録（ADR-016）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FileProfile {
+    pub build_profile_id: String,
+    /// `not_analyzed`はこのファイルがその構成のデータベースにないこと。
+    pub analysis_status: AnalysisStatus,
+    /// 圧縮JSON配列としたargvのSHA-256（`sha256:<hex>`）。データベースにエントリがなければnull。
+    pub command_hash: Option<String>,
+    /// Clangが読んだ全ファイルの（パス、SHA-256）から作るSHA-256（`sha256:<hex>`）。エントリがなければnull。
+    pub dependency_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct FunctionSnapshot {
     pub id: String,
     pub name: String,
+    pub origin: FunctionOrigin,
     pub source_range: SourceRange,
     pub values: Vec<MetricValue>,
+}
+
+/// 関数レコードの由来（ADR-016）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FunctionOrigin {
+    /// 入力ソースの関数定義。S値と、構成ごとのE/D値を持つ。
+    Source,
+    /// ある構成の展開でだけ現れた関数（マクロ生成等）。その構成のE値だけを持つ。
+    EffectiveOnly,
 }
 
 /// 1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。
@@ -127,6 +152,9 @@ pub enum UnavailableReason {
     UnsupportedLanguageExtension,
     AmbiguousSourceRange,
     UnprovenSourceStructure,
+    UnresolvedEffectiveStructure,
+    UnmatchedFunction,
+    FrontendError,
     AnalysisLimitExceeded,
     MissingExternalEvidence,
     ToolNotInstalled,

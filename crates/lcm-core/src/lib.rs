@@ -7,6 +7,7 @@ pub use catalog::{
     AggregationClass, Catalog, CatalogStatus, MetricSpec, Phase, Scope, Unit, catalog,
 };
 pub use snapshot::{
-    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionSnapshot, MetricValue,
-    ProfileSnapshot, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
+    FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+    UnavailableReason,
 };

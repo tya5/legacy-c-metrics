@@ -132,8 +132,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     json!({}),
                 ));
             }
-            let mut result = analyze::run(root.as_deref(), &files)?;
-            result.snapshot.profiles = input.profiles;
+            let result = analyze::run(root.as_deref(), &files, &input)?;
             if let Some(db) = &db {
                 store(db, &result.snapshot)?;
             }

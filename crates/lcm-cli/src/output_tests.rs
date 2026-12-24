@@ -229,7 +229,7 @@ fn legacy_and_buffered_output_leave_different_prefixes_on_the_same_fault_sequenc
 // ADR-015 / agent-integration.md 2.1: one unchanged stdout envelope.
 #[test]
 fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
-    use crate::{analyze, capture_fixture::Fixture, ordered_output};
+    use crate::{analyze, capture_fixture::Fixture, compile_commands::Input, ordered_output};
 
     let tree = Fixture::new();
     let good = "z \u{65e5}\u{672c}.h";
@@ -247,8 +247,9 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
             Ok((mixed_path.clone(), "a.c".into())),
         ]
     };
-    let expected_complete = analyze::run_jobs(jobs().into_iter().take(1)).unwrap();
-    let mut expected_partial = analyze::run_jobs(jobs().into_iter()).unwrap();
+    let expected_complete =
+        analyze::run_jobs(jobs().into_iter().take(1), &Input::default()).unwrap();
+    let mut expected_partial = analyze::run_jobs(jobs().into_iter(), &Input::default()).unwrap();
     let complete = analyze::run_list_jobs(jobs().into_iter().take(1)).unwrap();
     let partial = analyze::run_list_jobs(jobs().into_iter()).unwrap();
     assert!(complete.diagnostics().is_empty());

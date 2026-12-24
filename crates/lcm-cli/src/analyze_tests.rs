@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Engine, project_source};
+use super::{Engine, project_source_with};
 use crate::capture_fixture::Fixture;
 
 /// ADR-001/004/006: the display name keys S/P.
@@ -14,8 +14,13 @@ fn source_projection_of_bom_crlf_arms() {
     let tree = Fixture::new();
     let file = tree.write(DISPLAY, bytes);
     let engine = Engine::load().unwrap();
-    let (file, diagnostics) =
-        project_source(DISPLAY.into(), engine.analyze_source_only(&file).unwrap()).unwrap();
+    let (file, diagnostics) = project_source_with(
+        DISPLAY.into(),
+        engine.analyze_source_only(&file).unwrap(),
+        str::to_owned,
+        Vec::new(),
+    )
+    .unwrap();
     let (file, diagnostics) = (json!(file), json!(diagnostics));
     assert_eq!(file["path"], DISPLAY);
     assert_eq!(file["analysis_status"], "partial");
@@ -78,6 +83,7 @@ fn source_projection_of_bom_crlf_arms() {
     assert_eq!(
         diagnostics,
         json!([{
+            "build_profile_id": null,
             "severity": "warning",
             "code": "source_complexity_unproven_syntax",
             "message": "Cannot prove S_COMPLEXITY for this function's source syntax",
