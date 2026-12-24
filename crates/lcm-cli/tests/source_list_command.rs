@@ -51,10 +51,7 @@ fn explicit_list_uses_root_not_document_parent_and_keeps_existing_projection_byt
         "root/z 日本.h",
         b"int kept(void) { if (1) return 1; return 0; }\r\n",
     );
-    tree.write(
-        "root/a.c",
-        b"int second(void) { __extension__ (0); return 0; }",
-    );
+    tree.write("root/a.c", b"int second(void) { ({ 0; }); return 0; }");
     tree.write("lists/order.txt", "./z 日本.h\r\n./a.c".as_bytes());
     let list_args = ["--root", "root", "--source-list", "lists/order.txt"];
     let argv = ["--root", "root", "root/z 日本.h", "root/a.c"];

@@ -22,9 +22,10 @@ are for unexpanded GNU C17 tokens, not compiled configurations.
 - `unknown.c`: the shared `while` is either a standalone loop or the do tail;
   the `case` has no provable switch on some independently scanned paths; the
   shared `&&` is binary or a GNU label address. All three are unknown even
-  though #12 establishes each function's range. `T` declarations and casts,
-  statement expressions, complex declarators, and an incomplete `do` are
-  deliberately not proved; `kept` remains **1**. The first function spans
+  though #12 establishes each function's range. Typedef-name declarations
+  and complex declarators are opaque runs (ADR-018) and give **2**
+  (`typedef_decl`, `complex_declarator`); typedef casts, statement
+  expressions and an incomplete `do` are still unknown; `kept` remains **1**. The first function spans
   lines 1–7, the second 9–19, the third 21–29. No new public diagnostics.
 - `operand_context.c` (issue #15 review): an unsupported GNU `__extension__`
   prefix cannot be a left operand for binary `&&`; this function is unknown.

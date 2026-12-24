@@ -31,10 +31,11 @@ enum class Role {
   Return,
   DoTail,
   LabelAddress,
-  GenericDefault,
   UnownedLabel
 };
 
+// ADR-018: only control structure is proven. Every other statement is an
+// opaque Run up to its `;`, and every balanced delimiter inside it a Group.
 enum class Kind {
   Block,
   Statement,
@@ -47,62 +48,47 @@ enum class Kind {
   DoBody,
   DoSemi,
   LabelColon,
-  LabelOrExpr,
-  GotoTarget,
-  Semicolon,
+  LabelOrRun,
   OpenHeader,
-  DeclSpec,
-  DeclPointer,
-  DeclName,
-  DeclInit,
-  DeclDone,
-  GenericOpen,
-  GenericType,
-  GenericColon,
-  Expr
+  Run,
+  Group
 };
 
 enum class End {
+  // A Run ends at its own delimiter; a Group at its closing delimiter.
   Semi,
-  Return,
-  Condition,
-  DoCondition,
-  ForInit,
-  ForTest,
-  ForStep,
   Case,
-  Group,
-  Call,
-  Subscript,
-  Initializer,
-  DeclValue,
-  GenericControl,
-  GenericValue
+  Condition,
+  ForHeader,
+  DoCondition,
+  Paren,
+  Square,
+  Brace
 };
 
+// What the previous token of a Run or Group was. This is the only evidence
+// used to tell `&&` from a GNU label address `&&label`: it is not an
+// expression grammar.
 enum class Expect {
   Start,
-  Child,
-  Operand,
+  Operator,
   Value,
+  // The group so far holds one plain identifier: `(x)`, a cast or a group.
   SingleName,
+  // A closed `(name)`: a cast followed by `&&label` or a binary `&&`.
   MaybeCast,
-  LabelTarget,
-  Member,
   SizeOperand,
-  TypeName,
-  CastOperand,
-  MissingMiddle,
-  String
+  // Only builtin type words so far inside `(`: a cast or `sizeof (type)`.
+  TypeName
 };
 
-// An Expr tracks only local delimiter, ternary and operand evidence. It is
-// not an AST, a precedence evaluator or a C type/name environment.
 struct Frame {
   Kind kind;
   End end = End::Semi;
   Expect expect = Expect::Start;
   size_t questions = 0;
+  // Group: a call or the operand of `sizeof`, so closing it never yields a
+  // cast evidence.
   bool flag = false;
   bool typeSeen = false;
 
@@ -132,31 +118,10 @@ bool qualifier(llvm::StringRef word) {
   return word == "const" || word == "volatile" || word == "restrict";
 }
 
-bool declWord(llvm::StringRef word) {
+bool controlWord(llvm::StringRef word) {
   return llvm::StringSwitch<bool>(word)
-      .Cases("auto", "static", "extern", "register", "_Thread_local", true)
+      .Cases("if", "else", "for", "while", "do", "switch", "case", true)
       .Default(false);
-}
-
-bool name(const SourceToken &token) {
-  if (token.kind != tok::raw_identifier || typeWord(token.spelling) ||
-      qualifier(token.spelling) || declWord(token.spelling))
-    return false;
-  return !llvm::StringSwitch<bool>(token.spelling)
-              .Cases("if", "else", "for", "while", "do", "switch", "case",
-                     "default", true)
-              .Cases("return", "goto", "break", "continue", "sizeof",
-                     "_Alignof", true)
-              .Cases("_Generic", "struct", "union", "enum", "typedef",
-                     "_Atomic", true)
-              .Cases("inline", "_Noreturn", "_Static_assert", "_Alignas", true)
-              .Cases("asm", "__asm__", "__asm", "__attribute__", "__attribute",
-                     true)
-              // Unsupported GNU syntax is not an ordinary identifier. In
-              // particular __extension__ must not supply a left operand.
-              .Cases("__typeof__", "__typeof", "typeof", "__label__",
-                     "__extension__", true)
-              .Default(false);
 }
 
 bool stringLiteral(tok::TokenKind kind) {
@@ -188,42 +153,13 @@ bool literal(tok::TokenKind kind) {
 
 bool operandDone(Expect expect) {
   return expect == Expect::Value || expect == Expect::SingleName ||
-         expect == Expect::MaybeCast || expect == Expect::String;
+         expect == Expect::MaybeCast;
 }
 
-bool binary(tok::TokenKind kind) {
-  switch (kind) {
-  case tok::plus:
-  case tok::minus:
-  case tok::star:
-  case tok::slash:
-  case tok::percent:
-  case tok::amp:
-  case tok::pipe:
-  case tok::caret:
-  case tok::less:
-  case tok::greater:
-  case tok::lessless:
-  case tok::greatergreater:
-  case tok::lessequal:
-  case tok::greaterequal:
-  case tok::equalequal:
-  case tok::exclaimequal:
-  case tok::equal:
-  case tok::plusequal:
-  case tok::minusequal:
-  case tok::starequal:
-  case tok::slashequal:
-  case tok::percentequal:
-  case tok::ampequal:
-  case tok::pipeequal:
-  case tok::caretequal:
-  case tok::lesslessequal:
-  case tok::greatergreaterequal:
-    return true;
-  default:
-    return false;
-  }
+tok::TokenKind closerOf(End end) {
+  return end == End::Paren    ? tok::r_paren
+         : end == End::Square ? tok::r_square
+                              : tok::r_brace;
 }
 
 class Scanner {
@@ -373,19 +309,11 @@ private:
     return true;
   }
 
-  bool pushOperand(State &state, Frame child) {
-    assert(state.back().kind == Kind::Expr);
-    // The child is already specialized for its role (call/group, sizeof,
-    // etc.). Every successful close overwrites the parent's expectation,
-    // so do not distinguish suspended parents by that dead information.
-    state.back().expect = Expect::Child;
+  // The parent expectation is overwritten when the child closes, so a
+  // suspended parent never distinguishes states by dead information.
+  bool pushChild(State &state, Frame child) {
+    state.back().expect = Expect::Operator;
     return push(state, child);
-  }
-
-  static void acceptOperand(State &state, Expect result) {
-    assert(state.back().kind == Kind::Expr &&
-           state.back().expect == Expect::Child);
-    state.back().expect = result;
   }
 
   void pop(State &state) {
@@ -461,11 +389,7 @@ private:
   }
 
   bool step(State &state, const SourceToken &token, Role &role);
-  bool expression(State &state, const SourceToken &token, Role &role);
-  bool declarationEnd(State &state, tok::TokenKind kind);
-  bool startExpr(State &state, End end) {
-    return push(state, {Kind::Expr, end});
-  }
+  bool opaque(State &state, const SourceToken &token, Role &role);
   bool hasSwitch(const State &state) const {
     return std::any_of(state.rbegin(), state.rend(), [](const Frame &f) {
       // This is only queried at statement entry, never inside a header.
@@ -482,18 +406,6 @@ private:
   ComplexityFailureKind failure = ComplexityFailureKind::UnprovenSyntax;
 };
 
-bool Scanner::declarationEnd(State &state, tok::TokenKind kind) {
-  const auto end = state.back().end;
-  if (kind == tok::comma) {
-    state.back() = {Kind::DeclPointer, end};
-    return true;
-  }
-  if (kind != tok::semi)
-    return false;
-  pop(state);
-  return end != End::ForInit || startExpr(state, End::ForTest);
-}
-
 bool Scanner::step(State &state, const SourceToken &token, Role &role) {
   const auto kind = token.kind;
   const auto word = token.spelling;
@@ -509,9 +421,14 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
       }
       if (!push(state, {Kind::Statement}))
         return false;
-      state.back().flag = true; // declarations are allowed as block items only
       continue;
     case Kind::Statement:
+      if (kind == tok::r_brace && state.size() >= 2 &&
+          state[state.size() - 2].kind == Kind::Block) {
+        // A label at the end of a block (C23, GNU): no statement follows.
+        pop(state);
+        continue;
+      }
       if (kind == tok::l_brace) {
         frame = {Kind::Block};
         return true;
@@ -546,7 +463,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
         role = word == "for" ? Role::For : Role::While;
         frame = {Kind::LoopBody};
         return push(state, {Kind::OpenHeader, role == Role::For
-                                                  ? End::ForInit
+                                                  ? End::ForHeader
                                                   : End::Condition});
       }
       if (word == "case" || word == "default") {
@@ -556,47 +473,35 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
         }
         if (word == "case") {
           role = Role::Case;
-          frame = {Kind::Expr, End::Case};
+          frame = {Kind::Run, End::Case};
         } else {
           role = Role::Default;
           frame = {Kind::LabelColon};
         }
         return true;
       }
-      if (word == "return") {
-        role = Role::Return;
-        frame = {Kind::Expr, End::Return};
+      if (word == "else")
+        return false; // no `if` to continue
+      if (kind == tok::raw_identifier && !controlWord(word) &&
+          word != "return" && word != "sizeof" && word != "__extension__" &&
+          !typeWord(word) && !qualifier(word)) {
+        frame = {Kind::LabelOrRun};
         return true;
       }
-      if (word == "goto") {
-        frame = {Kind::GotoTarget};
-        return true;
-      }
-      if (word == "break" || word == "continue") {
-        frame = {Kind::Semicolon};
-        return true;
-      }
-      if (frame.flag && (typeWord(word) || qualifier(word) || declWord(word))) {
-        frame = {Kind::DeclSpec, End::Semi};
-        continue;
-      }
-      if (name(token)) {
-        frame = {Kind::LabelOrExpr};
-        return true;
-      }
-      frame = {Kind::Expr, End::Semi};
+      frame = {Kind::Run, End::Semi};
       continue;
-    case Kind::LabelOrExpr:
+    case Kind::LabelOrRun:
       if (kind == tok::colon) {
         frame = {Kind::Statement};
         return true;
       }
-      frame = {Kind::Expr, End::Semi, Expect::Value};
+      frame = {Kind::Run, End::Semi, Expect::Value};
       continue;
     case Kind::OpenHeader:
       if (kind != tok::l_paren)
         return false;
-      frame.kind = Kind::Expr;
+      frame.kind = Kind::Run;
+      frame.expect = Expect::Start;
       return true;
     case Kind::MaybeElse:
       if (word == "else") {
@@ -617,306 +522,174 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
       frame = {Kind::DoSemi};
       return push(state, {Kind::OpenHeader, End::DoCondition});
     case Kind::DoSemi:
-    case Kind::Semicolon:
       if (kind != tok::semi)
         return false;
       pop(state);
       return true;
-    case Kind::GotoTarget:
-      if (kind == tok::star) {
-        frame = {Kind::Expr, End::Semi};
-        return true;
-      }
-      if (!name(token))
-        return false;
-      frame = {Kind::Semicolon};
-      return true;
-    case Kind::DeclSpec:
-      if (typeWord(word)) {
-        frame.flag = true;
-        return true;
-      }
-      if (qualifier(word) || declWord(word))
-        return true;
-      if (!frame.flag)
-        return false;
-      frame = {Kind::DeclPointer, frame.end};
-      continue;
-    case Kind::DeclPointer:
-      if (kind == tok::star) {
-        frame.flag = true;
-        return true;
-      }
-      if (frame.flag && qualifier(word))
-        return true;
-      if (!name(token))
-        return false;
-      frame = {Kind::DeclName, frame.end};
-      return true;
-    case Kind::DeclName:
-      if (kind == tok::equal) {
-        frame.kind = Kind::DeclInit;
-        return true;
-      }
-      return declarationEnd(state, kind);
-    case Kind::DeclInit:
-      frame.kind = Kind::DeclDone;
-      if (kind == tok::l_brace)
-        return startExpr(state, End::Initializer);
-      if (!startExpr(state, End::DeclValue))
-        return false;
-      continue;
-    case Kind::DeclDone:
-      return declarationEnd(state, kind);
-    case Kind::GenericOpen:
-      if (kind != tok::l_paren)
-        return false;
-      frame = {Kind::Expr, End::GenericControl};
-      return true;
-    case Kind::GenericType:
-      if (word == "default" && !frame.flag && frame.expect == Expect::Start) {
-        role = Role::GenericDefault;
-        frame = {Kind::GenericColon};
-        return true;
-      }
-      if (typeWord(word)) {
-        frame.flag = true;
-        frame.expect = Expect::TypeName;
-        return true;
-      }
-      if (qualifier(word)) {
-        frame.expect = Expect::TypeName;
-        return true;
-      }
-      if (kind == tok::star && frame.flag)
-        return true;
-      if (!frame.flag || kind != tok::colon)
-        return false;
-      frame = {Kind::Expr, End::GenericValue};
-      return true;
     case Kind::LabelColon:
-    case Kind::GenericColon:
       if (kind != tok::colon)
         return false;
-      frame = frame.kind == Kind::LabelColon
-                  ? Frame{Kind::Statement}
-                  : Frame{Kind::Expr, End::GenericValue};
+      frame = {Kind::Statement};
       return true;
-    case Kind::Expr:
-      if (frame.end == End::ForInit && frame.expect == Expect::Start &&
-          (typeWord(word) || qualifier(word) || declWord(word))) {
-        frame = {Kind::DeclSpec, End::ForInit};
-        continue;
+    case Kind::Run:
+      switch (frame.end) {
+      case End::Semi:
+        if (kind == tok::semi) {
+          pop(state);
+          return true;
+        }
+        if (kind == tok::r_brace && state.size() >= 2 &&
+            state[state.size() - 2].kind == Kind::Block) {
+          // The last statement of a block may lack its `;` (a macro call).
+          pop(state);
+          continue;
+        }
+        break;
+      case End::Case:
+        if (kind == tok::colon) {
+          if (frame.questions != 0) {
+            --frame.questions;
+            --held;
+            frame.expect = Expect::Operator;
+            return true;
+          }
+          pop(state);
+          return push(state, {Kind::Statement});
+        }
+        break;
+      case End::Condition:
+      case End::ForHeader:
+      case End::DoCondition:
+        if (kind == tok::r_paren) {
+          const auto end = frame.end;
+          pop(state);
+          return end == End::DoCondition || push(state, {Kind::Statement});
+        }
+        if (kind == tok::semi && frame.end == End::ForHeader) {
+          frame.expect = Expect::Start;
+          return true;
+        }
+        break;
+      default:
+        break;
       }
-      return expression(state, token, role);
+      return opaque(state, token, role);
+    case Kind::Group:
+      return opaque(state, token, role);
     }
   }
   return false;
 }
 
-bool Scanner::expression(State &state, const SourceToken &token, Role &role) {
+// One token of an opaque run or a delimiter group (ADR-018). Nothing is
+// checked except what the counted points need: `?`, `&&`/`||`, `return`,
+// delimiter balance and the absence of statements that this scan would have
+// to prove (control keywords, GNU statement expressions).
+bool Scanner::opaque(State &state, const SourceToken &token, Role &role) {
   auto &frame = state.back();
-  const auto end = frame.end;
-  const auto expect = frame.expect;
-  assert(expect != Expect::Child);
   const auto kind = token.kind;
   const auto word = token.spelling;
-  const bool done = operandDone(expect);
+  const bool group = frame.kind == Kind::Group;
+  const bool done = operandDone(frame.expect);
 
-  if (expect == Expect::LabelTarget || expect == Expect::Member) {
-    if (!name(token))
-      return false;
-    frame.expect = Expect::Value;
-    return true;
-  }
-  if (end == End::Group &&
-      (expect == Expect::TypeName ||
-       (expect == Expect::Start && (typeWord(word) || qualifier(word))))) {
-    if (typeWord(word)) {
-      frame.expect = Expect::TypeName;
-      // TypeName syntax is only supported when a builtin type is witnessed.
-      // The flag remains reserved for the enclosing sizeof-like operator.
-      frame.typeSeen = true;
-      return true;
+  if (group && kind == closerOf(frame.end)) {
+    Expect result = Expect::Value;
+    if (frame.end == End::Paren) {
+      if (frame.expect == Expect::TypeName && frame.typeSeen)
+        result = frame.flag ? Expect::Value : Expect::Operator;
+      else if (frame.expect == Expect::SingleName && !frame.flag)
+        result = Expect::MaybeCast;
     }
-    if (qualifier(word) || (kind == tok::star && frame.typeSeen)) {
-      frame.expect = Expect::TypeName;
-      return true;
-    }
-    if (kind != tok::r_paren || !frame.typeSeen)
-      return false;
-    const bool size = frame.flag;
     pop(state);
-    acceptOperand(state, size ? Expect::Value : Expect::CastOperand);
+    state.back().expect = result;
     return true;
   }
+  if (kind == tok::r_paren || kind == tok::r_square || kind == tok::r_brace)
+    return false;
 
-  if (kind == tok::colon && frame.questions != 0) {
-    if (!done && expect != Expect::MissingMiddle)
-      return false;
-    --frame.questions;
-    --held;
-    frame.expect = Expect::Operand;
-    return true;
-  }
-
-  if (frame.questions == 0) {
-    if (kind == tok::semi) {
-      switch (end) {
-      case End::Semi:
-      case End::Return:
-      case End::ForInit:
-      case End::ForTest:
-      case End::DeclValue:
-        if (!done && !(expect == Expect::Start &&
-                       (end == End::Return || end == End::ForInit ||
-                        end == End::ForTest)))
-          return false;
-        pop(state);
-        if (end == End::ForInit)
-          return startExpr(state, End::ForTest);
-        if (end == End::ForTest)
-          return startExpr(state, End::ForStep);
-        if (end == End::DeclValue)
-          return declarationEnd(state, kind);
-        return true;
-      default:
-        return false;
-      }
-    }
-    if (kind == tok::r_paren) {
-      if (end == End::Condition || end == End::DoCondition ||
-          end == End::ForStep) {
-        if (!done && !(end == End::ForStep && expect == Expect::Start))
-          return false;
-        pop(state);
-        return end == End::DoCondition || push(state, {Kind::Statement});
-      }
-      if (end != End::Group && end != End::Call && end != End::GenericValue)
-        return false;
-      if (!done && !(end == End::Call && expect == Expect::Start))
-        return false;
-      const bool maybeCast =
-          end == End::Group && !frame.flag && expect == Expect::SingleName;
-      pop(state);
-      acceptOperand(state, maybeCast ? Expect::MaybeCast : Expect::Value);
+  if (kind == tok::raw_identifier) {
+    if (word == "default" && group && frame.end == End::Paren) {
+      frame.expect = Expect::Operator; // _Generic association
       return true;
     }
-    if ((kind == tok::r_square && end == End::Subscript) ||
-        (kind == tok::r_brace && end == End::Initializer)) {
-      if (!done &&
-          !(end == End::Initializer && expect == Expect::Start && frame.flag))
-        return false;
-      pop(state);
-      if (state.back().kind == Kind::Expr)
-        acceptOperand(state, Expect::Value);
+    if (controlWord(word) || word == "default")
+      return false; // a control structure inside an opaque run
+    if (word == "return") {
+      role = Role::Return;
+      frame.expect = Expect::Operator;
       return true;
     }
-    if (kind == tok::colon && end == End::Case) {
-      if (!done)
-        return false;
-      pop(state);
-      return push(state, {Kind::Statement});
-    }
-    if (kind == tok::comma &&
-        (end == End::GenericControl || end == End::GenericValue)) {
-      if (!done)
-        return false;
-      frame = {Kind::GenericType};
+    if (word == "sizeof" || word == "_Alignof") {
+      frame.expect = Expect::SizeOperand;
       return true;
     }
-    if (kind == tok::comma && end == End::DeclValue) {
-      if (!done)
-        return false;
-      pop(state);
-      return declarationEnd(state, kind);
+    if (word == "__extension__") {
+      // Unsupported GNU prefix: neither a left operand nor evidence against
+      // one, so a following `&&` cannot be classified.
+      frame.expect = Expect::MaybeCast;
+      return true;
     }
-  }
-
-  if (kind == tok::ampamp) {
-    if (expect == Expect::MaybeCast)
-      return false; // `(T) &&label`: requires type-name evidence.
-    role = done ? Role::And : Role::LabelAddress;
-    frame.expect = done ? Expect::Operand : Expect::LabelTarget;
-    return true;
-  }
-  if (kind == tok::pipepipe || kind == tok::question) {
-    if (!done)
-      return false;
-    if (kind == tok::question) {
-      if (!reserve(1))
-        return false;
-      ++frame.questions;
-      frame.expect = Expect::MissingMiddle;
-      role = Role::Ternary;
-    } else {
-      frame.expect = Expect::Operand;
-      role = Role::Or;
+    if (group && frame.end == End::Paren &&
+        (frame.expect == Expect::Start || frame.expect == Expect::TypeName) &&
+        (typeWord(word) || qualifier(word))) {
+      frame.expect = Expect::TypeName;
+      frame.typeSeen |= typeWord(word);
+      return true;
     }
-    return true;
-  }
-  if (kind == tok::l_paren) {
-    Frame group{Kind::Expr, done ? End::Call : End::Group};
-    group.flag = expect == Expect::SizeOperand;
-    return pushOperand(state, group);
-  }
-  if (kind == tok::l_square && done)
-    return pushOperand(state, {Kind::Expr, End::Subscript});
-  if (kind == tok::l_brace) {
-    if (expect == Expect::CastOperand ||
-        (end == End::Initializer && expect == Expect::Start))
-      return pushOperand(state, {Kind::Expr, End::Initializer});
-    return false; // e.g. a GNU statement expression requires a statement parser
-                  // here.
-  }
-  if (kind == tok::comma) {
-    if (!done || (end == End::Case && frame.questions == 0))
-      return false;
-    if (end == End::Initializer && frame.questions == 0) {
-      frame.expect = Expect::Start;
-      frame.flag = true; // trailing comma permitted only after an element
-    } else {
-      frame.expect = Expect::Operand;
-    }
-    return true;
-  }
-  if ((kind == tok::period || kind == tok::arrow) && done) {
-    frame.expect = Expect::Member;
-    return true;
-  }
-  if (kind == tok::plusplus || kind == tok::minusminus) {
-    if (expect == Expect::MaybeCast)
-      return false; // no proof of prefix versus postfix after `(T)`
-    frame.expect = done ? Expect::Value : Expect::Operand;
-    return true;
-  }
-  if (done && binary(kind)) {
-    frame.expect = Expect::Operand;
-    return true;
-  }
-  if (!done &&
-      (kind == tok::plus || kind == tok::minus || kind == tok::amp ||
-       kind == tok::star || kind == tok::exclaim || kind == tok::tilde)) {
-    frame.expect = Expect::Operand;
-    return true;
-  }
-  if (!done && word == "sizeof") {
-    frame.expect = Expect::SizeOperand;
-    return true;
-  }
-  if (!done && word == "_Generic")
-    return pushOperand(state, {Kind::GenericOpen});
-  if (stringLiteral(kind) && (!done || expect == Expect::String)) {
-    frame.expect = Expect::String;
-    return true;
-  }
-  if (!done && (name(token) || literal(kind))) {
-    frame.expect = end == End::Group && expect == Expect::Start && name(token)
+    frame.expect = group && frame.end == End::Paren &&
+                           frame.expect == Expect::Start
                        ? Expect::SingleName
                        : Expect::Value;
     return true;
   }
-  return false;
+  if (kind == tok::star && frame.expect == Expect::TypeName && frame.typeSeen)
+    return true;
+
+  switch (kind) {
+  case tok::ampamp:
+    if (frame.expect == Expect::MaybeCast)
+      return false; // `(T) &&label` or `(x) && y`: no proof which
+    role = done ? Role::And : Role::LabelAddress;
+    frame.expect = Expect::Operator;
+    return true;
+  case tok::pipepipe:
+    role = Role::Or;
+    frame.expect = Expect::Operator;
+    return true;
+  case tok::question:
+    role = Role::Ternary;
+    if (!group && frame.end == End::Case) {
+      if (!reserve(1))
+        return false;
+      ++frame.questions;
+    }
+    frame.expect = Expect::Operator;
+    return true;
+  case tok::l_paren: {
+    Frame child{Kind::Group, End::Paren};
+    child.flag = done || frame.expect == Expect::SizeOperand;
+    return pushChild(state, child);
+  }
+  case tok::l_square:
+    return pushChild(state, {Kind::Group, End::Square});
+  case tok::l_brace:
+    if (group && frame.end == End::Paren && frame.expect == Expect::Start)
+      return false; // GNU statement expression: statements to prove
+    return pushChild(state, {Kind::Group, End::Brace});
+  case tok::semi:
+    if (!group)
+      return false;
+    frame.expect = Expect::Start;
+    return true;
+  case tok::plusplus:
+  case tok::minusminus:
+    frame.expect = done ? Expect::Value : Expect::Operator;
+    return true;
+  default:
+    frame.expect = literal(kind) || stringLiteral(kind) ? Expect::Value
+                                                         : Expect::Operator;
+    return true;
+  }
 }
 
 } // namespace

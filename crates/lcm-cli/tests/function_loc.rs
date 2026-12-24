@@ -301,16 +301,11 @@ fn equivalent_headers_and_balanced_recovery_preserve_later_definitions() {
 #[test]
 fn differing_inner_brace_roles_can_have_a_common_outer_range() {
     let envelope = analyze(&["brace_roles.c"]);
-    assert_eq!(envelope["status"], "partial");
-    let diagnostics = envelope["diagnostics"].as_array().unwrap();
-    assert_eq!(diagnostics.len(), 3);
-    assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic["code"] == "source_complexity_unproven_syntax")
-    );
+    // ADR-018: braces with differing roles are opaque runs, so S is proven.
+    assert_eq!(envelope["status"], "complete");
+    assert_eq!(envelope["diagnostics"].as_array().unwrap().len(), 0);
     let file = &envelope["result"]["files"][0];
-    assert_eq!(file["analysis_status"], "partial");
+    assert_eq!(file["analysis_status"], "complete");
     let records = functions(file);
     let expected = [
         ("different_roles", 1, 9),
@@ -328,9 +323,6 @@ fn differing_inner_brace_roles_can_have_a_common_outer_range() {
             function_metric(record, "FUNCTION_LOC")["value"],
             last - first + 1
         );
-        assert_eq!(
-            function_metric(record, "S_COMPLEXITY")["availability"],
-            "unknown"
-        );
+        assert_eq!(function_metric(record, "S_COMPLEXITY")["value"], 1);
     }
 }

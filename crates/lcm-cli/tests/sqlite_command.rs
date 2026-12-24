@@ -16,10 +16,7 @@ fn tree() -> Fixture {
         "root/a.c",
         b"int first(int a) {\n  if (a) return 1;\n  return 0;\n}\nint second(void) { return 2; }\n",
     );
-    tree.write(
-        "root/b.c",
-        b"int third(void) { __extension__ (0); return 0; }\n",
-    );
+    tree.write("root/b.c", b"int third(void) { ({ 0; }); return 0; }\n");
     tree.write("list.txt", b"a.c\nb.c\n");
     let root = serde_json::to_string(tree.0.join("root").to_str().unwrap()).unwrap();
     tree.write(

@@ -10,7 +10,7 @@ use crate::capture_fixture::Fixture;
 fn source_projection_of_bom_crlf_arms() {
     const DISPLAY: &str = "proj/arms.c";
     let bytes = b"\xef\xbb\xbf#if FLAG\r\nint both(void) { if (1) return 1; return 0; }\r\n\
-                  #else\r\nint both(void) { __extension__ (0); return 0; }\r\n#endif";
+                  #else\r\nint both(void) { ({ 0; }); return 0; }\r\n#endif";
     let tree = Fixture::new();
     let file = tree.write(DISPLAY, bytes);
     let engine = Engine::load().unwrap();
@@ -27,7 +27,7 @@ fn source_projection_of_bom_crlf_arms() {
     assert_eq!(file["analysis_status"], "partial");
     assert_eq!(
         file["input_hash"],
-        "sha256:fdf0dde420b713e7f0bc7c7cdb3db129a2f3f17ba26809dd7c8aea075379ff3f"
+        "sha256:000b8f63d4b9be7a1e9dfe90637b5eba18cbb7cf5188e2df3400bd68237480eb"
     );
     let functions = file["functions"].as_array().unwrap();
     assert_eq!(functions.len(), 2);
@@ -41,7 +41,7 @@ fn source_projection_of_bom_crlf_arms() {
         (
             &functions[1],
             [4, 1],
-            [4, 47],
+            [4, 38],
             r#"["proj/arms.c",[4,1],"int both ( void )",[[3,1]]]"#,
         ),
     ] {
@@ -90,7 +90,7 @@ fn source_projection_of_bom_crlf_arms() {
             "code": "source_complexity_unproven_syntax",
             "message": "Cannot prove S_COMPLEXITY for this function's source syntax",
             "path": DISPLAY,
-            "source_range": {"start": [4, 18], "end": [4, 30]}
+            "source_range": {"start": [4, 19], "end": [4, 19]}
         }])
     );
 }

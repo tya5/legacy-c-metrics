@@ -239,7 +239,7 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
     );
     let mixed_path = tree.write(
         "a.c",
-        b"int third(void) { __extension__ (0); return 0; }\nint fourth(void) { __extension__ (1); return 0; }\n",
+        b"int third(void) { ({ 0; }); return 0; }\nint fourth(void) { ({ 1; }); return 0; }\n",
     );
     let jobs = || {
         [

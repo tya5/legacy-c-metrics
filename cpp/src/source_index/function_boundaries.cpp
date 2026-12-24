@@ -534,6 +534,18 @@ private:
     return OpenerContext::Plain;
   }
 
+  // The members of an aggregate are not part of the declaration that the
+  // header describes, only its braces are. Keeping them would make every
+  // `#if`-guarded member a distinct state, and forking outside a function
+  // body is never needed (ADR-018).
+  static bool insideAggregate(const State &state, tok::TokenKind kind) {
+    for (size_t k = 0; k < state.frames.size(); ++k)
+      if (state.frames[k].role == Role::Aggregate)
+        return !(k + 1 == state.frames.size() &&
+                 kind == state.frames[k].closing);
+    return false;
+  }
+
   void token(State &state, size_t i, bool atTopLevel,
              std::optional<size_t> &opened) {
     const auto &sourceToken = tokens[i];
@@ -580,7 +592,8 @@ private:
       }
     } else {
       brace = innerBrace(state);
-      if (!state.body && !state.initializer && !state.recoveryStart)
+      if (!state.body && !state.initializer && !state.recoveryStart &&
+          !insideAggregate(state, kind))
         state.header.push_back(i);
     }
 

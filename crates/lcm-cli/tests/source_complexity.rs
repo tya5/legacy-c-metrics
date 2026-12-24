@@ -76,16 +76,18 @@ fn unproven_source_is_partial_without_erasing_independent_values() {
     let functions = affected["functions"].as_array().unwrap();
     assert_eq!(functions.len(), 9);
     let warnings = envelope["diagnostics"].as_array().unwrap();
-    assert_eq!(warnings.len(), 8);
+    assert_eq!(warnings.len(), 6);
+    let mut warned = 0;
     for (i, (name, start, end, at)) in [
-        ("varying_while", [1, 1], [7, 1], [6, 5]),
-        ("varying_case", [9, 1], [19, 1], [16, 9]),
-        ("varying_and", [21, 1], [29, 1], [27, 5]),
-        ("typedef_decl", [31, 1], [31, 42], [31, 30]),
-        ("typedef_cast", [32, 1], [32, 57], [32, 38]),
-        ("statement_expr", [33, 1], [33, 58], [33, 37]),
-        ("complex_declarator", [34, 1], [34, 60], [34, 39]),
-        ("incomplete_do", [35, 1], [35, 37], [35, 37]),
+        ("varying_while", [1, 1], [7, 1], Some([6, 5])),
+        ("varying_case", [9, 1], [19, 1], Some([16, 9])),
+        ("varying_and", [21, 1], [29, 1], Some([27, 5])),
+        // ADR-018: a typedef-name declaration is an opaque run.
+        ("typedef_decl", [31, 1], [31, 42], None),
+        ("typedef_cast", [32, 1], [32, 57], Some([32, 38])),
+        ("statement_expr", [33, 1], [33, 58], Some([33, 37])),
+        ("complex_declarator", [34, 1], [34, 60], None),
+        ("incomplete_do", [35, 1], [35, 37], Some([35, 37])),
     ]
     .into_iter()
     .enumerate()
@@ -101,8 +103,13 @@ fn unproven_source_is_partial_without_erasing_independent_values() {
             metric(function, "FUNCTION_LOC")["availability"],
             "available"
         );
+        let Some(at) = at else {
+            assert_s(function, json!(2), None);
+            continue;
+        };
         assert_s(function, Value::Null, Some("unproven_source_structure"));
-        let warning = &warnings[i];
+        let warning = &warnings[warned];
+        warned += 1;
         assert_eq!(warning["severity"], "warning");
         assert_eq!(warning["path"], "unknown.c");
         assert_eq!(warning["source_range"]["start"], json!(at));
