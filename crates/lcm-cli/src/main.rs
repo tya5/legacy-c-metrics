@@ -35,9 +35,9 @@ const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
 
 /// How many jobs `lcm analyze` runs at once without `--jobs`.
 ///
-/// The largest number whose peak RSS stays within the 256 MiB threshold on the
+/// The fastest number whose peak RSS stays within the 256 MiB threshold on the
 /// 1M LOC benchmark (ADR-028).
-const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(6).unwrap();
 
 #[derive(Parser)]
 #[command(name = "lcm", version, about = "legacy-c-metrics")]

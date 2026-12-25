@@ -138,7 +138,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | PP_DIRECTIVE_DENSITY | ディレクティブ密度 | P | ratio | P1 | ディレクティブ数 / SLOC |
 | M_REFERENCE_COUNT | マクロ参照数 | M | count | P1 | 展開前呼び出し回数 |
 | M_DEFINITION_COUNT | マクロ定義数 | M | count | P1 | ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない |
-| M_REDEFINITION_COUNT | 再定義数 | M | count | P2 | 同一スコープでの再定義回数 |
+| M_REDEFINITION_COUNT | 再定義数 | M | count | P2 | ファイル内の#defineのうち、構成のどれかの翻訳単位で処理された時点で同名の別の定義が有効で、置換リストが同一でなかったものの数（-Wmacro-redefinedの対象） |
 | M_PARAMETER_COUNT | マクロ引数数 | M | count | P1 | function-likeマクロ引数数 |
 | M_EXPANSION_TOKENS | 展開トークン数 | M/E | count | P1 | 展開後トークン数 |
 | M_EXPANSION_DEPTH | 展開ネスト深度 | M/E | depth | P1 | 最大マクロ展開ネスト |
@@ -148,9 +148,9 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | M_SOURCE_EXPANSION_RATIO | 展開比率 | M/E | ratio | P1 | 展開後トークン数 / 展開前トークン数 |
 | M_UNRESOLVED_EXPANSION_COUNT | 未解決展開数 | M/E | count | P1 | 展開元・展開先のソース位置対応を確定できないマクロ展開数 |
 | MACRO_TRACE_COVERAGE | マクロ起源追跡率 | M/E | ratio | P1 | resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002） |
-| M_UNUSED_COUNT | 未使用マクロ数 | M | count | P2 | 定義後に参照されないマクロ数 |
-| M_SIDE_EFFECT_COUNT | 副作用疑い数 | M | count | P2 | 引数の複数評価等を検出 |
-| M_MULTIPLE_EVALUATION_COUNT | 多重評価数 | M | count | P2 | 引数が複数回展開される箇所数 |
+| M_UNUSED_COUNT | 未使用マクロ数 | M | count | P2 | ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数 |
+| M_SIDE_EFFECT_COUNT | 副作用疑い数 | M | count | P2 | ソース呼び出しのうち、2回以上展開される仮引数の実引数に代入・複合代入・++・--・呼び出しの形があるものの数 |
+| M_MULTIPLE_EVALUATION_COUNT | 多重評価数 | M | count | P2 | function-likeマクロの仮引数のうち、置換リストの#・##の被演算子でない位置に2回以上現れるものの数 |
 | PP_CONDITIONAL_RATIO | 条件付き行比率 | P | ratio | P2 | 条件付きソース行数 / 線形ソース行数 |
 
 P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関数の両方で出す。関数の値は、関数の物理範囲（開始宣言トークンから対応する終端`}`まで、ADR-004）の中にある条件ディレクティブだけで計算する。PP_DEPTHは範囲内で開始した`#if`グループの最大入れ子数とし、範囲の外で開いたグループ（関数定義全体を囲む`#if`等）は数えない。範囲内に条件ディレクティブがなければP_COMPLEXITYは1、ほかは0。

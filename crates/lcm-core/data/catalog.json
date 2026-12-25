@@ -765,7 +765,7 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "同一スコープでの再定義回数",
+      "definition": "ファイル内の#defineのうち、構成のどれかの翻訳単位で処理された時点で同名の別の定義が有効で、置換リストが同一でなかったものの数（-Wmacro-redefinedの対象）",
       "formula_version": "M_REDEFINITION_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented"
@@ -903,7 +903,7 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "定義後に参照されないマクロ数",
+      "definition": "ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数",
       "formula_version": "M_UNUSED_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented"
@@ -916,7 +916,7 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "引数の複数評価等を検出",
+      "definition": "ソース呼び出しのうち、2回以上展開される仮引数の実引数に代入・複合代入・++・--・呼び出しの形があるものの数",
       "formula_version": "M_SIDE_EFFECT_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented"
@@ -929,7 +929,7 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "引数が複数回展開される箇所数",
+      "definition": "function-likeマクロの仮引数のうち、置換リストの#・##の被演算子でない位置に2回以上現れるものの数",
       "formula_version": "M_MULTIPLE_EVALUATION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented"
