@@ -152,7 +152,7 @@ pub(crate) struct HeaderProfile {
     pub(crate) unresolved_expansions: Agreement<i64>,
     /// ADR-027: the arms any unit selected (a union, not an agreement).
     pub(crate) selected_arms: BTreeSet<u32>,
-    /// ADR-027: the undefined names of any unit's evaluated expressions.
+    /// ADR-027: the names any unit evaluated as 0 in the file's conditions.
     pub(crate) undefined_macros: BTreeSet<String>,
 }
 

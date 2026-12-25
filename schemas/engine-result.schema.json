@@ -460,7 +460,7 @@
           "type": "string"
         },
         "undefined_macros": {
-          "description": "ADR-027: the identifiers written in the file's evaluated `#if`/`#elif`\nexpressions that were no macro when evaluated; `None` when an error\nwithheld E.",
+          "description": "ADR-027: the identifiers written in the file's `#if`/`#elif`\nexpressions that Clang evaluated as 0 (the `-Wundef` set); `None` when\nan error withheld E.",
           "type": [
             "array",
             "null"
@@ -746,7 +746,7 @@
           "$ref": "#/$defs/ProfileStatus"
         },
         "undefined_macros": {
-          "description": "ADR-027: the identifiers written in the file's evaluated `#if`/`#elif`\nexpressions that were no macro when evaluated; `None` when an error\nwithheld E.",
+          "description": "ADR-027: the identifiers written in the file's `#if`/`#elif`\nexpressions that Clang evaluated as 0 (the `-Wundef` set); `None` when\nan error withheld E.",
           "type": [
             "array",
             "null"

@@ -179,91 +179,42 @@ private:
   std::vector<ExpansionRecord> &records;
 };
 
-// ADR-027 PP_UNDEFINED_MACRO_COUNT: per file inclusion, the identifiers
-// written in an evaluated #if/#elif expression that were no macro when it was
-// evaluated (C17 6.10.1p4 evaluates them as 0).
-using UndefinedMacros = std::map<FileID, std::set<std::string>>;
+// ADR-027 PP_UNDEFINED_MACRO_COUNT: the identifiers Clang evaluated as 0 in
+// an #if/#elif expression, which are the ones -Wundef reports
+// (warn_pp_undef_identifier): an operand the short circuit skipped, the
+// operand of `defined` and the `__has_*` operators are not among them. A name
+// a macro produced (in its expansion or its arguments) has a macro location
+// and is not counted. Per file inclusion, the names written in it.
+using UndefinedNames = std::map<FileID, std::set<std::string>>;
 
-class UndefinedCallbacks final : public PPCallbacks {
+// The invocation drops the command's warning options and ignores warnings
+// (ADR-016), so the warning is ignored wherever it is reported. Mapping it to
+// a remark where it is ignored brings it to FrontendDiagnostics: -w and
+// -Werror leave remarks alone, so no diagnostic of the analysis changes
+// (ADR-027 supplement).
+void revealUndefined(DiagnosticsEngine &diags, SourceLocation loc) {
+  if (diags.isIgnored(diag::warn_pp_undef_identifier, loc))
+    diags.setSeverity(diag::warn_pp_undef_identifier, diag::Severity::Remark,
+                      loc);
+}
+
+// A `#pragma clang|GCC diagnostic` in the source may map the warning again;
+// it is revealed again from there.
+class UndefinedPragmas final : public PPCallbacks {
 public:
-  UndefinedCallbacks(const Preprocessor &pp, UndefinedMacros &out)
-      : pp(pp), out(out) {}
+  explicit UndefinedPragmas(DiagnosticsEngine &diags) : diags(diags) {}
 
-  void If(SourceLocation, clang::SourceRange condition,
-          ConditionValueKind value) override {
-    if (value != CVK_NotEvaluated)
-      collect(condition.getBegin());
+  void PragmaDiagnostic(SourceLocation loc, StringRef, diag::Severity,
+                        StringRef) override {
+    revealUndefined(diags, loc);
   }
 
-  void Elif(SourceLocation, clang::SourceRange condition,
-            ConditionValueKind value, SourceLocation) override {
-    if (value != CVK_NotEvaluated)
-      collect(condition.getBegin());
+  void PragmaDiagnosticPop(SourceLocation loc, StringRef) override {
+    revealUndefined(diags, loc);
   }
 
 private:
-  // The expression's written tokens up to the end of the directive. Not
-  // counted: `defined` and its operand, the `__has_*` operators and their
-  // operands, and the arguments of a macro invocation (what a macro produces
-  // cannot be told apart from a function name, ADR-027).
-  void collect(SourceLocation begin) {
-    const auto &sm = pp.getSourceManager();
-    // The range starts at the first token after expansion: a macro's
-    // expansion starts where its name is written.
-    begin = sm.getExpansionLoc(begin);
-    if (begin.isInvalid() || !begin.isFileID())
-      return;
-    const auto [id, offset] = sm.getDecomposedLoc(begin);
-    bool invalid = false;
-    const auto buffer = sm.getBufferData(id, &invalid);
-    if (invalid)
-      return;
-    Lexer lexer(sm.getLocForStartOfFile(id), pp.getLangOpts(), buffer.begin(),
-                buffer.begin() + offset, buffer.end());
-    lexer.setParsingPreprocessorDirective(true);
-    std::vector<Token> tokens;
-    for (Token token; lexer.LexFromRawLexer(token),
-                      !token.is(tok::eod) && !token.is(tok::eof);)
-      tokens.push_back(token);
-    auto &names = out[id];
-    const auto skipParenthesized = [&](std::size_t &i) {
-      if (i + 1 >= tokens.size() || !tokens[i + 1].is(tok::l_paren))
-        return;
-      int depth = 0;
-      for (++i; i < tokens.size(); ++i) {
-        depth += tokens[i].is(tok::l_paren);
-        depth -= tokens[i].is(tok::r_paren);
-        if (depth == 0)
-          return;
-      }
-    };
-    for (std::size_t i = 0; i < tokens.size(); ++i) {
-      if (!tokens[i].is(tok::raw_identifier))
-        continue;
-      const auto name = tokens[i].getRawIdentifier();
-      if (name == "defined") {
-        if (i + 1 < tokens.size() && tokens[i + 1].is(tok::l_paren))
-          skipParenthesized(i);
-        else
-          ++i;
-        continue;
-      }
-      if (name.starts_with("__has_")) {
-        skipParenthesized(i);
-        continue;
-      }
-      const auto *info = pp.getMacroInfo(pp.getIdentifierInfo(name));
-      if (!info) {
-        names.insert(name.str());
-        continue;
-      }
-      if (info->isFunctionLike() || info->isBuiltinMacro())
-        skipParenthesized(i);
-    }
-  }
-
-  const Preprocessor &pp;
-  UndefinedMacros &out;
+  DiagnosticsEngine &diags;
 };
 
 void locate(const SourceManager &sm, SourceLocation loc,
@@ -281,11 +232,12 @@ void locate(const SourceManager &sm, SourceLocation loc,
 }
 
 // Every error withholds E for the whole TU (ADR-016); warnings are ignored by
-// the invocation.
+// the invocation. The -Wundef remarks give the undefined names (ADR-027).
 class FrontendDiagnostics final : public DiagnosticConsumer {
 public:
-  explicit FrontendDiagnostics(std::vector<ProfileDiagnostic> &out)
-      : out(out) {}
+  FrontendDiagnostics(std::vector<ProfileDiagnostic> &out,
+                      UndefinedNames &undefined)
+      : out(out), undefined(undefined) {}
 
   ProfileDiagnosticCode errorCode = ProfileDiagnosticCode::FrontendError;
   bool missingHeader = false;
@@ -293,9 +245,13 @@ public:
   void HandleDiagnostic(DiagnosticsEngine::Level level,
                         const Diagnostic &info) override {
     DiagnosticConsumer::HandleDiagnostic(level, info);
+    const auto id = info.getID();
+    if (id == diag::warn_pp_undef_identifier && info.hasSourceManager())
+      if (const auto loc = info.getLocation(); loc.isFileID())
+        undefined[info.getSourceManager().getFileID(loc)].insert(
+            info.getArgIdentifier(0)->getName().str());
     if (level < DiagnosticsEngine::Error)
       return;
-    const auto id = info.getID();
     const bool missing =
         id == diag::err_pp_file_not_found ||
         id == diag::err_pp_file_not_found_angled_include_not_fatal ||
@@ -313,6 +269,7 @@ public:
 
 private:
   std::vector<ProfileDiagnostic> &out;
+  UndefinedNames &undefined;
 };
 
 std::string sha256Hex(llvm::StringRef data) {
@@ -589,7 +546,7 @@ struct Observed {
   const AstEvidence &evidence;
   const Conditionals &conditionals;
   const Expansions &expansions;
-  const UndefinedMacros &undefined;
+  const UndefinedNames &undefined;
 };
 
 // The E of the functions written in one analyzed file, whose inclusions in
@@ -734,7 +691,8 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     return withhold(EffectiveUnavailable::UnsupportedCompilerFlag);
   }
 
-  FrontendDiagnostics consumer(result.diagnostics);
+  UndefinedNames undefined;
+  FrontendDiagnostics consumer(result.diagnostics, undefined);
   CompilerInstance compiler;
   compiler.setInvocation(std::move(invocation));
   compiler.createDiagnostics(&consumer, /*ShouldOwnClient=*/false);
@@ -771,8 +729,9 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   std::vector<ExpansionRecord> expansionRecords;
   pp.addPPCallbacks(
       std::make_unique<ExpansionCallbacks>(pp, expansions, expansionRecords));
-  UndefinedMacros undefined;
-  pp.addPPCallbacks(std::make_unique<UndefinedCallbacks>(pp, undefined));
+  revealUndefined(compiler.getDiagnostics(), SourceLocation());
+  pp.addPPCallbacks(
+      std::make_unique<UndefinedPragmas>(compiler.getDiagnostics()));
   compiler.createASTContext();
   compiler.setASTConsumer(std::make_unique<ASTConsumer>());
   compiler.createSema(TU_Complete, nullptr);

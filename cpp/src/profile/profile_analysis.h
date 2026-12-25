@@ -149,9 +149,9 @@ struct FileEffects {
   // ADR-027: the file's conditional arms (indexes into its S index `arms`)
   // this unit selected in some inclusion. Absent when an error withheld E.
   std::optional<std::vector<unsigned>> selectedArms;
-  // ADR-027: the identifiers written in the file's evaluated #if/#elif
-  // expressions that were no macro when evaluated, sorted. Absent when an
-  // error withheld E.
+  // ADR-027: the identifiers written in the file's #if/#elif expressions
+  // that Clang evaluated as 0 (the -Wundef set), sorted. Absent when an error
+  // withheld E.
   std::optional<std::vector<std::string>> undefinedMacros;
 };
 

@@ -49,15 +49,19 @@ numbered in source order.
 
 ## `PP_UNDEFINED_MACRO_COUNT` (scope M)
 
-Names written in an evaluated `#if`/`#elif` that were no macro then; not the
-operand of `defined`, not `__has_*` and its operand, not the arguments of a
-macro invocation (`ARG` in `ID(ARG)`).
+Names written in an `#if`/`#elif` that Clang evaluated as 0 (the `-Wundef`
+set, ADR-027 supplement): not the operand of `defined`, not `__has_*` and its
+operand, not an operand the short circuit skipped, not a name inside a macro
+invocation (`ARG` in `ID(ARG)`). The cases of the warning options are in
+`../pp_undefined`.
 
-- `a.c`, profile `p`: arm 0 gives `LEVEL` (`FEATURE` is a `defined` operand),
-  arm 3 gives `HASX`, arm 6 gives `DEBUG_LEVEL` (`MODE` and `ID` are macros);
-  `#if INNER` is not evaluated, `#ifdef TRACE` is no expression. {DEBUG_LEVEL,
-  HASX, LEVEL} → 3. Profile `q`: arm 0 has no undefined name (`LEVEL` is 3),
-  arm 1 gives `INNER`, arm 3 is not evaluated (arm 0 was taken), arm 6 gives
-  `DEBUG_LEVEL`. {DEBUG_LEVEL, INNER} → 2.
+- `a.c`, profile `p`: arm 0 `defined(FEATURE) || LEVEL > 2`: `FEATURE` is
+  undefined, so `LEVEL` is evaluated → `LEVEL`. Arm 3
+  `__has_include("guard.h") && HASX`: the left side is 1 → `HASX`. Arm 6
+  `MODE > 0 || DEBUG_LEVEL || ID(ARG)`: `MODE > 0` is true, so neither
+  `DEBUG_LEVEL` nor `ARG` is evaluated. `#if INNER` is not evaluated, `#ifdef
+  TRACE` is no expression. {HASX, LEVEL} → 2. Profile `q`: arm 0 is true with
+  no undefined name (`LEVEL` is 3), arm 1 gives `INNER`, arm 3 is not
+  evaluated (arm 0 was taken), arm 6 again stops at `MODE > 0`. {INNER} → 1.
 - `include/guard.h`: `MODE` is defined in every unit → 0 in `p` and `q`.
 - `b.c`: 0 in `p`; `missing_build_profile` in `q`.
