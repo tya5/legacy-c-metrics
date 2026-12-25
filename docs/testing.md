@@ -82,4 +82,4 @@ NFR-003、ADR-015、M2に対応する。通常の`cargo test`とは別に実行�
 
 Issue #57の修正後（main 55e9acb）の同じ入力の測定: source-only 3.3秒・ピークRSS 101 MiB、2構成 96.8秒・122 MiB、2構成＋`--db` 93.4秒・125 MiB。ピークRSSは出力量（stdout 185〜360 MB）に比例しなくなった。
 
-メモリの合格閾値（2026-12-25確定。上の実測による）: 参照環境で、100万物理LOCの`lcm analyze`（source-only、構成付き、`--db`の有無を問わない）のピークRSSが256 MiB以内。`lcm report`の閾値は[Issue #56](https://github.com/tya5/legacy-c-metrics/issues/56)の修正後の実測で記録する。
+メモリの合格閾値（2026-12-25確定。上の実測による）: 参照環境で、100万物理LOCの`lcm analyze`（source-only、構成付き、`--db`の有無を問わない）のピークRSSが256 MiB以内。`lcm report`は、同じ100万LOCのスナップショット（2構成）で、`--group-by`のfunction・file・directory・repositoryのどれでもピークRSSが256 MiB以内（Issue #56の修正後の実測は29〜32 MiB、修正前はfunction単位で1,069 MiB）。
