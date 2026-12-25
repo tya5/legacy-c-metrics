@@ -302,7 +302,7 @@
       "definition": "構成間の最大値",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_MIN",
@@ -315,7 +315,7 @@
       "definition": "構成間の最小値",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_AVERAGE",
@@ -328,7 +328,7 @@
       "definition": "構成間の算術平均",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_RANGE",
@@ -341,20 +341,20 @@
       "definition": "E_MAX - E_MIN",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "E_CONFIG_COUNT",
-      "name": "差がある構成数",
+      "name": "異なるE値の数",
       "scopes": [
         "D"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "異なるE値を持つ構成数",
+      "definition": "対象関数のE_COMPLEXITYが構成間で取る異なる値の数。全構成で一致すれば1",
       "formula_version": "E_CONFIG_COUNT/v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "D_COMPLEXITY",
@@ -380,7 +380,7 @@
       "definition": "D > 0の構成数",
       "formula_version": "D_POSITIVE_COUNT/v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "D_NEGATIVE_COUNT",
@@ -393,7 +393,7 @@
       "definition": "D < 0の構成数",
       "formula_version": "D_NEGATIVE_COUNT/v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "D_MACRO_SHARE",

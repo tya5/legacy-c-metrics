@@ -24,6 +24,8 @@ pub(crate) struct Input {
     pub(crate) files: Vec<PathBuf>,
     /// Absolute, existing directories applying to every profile.
     pub(crate) system_includes: Vec<PathBuf>,
+    /// `--profile-stats`: also output the cross-profile statistics.
+    pub(crate) profile_stats: bool,
 }
 
 /// One build profile: a database's entries by file.
@@ -115,6 +117,7 @@ impl Input {
             profiles,
             files,
             system_includes,
+            profile_stats: false,
         })
     }
 }

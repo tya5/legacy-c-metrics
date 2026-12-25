@@ -26,7 +26,7 @@ impl From<Measurement> for Reading {
 }
 
 impl Reading {
-    fn available(value: Number) -> Self {
+    pub(crate) fn available(value: Number) -> Self {
         Self {
             value: Some(value),
             availability: Availability::Available,
@@ -36,7 +36,7 @@ impl Reading {
         }
     }
 
-    fn unavailable(availability: Availability, reason: UnavailableReason) -> Self {
+    pub(crate) fn unavailable(availability: Availability, reason: UnavailableReason) -> Self {
         Self {
             value: None,
             availability,
@@ -46,7 +46,7 @@ impl Reading {
         }
     }
 
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self::unavailable(
             Availability::NotApplicable,
             UnavailableReason::NotApplicable,

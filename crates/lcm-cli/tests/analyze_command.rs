@@ -204,10 +204,21 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "E_CONDITIONAL_ACTIVE_COUNT",
         "D_COMPLEXITY",
     ];
+    // Cross-profile statistics are output only on request (--profile-stats).
+    let statistics = [
+        "E_MAX",
+        "E_MIN",
+        "E_AVERAGE",
+        "E_RANGE",
+        "E_CONFIG_COUNT",
+        "D_POSITIVE_COUNT",
+        "D_NEGATIVE_COUNT",
+    ];
     assert!(effective.iter().all(|id| implemented.contains(*id)));
+    assert!(statistics.iter().all(|id| implemented.contains(*id)));
     let source_only: BTreeSet<String> = implemented
         .iter()
-        .filter(|id| !effective.contains(&id.as_str()))
+        .filter(|id| !effective.contains(&id.as_str()) && !statistics.contains(&id.as_str()))
         .cloned()
         .collect();
     assert_eq!(emitted, source_only);
@@ -234,6 +245,33 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             if effective.contains(&id) {
                 assert_eq!(value["scope"], if id == "D_COMPLEXITY" { "D" } else { "E" });
                 assert_eq!(value["build_profile_id"], "p");
+                all.insert(id.to_owned());
+            }
+        }
+    }
+    let without_statistics: BTreeSet<String> = implemented
+        .iter()
+        .filter(|id| !statistics.contains(&id.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(all, without_statistics);
+
+    let requested = analyze_ok(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--compile-commands",
+        database.to_str().unwrap(),
+        "--profile-stats",
+    ]);
+    for function in requested["result"]["files"][0]["functions"]
+        .as_array()
+        .unwrap()
+    {
+        for value in function["values"].as_array().unwrap() {
+            let id = value["metric_id"].as_str().unwrap();
+            if statistics.contains(&id) {
+                // They span the profiles: no build profile.
+                assert_eq!(value["build_profile_id"], Value::Null, "{id}");
                 all.insert(id.to_owned());
             }
         }

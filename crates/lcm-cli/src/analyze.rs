@@ -16,6 +16,7 @@ use lcm_cpp_bridge::{
 };
 
 use crate::compile_commands::{Entry, Input};
+use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
 
 #[derive(Debug, thiserror::Error)]
@@ -320,7 +321,8 @@ fn analyze_file(
             .map_err(|err| fail(&err))?,
     };
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics) = project_source_with(relative, source, file_id, runs, root)?;
+    let (file, diagnostics) =
+        project_source_with(relative, source, file_id, runs, root, input.profile_stats)?;
     Ok(FileResult {
         file,
         diagnostics,
@@ -345,6 +347,7 @@ fn project_source_with(
     file_id: impl Fn(&str) -> String,
     runs: Vec<ProfileRun>,
     root: Option<&Path>,
+    profile_stats: bool,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
     let file_entity = file_id(&relative);
     let sloc = result
@@ -441,6 +444,18 @@ fn project_source_with(
                     effective,
                     Some(&s_measurement),
                 )?);
+            }
+            if profile_stats {
+                for (metric_id, scope, reading) in profile_stats::statistics(&values) {
+                    values.push(build_metric(
+                        metric_id,
+                        scope,
+                        EntityKind::Function,
+                        &id,
+                        None,
+                        reading,
+                    )?);
+                }
             }
             Ok(FunctionSnapshot {
                 values,

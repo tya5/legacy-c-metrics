@@ -2,6 +2,7 @@ mod analyze;
 mod compile_commands;
 mod failure;
 mod ordered_output;
+mod profile_stats;
 mod source_list;
 mod source_metrics;
 
@@ -52,6 +53,9 @@ enum Command {
         /// システムヘッダーの場所（複数可、全構成に適用）
         #[arg(long, value_name = "DIR", requires = "compile_commands")]
         system_include: Vec<PathBuf>,
+        /// 関数ごとにビルド構成をまたぐ統計（E_MAX、E_MIN、E_AVERAGE等）も出す
+        #[arg(long, requires = "compile_commands")]
+        profile_stats: bool,
         /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
@@ -115,9 +119,11 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             files,
             compile_commands,
             system_include,
+            profile_stats,
             db,
         } => {
             let mut input = compile_commands::Input::load(&compile_commands, &system_include)?;
+            input.profile_stats = profile_stats;
             // ADR-016: FILE arguments select the files; without them the
             // databases do. S/P are per file, so each file appears once.
             let files = if files.is_empty() {

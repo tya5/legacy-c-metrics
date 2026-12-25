@@ -92,7 +92,7 @@ MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric 
 | E_MIN | 最小実効複雑度 | E | points | P1 | 構成間の最小値 |
 | E_AVERAGE | 平均実効複雑度 | E | points | P1 | 構成間の算術平均 |
 | E_RANGE | 実効複雑度幅 | D | points | P1 | E_MAX - E_MIN |
-| E_CONFIG_COUNT | 差がある構成数 | D | count | P1 | 異なるE値を持つ構成数 |
+| E_CONFIG_COUNT | 異なるE値の数 | D | count | P1 | 対象関数のE_COMPLEXITYが構成間で取る異なる値の数。全構成で一致すれば1 |
 | D_COMPLEXITY | 展開差分 | D | points | P1 | E_COMPLEXITY - S_COMPLEXITY |
 | D_POSITIVE_COUNT | 増加構成数 | D | count | P1 | D > 0の構成数 |
 | D_NEGATIVE_COUNT | 減少構成数 | D | count | P1 | D < 0の構成数 |

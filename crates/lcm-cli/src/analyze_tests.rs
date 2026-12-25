@@ -20,6 +20,7 @@ fn source_projection_of_bom_crlf_arms() {
         str::to_owned,
         Vec::new(),
         None,
+        false,
     )
     .unwrap();
     let (file, diagnostics) = (json!(file), json!(diagnostics));

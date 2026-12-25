@@ -440,3 +440,139 @@ fn values_of(function: &Value, profile: &str) -> Vec<Option<i64>> {
         .map(|v| v["value"].as_i64())
         .collect()
 }
+
+const STATISTICS: [&str; 7] = [
+    "E_MAX",
+    "E_MIN",
+    "E_AVERAGE",
+    "E_RANGE",
+    "E_CONFIG_COUNT",
+    "D_POSITIVE_COUNT",
+    "D_NEGATIVE_COUNT",
+];
+
+/// The statistics of one function (no build profile): (value, availability, reason).
+fn statistics(function: &Value) -> Vec<(Option<f64>, String, Option<String>)> {
+    STATISTICS
+        .iter()
+        .map(|metric| {
+            let value = function["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["metric_id"] == *metric)
+                .unwrap_or_else(|| panic!("{metric} is missing"));
+            assert_eq!(
+                value["build_profile_id"],
+                Value::Null,
+                "{metric} spans the profiles"
+            );
+            (
+                value["value"].as_f64(),
+                value["availability"].as_str().unwrap().to_owned(),
+                value["unavailable_reason"].as_str().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+/// 契約: FR-030/カタログ §11（profile statistic）。`--profile-stats`で、関数ごとに
+/// 構成をまたぐ7つの統計を、そのEが得られた構成の集合だけで出す。値は
+/// `profiles_give_each_function_e_and_d_per_profile`の手導出値から導く:
+/// check.c: E 3と2、D +1と0 → max 3, min 2, 平均2.5, 幅1, 異なる値2, D>0が1, D<0が0。
+/// update.c: E 3と3、D -1と-1。arms.c: 除外された構成を除き1構成だけ。
+/// missing.c: 構成aがmissing_headerなので、部分集合では計算せず全てnot_available。
+#[test]
+fn profile_stats_span_the_profiles_that_compile_the_function() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[
+            ("update.c", &["clang", "-DTARGET_A=1", "-c", "update.c"]),
+            ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
+            ("arms.c", &["clang", "-DTARGET_A=1", "-c", "arms.c"]),
+            ("missing.c", &["clang", "-c", "missing.c"]),
+        ],
+    );
+    let b = database(
+        &tree,
+        "b",
+        &dir,
+        &[
+            ("update.c", &["clang", "-c", "update.c"]),
+            ("check.c", &["clang", "-c", "check.c"]),
+            ("arms.c", &["clang", "-c", "arms.c"]),
+        ],
+    );
+    let args = [
+        "--compile-commands".to_owned(),
+        format!("a={a}"),
+        "--compile-commands".to_owned(),
+        format!("b={b}"),
+    ];
+    let with_stats: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .chain(["--profile-stats"])
+        .collect();
+    let json = ok(lcm(&dir, &with_stats));
+
+    let known = |numbers: [f64; 7]| -> Vec<(Option<f64>, String, Option<String>)> {
+        numbers
+            .iter()
+            .map(|&n| (Some(n), "available".to_owned(), None))
+            .collect()
+    };
+    let unavailable = |availability: &str, reason: &str| {
+        vec![(None, availability.to_owned(), Some(reason.to_owned())); 7]
+    };
+    // [max, min, average, range, config count, D > 0, D < 0]
+    let rows = [
+        ("update.c", 0, known([3.0, 3.0, 3.0, 0.0, 1.0, 0.0, 2.0])),
+        ("check.c", 0, known([3.0, 2.0, 2.5, 1.0, 2.0, 1.0, 0.0])),
+        ("arms.c", 0, known([2.0, 2.0, 2.0, 0.0, 1.0, 0.0, 0.0])),
+        ("arms.c", 1, known([1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0])),
+        (
+            "missing.c",
+            0,
+            unavailable("not_available", "missing_header"),
+        ),
+    ];
+    for (path, index, expected) in rows {
+        let function = &file(&json, path)["functions"][index];
+        assert_eq!(statistics(function), expected, "{path}[{index}]");
+    }
+
+    // Without the option nothing changes: no statistic is output.
+    let plain = ok(lcm(
+        &dir,
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+    ));
+    for file in plain["result"]["files"].as_array().unwrap() {
+        for function in file["functions"].as_array().unwrap() {
+            assert!(
+                function["values"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|v| !STATISTICS.contains(&v["metric_id"].as_str().unwrap()))
+            );
+        }
+    }
+}
+
+/// 契約: `--profile-stats`は`--compile-commands`が前提（使用法エラー、終了コード10）。
+#[test]
+fn profile_stats_without_compile_commands_is_a_usage_error() {
+    let dir = fixture_dir("profiles");
+    let out = lcm(
+        &dir,
+        &["--profile-stats", dir.join("update.c").to_str().unwrap()],
+    );
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "usage_error");
+}
