@@ -104,18 +104,28 @@ void physicalLocations(const std::filesystem::path &root) {
           "number");
 }
 
-void incompleteSourceOrAst(const std::filesystem::path &root) {
+// ADR-025 R2: `split` has one `{` and a `}` in each arm, so it is two source
+// functions, one per (`{`, `}`) pair. The AST of each profile sees one of them,
+// by its own braces; the other is not applicable there.
+void alternativeEnds(const std::filesystem::path &root) {
   const auto file = root / "split.c";
   const IndexedMain split(read(file));
-  require(split.index().functions.size() == 1 &&
-              !split.index().diagnostics.empty(),
-          "#12 must reject the branch-dependent boundary");
+  require(split.index().functions.size() == 3 &&
+              split.index().diagnostics.empty(),
+          "one source function per closing brace");
   for (const bool enabled : {true, false}) {
     const auto result = run(file, split, enabled);
-    require(matched(result.source[0]) &&
-                effectiveOnly(result) == std::set<std::string>{"split"},
-            "a selected AST boundary cannot supply a missing source record");
+    require(result.complete() && result.effectiveOnly.empty(),
+            "the AST function pairs with a source function");
+    require(matched(result.source[enabled ? 0 : 1]) &&
+                is(result.source[enabled ? 1 : 0],
+                   EffectiveUnavailable::NotApplicable),
+            "the other pair is not the definition of this profile");
+    require(matched(result.source[2]), "an independent function matches");
   }
+}
+
+void failedAst(const std::filesystem::path &root) {
   const auto errorFile = root / "error.c";
   const IndexedMain bad(read(errorFile));
   const auto result = run(errorFile, bad, true);
@@ -134,5 +144,6 @@ int main(int argc, char **argv) {
   require(argc == 2, "pass profile fixture directory");
   selectedDefinitions(argv[1]);
   physicalLocations(argv[1]);
-  incompleteSourceOrAst(argv[1]);
+  alternativeEnds(argv[1]);
+  failedAst(argv[1]);
 }

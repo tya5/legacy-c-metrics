@@ -220,7 +220,7 @@ fn a_file_built_in_some_configurations_only_passes_the_gate() {
 fn a_partial_file_makes_a_source_only_result_incomplete() {
     let tree = Fixture::new();
     tree.write("clean.txt", b"ordinary.c\n");
-    tree.write("mixed.txt", b"ordinary.c\nambiguous.c\n");
+    tree.write("mixed.txt", b"ordinary.c\nstray_paren.c\n");
     let root = fixture_dir("functions");
     let run = |list: &str, gate: bool| {
         let list = tree.0.join(list);
@@ -238,7 +238,7 @@ fn a_partial_file_makes_a_source_only_result_incomplete() {
     assert_eq!(envelope["error"]["code"], "incomplete_result");
     assert_eq!(
         envelope["error"]["details"]["files"],
-        json!(["ambiguous.c"])
+        json!(["stray_paren.c"])
     );
     let plain = run("mixed.txt", false);
     assert_eq!(plain.status.code(), Some(0));

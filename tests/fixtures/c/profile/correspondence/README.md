@@ -20,8 +20,11 @@ proved through the engine and `lcm` in the Rust goldens
   the inclusive raw source range still ends at the second byte of `%>`.
 - `braces.c`: either brace being macro-generated prevents correspondence
   (used by `effective_command.rs` and `sqlite_command.rs`).
-- `split.c`: the AST in either profile sees a definition of `split`, but #12
-  cannot determine a unique source boundary. The independent `kept` matches.
+- `split.c` (ADR-025 R2): `split` has one `{` and a `}` in each arm, so #12
+  finds two source functions, one per (`{`, `}`) pair, and no diagnostic. The
+  AST of `ENABLE=1` sees the first, that of `ENABLE=0` the second (their
+  braces are the pair's); the other is `not_applicable`. Nothing is
+  `effective_only`. The independent `kept` matches.
 - `error.c`: AST analysis fails; every function is `frontend_error` and there
   is no `effective_only` entry, even though the first definition is valid on
   its own.

@@ -774,14 +774,22 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     paired.insert(found->second);
   }
   // ADR-016: an unmatched S function in an arm this profile skipped (in every
-  // inclusion of the file) does not exist in this profile.
-  for (std::size_t i = 0; i < functions.size(); ++i)
+  // inclusion of the file) does not exist in this profile. A (`{`, `}`) pair
+  // (ADR-025 R2) whose head, `{` or `}` is in such an arm is not a function
+  // of this profile either.
+  for (std::size_t i = 0; i < functions.size(); ++i) {
+    const auto &anchors = functions[i].anchors;
     if (std::holds_alternative<EffectiveUnavailable>(result.source[i].value) &&
         std::get<EffectiveUnavailable>(result.source[i].value) ==
             EffectiveUnavailable::UnmatchedFunction &&
-        skippedEverywhere(observed.conditionals, inclusions,
-                          functions[i].anchors.declaration))
+        (skippedEverywhere(observed.conditionals, inclusions,
+                           anchors.declaration) ||
+         skippedEverywhere(observed.conditionals, inclusions,
+                           anchors.bodyOpen) ||
+         skippedEverywhere(observed.conditionals, inclusions,
+                           anchors.bodyClose)))
       result.source[i].value = EffectiveUnavailable::NotApplicable;
+  }
   for (const auto i : own) {
     if (paired.contains(i))
       continue;

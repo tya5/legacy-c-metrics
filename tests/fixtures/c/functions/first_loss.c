@@ -1,8 +1,5 @@
 int (*fp(void))(int) { return 0; }
-int amb(void) {
 #if X
-  return 0; }
-#else
-  return 1; }
+int bad(void));
 #endif
 int kept(int a) { return a; }

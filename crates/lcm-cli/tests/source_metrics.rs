@@ -388,13 +388,21 @@ fn cases() -> Vec<Case> {
             density: (Real(9.0 / 20.0), 9, 20),
         },
         // ADR-019: any function without a record makes the file's function
-        // aggregates unknown, for the first loss in the file.
+        // aggregates unknown, for the first loss in the file. ADR-025 R2: the
+        // (`{`, `}`) pairs of `different_end` and `different_start` are four
+        // functions; the split parameter list and the arm that only a block
+        // left open can enter are not.
         Case {
             path: "functions/ambiguous.c",
             functions: vec![
+                ("different_end", unknown_function(3, 0)),
+                ("different_end", unknown_function(5, 0)),
                 ("independent", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("different_start", unknown_function(6, 0)),
+                ("different_start", unknown_function(4, 1)),
                 ("second", known([1, 1, 0, 0, 0, 0, 1, 0])),
                 ("third", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("implicit_alternative", unknown_function(6, 0)),
             ],
             file: [Unknown("ambiguous_source_range"); 6],
             density: (Real(11.0 / 29.0), 11, 29),
@@ -411,12 +419,62 @@ fn cases() -> Vec<Case> {
             density: (Real(0.0), 0, 8),
         },
         // The unsupported declarator on line 1 comes before the ambiguous
-        // range of lines 2-7: its reason is the file's reason.
+        // arm of lines 3-3: its reason is the file's reason.
         Case {
             path: "functions/first_loss.c",
             functions: vec![("kept", known([1, 1, 0, 0, 0, 0, 1, 1]))],
             file: [Unknown("unproven_source_structure"); 6],
-            density: (Real(3.0 / 8.0), 3, 8),
+            density: (Real(2.0 / 5.0), 2, 5),
+        },
+        // ADR-025 R2, functions README: the pair fixtures. Every function whose
+        // range holds a block that only some arms open or close has an unproven
+        // S; the file's function set is known unless an arm is lost.
+        Case {
+            path: "functions/pairs_do_while.c",
+            functions: vec![
+                ("guarded", unknown_function(11, 1)),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Int(2), unproven, unproven, unproven, Int(11), Real(6.0)],
+            density: (Real(4.0 / 12.0), 4, 12),
+        },
+        Case {
+            path: "functions/pairs_elif_blocks.c",
+            functions: vec![
+                ("pick", unknown_function(12, 1)),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Int(2), unproven, unproven, unproven, Int(12), Real(6.5)],
+            density: (Real(4.0 / 13.0), 4, 13),
+        },
+        Case {
+            path: "functions/pairs_shared_tail.c",
+            functions: vec![
+                ("send", unknown_function(4, 1)),
+                ("send", unknown_function(8, 1)),
+                ("send_chk", unknown_function(4, 2)),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Int(4), unproven, unproven, unproven, Int(8), Real(4.25)],
+            density: (Real(2.0 / 9.0), 2, 9),
+        },
+        Case {
+            path: "functions/pairs_dead_arm.c",
+            functions: vec![
+                ("check", unknown_function(9, 1)),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Unknown("ambiguous_source_range"); 6],
+            density: (Real(2.0 / 10.0), 2, 10),
+        },
+        Case {
+            path: "functions/stray_paren.c",
+            functions: vec![
+                ("before", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Unknown("ambiguous_source_range"); 6],
+            density: (Real(2.0 / 5.0), 2, 5),
         },
         // function_shapes README: check_framework
         Case {

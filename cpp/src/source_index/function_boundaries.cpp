@@ -4,6 +4,9 @@
 #include "llvm/ADT/StringSwitch.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <utility>
@@ -335,6 +338,30 @@ private:
   const Header &header;
 };
 
+// ADR-025 R2: the arm combinations that reach one structural state are not
+// kept apart, but what they did is: which arms they entered and which
+// (`{`, `}`) pairs they closed. Facts form a DAG; a state points at the node of
+// everything its combinations have done, and joining states joins nodes. What a
+// pair or an arm means is decided at the end of the file, from the states that
+// stayed (those a conditional group's arms combined into a valid translation
+// unit) and the ones that were dropped.
+constexpr uint32_t kNoFact = std::numeric_limits<uint32_t>::max();
+
+enum class FactKind : uint8_t { Join, Arm, Close };
+
+struct Fact {
+  FactKind kind;
+  uint32_t parent[2];
+  size_t a; // Arm: the arm; Close: the candidate
+  size_t b; // Close: the token of the `}`
+};
+
+// The tokens of one arm of a conditional group: [first, end).
+struct Arm {
+  size_t first;
+  size_t end = std::numeric_limits<size_t>::max();
+};
+
 enum class Role {
   Group,
   ControlCondition,
@@ -377,6 +404,8 @@ struct State {
   bool initializer = false;
   std::optional<size_t> body;
   std::optional<size_t> recoveryStart;
+  // What the arm combinations merged into this state have seen (ADR-025 R2).
+  uint32_t fact = kNoFact;
 
   void resetHeader() {
     header.clear();
@@ -393,18 +422,21 @@ struct Choice {
   std::vector<State> exits;
   bool hasElse = false;
   bool hasSyntax = false;
+  size_t arm = 0; // the arm being scanned
 };
 
+// A body `{` that follows a function-shaped head. Each `}` that closes it in
+// a state that stays makes one source function: the (`{`, `}`) pair (ADR-025).
 struct Candidate {
   size_t start;
   size_t open;
-  Path path;
   std::string name;
   std::optional<size_t> nameToken;
   std::string signature;
-  std::optional<size_t> end;
   bool ambiguous = false;
   bool omitted = false;
+  // The scan already reported it as open at the end of the file.
+  bool reported = false;
   int64_t parameters = 0;
   // The declaration head the name, parameters and start come from, and
   // whether its first token lies in an earlier, closed conditional group (the
@@ -424,7 +456,7 @@ public:
   void run() {
     for (size_t i = 0; i < tokens.size() && !limited;) {
       if (const auto pp = directiveAt(tokens.drop_front(i))) {
-        directive(i, pp->kind);
+        directive(i, i + pp->tokens.size(), pp->kind);
         i += pp->tokens.size();
       } else {
         if (!choices.empty())
@@ -432,19 +464,8 @@ public:
         step(i++);
       }
     }
-    if (!limited) {
-      for (const auto &state : states) {
-        if (state.body) {
-          auto &body = candidates[*state.body];
-          body.ambiguous = true;
-          body.end = tokens.size() - 1;
-        } else if (state.recoveryStart) {
-          ambiguous(*state.recoveryStart, tokens.size() - 1);
-        } else if (Declaration(tokens, state.header).definitionCandidate()) {
-          ambiguous(state.header.front(), tokens.size() - 1);
-        }
-      }
-    }
+    if (!limited)
+      endOfFile();
     finish();
   }
 
@@ -457,7 +478,22 @@ private:
                       });
   }
 
-  void addState(std::vector<State> &set, State incoming) const {
+  uint32_t addFact(FactKind kind, uint32_t first, uint32_t second, size_t a,
+                   size_t b) {
+    facts.push_back({kind, {first, second}, a, b});
+    return static_cast<uint32_t>(facts.size() - 1);
+  }
+
+  // The union of what two sets of arm combinations have done.
+  uint32_t joinFacts(uint32_t first, uint32_t second) {
+    if (first == second || second == kNoFact)
+      return first;
+    if (first == kNoFact)
+      return second;
+    return addFact(FactKind::Join, first, second, 0, 0);
+  }
+
+  void addState(std::vector<State> &set, State incoming) {
     for (auto &prior : set) {
       if (prior.frames != incoming.frames ||
           prior.context != incoming.context ||
@@ -466,6 +502,7 @@ private:
           !sameHeader(prior.header, incoming.header))
         continue;
 
+      prior.fact = joinFacts(prior.fact, incoming.fact);
       // Spelling and roles drive the scan; physical provenance drives whether
       // a range/ID can be published. Coalescing states never heals a split.
       prior.splitHeader |= incoming.splitHeader ||
@@ -485,10 +522,12 @@ private:
     set.push_back(std::move(incoming));
   }
 
-  void directive(size_t i, DirectiveKind kind) {
+  // `next` is the first token after the directive: where its arm starts.
+  void directive(size_t i, size_t next, DirectiveKind kind) {
     if (kind == DirectiveKind::If || kind == DirectiveKind::Ifdef ||
         kind == DirectiveKind::Ifndef) {
-      choices.push_back({i, states, {}, false, false});
+      choices.push_back({i, states, {}, false, false, 0});
+      enterArm(choices.back(), next);
       path.push_back(i);
     } else if (kind == DirectiveKind::Elif || kind == DirectiveKind::Else ||
                kind == DirectiveKind::Endif) {
@@ -497,9 +536,11 @@ private:
       auto &choice = choices.back();
       if (!mergeExits(choice, states, i))
         return;
+      arms[choice.arm].end = i;
       if (kind != DirectiveKind::Endif) {
         choice.hasElse |= kind == DirectiveKind::Else;
         states = choice.entry;
+        enterArm(choice, next);
         path.back() = i;
       } else {
         if (!choice.hasElse && !mergeExits(choice, choice.entry, i))
@@ -512,6 +553,15 @@ private:
           choices.back().hasSyntax = true;
       }
     }
+  }
+
+  // Every state in the arm has entered it. The entry states of the choice are
+  // not tagged: they stand for the arms not taken.
+  void enterArm(Choice &choice, size_t first) {
+    choice.arm = arms.size();
+    arms.push_back({first});
+    for (auto &state : states)
+      state.fact = addFact(FactKind::Arm, state.fact, kNoFact, choice.arm, 0);
   }
 
   bool mergeExits(Choice &choice, const std::vector<State> &incoming,
@@ -553,22 +603,64 @@ private:
   }
 
   void step(size_t i) {
+    dropImpossible(i);
     std::optional<size_t> opened;
+    // A top-level `{` is a body in the states that have no frame open and a
+    // block in the others (ADR-025 R2: those are combinations that stay or
+    // are dropped at the end of the file, not roles to compare). An
+    // initializer is different: whether `{` starts one is decided by the
+    // declaration, which the states do not agree on.
+    const bool atTopLevel =
+        std::none_of(states.begin(), states.end(),
+                     [](const State &s) { return s.initializer; });
     if (states.size() == 1) {
-      auto &state = states.front();
-      token(state, i, state.frames.empty(), opened);
+      token(states.front(), i, atTopLevel, opened);
       return;
     }
     std::vector<State> next;
-    const bool atTopLevel =
-        std::all_of(states.begin(), states.end(), [&](const State &s) {
-          return s.frames.empty() && !s.initializer;
-        });
     for (auto &state : states) {
       token(state, i, atTopLevel, opened);
       addState(next, std::move(state));
     }
     states = std::move(next);
+  }
+
+  // ADR-025 R2: `}`, `)` or `]` that no frame of the state opened, or that
+  // another kind of frame is open for, cannot occur in a translation unit that
+  // some combination of arms makes. The one `}` a linkage block's `{` is
+  // paired with is not a stray (R1).
+  bool impossible(const State &state, size_t i) {
+    const auto kind = tokens[i].kind;
+    if (kind != tok::r_brace && kind != tok::r_paren && kind != tok::r_square)
+      return false;
+    if (state.frames.empty())
+      return !(kind == tok::r_brace && closesLinkage(i));
+    return state.frames.back().closing != kind;
+  }
+
+  // The states that cannot continue are dropped when others of the same arm
+  // can; their arms are only reported later if no state that stays has
+  // entered them. When no state of the arm can, the scan is as it always was
+  // (the stray token is reported and skipped): the arms not taken are not
+  // evidence about the tokens of this one.
+  void dropImpossible(size_t i) {
+    const auto kind = tokens[i].kind;
+    if ((kind != tok::r_brace && kind != tok::r_paren &&
+         kind != tok::r_square) ||
+        !std::any_of(states.begin(), states.end(),
+                     [&](const State &s) { return impossible(s, i); }))
+      return;
+    const auto stays = [&](const State &s) { return !impossible(s, i); };
+    if (std::none_of(states.begin(), states.end(), stays))
+      return;
+    std::vector<State> kept;
+    for (auto &state : states) {
+      if (stays(state))
+        kept.push_back(std::move(state));
+      else
+        droppedFacts.push_back(state.fact);
+    }
+    states = std::move(kept);
   }
 
   static Role innerBrace(const State &state) {
@@ -703,9 +795,10 @@ private:
                           ? OpenerContext::AfterParen
                           : OpenerContext::Plain;
       if (frame.role == Role::FunctionBody) {
-        auto &body = candidates[*state.body];
-        body.ambiguous |= path != body.path || (body.end && *body.end != i);
-        body.end = i;
+        // The pair (`{`, this `}`) is one source function if the state stays
+        // (ADR-025 R2); its path is the one of the `}`.
+        closePaths.try_emplace(i, path);
+        state.fact = addFact(FactKind::Close, state.fact, kNoFact, *state.body, i);
         state.body.reset();
       } else if (frame.role == Role::RecoveryBlock) {
         state.recoveryStart.reset();
@@ -792,8 +885,7 @@ private:
     const auto start = state.header.front();
     const bool split = state.splitHeader || state.headerPath != path;
     if (!opened) {
-      Candidate body{start,        open, path,         {},
-                     std::nullopt, {},   std::nullopt, !unambiguousShape};
+      Candidate body{start, open, {}, std::nullopt, {}, !unambiguousShape};
       body.header = state.header;
       body.splitStart = split;
       if (unambiguousShape)
@@ -863,32 +955,134 @@ private:
          range(start, end)});
   }
 
+  // The end of the file closes no frame: a state with one still open is not
+  // a translation unit (ADR-025 R2) when another state has none open.
+  void endOfFile() {
+    const auto open = [](const State &s) { return !s.frames.empty(); };
+    if (std::any_of(states.begin(), states.end(), open) &&
+        !std::all_of(states.begin(), states.end(), open)) {
+      std::vector<State> kept;
+      for (auto &state : states) {
+        if (open(state))
+          droppedFacts.push_back(state.fact);
+        else
+          kept.push_back(std::move(state));
+      }
+      states = std::move(kept);
+    }
+    for (const auto &state : states) {
+      if (state.body) {
+        auto &body = candidates[*state.body];
+        if (!body.reported && !body.omitted)
+          ambiguous(body.start, tokens.size() - 1);
+        body.reported = true;
+      } else if (state.recoveryStart) {
+        ambiguous(*state.recoveryStart, tokens.size() - 1);
+      } else if (Declaration(tokens, state.header).definitionCandidate()) {
+        ambiguous(state.header.front(), tokens.size() - 1);
+      }
+    }
+  }
+
+  // What the states that stayed have done: the pairs they closed, the arms
+  // they entered. Arms that only dropped states entered are reported.
+  void resolve() {
+    std::vector<char> stays(facts.size(), 0);
+    std::vector<char> covered(arms.size(), 0);
+    std::vector<uint32_t> work;
+    const auto reach = [&](std::vector<char> &seen, uint32_t root,
+                           const auto &visit) {
+      work.push_back(root);
+      while (!work.empty()) {
+        const auto node = work.back();
+        work.pop_back();
+        if (node == kNoFact || seen[node] || stays[node])
+          continue;
+        seen[node] = 1;
+        const auto &fact = facts[node];
+        visit(fact);
+        work.push_back(fact.parent[0]);
+        work.push_back(fact.parent[1]);
+      }
+    };
+    closes.assign(candidates.size(), {});
+    const auto stay = [&](uint32_t root) {
+      reach(stays, root, [&](const Fact &fact) {
+        if (fact.kind == FactKind::Close)
+          closes[fact.a].push_back(fact.b);
+        else if (fact.kind == FactKind::Arm)
+          covered[fact.a] = 1;
+      });
+    };
+    for (const auto &state : states)
+      stay(state.fact);
+    // Arms and pairs of the groups still open when the scan stopped.
+    for (const auto &choice : choices)
+      for (const auto *group : {&choice.entry, &choice.exits})
+        for (const auto &state : *group)
+          stay(state.fact);
+    for (auto &list : closes) {
+      std::sort(list.begin(), list.end());
+      list.erase(std::unique(list.begin(), list.end()), list.end());
+    }
+
+    std::vector<char> seen(facts.size(), 0);
+    std::vector<char> entered(arms.size(), 0);
+    for (const auto root : droppedFacts)
+      reach(seen, root, [&](const Fact &fact) {
+        if (fact.kind == FactKind::Arm)
+          entered[fact.a] = 1;
+      });
+    std::vector<size_t> lost;
+    for (size_t arm = 0; arm < arms.size(); ++arm) {
+      arms[arm].end = std::min(arms[arm].end, tokens.size());
+      if (entered[arm] && !covered[arm] && arms[arm].first < arms[arm].end)
+        lost.push_back(arm);
+    }
+    std::sort(lost.begin(), lost.end(), [&](size_t a, size_t b) {
+      return arms[a].first < arms[b].first;
+    });
+    size_t reported = 0;
+    for (const auto arm : lost) {
+      if (arms[arm].first < reported)
+        continue; // inside an arm already reported
+      ambiguous(arms[arm].first, arms[arm].end - 1);
+      reported = arms[arm].end;
+    }
+  }
+
   void finish() {
-    for (auto &body : candidates) {
+    resolve();
+    for (size_t index = 0; index < candidates.size(); ++index) {
+      auto &body = candidates[index];
       if (body.omitted)
         continue;
-      if (body.ambiguous || body.splitStart || !body.end) {
-        ambiguous(body.start, body.end.value_or(tokens.size() - 1));
-      } else if (body.name.empty()) {
-        noteLoss(body.start, BoundaryLoss::Unsupported);
-        result.diagnostics.push_back({"unsupported_source_function_declarator",
-                                      "Unsupported source function declarator",
-                                      range(body.start, *body.end)});
-      } else {
-        std::vector<Position> conditionPath;
-        for (size_t arm : body.path)
-          conditionPath.push_back(tokens[arm].range.start);
-        result.functions.push_back({std::move(body.name),
-                                    std::move(body.signature),
-                                    std::move(conditionPath),
-                                    range(body.start, *body.end),
-                                    scanBranchComplexity(tokens.slice(
-                                        body.open, *body.end - body.open + 1)),
-                                    body.parameters,
-                                    {tokens[body.start].physicalStart,
-                                     tokens[*body.nameToken].physicalStart,
-                                     tokens[body.open].physicalStart,
-                                     tokens[*body.end].physicalStart}});
+      for (const size_t close : closes[index]) {
+        if (body.ambiguous || body.splitStart) {
+          ambiguous(body.start, close);
+        } else if (body.name.empty()) {
+          noteLoss(body.start, BoundaryLoss::Unsupported);
+          result.diagnostics.push_back(
+              {"unsupported_source_function_declarator",
+               "Unsupported source function declarator",
+               range(body.start, close)});
+        } else {
+          std::vector<Position> conditionPath;
+          for (size_t arm : closePaths.at(close))
+            conditionPath.push_back(tokens[arm].range.start);
+          result.functions.push_back(
+              {body.name,
+               body.signature,
+               std::move(conditionPath),
+               range(body.start, close),
+               scanBranchComplexity(
+                   tokens.slice(body.open, close - body.open + 1)),
+               body.parameters,
+               {tokens[body.start].physicalStart,
+                tokens[*body.nameToken].physicalStart,
+                tokens[body.open].physicalStart,
+                tokens[close].physicalStart}});
+        }
       }
     }
     auto byStart = [](const auto &a, const auto &b) {
@@ -904,6 +1098,13 @@ private:
   std::vector<Candidate> candidates;
   Path path;
   bool limited = false;
+  std::vector<Fact> facts;
+  std::vector<Arm> arms;
+  // The facts of the states that were dropped, and the `}` tokens' paths.
+  std::vector<uint32_t> droppedFacts;
+  std::map<size_t, Path> closePaths;
+  // The `}` tokens that close each candidate in a state that stays.
+  std::vector<std::vector<size_t>> closes;
   // Some `extern "C" {` has been scanned: a later top-level `}` may close it.
   std::set<size_t> linkageOpens;
   std::set<size_t> linkageCloses;

@@ -113,7 +113,16 @@ fn partial_results_preserve_independent_functions_and_files() {
         (
             &files[0],
             "partial",
-            &["independent", "second", "third"][..],
+            &[
+                "different_end",
+                "different_end",
+                "independent",
+                "different_start",
+                "different_start",
+                "second",
+                "third",
+                "implicit_alternative",
+            ][..],
         ),
         (
             &files[1],
@@ -157,12 +166,19 @@ fn partial_results_preserve_independent_functions_and_files() {
         ]
     );
     let diagnostics = envelope["diagnostics"].as_array().unwrap();
+    // ADR-025 R2: only the split parameter list (16-22) and the arm that a
+    // block left open (26) stay ambiguous in ambiguous.c.
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d["path"] == "ambiguous.c" && d["code"] == "ambiguous_source_range")
+            .count(),
+        2,
+        "{diagnostics:?}"
+    );
     for (path, code, start_line, end_line) in [
-        ("ambiguous.c", "ambiguous_source_range", 1, 5),
-        ("ambiguous.c", "ambiguous_source_range", 9, 14),
-        ("ambiguous.c", "ambiguous_source_range", 11, 14),
         ("ambiguous.c", "ambiguous_source_range", 16, 22),
-        ("ambiguous.c", "ambiguous_source_range", 24, 29),
+        ("ambiguous.c", "ambiguous_source_range", 26, 26),
         (
             "unsupported.c",
             "unsupported_source_function_declarator",
@@ -187,6 +203,120 @@ fn partial_results_preserve_independent_functions_and_files() {
             "missing {path}:{start_line}–{end_line}: {diagnostics:?}"
         );
     }
+}
+
+/// Name, first and last line, and the condition path of the ID.
+type Function = (&'static str, i64, i64, Value);
+
+/// ADR-025 R2: a function is a (`{`, `}`) pair. Combinations of arms whose
+/// braces cannot pair are dropped; an arm that only they enter is ambiguous,
+/// and nothing else is lost. The ID's condition path is the `}`'s.
+#[test]
+fn braces_pair_across_arms_and_only_unentered_arms_are_ambiguous() {
+    let envelope = analyze(&[
+        "pairs_do_while.c",
+        "pairs_elif_blocks.c",
+        "pairs_shared_tail.c",
+        "pairs_dead_arm.c",
+        "stray_paren.c",
+        "ambiguous.c",
+    ]);
+    assert_eq!(envelope["status"], "partial");
+    let files = envelope["result"]["files"].as_array().unwrap();
+    let summary = |file: &Value| -> Vec<(String, i64, i64, Value)> {
+        functions(file)
+            .iter()
+            .map(|f| {
+                let id: Value = serde_json::from_str(f["id"].as_str().unwrap()).unwrap();
+                (
+                    f["name"].as_str().unwrap().to_string(),
+                    f["source_range"]["start"][0].as_i64().unwrap(),
+                    f["source_range"]["end"][0].as_i64().unwrap(),
+                    id[3].clone(),
+                )
+            })
+            .collect()
+    };
+    let expected: [(&str, &str, Vec<Function>); 6] = [
+        (
+            "pairs_do_while.c",
+            "partial",
+            vec![("guarded", 1, 11, json!([])), ("after", 12, 12, json!([]))],
+        ),
+        (
+            "pairs_elif_blocks.c",
+            "partial",
+            vec![("pick", 1, 12, json!([])), ("after", 13, 13, json!([]))],
+        ),
+        (
+            // The `}` of line 4 closes `send` in the arm; the `}` of line 8
+            // closes `send` (arm not taken) and `send_chk`.
+            "pairs_shared_tail.c",
+            "partial",
+            vec![
+                ("send", 1, 4, json!([[2, 1]])),
+                ("send", 1, 8, json!([])),
+                ("send_chk", 5, 8, json!([])),
+                ("after", 9, 9, json!([])),
+            ],
+        ),
+        (
+            "pairs_dead_arm.c",
+            "partial",
+            vec![("check", 1, 9, json!([])), ("after", 10, 10, json!([]))],
+        ),
+        (
+            "stray_paren.c",
+            "partial",
+            vec![("before", 1, 1, json!([])), ("after", 5, 5, json!([]))],
+        ),
+        (
+            "ambiguous.c",
+            "partial",
+            vec![
+                ("different_end", 1, 3, json!([[2, 1]])),
+                ("different_end", 1, 5, json!([[4, 1]])),
+                ("independent", 7, 7, json!([])),
+                ("different_start", 9, 14, json!([])),
+                ("different_start", 11, 14, json!([])),
+                ("second", 15, 15, json!([])),
+                ("third", 23, 23, json!([])),
+                ("implicit_alternative", 24, 29, json!([])),
+            ],
+        ),
+    ];
+    for (file, (path, status, names)) in files.iter().zip(expected) {
+        assert_eq!(file["path"], path);
+        assert_eq!(file["analysis_status"], status, "{path}");
+        let names: Vec<_> = names
+            .into_iter()
+            .map(|(name, start, end, path)| (name.to_string(), start, end, path))
+            .collect();
+        assert_eq!(summary(file), names, "{path}");
+    }
+    // The arm only a dropped combination enters (the `if` block opened under
+    // `#if 0`) and the `)` that closes nothing, which no state of its arm can
+    // go past.
+    let diagnostics = envelope["diagnostics"].as_array().unwrap();
+    let ambiguous: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d["code"] == "ambiguous_source_range")
+        .filter(|d| d["path"] != "ambiguous.c")
+        .map(|d| {
+            (
+                d["path"].as_str().unwrap(),
+                d["source_range"]["start"].clone(),
+                d["source_range"]["end"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ambiguous,
+        [
+            ("pairs_dead_arm.c", json!([3, 3]), json!([3, 12])),
+            ("stray_paren.c", json!([3, 1]), json!([3, 29])),
+        ]
+    );
 }
 
 /// Issue #12: limit distinct structural states, not the number of conditional alternatives.
