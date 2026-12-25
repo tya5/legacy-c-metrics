@@ -8,13 +8,14 @@ use lcm_core::{
 };
 
 use super::{
-    AnalyzeError, Arrived, Destination, Engine, FileResult, Storing, project_source_with,
-    run_jobs_with,
+    AnalyzeError, Arrived, Destination, Engine, FileResult, RepeatedWarnings, Storing,
+    project_source_with, run_jobs_with,
 };
 use crate::capture_fixture::Fixture;
 use crate::failure::{EXIT_ANALYSIS, EXIT_GATE, EXIT_OUTPUT};
 use crate::ordered_output;
 use crate::pending::Pending;
+use lcm_cpp_bridge::{ProfileDiagnostic, ProfileDiagnosticCode, Severity};
 use lcm_storage::SnapshotWriter;
 
 /// ADR-001/004/006: the display name keys S/P.
@@ -298,4 +299,67 @@ fn no_snapshot_is_published_unless_every_job_and_the_gate_succeed() {
         assert!(failing.is_err());
         assert_eq!(snapshots_in(&new_db), 1);
     }
+}
+
+/// 契約: ADR-024 補足（診断のまとめ）。一つの構成で、翻訳単位自身のファイルの外を指す警告は、
+/// code・message・位置が同じなら入力順で最初の翻訳単位にだけ残る。2つ目の翻訳単位では
+/// ヘッダーの警告が消え、同じヘッダーのエラーは残る。自分のファイル内の警告と、別の構成の
+/// 警告は消えない。
+#[test]
+fn a_repeated_header_warning_stays_with_the_first_unit_and_errors_stay_with_each() {
+    let diagnostic = |code, severity, path: &str, line| ProfileDiagnostic {
+        code,
+        severity,
+        message: format!("{code:?} at {path}:{line}"),
+        path: Some(path.to_owned()),
+        line: Some(line),
+        column: Some(5),
+    };
+    let reported = |unit: &str| {
+        vec![
+            diagnostic(
+                ProfileDiagnosticCode::UnresolvedOrigin,
+                Severity::Warning,
+                "/p/h.h",
+                3,
+            ),
+            diagnostic(
+                ProfileDiagnosticCode::MissingHeader,
+                Severity::Error,
+                "/p/h.h",
+                1,
+            ),
+            diagnostic(
+                ProfileDiagnosticCode::UnresolvedOrigin,
+                Severity::Warning,
+                unit,
+                2,
+            ),
+        ]
+    };
+    let mut warnings = RepeatedWarnings::default();
+    let kept = |warnings: &mut RepeatedWarnings, profile, unit: &str| {
+        let mut diagnostics = reported(unit);
+        warnings.drop_repeated(None, profile, std::path::Path::new(unit), &mut diagnostics);
+        diagnostics
+            .iter()
+            .map(|d| (d.severity, d.path.clone().unwrap(), d.line.unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let all = |unit: &str| {
+        vec![
+            (Severity::Warning, "/p/h.h".to_owned(), 3),
+            (Severity::Error, "/p/h.h".to_owned(), 1),
+            (Severity::Warning, unit.to_owned(), 2),
+        ]
+    };
+    assert_eq!(kept(&mut warnings, 0, "/p/a.c"), all("/p/a.c"));
+    assert_eq!(
+        kept(&mut warnings, 0, "/p/b.c"),
+        [
+            (Severity::Error, "/p/h.h".to_owned(), 1),
+            (Severity::Warning, "/p/b.c".to_owned(), 2),
+        ]
+    );
+    assert_eq!(kept(&mut warnings, 1, "/p/b.c"), all("/p/b.c"));
 }

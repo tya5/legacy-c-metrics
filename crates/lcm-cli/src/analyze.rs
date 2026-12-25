@@ -12,8 +12,8 @@ use lcm_core::{
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
-    EngineFunction, Measurement, ProfileDiagnosticCode, ProfileRequest, ProfileResult,
-    ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
+    EngineFunction, Measurement, ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest,
+    ProfileResult, ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
 };
 use lcm_storage::SnapshotWriter;
 
@@ -73,6 +73,45 @@ fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> 
         path: relative.unwrap_or_else(|| path.to_owned()),
         line,
         column: column.unwrap_or(1),
+    }
+}
+
+/// ADR-024 supplement (E13): within a profile, a warning that points outside
+/// the reporting unit's own file (into a header) is kept only by the first unit,
+/// in input order, that reports it with the same code, message and location.
+/// Errors stay with every unit: each is why that unit's E is unavailable.
+#[derive(Default)]
+pub(crate) struct RepeatedWarnings(BTreeSet<(usize, String, String, String, u32, u32)>);
+
+impl RepeatedWarnings {
+    /// Drop from `diagnostics`, which the unit compiled from `unit_file` reported
+    /// in the `profile`th profile, the header warnings an earlier unit kept.
+    pub(crate) fn drop_repeated(
+        &mut self,
+        root: Option<&Path>,
+        profile: usize,
+        unit_file: &Path,
+        diagnostics: &mut Vec<ProfileDiagnostic>,
+    ) {
+        diagnostics.retain(|d| {
+            let elsewhere = d
+                .path
+                .as_deref()
+                .filter(|path| Path::new(path) != unit_file);
+            let (Severity::Warning, Some(path), Some(line)) = (d.severity, elsewhere, d.line)
+            else {
+                return true;
+            };
+            let at = location(root, path, line, d.column);
+            self.0.insert((
+                profile,
+                code_tag(&ProfileCode::from(d.code)),
+                d.message.clone(),
+                at.path,
+                at.line,
+                at.column,
+            ))
+        });
     }
 }
 
@@ -481,6 +520,7 @@ pub(crate) struct Analyzer<'a> {
     headers: Headers,
     /// The configuration's `exclude`, holding the input files it left out.
     excluder: Excluder<'a>,
+    warnings: RepeatedWarnings,
     /// The root-relative paths of the jobs.
     jobs: BTreeSet<String>,
     waiting: Vec<Waiting<'a>>,
@@ -499,6 +539,7 @@ impl<'a> Analyzer<'a> {
             root,
             headers: Headers::new(input.profiles.len()),
             excluder,
+            warnings: RepeatedWarnings::default(),
             jobs: BTreeSet::new(),
             waiting: Vec::new(),
         }
@@ -534,6 +575,13 @@ impl<'a> Analyzer<'a> {
                     root: root.to_path_buf(),
                 })
                 .map_err(|err| fail(&err))?;
+            // Units are analyzed in input order, also those whose result waits.
+            self.warnings.drop_repeated(
+                self.root,
+                index,
+                &entry.file,
+                &mut analysis.profile.diagnostics,
+            );
             match &source {
                 None => source = Some(analysis.source),
                 Some(first) if *first == analysis.source => {}

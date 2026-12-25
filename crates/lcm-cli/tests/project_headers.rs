@@ -109,8 +109,9 @@ fn none(count: usize, availability: &str, reason: &str) -> Vec<Cell> {
 /// 一覧を持ち、ハッシュを持たない。読んだ翻訳単位がない構成はnot_analyzedで、E/Dは
 /// missing_build_profile。ヘッダーの関数のEは構成ごとに、コンパイルした翻訳単位で一致すれば
 /// その値、違えばunknown/translation_unit_dependentと警告、どの翻訳単位でも除外アームなら
-/// not_applicable。マクロが生む関数は構成の中で1つのレコード。値は`headers/README.md`で
-/// 手で導いた。
+/// not_applicable。マクロが生む関数は構成の中で1つのレコード。include guardは条件アーム
+/// ではない（ADR-002）ので、ほかの条件の外にある`same`の点はconditionalに数えない。
+/// 値は`headers/README.md`で手で導いた。
 #[test]
 fn headers_read_by_the_units_are_files_whose_e_the_units_decide_together() {
     let tree = Fixture::new();
@@ -162,7 +163,7 @@ fn headers_read_by_the_units_are_files_whose_e_the_units_decide_together() {
     );
 
     for (name, expected) in [
-        ("same", counts(&[2, 2, 0, 0, 0, 2, 0])),
+        ("same", counts(&[2, 2, 0, 0, 0, 0, 0])),
         ("varies", none(7, "unknown", "translation_unit_dependent")),
         ("only_a", counts(&[2, 2, 0, 0, 0, 2, 0])),
         ("never", none(7, "not_applicable", "not_applicable")),
@@ -199,7 +200,7 @@ fn headers_read_by_the_units_are_files_whose_e_the_units_decide_together() {
         get["source_range"],
         json!({"start": [34, 1], "end": [34, 9]})
     );
-    assert_eq!(cells(get, "p", &METRICS[..6]), counts(&[1, 0, 1, 0, 0, 1]));
+    assert_eq!(cells(get, "p", &METRICS[..6]), counts(&[1, 0, 1, 0, 0, 0]));
     let coverage = get["values"]
         .as_array()
         .unwrap()
@@ -272,7 +273,7 @@ fn a_header_named_as_a_file_is_a_header_of_the_units_that_read_it() {
     assert_eq!(header["profiles"][0]["translation_units"], json!(["a.c"]));
     assert_eq!(
         cells(function(header, "varies"), "p", &METRICS),
-        counts(&[3, 3, 0, 0, 0, 3, 0])
+        counts(&[3, 3, 0, 0, 0, 1, 0])
     );
 }
 
@@ -321,4 +322,36 @@ fn exclude_leaves_out_the_headers_the_units_read() {
             "{mode}"
         );
     }
+}
+
+/// 契約: ADR-002（2026-12-26明確化）。ファイル全体を囲んでいても、制御マクロでない条件
+/// （`#if FEATURE`）は条件アームなので、その中の関数の点はE_CONDITIONAL_ACTIVE_COUNTに入る。
+/// 同じ翻訳単位が読むヘッダーのinclude guardは条件アームではない。
+#[test]
+fn a_feature_condition_around_a_file_is_a_conditional_arm_and_a_guard_is_not() {
+    let tree = Fixture::new();
+    let root = project();
+    let r = database(
+        &tree,
+        "r",
+        &root,
+        &[("feature.c", &["clang", "-DFEATURE=1", "-c", "feature.c"])],
+    );
+    let json = lcm(&root, &["--compile-commands", &format!("r={r}")]);
+    let files = json["result"]["files"].as_array().unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(
+        paths,
+        ["feature.c", "include/shared.h"],
+        "{}",
+        json["diagnostics"]
+    );
+    assert_eq!(
+        cells(function(&files[0], "feature"), "r", &METRICS),
+        counts(&[2, 2, 0, 0, 0, 2, 0])
+    );
+    assert_eq!(
+        cells(function(&files[1], "same"), "r", &METRICS),
+        counts(&[2, 2, 0, 0, 0, 0, 0])
+    );
 }

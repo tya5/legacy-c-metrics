@@ -14,6 +14,7 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/Frontend/CompilerInstance.h"
 #include "clang/Frontend/CompilerInvocation.h"
+#include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
@@ -82,6 +83,23 @@ private:
   const SourceManager &sm;
   Conditionals &out;
 };
+
+// ADR-002: the include guard Clang recognized for the file (its controlling
+// macro) is not a conditional arm for activation. Clang recognizes one only
+// when the guard's `#ifndef`/`#if !defined` is the file's first token and its
+// `#endif` the last, so it is the group that opens first.
+ConditionalRanges withoutIncludeGuard(const SourceManager &sm,
+                                      const HeaderSearch &headers, FileID id,
+                                      ConditionalRanges ranges) {
+  const auto file = sm.getFileEntryRefForID(id);
+  const auto *info = file ? headers.getExistingFileInfo(*file) : nullptr;
+  if (!info || !info->ControllingMacro)
+    return ranges;
+  const auto guard = std::min_element(ranges.begin(), ranges.end());
+  if (guard != ranges.end())
+    ranges.erase(guard);
+  return ranges;
+}
 
 // Every inclusion of each file the preprocessor entered, in order.
 using Inclusions = std::map<const FileEntry *, std::vector<FileID>>;
@@ -532,7 +550,8 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   FileConditions groups;
   for (auto &[id, ranges] : conditionals.groups)
     if (isAnalyzed(id))
-      groups.emplace(id, ranges);
+      groups.emplace(id, withoutIncludeGuard(sm, pp.getHeaderSearchInfo(), id,
+                                             std::move(ranges)));
   auto &ctx = compiler.getASTContext();
   const auto evidence = collectAstEvidence(ctx, isAnalyzed, std::move(groups));
   for (const auto loc : evidence.unresolved) {

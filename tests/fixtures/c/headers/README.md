@@ -29,13 +29,15 @@ both complete, so `analysis_status` is `complete`, the hashes are null and
 
 ## Functions of `include/shared.h`
 
-The whole header is inside the include guard `#ifndef SHARED_H` (lines 1–36), a
-conditional group whose arm every unit selects, so every E point of its
-functions is also counted in `E_CONDITIONAL_ACTIVE_COUNT` (ADR-002 activation).
+The whole header is inside the include guard `#ifndef SHARED_H` (lines 1–36).
+Clang recognizes it as the file's controlling macro, so it is not a conditional
+arm for activation (ADR-002, 2026-12-26): a point counts in
+`E_CONDITIONAL_ACTIVE_COUNT` only inside another conditional group (`#if WIDE`,
+`#ifdef ONLY_A`).
 
 | Function | S | `a.c` E | `b.c` E | Profile `p` |
 |---|---|---|---|---|
-| `same` (6:1–10:1) | 1 + `if` = 2 | base + `if` = 2 | 2 | agreed: E 2 (source 2), conditional 2, D 0 |
+| `same` (6:1–10:1) | 1 + `if` = 2 | base + `if` = 2 | 2 | agreed: E 2 (source 2), conditional 0, D 0 |
 | `varies` (12:1–20:1) | 1 + `if` + `if` = 3 (both arms) | `WIDE` 1: base + 2 `if` = 3 | `WIDE` 0: base + `if` = 2 | `unknown/translation_unit_dependent` for E and D, with a warning naming `a.c` and `b.c` |
 | `only_a` (23:1–27:1, in `#ifdef ONLY_A`) | 2 | 2 | skipped arm | only `a.c` compiles it: E 2, conditional 2, D 0 |
 | `never` (31:1–31:43, in `#ifdef NEVER`) | 1 | skipped arm | skipped arm | `not_applicable` for E and D |
@@ -48,15 +50,16 @@ is 0 in both units, so 0 in profile `p`.
 body: an `effective_only` record of profile `p` only (ADR-022), one record for
 both units (ADR-024, keyed by the header, the expansion start 34:1 and the name
 `get_1`). Its only point is the base point, whose origin is the `{` in the
-macro body: E 1 = `E_MACRO_BODY` 1, conditional 1 (the definition is in the
-guard), `MACRO_TRACE_COVERAGE` 1/1. Both units agree.
+macro body: E 1 = `E_MACRO_BODY` 1, conditional 0 (the definition is only in
+the guard), `MACRO_TRACE_COVERAGE` 1/1. Both units agree.
 
 ## A header named as a FILE
 
 `lcm analyze --compile-commands p=… include/shared.h a.c` analyzes only the unit
 `a.c`; the header is the first file, read by `a.c` alone, so its profile entry
 lists `["a.c"]` and `varies` is the value of `a.c`: E 3 (source 3, conditional
-3), D 0 (ADR-024 supplement: a file's role is decided per profile, not by being
+1: only the `if (x > 1)` inside `#if WIDE`; the base point at the definition
+and `if (x)` are outside any arm but the guard), D 0 (ADR-024 supplement: a file's role is decided per profile, not by being
 named).
 
 ## Exclude
@@ -65,3 +68,12 @@ With `exclude = ["include/**"]` (ADR-023), `include/shared.h` is not added
 although both units read it: the files are `a.c` and `b.c`, and
 `excluded_file_count` is 1 whether or not the header is also named as a FILE
 (one file, counted once). The units keep their own E: `a` has no branch, E 1.
+
+## A feature condition around a file
+
+`feature.c` (profile `r`: `clang -DFEATURE=1 -c feature.c`) is wholly inside
+`#if FEATURE`. That is not a controlling macro (`#if FEATURE`, not `#ifndef`),
+so it stays a conditional arm (ADR-002): `feature` has S 1 + `if` = 2, E base +
+`if` = 2 (source 2), both points in the selected arm, conditional 2, D 0. The
+header it reads keeps its guard rule: `same` in profile `r` is E 2,
+conditional 0.
