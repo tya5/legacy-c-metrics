@@ -1,10 +1,19 @@
 use lcm_core::{
     AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    GroupLevel, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
+    GroupLevel, MetricValue, ProfileSnapshot, Report, Scope, Snapshot, SourceRange, ToolInfo,
     UnavailableReason,
 };
 
-use super::{Error, Request, Stat, aggregate};
+use super::{Aggregator, Error, Request, Stat};
+
+/// The files of `snapshot` streamed through an [`Aggregator`], as `lcm report` does.
+fn aggregate(snapshot_id: i64, snapshot: &Snapshot, request: &Request) -> Result<Report, Error> {
+    let mut aggregator = Aggregator::new(request, &snapshot.profiles)?;
+    for file in &snapshot.files {
+        aggregator.add_file(file)?;
+    }
+    aggregator.finish(snapshot_id)
+}
 
 type Cell = (Option<i64>, Availability, Option<UnavailableReason>);
 

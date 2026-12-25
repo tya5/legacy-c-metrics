@@ -2,13 +2,17 @@
 //!
 //! 扱う集約分類は`unique-source additive`、`function distribution`、
 //! `defined max/mean`の3つだけで、ほかは[`Error::Unsupported`]とする。
+//!
+//! ファイルを入力順に一つずつ[`Aggregator::add_file`]へ渡して流し込む。保持するのは
+//! （指標、グループ、scope、ビルド構成）ごとの途中の統計だけで、スナップショット全体は
+//! メモリに置かない（ADR-015）。
 
 use std::collections::BTreeMap;
 
 use lcm_core::{
     AggregationClass, Availability, CatalogStatus, EntityKind, Evidence, FileSnapshot, Group,
-    GroupFunction, GroupLevel, MetricValue, Report, ReportRow, Scope, Snapshot, UnavailableReason,
-    WorstProfile, catalog,
+    GroupFunction, GroupLevel, MetricValue, ProfileSnapshot, Report, ReportRow, Scope,
+    UnavailableReason, WorstProfile, catalog,
 };
 use serde_json::Number;
 
@@ -106,10 +110,9 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
     }
 }
 
-/// Where a value lies in the snapshot.
+/// Where a value lies in its file.
 struct Feed<'a> {
     value: &'a MetricValue,
-    file: &'a FileSnapshot,
     /// The function (ordinal in the file, id, name) of a function value.
     function: Option<(usize, &'a str, &'a str)>,
 }
@@ -123,94 +126,206 @@ enum Key {
     Function(String, usize),
 }
 
-struct Cell<'a> {
+/// The running statistics of one (metric, group, scope, profile) cell: what the
+/// ADR-021 rules need and nothing else. Values are added in snapshot order, so
+/// `first_gap` is the first unavailable value of the target set.
+struct Acc {
     function: Option<GroupFunction>,
-    values: Vec<&'a MetricValue>,
+    measured: u64,
+    unknown: u64,
+    not_available: u64,
+    /// Values left out of the target set (`not_applicable`, `missing_build_profile`).
+    excluded: u64,
+    first_gap: Option<(Availability, Option<UnavailableReason>)>,
+    /// Over the measured values: sum, minimum and maximum.
+    sum: i64,
+    min: i64,
+    max: i64,
+    /// Whether a measured value was not a whole number.
+    not_whole: bool,
+    overflow: bool,
 }
 
-pub fn aggregate(
-    snapshot_id: i64,
-    snapshot: &Snapshot,
-    request: &Request,
-) -> Result<Report, Error> {
-    let mut rows = Vec::new();
-    for metric_id in &request.metrics {
-        let plan = plan(metric_id, &request.stats)?;
-        let mut cells: BTreeMap<(Key, usize, usize), Cell> = BTreeMap::new();
-        let mut scopes = BTreeMap::new();
-        for feed in feeds(snapshot, &plan) {
-            let scope = feed.value.scope;
-            let profile = match &feed.value.build_profile_id {
-                None => 0,
-                Some(id) => {
-                    1 + snapshot
-                        .profiles
-                        .iter()
-                        .position(|p| &p.build_profile_id == id)
-                        .ok_or_else(|| {
-                            Error::Corrupt(format!("{metric_id} names the unknown profile {id}"))
-                        })?
-                }
-            };
-            scopes.insert(scope as usize, scope);
-            for (key, function) in keys(request.level, &feed) {
-                cells
-                    .entry((key, scope as usize, profile))
-                    .or_insert_with(|| Cell {
-                        function,
-                        values: Vec::new(),
-                    })
-                    .values
-                    .push(feed.value);
-            }
-        }
-        let first = rows.len();
-        for ((key, scope, profile), cell) in &cells {
-            rows.push(row(
-                request.level,
-                metric_id,
-                &plan,
-                key,
-                scopes[scope],
-                (*profile > 0).then(|| snapshot.profiles[profile - 1].build_profile_id.clone()),
-                cell,
-            )?);
-        }
-        if request.worst_profile {
-            attach_worst_profiles(&mut rows[first..], metric_id, &plan);
+impl Acc {
+    fn new(function: Option<GroupFunction>) -> Self {
+        Self {
+            function,
+            measured: 0,
+            unknown: 0,
+            not_available: 0,
+            excluded: 0,
+            first_gap: None,
+            sum: 0,
+            min: i64::MAX,
+            max: i64::MIN,
+            not_whole: false,
+            overflow: false,
         }
     }
-    Ok(Report {
-        snapshot_id,
-        group_by: request.level,
-        rows,
-    })
+
+    /// The target set: a skipped arm (`not_applicable`) and a file the profile's
+    /// database does not list (`missing_build_profile`) are not part of it.
+    fn add(&mut self, value: &MetricValue) {
+        if value.availability == Availability::NotApplicable
+            || value.unavailable_reason == Some(UnavailableReason::MissingBuildProfile)
+        {
+            self.excluded += 1;
+            return;
+        }
+        match value.availability {
+            Availability::Available => {
+                self.measured += 1;
+                match value.value.as_ref().and_then(Number::as_i64) {
+                    Some(n) => {
+                        match self.sum.checked_add(n) {
+                            Some(sum) => self.sum = sum,
+                            None => self.overflow = true,
+                        }
+                        self.min = self.min.min(n);
+                        self.max = self.max.max(n);
+                    }
+                    None => self.not_whole = true,
+                }
+            }
+            availability => {
+                if availability == Availability::Unknown {
+                    self.unknown += 1;
+                } else {
+                    self.not_available += 1;
+                }
+                self.first_gap
+                    .get_or_insert((availability, value.unavailable_reason));
+            }
+        }
+    }
+
+    fn set_is_empty(&self) -> bool {
+        self.measured + self.unknown + self.not_available == 0
+    }
 }
 
-/// The stored values that feed a metric, in snapshot order.
-fn feeds<'a>(snapshot: &'a Snapshot, plan: &Plan) -> Vec<Feed<'a>> {
-    let mut feeds = Vec::new();
-    for file in &snapshot.files {
-        if !plan.functions_only {
-            for value in &file.values {
-                if value.metric_id == plan.source {
-                    feeds.push(Feed {
-                        value,
-                        file,
-                        function: None,
-                    });
+struct MetricState {
+    metric_id: String,
+    plan: Plan,
+    cells: BTreeMap<(Key, usize, usize), Acc>,
+    scopes: BTreeMap<usize, Scope>,
+}
+
+/// Aggregates the files of one snapshot, which are added in input order.
+pub struct Aggregator {
+    level: GroupLevel,
+    worst_profile: bool,
+    profiles: Vec<String>,
+    metrics: Vec<MetricState>,
+}
+
+impl Aggregator {
+    /// Validates the metrics of `request` against the catalog.
+    pub fn new(request: &Request, profiles: &[ProfileSnapshot]) -> Result<Self, Error> {
+        let metrics = request
+            .metrics
+            .iter()
+            .map(|metric_id| {
+                Ok(MetricState {
+                    metric_id: metric_id.clone(),
+                    plan: plan(metric_id, &request.stats)?,
+                    cells: BTreeMap::new(),
+                    scopes: BTreeMap::new(),
+                })
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(Self {
+            level: request.level,
+            worst_profile: request.worst_profile,
+            profiles: profiles
+                .iter()
+                .map(|profile| profile.build_profile_id.clone())
+                .collect(),
+            metrics,
+        })
+    }
+
+    /// Adds one file's values to the running statistics.
+    pub fn add_file(&mut self, file: &FileSnapshot) -> Result<(), Error> {
+        for state in &mut self.metrics {
+            for feed in feeds(file, &state.plan) {
+                let scope = feed.value.scope;
+                let profile = match &feed.value.build_profile_id {
+                    None => 0,
+                    Some(id) => {
+                        1 + self
+                            .profiles
+                            .iter()
+                            .position(|profile| profile == id)
+                            .ok_or_else(|| {
+                                Error::Corrupt(format!(
+                                    "{} names the unknown profile {id}",
+                                    state.metric_id
+                                ))
+                            })?
+                    }
+                };
+                state.scopes.insert(scope as usize, scope);
+                for (key, function) in keys(self.level, file, &feed) {
+                    state
+                        .cells
+                        .entry((key, scope as usize, profile))
+                        .or_insert_with(|| Acc::new(function))
+                        .add(feed.value);
                 }
             }
         }
-        for (ordinal, function) in file.functions.iter().enumerate() {
-            for value in &function.values {
-                if value.metric_id == plan.source && value.entity_kind == EntityKind::Function {
-                    feeds.push(Feed {
-                        value,
-                        file,
-                        function: Some((ordinal, function.id.as_str(), function.name.as_str())),
-                    });
-                }
+        Ok(())
+    }
+
+    /// The report: one row per (metric, group, scope, profile).
+    pub fn finish(self, snapshot_id: i64) -> Result<Report, Error> {
+        let mut rows = Vec::new();
+        for state in &self.metrics {
+            let first = rows.len();
+            for ((key, scope, profile), acc) in &state.cells {
+                rows.push(row(
+                    self.level,
+                    &state.metric_id,
+                    &state.plan,
+                    key,
+                    state.scopes[scope],
+                    (*profile > 0).then(|| self.profiles[profile - 1].clone()),
+                    acc,
+                )?);
+            }
+            if self.worst_profile {
+                attach_worst_profiles(&mut rows[first..], &state.metric_id, &state.plan);
+            }
+        }
+        Ok(Report {
+            snapshot_id,
+            group_by: self.level,
+            rows,
+        })
+    }
+}
+
+/// The values of one file that feed a metric, in snapshot order.
+fn feeds<'a>(file: &'a FileSnapshot, plan: &Plan) -> Vec<Feed<'a>> {
+    let mut feeds = Vec::new();
+    if !plan.functions_only {
+        for value in &file.values {
+            if value.metric_id == plan.source {
+                feeds.push(Feed {
+                    value,
+                    function: None,
+                });
+            }
+        }
+    }
+    for (ordinal, function) in file.functions.iter().enumerate() {
+        for value in &function.values {
+            if value.metric_id == plan.source && value.entity_kind == EntityKind::Function {
+                feeds.push(Feed {
+                    value,
+                    function: Some((ordinal, function.id.as_str(), function.name.as_str())),
+                });
             }
         }
     }
@@ -219,8 +334,8 @@ fn feeds<'a>(snapshot: &'a Snapshot, plan: &Plan) -> Vec<Feed<'a>> {
 
 /// The groups a value belongs to at a level. A value belongs to no group of a
 /// finer level than its own entity (a file's value is in no function group).
-fn keys(level: GroupLevel, feed: &Feed) -> Vec<(Key, Option<GroupFunction>)> {
-    let path = &feed.file.path;
+fn keys(level: GroupLevel, file: &FileSnapshot, feed: &Feed) -> Vec<(Key, Option<GroupFunction>)> {
+    let path = &file.path;
     match level {
         GroupLevel::Function => feed
             .function
@@ -257,7 +372,7 @@ fn row(
     key: &Key,
     scope: Scope,
     build_profile_id: Option<String>,
-    cell: &Cell,
+    acc: &Acc,
 ) -> Result<ReportRow, Error> {
     let group = Group {
         entity: level,
@@ -265,73 +380,53 @@ fn row(
             Key::Repository => None,
             Key::Directory(path) | Key::File(path) | Key::Function(path, _) => Some(path.clone()),
         },
-        function: cell.function.clone(),
+        function: acc.function.clone(),
         scope,
         build_profile_id,
     };
-    // The target set: a skipped arm (`not_applicable`) and a file the profile's
-    // database does not list (`missing_build_profile`) are not part of it.
-    let (set, excluded): (Vec<&MetricValue>, Vec<&MetricValue>) =
-        cell.values.iter().partition(|value| {
-            value.availability != Availability::NotApplicable
-                && value.unavailable_reason != Some(UnavailableReason::MissingBuildProfile)
-        });
-    let count = |wanted: Availability| {
-        set.iter()
-            .filter(|value| value.availability == wanted)
-            .count() as u64
-    };
     let evidence = Evidence {
-        measured_count: count(Availability::Available),
-        unknown_count: count(Availability::Unknown),
-        not_available_count: count(Availability::NotAvailable),
-        excluded_count: excluded.len() as u64,
+        measured_count: acc.measured,
+        unknown_count: acc.unknown,
+        not_available_count: acc.not_available,
+        excluded_count: acc.excluded,
     };
-    let names: Vec<&str> = plan.stats.iter().map(|stat| stat.name()).collect();
-    let mut stats: BTreeMap<String, Option<Number>> = names
+    let mut stats: BTreeMap<String, Option<Number>> = plan
+        .stats
         .iter()
-        .map(|name| ((*name).to_owned(), None))
+        .map(|stat| (stat.name().to_owned(), None))
         .collect();
     stats.insert("entity_count".to_owned(), None);
 
-    let (availability, unavailable_reason) = if set.is_empty() {
+    let (availability, unavailable_reason) = if acc.set_is_empty() {
         // Nothing to aggregate: null, never 0 (aggregation.md §4.2).
         (
             Availability::NotApplicable,
             Some(UnavailableReason::NotApplicable),
         )
-    } else if let Some(gap) = set
-        .iter()
-        .find(|value| value.availability != Availability::Available)
-    {
+    } else if let Some((availability, reason)) = acc.first_gap {
         // Never a statistic over the measured part only: the first gap decides.
-        (gap.availability, gap.unavailable_reason)
+        (availability, reason)
     } else {
-        let numbers = set
-            .iter()
-            .map(|value| {
-                value
-                    .value
-                    .as_ref()
-                    .and_then(Number::as_i64)
-                    .ok_or_else(|| {
-                        Error::Corrupt(format!("{metric_id}: a value is not a whole number"))
-                    })
-            })
-            .collect::<Result<Vec<i64>, _>>()?;
-        let sum: i64 = numbers.iter().sum();
+        if acc.not_whole {
+            return Err(Error::Corrupt(format!(
+                "{metric_id}: a value is not a whole number"
+            )));
+        }
+        if acc.overflow {
+            return Err(Error::Corrupt(format!("{metric_id}: the sum overflows")));
+        }
         for stat in &plan.stats {
             let value = match stat {
-                Stat::Sum => Number::from(sum),
-                Stat::Min => Number::from(*numbers.iter().min().expect("nonempty")),
-                Stat::Max => Number::from(*numbers.iter().max().expect("nonempty")),
+                Stat::Sum => Number::from(acc.sum),
+                Stat::Min => Number::from(acc.min),
+                Stat::Max => Number::from(acc.max),
                 Stat::Mean => {
-                    Number::from_f64(sum as f64 / numbers.len() as f64).expect("a finite mean")
+                    Number::from_f64(acc.sum as f64 / acc.measured as f64).expect("a finite mean")
                 }
             };
             stats.insert(stat.name().to_owned(), Some(value));
         }
-        stats.insert("entity_count".to_owned(), Some(Number::from(numbers.len())));
+        stats.insert("entity_count".to_owned(), Some(Number::from(acc.measured)));
         (Availability::Available, None)
     };
     Ok(ReportRow {

@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use lcm_aggregate::{Request, Stat};
+use lcm_aggregate::{Aggregator, Request, Stat};
 use lcm_core::{GroupLevel, Report};
+use lcm_storage::StoredSnapshot;
 use serde_json::json;
 
 use crate::failure::Failure;
@@ -26,7 +27,7 @@ pub(crate) fn run(
             .collect::<Result<_, _>>()?,
         worst_profile,
     };
-    let (id, stored) = lcm_storage::load_snapshot(db, snapshot).map_err(|err| match err {
+    let unreadable = |err: lcm_storage::Error| match err {
         lcm_storage::Error::SnapshotNotFound(requested) => Failure::input(
             "snapshot_not_found",
             err.to_string(),
@@ -36,8 +37,26 @@ pub(crate) fn run(
             format!("cannot read the snapshot from {}: {other}", db.display()),
             json!({"path": db.to_string_lossy()}),
         ),
-    })?;
-    lcm_aggregate::aggregate(id, &stored, &request).map_err(|err| match err {
+    };
+    let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
+    // The files go through the aggregator one at a time, in input order; only the
+    // running statistics of each group are kept (ADR-015).
+    let profiles = stored.profiles().map_err(unreadable)?;
+    let mut aggregator =
+        Aggregator::new(&request, &profiles).map_err(|e| aggregation_failure(e, db))?;
+    for ordinal in 0..stored.file_count() {
+        let file = stored.read_file(ordinal).map_err(unreadable)?;
+        aggregator
+            .add_file(&file)
+            .map_err(|e| aggregation_failure(e, db))?;
+    }
+    aggregator
+        .finish(stored.snapshot_id())
+        .map_err(|e| aggregation_failure(e, db))
+}
+
+fn aggregation_failure(err: lcm_aggregate::Error, db: &Path) -> Failure {
+    match err {
         lcm_aggregate::Error::UnknownMetric(metric) => invalid("metric", &metric),
         lcm_aggregate::Error::Unsupported { metric_id, reason } => Failure::input(
             "unsupported_aggregation",
@@ -48,7 +67,7 @@ pub(crate) fn run(
             format!("the stored snapshot is inconsistent: {message}"),
             json!({"path": db.to_string_lossy()}),
         ),
-    })
+    }
 }
 
 fn invalid(option: &str, value: &str) -> Failure {

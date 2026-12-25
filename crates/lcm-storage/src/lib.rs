@@ -829,26 +829,6 @@ fn int<T: TryInto<i64>>(value: T) -> Result<i64, Error> {
     })
 }
 
-/// 保存済みのスナップショットを全件メモリへ読み戻す。`id`がなければ最後に公開したもの。
-/// 開く経路は[`StoredSnapshot::open`]と同じで、古い版は現在の版へ移行してから読む。
-pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error> {
-    let stored = StoredSnapshot::open(path, id)?;
-    let files = (0..stored.file_count())
-        .map(|ordinal| stored.read_file(ordinal))
-        .collect::<Result<_, _>>()?;
-    Ok((
-        stored.snapshot_id(),
-        Snapshot {
-            snapshot_schema_version: stored.schema_version()?,
-            tool: stored.tool()?,
-            profiles: stored.profiles()?,
-            config: stored.config()?,
-            excluded_file_count: stored.excluded_file_count()?,
-            files,
-        },
-    ))
-}
-
 /// 保存した列挙値の文字列（JSONと同じ表記）を型へ戻す。
 fn parse<T: DeserializeOwned>(text: &str) -> Result<T, Error> {
     serde_json::from_value(serde_json::Value::String(text.to_owned()))

@@ -6,8 +6,27 @@ use lcm_core::{
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
     MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };
-use lcm_storage::{Error, SnapshotWriter, StoredSnapshot, load_snapshot};
+use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
+
+/// The whole snapshot read back file by file (the product reads it only that way).
+fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error> {
+    let stored = StoredSnapshot::open(path, id)?;
+    let files = (0..stored.file_count())
+        .map(|ordinal| stored.read_file(ordinal))
+        .collect::<Result<_, _>>()?;
+    Ok((
+        stored.snapshot_id(),
+        Snapshot {
+            snapshot_schema_version: stored.schema_version()?,
+            tool: stored.tool()?,
+            profiles: stored.profiles()?,
+            config: stored.config()?,
+            excluded_file_count: stored.excluded_file_count()?,
+            files,
+        },
+    ))
+}
 
 /// Write `snapshot` in input order and publish it.
 fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<i64, Error> {
@@ -443,8 +462,11 @@ fn profile_records_and_function_origin_are_stored() {
             ("only".to_owned(), "effective_only".to_owned(), None)
         ]
     );
-    let (_, loaded) = load_snapshot(&temp.0, None).unwrap();
-    let names: Vec<Option<&str>> = loaded.files[0]
+    let loaded = StoredSnapshot::open(&temp.0, None)
+        .unwrap()
+        .read_file(0)
+        .unwrap();
+    let names: Vec<Option<&str>> = loaded
         .functions
         .iter()
         .map(|f| f.effective_name.as_deref())
@@ -503,8 +525,11 @@ fn a_version_1_file_is_migrated_in_place() {
         )
         .unwrap();
     assert_eq!(old, ("old".into(), "source".into(), None));
-    let (_, loaded) = load_snapshot(&temp.0, Some(1)).unwrap();
-    assert_eq!(loaded.files[0].functions[0].effective_name, None);
+    let loaded = StoredSnapshot::open(&temp.0, Some(1))
+        .unwrap()
+        .read_file(0)
+        .unwrap();
+    assert_eq!(loaded.functions[0].effective_name, None);
     let snapshots: i64 = db
         .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
         .unwrap();
