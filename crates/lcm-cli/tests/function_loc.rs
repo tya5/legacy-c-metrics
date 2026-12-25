@@ -120,7 +120,11 @@ fn partial_results_preserve_independent_functions_and_files() {
             "complete",
             &["plain", "typed", "empty", "physical"][..],
         ),
-        (&files[2], "partial", &["independent"][..]),
+        (
+            &files[2],
+            "partial",
+            &["attributed", "old", "unknown", "independent"][..],
+        ),
         (&files[3], "partial", &["kept"][..]),
     ] {
         assert_eq!(file["analysis_status"], status);
@@ -162,26 +166,8 @@ fn partial_results_preserve_independent_functions_and_files() {
         (
             "unsupported.c",
             "unsupported_source_function_declarator",
-            1,
-            1,
-        ),
-        (
-            "unsupported.c",
-            "unsupported_source_function_declarator",
-            2,
-            4,
-        ),
-        (
-            "unsupported.c",
-            "unsupported_source_function_declarator",
             5,
             5,
-        ),
-        (
-            "unsupported.c",
-            "unsupported_source_function_declarator",
-            6,
-            6,
         ),
         (
             "unsupported.c",
@@ -325,4 +311,36 @@ fn differing_inner_brace_roles_can_have_a_common_outer_range() {
         );
         assert_eq!(function_metric(record, "S_COMPLEXITY")["value"], 1);
     }
+}
+
+/// ADR-001: leading identifiers inside a closed conditional group are not part
+/// of the declaration; other differences between arms keep the range unknown.
+#[test]
+fn leading_words_of_a_closed_group_do_not_split_the_start() {
+    let envelope = analyze(&["leading_word.c"]);
+    let file = &envelope["result"]["files"][0];
+    let ranges: Vec<_> = functions(file)
+        .iter()
+        .map(|f| (f["name"].as_str().unwrap(), f["source_range"].clone()))
+        .collect();
+    assert_eq!(
+        ranges,
+        [
+            ("found", json!({"start": [4, 1], "end": [4, 29]})),
+            ("common", json!({"start": [18, 1], "end": [20, 1]})),
+        ]
+    );
+    let ambiguous: Vec<_> = envelope["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "ambiguous_source_range")
+        .map(|d| {
+            (
+                d["source_range"]["start"][0].clone(),
+                d["source_range"]["end"][0].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(ambiguous, [(json!(6), json!(8)), (json!(10), json!(14))]);
 }

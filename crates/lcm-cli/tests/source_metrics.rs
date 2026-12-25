@@ -204,6 +204,170 @@ fn cases() -> Vec<Case> {
             ],
             density: (Real(10.0 / 33.0), 10, 33),
         },
+        // source_scan README: asm_plain
+        Case {
+            path: "source_scan/asm_plain.c",
+            functions: vec![("f", known([4, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(4), Real(4.0)],
+            density: (Real(0.0), 0, 4),
+        },
+        // source_scan README: decl_typedef
+        Case {
+            path: "source_scan/decl_typedef.c",
+            functions: vec![("f", known([5, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(5), Real(5.0)],
+            density: (Real(0.0), 0, 5),
+        },
+        // source_scan README: array_decl
+        Case {
+            path: "source_scan/array_decl.c",
+            functions: vec![("f", known([4, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(4), Real(4.0)],
+            density: (Real(0.0), 0, 4),
+        },
+        // source_scan README: sizeof_struct_plain
+        Case {
+            path: "source_scan/sizeof_struct_plain.c",
+            functions: vec![("f", known([3, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(3), Real(3.0)],
+            density: (Real(0.0), 0, 4),
+        },
+        // source_scan README: cast_struct
+        Case {
+            path: "source_scan/cast_struct.c",
+            functions: vec![("f", known([4, 1, 0, 0, 0, 0, 1, 1]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(4), Real(4.0)],
+            density: (Real(0.0), 0, 4),
+        },
+        // source_scan README: cast_typedef_only
+        Case {
+            path: "source_scan/cast_typedef_only.c",
+            functions: vec![("f", known([4, 1, 0, 0, 0, 0, 1, 1]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(4), Real(4.0)],
+            density: (Real(0.0), 0, 4),
+        },
+        // source_scan README: state_limit_struct
+        Case {
+            path: "source_scan/state_limit_struct.c",
+            functions: vec![("f", known([3, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(3), Real(3.0)],
+            density: (Real(14.0 / 26.0), 14, 26),
+        },
+        // source_scan README: opaque_counts
+        Case {
+            path: "source_scan/opaque_counts.c",
+            functions: vec![("opaque", known([11, 7, 3, 0, 3, 1, 1, 3]))],
+            file: [Int(1), Int(7), Int(7), Real(7.0), Int(11), Real(11.0)],
+            density: (Real(0.0), 0, 11),
+        },
+        // source_scan README: macro_body
+        Case {
+            path: "source_scan/macro_body.c",
+            functions: vec![
+                ("macro_body", unknown_function(4, 1)),
+                ("after", known([3, 2, 1, 0, 0, 0, 1, 1])),
+            ],
+            file: [Int(2), unproven, unproven, unproven, Int(4), Real(3.5)],
+            density: (Real(0.0), 0, 7),
+        },
+        // source_scan README: control_in_run
+        Case {
+            path: "source_scan/control_in_run.c",
+            functions: vec![
+                ("control_in_call", unknown_function(4, 1)),
+                ("control_in_group", unknown_function(4, 1)),
+                ("kept", known([1, 1, 0, 0, 0, 0, 1, 1])),
+            ],
+            file: [Int(3), unproven, unproven, unproven, Int(4), Real(3.0)],
+            density: (Real(0.0), 0, 9),
+        },
+        // function_shapes README: attributes
+        Case {
+            path: "function_shapes/attributes.c",
+            functions: vec![
+                ("weak_fn", known([1, 1, 0, 0, 0, 0, 1, 1])),
+                ("exported", known([1, 1, 0, 0, 0, 0, 0, 0])),
+                ("helper", known([1, 2, 0, 0, 1, 0, 1, 2])),
+                ("plain_inline", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Int(4), Int(5), Int(2), Real(1.25), Int(1), Real(1.0)],
+            density: (Real(0.0), 0, 4),
+        },
+        // function_shapes README: macro_words
+        Case {
+            path: "function_shapes/macro_words.c",
+            functions: vec![
+                ("secure_init", known([1, 1, 0, 0, 0, 0, 0, 0])),
+                ("priv", known([1, 2, 1, 0, 0, 1, 2, 1])),
+                ("keep", known([1, 1, 0, 0, 0, 0, 0, 0])),
+                ("thread_main", known([1, 1, 0, 0, 0, 0, 1, 1])),
+                ("portTASK_FUNCTION", known([1, 2, 0, 1, 0, 1, 0, 2])),
+            ],
+            file: [Int(5), Int(7), Int(2), Real(1.4), Int(1), Real(1.0)],
+            density: (Real(0.0), 0, 5),
+        },
+        // function_shapes README: knr
+        Case {
+            path: "function_shapes/knr.c",
+            functions: vec![
+                ("old_add", known([4, 1, 0, 0, 0, 0, 1, 2])),
+                ("old_ptr", known([6, 2, 1, 0, 0, 1, 2, 1])),
+                ("old_bare", known([1, 1, 0, 0, 0, 0, 1, 1])),
+                ("old_t", known([1, 1, 0, 0, 0, 0, 1, 1])),
+            ],
+            file: [Int(4), Int(5), Int(2), Real(1.25), Int(6), Real(3.0)],
+            density: (Real(0.0), 0, 12),
+        },
+        // function_shapes README: proto_macros
+        Case {
+            path: "function_shapes/proto_macros.c",
+            functions: vec![("after_protos", known([1, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(1), Real(1.0)],
+            density: (Real(16.0 / 26.0), 16, 26),
+        },
+        // function_shapes README: pack_struct
+        Case {
+            path: "function_shapes/pack_struct.c",
+            functions: vec![("after_pack", known([2, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(2), Real(2.0)],
+            density: (Real(0.0), 0, 6),
+        },
+        // ADR-019: the structure-state limit stops the scan, so which functions
+        // follow `kept` is unknown and no aggregate over them is claimed.
+        Case {
+            path: "functions/state_limit.c",
+            functions: vec![("kept", known([1, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Unknown("analysis_limit_exceeded"); 6],
+            density: (Real(39.0 / 73.0), 39, 73),
+        },
+        // ADR-019: `hidden` is open to the end of the file, so the function set
+        // is not established; `kept` (line 4) is certain.
+        Case {
+            path: "functions/macro_boundary.c",
+            functions: vec![("kept", known([1, 1, 0, 0, 0, 0, 1, 0]))],
+            file: [Unknown("ambiguous_source_range"); 6],
+            density: (Real(3.0 / 8.0), 3, 8),
+        },
+        // functions README: leading_word
+        Case {
+            path: "functions/leading_word.c",
+            functions: vec![
+                ("found", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("common", known([3, 1, 0, 0, 0, 0, 1, 1])),
+            ],
+            file: [Int(2), Int(2), Int(1), Real(1.0), Int(3), Real(2.0)],
+            density: (Real(9.0 / 20.0), 9, 20),
+        },
+        // function_shapes README: check_framework
+        Case {
+            path: "function_shapes/check_framework.c",
+            functions: vec![
+                ("START_TEST", known([4, 1, 0, 0, 0, 0, 0, 1])),
+                ("START_TEST", known([5, 2, 1, 0, 0, 1, 0, 1])),
+            ],
+            file: [Int(2), Int(3), Int(2), Real(1.5), Int(5), Real(4.5)],
+            density: (Real(0.0), 0, 10),
+        },
     ]
 }
 

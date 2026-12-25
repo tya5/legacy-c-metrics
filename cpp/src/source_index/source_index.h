@@ -90,10 +90,18 @@ struct SourceDiagnostic {
   std::string message;
   SourceRange range;
 };
+// Why the scan could not establish which functions the file defines (ADR-019).
+// The recorded functions are then a prefix, not the file's function set.
+enum class BoundaryLoss {
+  None,
+  StateLimit, // too many distinct structural states; the rest is not scanned
+  OpenRange   // a range stays open to the end of the file
+};
 struct SourceIndex {
   LineMetrics lines;
   PreprocessorMetrics pp;
   std::vector<SourceFunction> functions;
+  BoundaryLoss boundaries = BoundaryLoss::None;
   std::vector<SourceDiagnostic> diagnostics;
 };
 

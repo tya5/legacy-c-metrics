@@ -92,6 +92,10 @@ pub struct SourceOnlyResult {
     pub values: Vec<EngineValue>,
     /// Logical preprocessing directives (numerator of PP_DIRECTIVE_DENSITY).
     pub directive_count: i64,
+    /// The number of functions, or unknown when the scan could not establish
+    /// the file's function set (state limit, a range open to the end of the
+    /// file); the file's function aggregates are then unknown for that reason.
+    pub function_count: Measurement,
     pub functions: Vec<EngineFunction>,
     pub diagnostics: Vec<EngineDiagnostic>,
     #[serde(deserialize_with = "Deserialize::deserialize")]

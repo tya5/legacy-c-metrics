@@ -471,30 +471,39 @@ fn project_source_with(
             })
         })
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
-    let count = i64::try_from(functions.len())
-        .map_err(|_| AnalyzeError::Analysis("too many functions".into()))?;
+    // ADR-019: when the function set is not established, no aggregate over it
+    // is claimed; each is unknown for the scan's reason.
+    let count = result.function_count;
+    let aggregate = |reading: Reading| match &count {
+        Measurement::Available { .. } => reading,
+        Measurement::Unknown { reason } => Reading::unknown(*reason),
+    };
     for (metric_id, scope, reading) in [
+        ("FUNCTION_COUNT", Scope::S, count.clone().into()),
         (
-            "FUNCTION_COUNT",
+            "S_TOTAL",
             Scope::S,
-            Measurement::Available { value: count }.into(),
+            aggregate(source_metrics::total(&s_complexity)),
         ),
-        ("S_TOTAL", Scope::S, source_metrics::total(&s_complexity)),
-        ("S_MAX", Scope::S, source_metrics::maximum(&s_complexity)),
+        (
+            "S_MAX",
+            Scope::S,
+            aggregate(source_metrics::maximum(&s_complexity)),
+        ),
         (
             "S_AVERAGE",
             Scope::S,
-            source_metrics::average(&s_complexity),
+            aggregate(source_metrics::average(&s_complexity)),
         ),
         (
             "MAX_FUNCTION_LOC",
             Scope::S,
-            source_metrics::maximum(&function_loc),
+            aggregate(source_metrics::maximum(&function_loc)),
         ),
         (
             "AVG_FUNCTION_LOC",
             Scope::S,
-            source_metrics::average(&function_loc),
+            aggregate(source_metrics::average(&function_loc)),
         ),
         (
             "PP_DIRECTIVE_DENSITY",

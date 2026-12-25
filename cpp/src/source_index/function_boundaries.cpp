@@ -64,56 +64,91 @@ bool isName(const SourceToken &token) {
          !isDecoration(token.spelling) && token.spelling != "typedef";
 }
 
-// Only the initial declaration shape is recognized; there is intentionally no
-// typedef lookup, expansion, or general C declaration/parameter parser here.
+bool isControlWord(llvm::StringRef word) {
+  return llvm::StringSwitch<bool>(word)
+      .Cases("if", "else", "for", "while", "do", "switch", true)
+      .Cases("case", "default", "return", "goto", "sizeof", true)
+      .Default(false);
+}
+
+// Only the physical declaration shape is recognized (ADR-001): there is
+// intentionally no typedef lookup, no macro expansion, and no general C
+// declaration/parameter parser here. A header is a function definition head
+// when it is `words... NAME ( parameters )`, optionally followed by attribute
+// groups or a K&R declaration list. The words before NAME are specifiers,
+// tags, `*`, attribute groups, or identifiers we cannot classify (macros and
+// typedef names alike); none of them is interpreted.
 class Declaration {
 public:
   Declaration(Tokens tokens, const Header &header)
       : tokens(tokens), header(header) {}
 
-  std::optional<size_t> supportedName() const {
+  struct Head {
+    size_t name;
+    size_t close;      // the ')' that ends the parameter list
+    bool identifiers;  // the list is only identifiers: `(a, b)`, `(T)`
+    size_t tail;       // first token after the parameter list and attributes
+  };
+
+  std::optional<Head> head() const {
     size_t i = 0;
-    bool hasType = false;
-    bool typedefLike = false;
-    while (i < header.size()) {
-      const auto word = at(i).spelling;
-      if (isTag(word)) {
-        if (hasType || i + 1 >= header.size() || !isName(at(i + 1)))
+    std::optional<size_t> name;
+    while (i < header.size() && !name) {
+      const auto &token = at(i);
+      if (isDecoration(token.spelling) && next(i, tok::l_paren)) {
+        i = parenEnd(i + 1) + 1;
+      } else if (token.kind == tok::star) {
+        ++i;
+      } else if (token.kind != tok::raw_identifier ||
+                 token.spelling == "typedef" || isControlWord(token.spelling)) {
+        return std::nullopt;
+      } else if (isTag(token.spelling)) {
+        if (i + 1 >= header.size() || !isName(at(i + 1)))
           return std::nullopt;
-        hasType = true;
         i += 2;
-      } else if (isSpecifier(word)) {
-        if (typedefLike && isType(word))
-          return std::nullopt;
-        hasType |= isType(word);
-        ++i;
-      } else if (!hasType && isName(at(i))) {
-        hasType = typedefLike = true; // one typedef-like return specifier
-        ++i;
+      } else if (!isSpecifier(token.spelling) && next(i, tok::l_paren)) {
+        name = i;
       } else {
-        break;
+        ++i;
       }
     }
-    while (i < header.size() && at(i).kind == tok::star) {
-      ++i;
-      while (i < header.size() && isQualifier(at(i).spelling))
-        ++i;
-    }
-    if (!hasType || i + 2 >= header.size() || !isName(at(i)) ||
-        at(i + 1).kind != tok::l_paren ||
-        at(header.size() - 1).kind != tok::r_paren ||
-        !supportedParameters(i + 2, header.size() - 1))
+    if (!name)
       return std::nullopt;
-    return i;
+    const size_t close = parenEnd(*name + 1);
+    if (close >= header.size())
+      return std::nullopt;
+    const auto identifiers = identifierList(*name + 2, close);
+    if (!identifiers && !supportedParameters(*name + 2, close))
+      return std::nullopt;
+    size_t tail = close + 1;
+    while (tail < header.size() && isDecoration(at(tail).spelling) &&
+           next(tail, tok::l_paren))
+      tail = parenEnd(tail + 1) + 1;
+    return Head{*name, close, identifiers, tail};
+  }
+
+  std::optional<size_t> supportedName() const {
+    const auto found = head();
+    if (!found)
+      return std::nullopt;
+    if (found->tail == header.size())
+      return found->name;
+    // Only a K&R declaration list may follow the parameters. Each of its
+    // declarations ends with ';' before the body's '{'.
+    if (found->identifiers && knrDeclarations(*found) &&
+        at(header.size() - 1).kind == tok::semi)
+      return found->name;
+    return std::nullopt;
   }
 
   // Formal parameters of a header accepted by supportedName(): `()` and
   // `(void)` have none, and a trailing `...` is not a parameter (ADR-004).
   // Commas inside parameter declarators (function pointers, array bounds)
-  // are nested and do not separate parameters.
+  // are nested and do not separate parameters. A K&R list counts its
+  // identifiers.
   int64_t parameterCount(size_t name) const {
     const size_t begin = name + 2;
-    const size_t end = header.size() - 1;
+    const size_t end = parenEnd(name + 1);
     if (begin == end || (begin + 1 == end && at(begin).spelling == "void"))
       return 0;
     int64_t count = 1;
@@ -185,6 +220,8 @@ public:
           return false;
       } else if (!tag && isTag(word)) {
         tag = true;
+      } else if (!tag && isName(at(i)) && !next(i, tok::l_paren)) {
+        // A macro word before the tag, e.g. `PACK_STRUCT_BEGIN struct x {`.
       } else if (tag && !tagName && isName(at(i))) {
         tagName = true;
       } else if (!isSpecifier(word) && word != "typedef") {
@@ -196,28 +233,49 @@ public:
 
   // K&R declaration lists have semicolons before the body. Retain a header
   // over such a semicolon only when it follows the old identifier-list shape
-  // and has a declaration tail, not when it is just a prototype declaration.
+  // and its first declaration names a listed identifier, not when it is just
+  // a prototype followed by a macro such as `f(a, b) PRIVILEGED_FUNCTION;`.
   bool oldStyleDeclaration() const {
-    for (size_t i = 1; i + 3 < header.size(); ++i) {
-      if (at(i).kind != tok::l_paren || !isName(at(i - 1)))
-        continue;
-      size_t j = i + 1;
-      while (j + 1 < header.size() && isName(at(j)) &&
-             at(j + 1).kind == tok::comma)
-        j += 2;
-      if (j + 2 < header.size() && isName(at(j)) &&
-          at(j + 1).kind == tok::r_paren &&
-          at(j + 2).kind == tok::raw_identifier &&
-          !isDecoration(at(j + 2).spelling))
-        return true;
-      return false;
-    }
-    return false;
+    const auto found = head();
+    return found && found->identifiers && knrDeclarations(*found);
   }
 
   const SourceToken &at(size_t i) const { return tokens[header[i]]; }
 
 private:
+  bool next(size_t i, tok::TokenKind kind) const {
+    return i + 1 < header.size() && at(i + 1).kind == kind;
+  }
+
+  // `(a, b)` and `(T)`: only identifiers, as in a K&R list or an unexpanded
+  // macro's arguments. It is not a prototype, which has types.
+  bool identifierList(size_t begin, size_t end) const {
+    if (begin == end)
+      return false;
+    for (size_t i = begin; i < end; ++i)
+      if (i % 2 == begin % 2 ? !isName(at(i)) : at(i).kind != tok::comma)
+        return false;
+    return (end - begin) % 2 == 1;
+  }
+
+  // The first declaration after the identifier list has a type and a
+  // declarator, and the declarator names one of the listed identifiers.
+  bool knrDeclarations(const Head &head) const {
+    if (head.tail >= header.size())
+      return false;
+    size_t end = head.tail;
+    while (end < header.size() && at(end).kind != tok::semi)
+      ++end;
+    if (end - head.tail < 2)
+      return false;
+    for (size_t i = head.tail; i < end; ++i)
+      for (size_t j = head.name + 2; j < head.close; j += 2)
+        if (at(i).kind == tok::raw_identifier &&
+            at(i).spelling == at(j).spelling)
+          return true;
+    return false;
+  }
+
   size_t parenEnd(size_t open) const {
     size_t depth = 0;
     for (size_t i = open; i < header.size(); ++i) {
@@ -341,6 +399,11 @@ struct Candidate {
   bool ambiguous = false;
   bool omitted = false;
   int64_t parameters = 0;
+  // The declaration head the name, parameters and start come from, and
+  // whether its first token lies in an earlier, closed conditional group (the
+  // start is then unknown until every head meeting this `{` is compared).
+  Header header;
+  bool splitStart = false;
 };
 
 // A bound on distinct structural states, not on source arms or configurations.
@@ -368,10 +431,13 @@ public:
           auto &body = candidates[*state.body];
           body.ambiguous = true;
           body.end = tokens.size() - 1;
+          result.boundaries = BoundaryLoss::OpenRange;
         } else if (state.recoveryStart) {
           ambiguous(*state.recoveryStart, tokens.size() - 1);
+          result.boundaries = BoundaryLoss::OpenRange;
         } else if (Declaration(tokens, state.header).definitionCandidate()) {
           ambiguous(state.header.front(), tokens.size() - 1);
+          result.boundaries = BoundaryLoss::OpenRange;
         }
       }
     }
@@ -492,8 +558,7 @@ private:
     std::vector<State> next;
     const bool atTopLevel =
         std::all_of(states.begin(), states.end(), [&](const State &s) {
-          return s.frames.empty() && !s.initializer &&
-                 sameHeader(s.header, states.front().header);
+          return s.frames.empty() && !s.initializer;
         });
     for (auto &state : states) {
       token(state, i, atTopLevel, opened);
@@ -636,33 +701,83 @@ private:
     }
   }
 
+  // The name, parameters and signature of an unambiguous head.
+  void describe(Candidate &body, const Header &header) const {
+    body.name.clear();
+    body.nameToken.reset();
+    body.signature.clear();
+    body.parameters = 0;
+    const Declaration declaration(tokens, header);
+    if (auto name = declaration.supportedName()) {
+      body.nameToken = header[*name];
+      body.name = tokens[*body.nameToken].spelling.str();
+      body.parameters = declaration.parameterCount(*name);
+      for (size_t token : header) {
+        if (!body.signature.empty())
+          body.signature += ' ';
+        body.signature += tokens[token].spelling.str();
+      }
+    }
+  }
+
+  // ADR-001: `longer` is `shorter` preceded only by plain identifiers (no
+  // parentheses or symbols, not specifiers), e.g. a macro word that closes a
+  // preceding construct. The rest of the head is identical.
+  bool leadingWords(const Header &longer, const Header &shorter) const {
+    if (longer.size() <= shorter.size())
+      return false;
+    const size_t extra = longer.size() - shorter.size();
+    for (size_t i = 0; i < extra; ++i)
+      if (!isName(tokens[longer[i]]))
+        return false;
+    for (size_t i = 0; i < shorter.size(); ++i) {
+      const auto &a = tokens[longer[extra + i]];
+      const auto &b = tokens[shorter[i]];
+      if (a.kind != b.kind || a.spelling != b.spelling)
+        return false;
+    }
+    return true;
+  }
+
+  // Another state reaches the same `{` with a different head. The start is
+  // still unique when the heads differ only by leading words that sit in a
+  // conditional group closed before the rest of the head: the declaration
+  // then starts at the common head.
+  bool reconcile(Candidate &body, const State &state, bool split) {
+    if (body.ambiguous)
+      return false;
+    if (state.splitHeader && !body.splitStart &&
+        leadingWords(state.header, body.header))
+      return true;
+    if (body.splitStart && !split && leadingWords(body.header, state.header)) {
+      body.start = state.header.front();
+      body.header = state.header;
+      body.splitStart = false;
+      describe(body, body.header);
+      return true;
+    }
+    return false;
+  }
+
   void beginBody(State &state, size_t open, bool unambiguousShape,
                  std::optional<size_t> &opened) {
     const auto start = state.header.front();
-    const Declaration declaration(tokens, state.header);
-    bool split =
-        state.splitHeader || state.headerPath != path || !unambiguousShape;
+    const bool split = state.splitHeader || state.headerPath != path;
     if (!opened) {
       Candidate body{start,        open, path,         {},
-                     std::nullopt, {},   std::nullopt, split};
-      if (!split) {
-        if (auto name = declaration.supportedName()) {
-          body.nameToken = state.header[*name];
-          body.name = tokens[*body.nameToken].spelling.str();
-          body.parameters = declaration.parameterCount(*name);
-          for (size_t token : state.header) {
-            if (!body.signature.empty())
-              body.signature += ' ';
-            body.signature += tokens[token].spelling.str();
-          }
-        }
-      }
+                     std::nullopt, {},   std::nullopt, !unambiguousShape};
+      body.header = state.header;
+      body.splitStart = split;
+      if (unambiguousShape)
+        describe(body, state.header);
       opened = candidates.size();
       candidates.push_back(std::move(body));
     } else {
       auto &body = candidates[*opened];
-      body.start = std::min(body.start, start);
-      body.ambiguous = true; // incompatible headers met the same opening brace
+      if (!unambiguousShape || !reconcile(body, state, split)) {
+        body.start = std::min(body.start, start);
+        body.ambiguous = true; // incompatible heads met the same opening brace
+      }
     }
     state.body = opened;
     state.resetHeader();
@@ -672,6 +787,7 @@ private:
     // Do not keep an arbitrary subset. The remaining text has no proven
     // restart state. Retain earlier completed definitions and lexical counts.
     limited = true;
+    result.boundaries = BoundaryLoss::StateLimit;
     auto abandon = [&](const std::vector<State> &pending) {
       for (const auto &state : pending) {
         if (!state.header.empty())
@@ -714,7 +830,7 @@ private:
     for (auto &body : candidates) {
       if (body.omitted)
         continue;
-      if (body.ambiguous || !body.end) {
+      if (body.ambiguous || body.splitStart || !body.end) {
         ambiguous(body.start, body.end.value_or(tokens.size() - 1));
       } else if (body.name.empty()) {
         result.diagnostics.push_back({"unsupported_source_function_declarator",

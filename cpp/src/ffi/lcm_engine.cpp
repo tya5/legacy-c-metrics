@@ -350,6 +350,20 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   result["input_hash"] = "sha256:" + llvm::toHex(digest, /*LowerCase=*/true);
   result["values"] = std::move(values);
   result["directive_count"] = pp.directives;
+  // FUNCTION_COUNT: unknown when the scan could not establish the file's
+  // function set, so the file's function aggregates are not claimed (ADR-019).
+  switch (source.boundaries) {
+  case lcm::BoundaryLoss::None:
+    result["function_count"] = availableMeasurement(
+        static_cast<int64_t>(source.functions.size()));
+    break;
+  case lcm::BoundaryLoss::StateLimit:
+    result["function_count"] = unknownMeasurement("analysis_limit_exceeded");
+    break;
+  case lcm::BoundaryLoss::OpenRange:
+    result["function_count"] = unknownMeasurement("ambiguous_source_range");
+    break;
+  }
   result["functions"] = std::move(functions);
   result["diagnostics"] = std::move(diagnostics);
   result["profile"] = profileRequest

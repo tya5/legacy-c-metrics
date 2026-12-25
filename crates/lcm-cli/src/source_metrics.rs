@@ -36,6 +36,11 @@ impl Reading {
         }
     }
 
+    /// An aggregate whose input set is not established.
+    pub(crate) fn unknown(reason: UnavailableReason) -> Self {
+        Self::unavailable(Availability::Unknown, reason)
+    }
+
     pub(crate) fn unavailable(availability: Availability, reason: UnavailableReason) -> Self {
         Self {
             value: None,

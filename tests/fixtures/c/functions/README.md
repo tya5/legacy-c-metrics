@@ -18,10 +18,12 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   the header. No one physical range/ID is inferred for those candidates; only
   the definitions on lines 7, 15 and 23 are certain. The final no-else choice has an implicit empty alternate: the last `}` could close the internal block or the function. All 29 physical lines
   contain code tokens (including directives); none contain comments.
-- `unsupported.c`: the candidates starting on lines 1, 2, 5 and 6 respectively
-  have a GNU attribute, an old-style declaration list, a function returning a
-  function pointer, and a singleton identifier parameter. Line 7 uses a
-  parenthesized direct declarator. Only line 8 is a supported definition.
+- `unsupported.c`: line 1 (`__attribute__` prefix), lines 2–4 (K&R declaration
+  list) and line 6 (`unknown(T)`, a lone identifier list) are accepted by the
+  physical head rule (see `../function_shapes/README.md`): `attributed`
+  (line 1), `old` (2–4) and `unknown` (6) are functions. The candidates on
+  lines 5 (function returning a function pointer) and 7 (parenthesized direct
+  declarator) are still unsupported; line 8 is a plain definition.
 - `macro_boundary.c`: line 4 is certain; line 5 would require macro expansion
   even to obtain the parameter-list delimiters. The opening brace on line 6
   has no physical closing brace; `CLOSE` must not be expanded/inferred.
@@ -47,3 +49,21 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   arm sites; lines 10–19 put the different context before a shared `{`.
   Both ranges converge and are complete. `opaque_brace` spans lines 22–25:
   the possible compound literal does not make its outer boundary ambiguous.
+
+ADR-019 (file aggregates): when the scan cannot establish which functions a
+file defines, FUNCTION_COUNT, S_TOTAL, S_MAX, S_AVERAGE, MAX_FUNCTION_LOC and
+AVG_FUNCTION_LOC are unknown, not 0 (table: `source_metrics.rs`).
+`state_limit.c` stops at the state limit (`analysis_limit_exceeded`; the
+recorded `kept` stays certain); `macro_boundary.c` ends inside `hidden`, a body
+open to the end of the file (`ambiguous_source_range`). A file whose ambiguous
+ranges are all closed (`ambiguous.c`) keeps its counts.
+
+- `leading_word.c` (ADR-001, leading identifiers): `WORD_A` on line 2 is only
+  in the `#ifndef SKIP` group that closes on line 3, and both paths reach the
+  same `{` with the same rest of the head, so `found` starts at line 4 (the
+  common head, one line: LOC 1), as does `common` (lines 18–20, LOC 3; the
+  `WORD_B` of lines 15–17 is not part of it). The word is not counted in
+  FUNCTION_LOC. Counter-examples stay `ambiguous_source_range` with no record:
+  `not_word` (the arm adds `static`, a specifier, lines 5–8) and `type_arms`
+  (the arms differ in the return type, lines 9–14). Directives: 9 over 20
+  SLOC.
