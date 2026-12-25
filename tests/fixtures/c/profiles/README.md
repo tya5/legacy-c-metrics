@@ -77,3 +77,9 @@ ADR-019 (real-project validation V1):
   correspond to their source functions. `positive` is base + `?:` = 2;
   `lookup` is base + `if` + `&&` = 3. All `source`. A name produced by a
   macro still does not correspond (`generated.c`).
+- `extensions.c` (ADR-019 supplement): `va_arg`, the GNU label address
+  `&&label` and `asm goto` labels have no point of their own and do not make
+  E unresolved. `pick` is base + the `?:` in the `va_arg` list operand = 2
+  (written in the macro argument, so `source`). `resume` is base + `?:` = 2;
+  `&&again` is a label address, not a logical `&&`. `jump` is base = 1. All
+  `source`.

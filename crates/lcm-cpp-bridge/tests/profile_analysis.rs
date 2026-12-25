@@ -285,6 +285,21 @@ fn profile_effective_complexity_golden() {
             ],
             effective_only: vec![],
         },
+        // ADR-019 supplement: va_arg, label addresses and asm goto labels are
+        // evaluated with no point of their own; the va_arg operand counts.
+        Case {
+            file: "extensions.c",
+            argv: &["clang", "-c", "extensions.c"],
+            system_include: false,
+            headers: &[],
+            error: None,
+            functions: vec![
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([1, 1, 0, 0, 0, 0], None),
+            ],
+            effective_only: vec![],
+        },
         Case {
             file: "update.c",
             argv: &["clang", "-fno-such-flag", "-c", "update.c"],

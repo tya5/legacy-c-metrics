@@ -79,7 +79,8 @@ bool ordinaryChildren(const Stmt &s) {
                    InitListExpr, ImplicitValueInitExpr, ConstantExpr,
                    // ADR-019: no decision point of their own; the operand
                    // expressions are the children and are counted as usual.
-                   GCCAsmStmt, MSAsmStmt>(&s);
+                   // An asm goto label is an AddrLabelExpr child.
+                   GCCAsmStmt, MSAsmStmt, AddrLabelExpr>(&s);
 }
 
 // A builtin call whose arguments Clang never evaluates (__builtin_constant_p,
@@ -280,6 +281,9 @@ private:
       } else if (const auto *offset = llvm::dyn_cast<OffsetOfExpr>(stmt)) {
         inspectType(offset->getTypeSourceInfo(), offset->getOperatorLoc(),
                     TypeUse::OptionalSizeofOperand, pending);
+      } else if (const auto *arg = llvm::dyn_cast<VAArgExpr>(stmt)) {
+        inspectType(arg->getWrittenTypeInfo(), arg->getBuiltinLoc(),
+                    TypeUse::OptionalSizeofOperand, pending);
       } else if (!ordinaryChildren(*stmt) && !llvm::isa<StmtExpr>(stmt)) {
         // Unhandled forms may carry TypeLocs outside their expression children.
         note(EvaluationUncertainty::UnsupportedExpression, stmt->getBeginLoc());
@@ -340,6 +344,11 @@ private:
       // ADR-019: offsetof has no decision point; a written array index is
       // an evaluated child.
       inspectType(offset->getTypeSourceInfo(), offset->getOperatorLoc(),
+                  TypeUse::DetectionOnly, pending);
+    } else if (const auto *arg = llvm::dyn_cast<VAArgExpr>(&stmt)) {
+      // ADR-019: va_arg has no decision point; the va_list expression is an
+      // evaluated child and the written type is inspected like any other.
+      inspectType(arg->getWrittenTypeInfo(), arg->getBuiltinLoc(),
                   TypeUse::DetectionOnly, pending);
     } else if (unevaluatedArguments(ctx, stmt)) {
       for (const auto *argument : llvm::cast<CallExpr>(stmt).arguments())
