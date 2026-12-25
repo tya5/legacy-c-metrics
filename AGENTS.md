@@ -16,6 +16,7 @@
 | [docs/agent-integration.md](docs/agent-integration.md) | CLI出力契約（封筒、終了コード） | 規範 |
 | [docs/aggregation.md](docs/aggregation.md)、[docs/diff-analysis.md](docs/diff-analysis.md) | 集約・差分解析 | 該当フェーズで規範 |
 | [docs/product-milestones.md](docs/product-milestones.md)、[docs/competitive-analysis.md](docs/competitive-analysis.md) | 製品計画・位置付け | 参考 |
+| [docs/license-audit.md](docs/license-audit.md) | 依存ライセンス・再配布条件の監査（Issue #6） | 草案。承認までバイナリを配布しない（ADR-005）。承認後の決定はADRへ移す |
 
 ## 2. 原則
 
