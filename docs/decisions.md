@@ -825,3 +825,14 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
   - `#elifdef`・`#elifndef`も`#ifdef`・`#ifndef`と同じ種類の検査とする。
   - 関数呼び出しの形は、識別子トークンの直後（空白を挟んでよい）が`(`であるもの。キーワード（`sizeof`など）は識別子ではない。2回以上展開されるかは、その呼び出しでClangが使った定義の置換リストで判定する。
 - この決定に含めないもの: マクロ以外のP2指標（認知複雑度、状態変更、ポインタ参照など）、副作用の型による判定（`volatile`アクセス等、P3）。
+
+## ADR-033: 保存済みスナップショットの比較（差分の最初の形、`lcm compare`）
+
+### 決定（2026-12-26、ロードマップP2「スナップショット比較」、FR-026、差分解析仕様 §6）
+
+- `lcm compare --db PATH --base ID --head ID [--metric ID,...]`: 同じDBに保存された二つのスナップショットの値を比べ、差分の行を出す。解析は再実行しない。差分の入力（patch、Git範囲、PR）、影響範囲、fast/verifiedとキャッシュは、この上に後で作る（FR-023/025/027/028）。二つとも完全解析の結果なので、これは`full`の比較部分にあたる。
+- 照合（FR-024）: 二つのスナップショットで、値の式のバージョン（`formula_version`）、カタログ・スキーマのバージョンが違えば、`base_snapshot_mismatch`（終了32）とする。`--allow-incompatible`があれば実行し、違いを`incompatible_base`警告として結果に残す。ソースのハッシュや構成の違いは比較の対象そのものなので、エラーにしない。
+- 対応付け: entityはIDで対応させる（関数はADR-022/025の同一性、ファイルはルート相対パス、マクロ定義はADR-026のID）。値はmetric・scope・build profile IDが同じもの同士を比べる。対応しないものは`added`（headだけ）・`removed`（baseだけ）とし、値をnullにする。関数の移動や名前の変更は推測しない。同じファイルに同じ名前の`added`と`removed`の関数があれば、両方に`ambiguous: true`と、相手の候補のIDの一覧を付ける（差分解析仕様 §6）。
+- 行: 値または可用性が変わったものと、`added`・`removed`だけを出す（変わらない値は出さない）。各行は`metric_id`、`scope`、`entity`、`source`（パス）、`symbol`（関数名・マクロ名。なければnull）、`entity_id`、`build_profile_id`、`base_value`、`head_value`、`delta`（両方が数値のときhead−base。比率は値の差）、`delta_type`（`modified`・`added`・`removed`・`availability_changed`）、`base_formula_version`、`head_formula_version`、`source_range`（headの範囲、`removed`ならbaseの範囲）、`cache_status`（この比較では常に`none`）。どちらかの値が利用不可なら`delta`はnullとし、両側の可用性と理由を付ける。
+- 出力: FR-036の封筒。行の順はentityの安定順（パス、entityの種類、ID、metric、profile）で、出力はバイト単位で決定的とする（NFR-004）。行は二つのスナップショットを順に読み合わせて流し出し、全体をメモリに持たない（ADR-015。`lcm report`と同じ考え方）。
+- この決定に含めないもの: 差分の集計（ファイル・ディレクトリ等への集約）、品質ゲート、SARIF/CSV（M3の別の決定）、別DB同士の比較。
