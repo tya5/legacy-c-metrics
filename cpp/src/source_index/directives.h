@@ -5,22 +5,27 @@
 #include "clang/Basic/TokenKinds.h"
 #include "llvm/ADT/ArrayRef.h"
 
+#include <cstdint>
 #include <optional>
 
 namespace lcm {
 
+// One record per non-comment token of the file, so it holds only what the
+// scans read. Byte offsets are 32-bit like the columns of a Position: an
+// index is built only for files below 4 GiB (indexSource).
 struct SourceToken {
-  clang::tok::TokenKind kind;
   llvm::StringRef spelling;
   SourceRange range;
-  bool startOfLine;
-  std::size_t physicalStart;
+  std::uint32_t physicalStart;
   // The raw extent [rawStart, physicalEnd), leading line splices included.
-  std::size_t rawStart;
-  std::size_t physicalEnd;
+  std::uint32_t rawStart;
+  std::uint32_t physicalEnd;
+  clang::tok::TokenKind kind;
+  bool startOfLine;
   // Whitespace or a comment separates it from the previous token.
   bool leadingSpace;
 };
+static_assert(sizeof(SourceToken) == 48, "one token record is 48 bytes");
 
 enum class DirectiveKind {
   If,

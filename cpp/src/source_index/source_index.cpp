@@ -16,7 +16,10 @@
 #include "llvm/TargetParser/Triple.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <deque>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -27,6 +30,9 @@ SourceIndex indexSource(llvm::StringRef text) {
   auto &metrics = result.lines;
   if (text.empty())
     return result;
+  // Offsets are kept in 32 bits, like the columns of a Position.
+  if (text.size() > std::numeric_limits<std::uint32_t>::max())
+    throw std::length_error("a source file of 4 GiB or more");
 
   // Newlines are LF and CRLF only; a lone CR is whitespace inside a line.
   // Clang would end a line at a lone CR, so it is replaced by a space (same
@@ -64,71 +70,87 @@ SourceIndex indexSource(llvm::StringRef text) {
       new clang::IgnoringDiagConsumer);
   clang::FileManager fileManager{clang::FileSystemOptions{}};
   clang::SourceManager sourceManager(diagnostics, fileManager);
+  // The lexer reads `buffer` itself, which outlives the SourceManager.
   clang::FileID fileId = sourceManager.createFileID(
-      llvm::MemoryBuffer::getMemBufferCopy(buffer, "input"));
+      llvm::MemoryBuffer::getMemBuffer(buffer, "input"));
 
-  clang::Lexer lexer(fileId, sourceManager.getBufferOrFake(fileId),
-                     sourceManager, langOptions);
-  lexer.SetCommentRetentionState(true);
+  // The raw tokens of the whole file, comments retained.
+  auto lexFile = [&](auto &&visit) {
+    clang::Lexer lexer(fileId, sourceManager.getBufferOrFake(fileId),
+                       sourceManager, langOptions);
+    lexer.SetCommentRetentionState(true);
+    clang::Token token;
+    while (true) {
+      lexer.LexFromRawLexer(token);
+      if (token.is(clang::tok::eof))
+        break;
+      visit(token);
+    }
+  };
 
+  // First pass: the physical lines the tokens cover, and the number of token
+  // records, so that their array is allocated once at its size.
   std::vector<bool> hasCode(lineStarts.size(), false);
   std::vector<bool> hasComment(lineStarts.size(), false);
+  std::size_t records = 0;
+  lexFile([&](const clang::Token &token) {
+    const size_t start = sourceManager.getFileOffset(token.getLocation());
+    const size_t last = start + token.getLength() - 1;
+    std::vector<bool> &covered =
+        token.is(clang::tok::comment) ? hasComment : hasCode;
+    const auto lastLine = lineOf(last);
+    for (size_t line = lineOf(start); line <= lastLine; ++line)
+      covered[line] = true;
+    if (!token.is(clang::tok::comment))
+      ++records;
+  });
+
   std::deque<std::string> cleanedSpellings;
   std::vector<SourceToken> tokens;
+  tokens.reserve(records);
   auto position = [&](size_t offset, size_t line) -> Position {
     return {static_cast<uint32_t>(line + 1),
             static_cast<uint32_t>(offset - lineStarts[line] + 1)};
   };
   bool commentAtLineStart = false;
   bool afterComment = false;
-  clang::Token token;
-  while (true) {
-    lexer.LexFromRawLexer(token);
-    if (token.is(clang::tok::eof))
-      break;
-    size_t start = sourceManager.getFileOffset(token.getLocation());
-    size_t last = start + token.getLength() - 1;
-    std::vector<bool> &covered =
-        token.is(clang::tok::comment) ? hasComment : hasCode;
-    const auto firstLine = lineOf(start);
-    const auto lastLine = lineOf(last);
-    for (size_t line = firstLine; line <= lastLine; ++line)
-      covered[line] = true;
+  lexFile([&](const clang::Token &token) {
     // Retaining the comment for CLOC also consumes Clang's StartOfLine flag.
     // In the directive view, a comment is whitespace: transfer that flag to
     // the next non-comment token (without counting newlines inside a comment).
     if (token.is(clang::tok::comment)) {
       commentAtLineStart |= token.isAtStartOfLine();
       afterComment = true;
-    } else {
-      llvm::StringRef spelling(buffer.data() + start, token.getLength());
-      if (token.needsCleaning()) {
-        cleanedSpellings.push_back(
-            clang::Lexer::getSpelling(token, sourceManager, langOptions));
-        spelling = cleanedSpellings.back();
-      }
-      // Clang can include leading phase-2 splices in the raw token extent.
-      // Keep that extent for physical line counts; for the declaration start,
-      // use the first byte that actually belongs to the written token.
-      const size_t first =
-          start + (token.needsCleaning()
-                       ? leadingSpliceBytes(
-                             llvm::StringRef(buffer).slice(start, last + 1))
-                       : 0);
-      tokens.push_back(
-          {token.getKind(),
-           spelling,
-           {position(first, first == start ? firstLine : lineOf(first)),
-            position(last, lastLine)},
-           commentAtLineStart || token.isAtStartOfLine(),
-           first,
-           start,
-           last + 1,
-           afterComment || token.hasLeadingSpace()});
-      commentAtLineStart = false;
-      afterComment = false;
+      return;
     }
-  }
+    const size_t start = sourceManager.getFileOffset(token.getLocation());
+    const size_t last = start + token.getLength() - 1;
+    llvm::StringRef spelling(buffer.data() + start, token.getLength());
+    if (token.needsCleaning()) {
+      cleanedSpellings.push_back(
+          clang::Lexer::getSpelling(token, sourceManager, langOptions));
+      spelling = cleanedSpellings.back();
+    }
+    // Clang can include leading phase-2 splices in the raw token extent.
+    // Keep that extent for physical line counts; for the declaration start,
+    // use the first byte that actually belongs to the written token.
+    const size_t first =
+        start + (token.needsCleaning()
+                     ? leadingSpliceBytes(
+                           llvm::StringRef(buffer).slice(start, last + 1))
+                     : 0);
+    tokens.push_back(
+        {spelling,
+         {position(first, lineOf(first)), position(last, lineOf(last))},
+         static_cast<std::uint32_t>(first),
+         static_cast<std::uint32_t>(start),
+         static_cast<std::uint32_t>(last + 1),
+         token.getKind(),
+         commentAtLineStart || token.isAtStartOfLine(),
+         afterComment || token.hasLeadingSpace()});
+    commentAtLineStart = false;
+    afterComment = false;
+  });
 
   for (size_t line = 0; line < lineStarts.size(); ++line) {
     const size_t end =
