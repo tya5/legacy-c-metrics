@@ -77,3 +77,5 @@ NFR-003、ADR-015、M2に対応する。通常の`cargo test`とは別に実行�
 初期の[source-only基準測定](https://github.com/tya5/legacy-c-metrics/issues/11#issuecomment-7877676101)では、1,000ファイル・100万物理LOCの合成入力を一つのスナップショットに出力できた。行数4指標のみで、複数構成の展開後解析やM2合格を示すものではない。
 
 100万物理LOCの合成入力（3,302ファイル、3,000翻訳単位、2構成）の測定: source-only 2.2〜2.4秒、2構成の`--compile-commands` 87〜120秒（1構成あたり約45〜60秒）、ピークRSS約1.1 GiB。入力生成と実行のスクリプトは`tests/benchmark/`、結果は[Issue #11のコメント](https://github.com/tya5/legacy-c-metrics/issues/11#issuecomment-8064829055)。
+
+実時間の合格閾値（2026-12-25確定。利用者合意のオーダーと上の実測による）: 参照環境（Apple M1、8コア、8 GiB）で、100万物理LOCのsource-only解析が10秒以内、構成付き解析が1構成あたり90秒以内。メモリの閾値は、ピークRSSが出力量に比例して増える問題（[Issue #57](https://github.com/tya5/legacy-c-metrics/issues/57)、ADR-015）を直した後の実測で記録する。
