@@ -19,3 +19,9 @@ int f(int x) {
   CHECK(x)
   return 0;
 }
+
+#include "e.h"
+int h(int x) {
+  TEST(x)
+  return WRAP(x);
+}

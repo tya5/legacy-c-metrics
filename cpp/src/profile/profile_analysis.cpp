@@ -599,16 +599,20 @@ public:
     const auto at = located(loc);
     if (!at)
       return std::nullopt;
+    // The last definition whose name precedes `loc`: a replacement list
+    // follows its name in the same directive. Definitions are in source
+    // order by name; an empty replacement list is [0, 0), so the search is
+    // not by the lists.
     const auto &macros = indexes[at->first]->index().macros;
     const auto next =
         std::upper_bound(macros.begin(), macros.end(), at->second,
                          [](unsigned offset, const SourceMacro &m) {
-                           return offset < m.bodyBegin;
+                           return offset < m.nameOffset;
                          });
     if (next == macros.begin())
       return std::nullopt;
     const auto &candidate = *std::prev(next);
-    if (at->second >= candidate.bodyEnd)
+    if (at->second < candidate.bodyBegin || at->second >= candidate.bodyEnd)
       return std::nullopt;
     return MacroKey{at->first,
                     static_cast<unsigned>(std::prev(next) - macros.begin())};

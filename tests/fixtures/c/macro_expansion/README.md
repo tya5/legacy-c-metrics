@@ -11,7 +11,10 @@ ADR-029 and its supplement (2026-12-26), not taken from a run.
 | `q` | `b.c` |
 
 `a.c` defines `BASE` as `4`, `b.c` as `(1 + 3)`; both include
-`include/m.h`.
+`include/m.h`. `a.c` alone includes `include/e.h`, whose empty `NOTHING`
+lies between definitions with replacement lists: the test that a call is
+inside a replacement list must still find `ADD` in `WRAP`'s list (an empty
+list has no extent to order the definitions by).
 
 ## Rules used
 
@@ -60,9 +63,11 @@ ADR-029 and its supplement (2026-12-26), not taken from a run.
 | | | `ID` (argument, expanded twice by the rescan) | 1 (`ID(1)`), 3 (`ID((2))`) | 4, 6 | 1, 1 |
 | 19 | `CHECK(x)` in `f` | `CHECK` | 7 (`if ( x ) return 1 ;`) | 4 | 1 |
 | `m.h` 17 | `int size_of_base = SIZE;` (from `a.c`) | `SIZE` | 5 (`( 4 * 2 )`) | 1 | 2 |
+| 25 | `TEST(x)` in `h` | `TEST` | 7 (`if ( x ) return 2 ;`) | 4 | 1 |
+| 26 | `return WRAP(x);` | `WRAP` | 9 (`( ( x ) + ( 1 ) )`) | 4 | 2 (`ADD` in its replacement) |
 
-`ONE` in `B`'s replacement list (`m.h` line 10) and `BASE` in `SIZE`'s are
-not source calls (they count only for `M_REFERENCE_COUNT`).
+`ONE` in `B`'s replacement list (`m.h` line 10), `BASE` in `SIZE`'s and
+`ADD` in `WRAP`'s (`e.h` line 2) are not source calls (they count only for `M_REFERENCE_COUNT`).
 
 `b.c`:
 
@@ -91,9 +96,14 @@ not source calls (they count only for `M_REFERENCE_COUNT`).
 | `SIZE` | 5 in `a.c`, 9 in `b.c` at one position: `translation_unit_dependent` | | | 9 | 9/1 | 2 |
 | `ID` | 1 and 3 at one position: `translation_unit_dependent` | | | 0 | null | 0 |
 | `APPLY` | 5 | 5/4 | 2 | 0 | null | 0 |
+| `TEST` | 7 | 7/4 | 1 | `missing_build_profile` | | |
+| `WRAP` | 9 | 9/4 | 2 | `missing_build_profile` | | |
+| `NOTHING`, `LAST` | 0 | null | 0 | `missing_build_profile` | | |
 | `BASE` (`a.c`, `b.c`) | 0 | null | 0 | `a.c`: `missing_build_profile`; `b.c`: 0 | null | 0 |
 
 `M_CONTROL_CONTRIBUTION`: the only E points spelled in a replacement list are
-the `if` of `CHECK`: one in `f`, two in `g` → `p` 3, `q` 2 (`g` only), equal
-to the `MACRO_TRACE_COVERAGE` numerators 3/3 and 2/2. Every other definition
-has 0 (coverage null). `a.c`'s `BASE` is `missing_build_profile` in `q`.
+the `if` of `CHECK` (one in `f`, two in `g`) and the `if` of `TEST` (one in
+`h`): `CHECK` `p` 3, `q` 2 (`g` only), `TEST` `p` 1, equal to the
+`MACRO_TRACE_COVERAGE` numerators 3/3, 2/2 and 1/1. Every other definition
+has 0 (coverage null). `a.c`'s `BASE` and the definitions of `e.h` are
+`missing_build_profile` in `q`.
