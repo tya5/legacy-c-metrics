@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace lcm {
@@ -164,6 +165,12 @@ public:
         ++count;
     }
     return count - (at(end - 1).kind == tok::ellipsis ? 1 : 0);
+  }
+
+  // `extern "C"`: a linkage specification, not a function head (ADR-025 R1).
+  bool linkageSpecification() const {
+    return header.size() == 2 && at(0).kind == tok::raw_identifier &&
+           at(0).spelling == "extern" && at(1).kind == tok::string_literal;
   }
 
   // Find definite definition-shaped headers even if not in the supported
@@ -621,6 +628,10 @@ private:
           state.resetHeader();
         return;
       }
+      if (kind == tok::r_brace && closesLinkage(i)) {
+        state.resetHeader();
+        return;
+      }
       if (kind == tok::r_brace || kind == tok::r_paren ||
           kind == tok::r_square) {
         ambiguous(state.header.empty() ? i : state.header.front(), i);
@@ -638,6 +649,13 @@ private:
       // form part of their enclosing declaration after the matching brace.
       if (state.initializer) {
         brace = Role::Initializer;
+      } else if (kind == tok::l_brace &&
+                 declaration.linkageSpecification()) {
+        // `extern "C" {` is not a function body (ADR-025 R1): the block is
+        // transparent and what is inside is at the top level.
+        linkageOpens.insert(i);
+        state.resetHeader();
+        return;
       } else if (kind == tok::l_brace && state.header.empty()) {
         brace = Role::RecoveryBlock;
         state.recoveryStart = i;
@@ -696,6 +714,19 @@ private:
     } else if (!state.frames.empty()) {
       state.context = afterToken(state, sourceToken);
     }
+  }
+
+  // ADR-025 R1: no frame is open, so a `}` here can only close a linkage
+  // block, whose `{` may be in a conditional arm this state did not take
+  // (`#ifdef __cplusplus`); the block is therefore not counted per state. Each
+  // `{` of a linkage block is closed by at most one `}` position: a position
+  // that closed one before closes it again for the other states, and any further
+  // `}` is a stray closer.
+  bool closesLinkage(size_t i) {
+    if (linkageCloses.count(i) == 0 && linkageCloses.size() >= linkageOpens.size())
+      return false;
+    linkageCloses.insert(i);
+    return true;
   }
 
   // The name, parameters and signature of an unambiguous head.
@@ -873,6 +904,9 @@ private:
   std::vector<Candidate> candidates;
   Path path;
   bool limited = false;
+  // Some `extern "C" {` has been scanned: a later top-level `}` may close it.
+  std::set<size_t> linkageOpens;
+  std::set<size_t> linkageCloses;
   size_t lossStart = 0;
 };
 

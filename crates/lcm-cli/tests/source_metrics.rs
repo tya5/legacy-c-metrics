@@ -332,6 +332,35 @@ fn cases() -> Vec<Case> {
             file: [Int(1), Int(1), Int(1), Real(1.0), Int(2), Real(2.0)],
             density: (Real(0.0), 0, 6),
         },
+        // ADR-025 R1 (functions README: linkage_block): the braces of
+        // `extern "C"` are transparent, also when `{` and `}` sit in different
+        // `#ifdef __cplusplus` groups; nothing is ambiguous.
+        Case {
+            path: "functions/linkage_block.c",
+            functions: vec![
+                ("before", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("inside", known([4, 2, 1, 0, 0, 1, 2, 1])),
+                ("helper", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("plain", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("last", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Int(6), Int(7), Int(2), Real(7.0 / 6.0), Int(4), Real(1.5)],
+            density: (Real(4.0 / 15.0), 4, 15),
+        },
+        // ADR-025 R1: the one `}` after the `extern "C" {` block's own `}` has
+        // nothing to close and stays a stray closer, so the file's function set
+        // is not established (functions README: linkage_stray).
+        Case {
+            path: "functions/linkage_stray.c",
+            functions: vec![
+                ("ok", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("broken", known([3, 1, 0, 0, 0, 0, 1, 0])),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Unknown("ambiguous_source_range"); 6],
+            density: (Real(4.0 / 12.0), 4, 12),
+        },
         // ADR-019: the structure-state limit stops the scan, so which functions
         // follow `kept` is unknown and no aggregate over them is claimed.
         Case {

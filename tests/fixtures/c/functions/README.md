@@ -50,6 +50,23 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   Both ranges converge and are complete. `opaque_brace` spans lines 22–25:
   the possible compound literal does not make its outer boundary ambiguous.
 
+- `linkage_block.c` (ADR-025 R1): `extern "C" {` at the top level is a linkage
+  specification, not a function body; its `{` and the `}` that closes it are
+  transparent. Lines 2–4 and 10–12 put the `{` and the `}` in two separate
+  `#ifdef __cplusplus` groups. `inside` (lines 5–8: LOC 4, S2 from the `if`,
+  B1, N1, R2, P1) and `helper` (line 9) are inside the block, `before` (line 1)
+  and `after` (line 13) outside it; line 14 is an unguarded block with `plain`
+  and `last` (line 15) follows it. Six functions, S_TOTAL 7, S_MAX 2, S_AVERAGE
+  7/6, MAX_FUNCTION_LOC 4, AVG_FUNCTION_LOC 9/6; nothing is ambiguous. Directives:
+  4 over 15 SLOC.
+
+- `linkage_stray.c` (ADR-025 R1): the guard on lines 1–7 has one `{` and one
+  `}`, so exactly one top-level `}` is a linkage block's. The `}` on line 11
+  closes nothing (`broken` is complete on line 10) and stays an
+  `ambiguous_source_range`, as in a file without `extern "C"`: the file's
+  function set is unknown, while `ok` (LOC 1), `broken` (LOC 3, lines 8–10) and
+  `after` (LOC 1) keep their records. Directives: 4 over 12 SLOC.
+
 ADR-019 (file aggregates): when a function-shaped body of a file gets no
 record, the file's function set is not known, so FUNCTION_COUNT, S_TOTAL,
 S_MAX, S_AVERAGE, MAX_FUNCTION_LOC and AVG_FUNCTION_LOC are unknown, not 0
