@@ -535,6 +535,7 @@ void lcm_free_string(char *value);
 - 最初の版のテーブルは、基本設計書 §6に沿って次だけとする: `snapshot`（ID、スナップショットのスキーマ版、ツール版、作成時刻UTC）、`build_profile`、`source_file`（パス、入力ハッシュ、解析状態）、`function_record`（ファイル、関数の順番、名前、範囲）、`metric_value`（entity_kind、entity_id、build_profile_id、metric_id、scope、value、numerator、denominator、formula_version、availability、unavailable_reason。scopeは複数スコープを持つmetricの値を元の形に戻すために要る）。カタログ・集約・証跡・マクロ対応のテーブルは、それを使う機能で追加する。
 - 作成時刻はスナップショットの識別のための記録で、メトリクス値の決定性（NFR-001）には含めない。
 - スキーマ版2（2026-12-24追加）: ファイルごとのビルド構成の記録（`file_profile`: source_file、build_profile_id、analysis_status、command_hash、dependency_hash）と、関数レコードの`origin`（`source`/`effective_only`）を保存する。スナップショットのJSONにある事実は、SQLiteからも同じ値で読み戻せるようにする。
+- スキーマ版3（2026-12-25追加、Issue #57）: 解析結果を届いた順にSQLiteへ書き、確定後に入力順で読み戻してJSONを書き出すため（ADR-015）、`source_file.ordinal`（入力順、スナップショット内で一意）と、`metric_value`から属するファイル・関数レコードへの参照を加える。`metric_value.value`は型を変換しない列とし、整数と実数（`3`と`3.0`）を区別して保存・読み戻しする。診断も`diagnostic`表に保存し、封筒の`diagnostics`はそこから読み戻す（版2までは診断を保存しておらず、上の「JSONの事実はSQLiteから読み戻せる」を満たしていなかった）。版2のファイルは移行で既存の行を保持する。--dbを指定しない解析は、SQLiteの一時データベースを同じ経路で使い、終了時に消す。
 
 ## ADR-018: 展開前Sの走査は計数に必要な構造だけを確定する
 
