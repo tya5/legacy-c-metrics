@@ -58,7 +58,7 @@ enum Command {
         /// 集計するスナップショットID（省略時はDBで最後に公開したもの）
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// 集計単位（function、file、directory、repositoryのどれか1つ）。
+        /// 集計単位（function、macro、file、directory、repositoryのどれか1つ）。
         /// 各行は常にscopeとビルド構成で分かれる
         #[arg(long, required = true, value_name = "LEVEL")]
         group_by: String,

@@ -16,7 +16,7 @@ pub struct Report {
     pub rows: Vec<ReportRow>,
 }
 
-/// 集計単位（ADR-021。`module`はG2）。
+/// 集計単位（ADR-021、ADR-031。`module`はG2）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupLevel {
@@ -24,6 +24,8 @@ pub enum GroupLevel {
     File,
     Directory,
     Repository,
+    // ADR-031: 行は定義一つ。
+    Macro,
 }
 
 /// 1つのグループ・metric・scope・ビルド構成の集計値。
@@ -49,6 +51,9 @@ pub struct Group {
     pub path: Option<String>,
     /// 関数グループの関数（スナップショットの関数IDと名前）。
     pub function: Option<GroupFunction>,
+    /// マクログループの定義（スナップショットのマクロIDと名前）。ほかのグループでは出さない。
+    #[serde(rename = "macro", skip_serializing_if = "Option::is_none")]
+    pub macro_definition: Option<GroupMacro>,
     pub scope: Scope,
     /// E/D由来など構成ごとの値の行ではそのID。構成に依らない値ではnull。
     pub build_profile_id: Option<String>,
@@ -56,6 +61,12 @@ pub struct Group {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct GroupFunction {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct GroupMacro {
     pub id: String,
     pub name: String,
 }

@@ -92,6 +92,17 @@
             }
           ]
         },
+        "macro": {
+          "description": "マクログループの定義（スナップショットのマクロIDと名前）。ほかのグループでは出さない。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupMacro"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "path": {
           "description": "ファイル・ディレクトリのルート相対パス（POSIX）。ルートのディレクトリは`.`。\n関数ではその関数のあるファイル。repositoryではnull。",
           "type": [
@@ -127,13 +138,29 @@
       ]
     },
     "GroupLevel": {
-      "description": "集計単位（ADR-021。`module`はG2）。",
+      "description": "集計単位（ADR-021、ADR-031。`module`はG2）。",
       "type": "string",
       "enum": [
         "function",
         "file",
         "directory",
-        "repository"
+        "repository",
+        "macro"
+      ]
+    },
+    "GroupMacro": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ]
     },
     "ReportRow": {

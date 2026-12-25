@@ -1,19 +1,25 @@
 //! 保存済みスナップショットの集計（G1、ADR-021、`docs/aggregation.md`）。
 //!
 //! 扱う集約分類は`unique-source additive`、`function distribution`、
-//! `defined max/mean`の3つだけで、ほかは[`Error::Unsupported`]とする。
+//! `macro distribution`、`defined max/mean`、`extrema`の5つだけで、ほかは
+//! [`Error::Unsupported`]とする（ADR-021、ADR-031）。
 //!
 //! ファイルを一つずつ[`Aggregator::add_file`]へ渡して流し込む。保持するのは
 //! （グループ、scope、ビルド構成）ごとの途中の統計だけで、スナップショット全体は
 //! メモリに置かない。functionとfileのグループは、そのファイルを足し終えた時点で行が確定する
 //! ので、[`Aggregator::finished_rows`]で取り出して解放できる（ADR-015）。
+//!
+//! どのentityの値がどのグループに入るか（ADR-021の補足、ADR-031）: `function`は関数の値、
+//! `macro`はマクロ定義の値だけ。`file`・`directory`・`repository`は、ファイルごとに、
+//! その指標で最も粗いentityの値（ファイルの値、なければ関数の値）だけを使う。
+//! マクロ定義の値は、マクロ定義だけが持つ指標のときだけ入る。
 
 use std::collections::BTreeMap;
 
 use lcm_core::{
     AggregationClass, Availability, CatalogStatus, EntityKind, Evidence, FileSnapshot, Group,
-    GroupFunction, GroupLevel, MetricValue, ProfileSnapshot, ReportRow, Scope, UnavailableReason,
-    WorstProfile, catalog,
+    GroupFunction, GroupLevel, GroupMacro, MetricValue, ProfileSnapshot, ReportRow, Scope,
+    UnavailableReason, WorstProfile, catalog,
 };
 use serde_json::Number;
 
@@ -54,25 +60,41 @@ pub enum Error {
     Corrupt(String),
 }
 
+/// The entities whose values feed a metric in the groups of a file or coarser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The coarsest entity of the file that has the metric: the file's own
+    /// values, else its functions' values (ADR-021).
+    Coarsest,
+    /// Function values only (`function distribution`, and the `defined
+    /// max/mean` metrics recomputed from functions).
+    Functions,
+    /// Macro definition values (ADR-031).
+    Macros,
+}
+
 /// How one metric is aggregated: which stored values feed it, and which
 /// statistics it defines.
 struct Plan {
     /// The stored metric whose values are aggregated.
     source: String,
-    /// Whether function-entity values only (`function distribution`, and the
-    /// `defined max/mean` metrics that are recomputed from functions).
-    functions_only: bool,
+    entities: Source,
     stats: Vec<Stat>,
 }
 
-/// The metrics whose values are only on macro definitions (ADR-026, ADR-029).
-const MACRO_ONLY: [&str; 6] = [
+/// The metrics whose values are only on macro definitions (ADR-026, ADR-029,
+/// ADR-030). The others that also have macro values (`M_UNRESOLVED_EXPANSION_COUNT`,
+/// `MACRO_TRACE_COVERAGE`) keep their file and function values at file level and
+/// above (ADR-031).
+const MACRO_ONLY: [&str; 8] = [
     "M_REFERENCE_COUNT",
     "M_PARAMETER_COUNT",
     "M_EXPANSION_TOKENS",
     "M_SOURCE_EXPANSION_RATIO",
     "M_EXPANSION_DEPTH",
     "M_CONTROL_CONTRIBUTION",
+    "M_STATEMENT_CONTRIBUTION",
+    "M_EXPRESSION_CONTRIBUTION",
 ];
 
 fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
@@ -88,30 +110,49 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
     if spec.catalog_status != CatalogStatus::Implemented {
         return Err(unsupported("it is not implemented".into()));
     }
-    // ADR-026: these have values only on macro definitions, which no group
-    // takes in yet (Issue #62).
-    if MACRO_ONLY.contains(&metric_id) {
-        return Err(unsupported(
-            "macro definition values are not aggregated".into(),
-        ));
-    }
+    let source = if MACRO_ONLY.contains(&metric_id) {
+        Source::Macros
+    } else {
+        Source::Coarsest
+    };
+    let requested_of = |stats: &[Stat]| -> Vec<Stat> {
+        stats
+            .iter()
+            .copied()
+            .filter(|stat| requested.contains(stat))
+            .collect()
+    };
     match spec.aggregation_class {
         AggregationClass::UniqueSourceAdditive => Ok(Plan {
             source: metric_id.to_owned(),
-            functions_only: false,
+            entities: source,
             stats: vec![Stat::Sum],
+        }),
+        // Every statistic is over the values of the entities of the group:
+        // the sum is of the per-definition values (ADR-031).
+        AggregationClass::MacroDistribution => Ok(Plan {
+            source: metric_id.to_owned(),
+            entities: Source::Macros,
+            stats: requested_of(&[Stat::Sum, Stat::Min, Stat::Max, Stat::Mean]),
         }),
         AggregationClass::FunctionDistribution => Ok(Plan {
             source: metric_id.to_owned(),
-            functions_only: true,
-            stats: [Stat::Sum, Stat::Min, Stat::Max, Stat::Mean]
+            entities: Source::Functions,
+            stats: requested_of(&[Stat::Sum, Stat::Min, Stat::Max, Stat::Mean]),
+        }),
+        // The maximum is always there (as the sum is for an additive metric);
+        // the minimum when asked for.
+        AggregationClass::Extrema => Ok(Plan {
+            source: metric_id.to_owned(),
+            entities: source,
+            stats: [Stat::Max]
                 .into_iter()
-                .filter(|stat| requested.contains(stat))
+                .chain(requested.contains(&Stat::Min).then_some(Stat::Min))
                 .collect(),
         }),
         AggregationClass::DefinedMaxMean => {
             // Recomputed from the underlying function values (catalog §11).
-            let (source, stat) = match metric_id {
+            let (underlying, stat) = match metric_id {
                 "S_MAX" => ("S_COMPLEXITY", Stat::Max),
                 "S_AVERAGE" => ("S_COMPLEXITY", Stat::Mean),
                 "MAX_FUNCTION_LOC" => ("FUNCTION_LOC", Stat::Max),
@@ -119,8 +160,8 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
                 other => return Err(unsupported(format!("no underlying metric for {other}"))),
             };
             Ok(Plan {
-                source: source.to_owned(),
-                functions_only: true,
+                source: underlying.to_owned(),
+                entities: Source::Functions,
                 stats: vec![stat],
             })
         }
@@ -133,6 +174,8 @@ struct Feed<'a> {
     value: &'a MetricValue,
     /// The function (ordinal in the file, id, name) of a function value.
     function: Option<(usize, &'a str, &'a str)>,
+    /// The macro definition (ordinal in the file, id, name) of a macro value.
+    definition: Option<(usize, &'a str, &'a str)>,
 }
 
 /// An ordered group key; the derived order is the output order.
@@ -142,6 +185,7 @@ enum Key {
     Directory(String),
     File(String),
     Function(String, usize),
+    Macro(String, usize),
 }
 
 /// The running statistics of one (metric, group, scope, profile) cell: what the
@@ -149,6 +193,7 @@ enum Key {
 /// `first_gap` is the first unavailable value of the target set.
 struct Acc {
     function: Option<GroupFunction>,
+    definition: Option<GroupMacro>,
     measured: u64,
     unknown: u64,
     not_available: u64,
@@ -165,9 +210,10 @@ struct Acc {
 }
 
 impl Acc {
-    fn new(function: Option<GroupFunction>) -> Self {
+    fn new(function: Option<GroupFunction>, definition: Option<GroupMacro>) -> Self {
         Self {
             function,
+            definition,
             measured: 0,
             unknown: 0,
             not_available: 0,
@@ -222,11 +268,14 @@ impl Acc {
     }
 }
 
-/// Whether the rows of `level` are final one file after the other (function and
-/// file groups lie inside one file), or only once every file has been added
+/// Whether the rows of `level` are final one file after the other (function,
+/// macro and file groups lie inside one file), or only once every file has been added
 /// (a directory or the repository collects the values of many files).
 pub fn rows_finish_per_file(level: GroupLevel) -> bool {
-    matches!(level, GroupLevel::Function | GroupLevel::File)
+    matches!(
+        level,
+        GroupLevel::Function | GroupLevel::Macro | GroupLevel::File
+    )
 }
 
 /// Aggregates one metric over the files of a snapshot, which are added one at a
@@ -275,7 +324,7 @@ impl Aggregator {
 
     /// Adds one file's values to the running statistics.
     pub fn add_file(&mut self, file: &FileSnapshot) -> Result<(), Error> {
-        for feed in feeds(file, &self.plan) {
+        for feed in feeds(file, self.level, &self.plan) {
             let scope = feed.value.scope;
             let profile = match &feed.value.build_profile_id {
                 None => 0,
@@ -293,10 +342,10 @@ impl Aggregator {
                 }
             };
             self.scopes.insert(scope as usize, scope);
-            for (key, function) in keys(self.level, file, &feed) {
+            for (key, function, definition) in keys(self.level, file, &feed) {
                 self.cells
                     .entry((key, scope as usize, profile))
-                    .or_insert_with(|| Acc::new(function))
+                    .or_insert_with(|| Acc::new(function, definition))
                     .add(feed.value);
             }
         }
@@ -345,35 +394,71 @@ impl Aggregator {
     }
 }
 
-/// The values of one file that feed a metric, in snapshot order.
-fn feeds<'a>(file: &'a FileSnapshot, plan: &Plan) -> Vec<Feed<'a>> {
+/// The values of one file that feed a metric at a level, in snapshot order.
+fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed<'a>> {
+    let functions = |feeds: &mut Vec<Feed<'a>>| {
+        for (ordinal, function) in file.functions.iter().enumerate() {
+            for value in &function.values {
+                if value.metric_id == plan.source && value.entity_kind == EntityKind::Function {
+                    feeds.push(Feed {
+                        value,
+                        function: Some((ordinal, function.id.as_str(), function.name.as_str())),
+                        definition: None,
+                    });
+                }
+            }
+        }
+    };
+    let macros = |feeds: &mut Vec<Feed<'a>>| {
+        for (ordinal, definition) in file.macros.iter().enumerate() {
+            for value in &definition.values {
+                if value.metric_id == plan.source && value.entity_kind == EntityKind::Macro {
+                    feeds.push(Feed {
+                        value,
+                        function: None,
+                        definition: Some((
+                            ordinal,
+                            definition.id.as_str(),
+                            definition.name.as_str(),
+                        )),
+                    });
+                }
+            }
+        }
+    };
     let mut feeds = Vec::new();
-    if !plan.functions_only {
-        for value in &file.values {
-            if value.metric_id == plan.source {
-                feeds.push(Feed {
-                    value,
-                    function: None,
-                });
+    match level {
+        GroupLevel::Function => functions(&mut feeds),
+        GroupLevel::Macro => macros(&mut feeds),
+        GroupLevel::File | GroupLevel::Directory | GroupLevel::Repository => match plan.entities {
+            Source::Functions => functions(&mut feeds),
+            Source::Macros => macros(&mut feeds),
+            // The file's own values, else its functions' (ADR-021): never both.
+            Source::Coarsest => {
+                for value in &file.values {
+                    if value.metric_id == plan.source {
+                        feeds.push(Feed {
+                            value,
+                            function: None,
+                            definition: None,
+                        });
+                    }
+                }
+                if feeds.is_empty() {
+                    functions(&mut feeds);
+                }
             }
-        }
-    }
-    for (ordinal, function) in file.functions.iter().enumerate() {
-        for value in &function.values {
-            if value.metric_id == plan.source && value.entity_kind == EntityKind::Function {
-                feeds.push(Feed {
-                    value,
-                    function: Some((ordinal, function.id.as_str(), function.name.as_str())),
-                });
-            }
-        }
+        },
     }
     feeds
 }
 
+/// A group of a level, with the function or macro definition it stands for.
+type KeyedGroup = (Key, Option<GroupFunction>, Option<GroupMacro>);
+
 /// The groups a value belongs to at a level. A value belongs to no group of a
 /// finer level than its own entity (a file's value is in no function group).
-fn keys(level: GroupLevel, file: &FileSnapshot, feed: &Feed) -> Vec<(Key, Option<GroupFunction>)> {
+fn keys(level: GroupLevel, file: &FileSnapshot, feed: &Feed) -> Vec<KeyedGroup> {
     let path = &file.path;
     match level {
         GroupLevel::Function => feed
@@ -385,22 +470,36 @@ fn keys(level: GroupLevel, file: &FileSnapshot, feed: &Feed) -> Vec<(Key, Option
                         id: id.to_owned(),
                         name: name.to_owned(),
                     }),
+                    None,
                 )]
             })
             .unwrap_or_default(),
-        GroupLevel::File => vec![(Key::File(path.clone()), None)],
+        GroupLevel::Macro => feed
+            .definition
+            .map(|(ordinal, id, name)| {
+                vec![(
+                    Key::Macro(path.clone(), ordinal),
+                    None,
+                    Some(GroupMacro {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                    }),
+                )]
+            })
+            .unwrap_or_default(),
+        GroupLevel::File => vec![(Key::File(path.clone()), None, None)],
         GroupLevel::Directory => {
             // Every directory above the file, the root last ("." ).
             let mut directories = Vec::new();
             let mut rest = path.as_str();
             while let Some((parent, _)) = rest.rsplit_once('/') {
-                directories.push((Key::Directory(parent.to_owned()), None));
+                directories.push((Key::Directory(parent.to_owned()), None, None));
                 rest = parent;
             }
-            directories.push((Key::Directory(".".to_owned()), None));
+            directories.push((Key::Directory(".".to_owned()), None, None));
             directories
         }
-        GroupLevel::Repository => vec![(Key::Repository, None)],
+        GroupLevel::Repository => vec![(Key::Repository, None, None)],
     }
 }
 
@@ -417,9 +516,13 @@ fn row(
         entity: level,
         path: match key {
             Key::Repository => None,
-            Key::Directory(path) | Key::File(path) | Key::Function(path, _) => Some(path.clone()),
+            Key::Directory(path)
+            | Key::File(path)
+            | Key::Function(path, _)
+            | Key::Macro(path, _) => Some(path.clone()),
         },
         function: acc.function.clone(),
+        macro_definition: acc.definition.clone(),
         scope,
         build_profile_id,
     };
@@ -483,14 +586,15 @@ fn row(
 /// greatest value (the earlier profile on a tie); unavailable when any profile
 /// of the group has no value for it. Profiles whose set is empty do not take part.
 fn attach_worst_profiles(rows: &mut [ReportRow], metric_id: &str, plan: &Plan) {
-    // The rows of one group (path, function, scope) that differ by profile.
-    type GroupId = (Option<String>, Option<String>, usize);
+    // The rows of one group (path, function or macro, scope) that differ by profile.
+    type GroupId = (Option<String>, Option<String>, Option<String>, usize);
     let mut groups: BTreeMap<GroupId, Vec<usize>> = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
         if row.group.build_profile_id.is_some() {
             let id = (
                 row.group.path.clone(),
                 row.group.function.as_ref().map(|f| f.id.clone()),
+                row.group.macro_definition.as_ref().map(|m| m.id.clone()),
                 row.group.scope as usize,
             );
             groups.entry(id).or_default().push(index);

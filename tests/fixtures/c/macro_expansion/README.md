@@ -107,3 +107,55 @@ the `if` of `CHECK` (one in `f`, two in `g`) and the `if` of `TEST` (one in
 `MACRO_TRACE_COVERAGE` numerators 3/3, 2/2 and 1/1. Every other definition
 has 0 (coverage null). `a.c`'s `BASE` and the definitions of `e.h` are
 `missing_build_profile` in `q`.
+
+## Report aggregation (ADR-031)
+
+Derived by hand for `crates/lcm-cli/tests/report_macros.rs` (`lcm report`
+over profiles `p` and `q`). Definitions by defining file, in source order
+(21 in all):
+
+| File | Definitions |
+|---|---|
+| `a.c`, `b.c` | `BASE` |
+| `include/e.h` | `TEST`, `WRAP`, `NOTHING`, `LAST` |
+| `include/m.h` | `M_H`, `ONE`, `ADD`, `EMPTY`, `STR`, `CAT`, `PAIR`, `NEG`, `B`, `LEVEL`, `UNUSED`, `CHECK`, `SIZE`, `ID`, `APPLY` |
+
+The values of the table above give, per defining file (`M_EXPANSION_TOKENS`,
+macro distribution: sum, min, max, mean over the definitions' values):
+
+- `e.h`, `p`: 7, 9, 0, 0 → sum 16, min 0, max 9, mean 4, 4 values. `q`: the
+  four are `missing_build_profile`, the target set is empty (`not_applicable`).
+- `m.h`, `p`: `SIZE` and `ID` are `unknown/translation_unit_dependent`, so the
+  group is unavailable (13 measured, 2 unknown). `q`: `ONE` 1, `CHECK` 16,
+  `SIZE` 9, the other twelve 0 → sum 26, min 0, max 16, mean 26/15.
+- Directory `include`, `p`: unavailable (17 measured, 2 unknown); `q`: as `m.h`
+  (15 measured, 4 excluded).
+- Repository, `p`: unavailable (19 measured, 2 unknown). `q`: `a.c`'s `BASE`
+  and the four of `e.h` are excluded (5); sum 26, min 0, max 16, mean 26/16
+  over 16 values.
+
+`M_EXPANSION_DEPTH` (extrema: the maximum): `e.h` `p` 1, 2, 0, 0 → max 2, min 0;
+`m.h` `q` `ONE` 1, `CHECK` 1, `SIZE` 2, the rest 0 → max 2; repository `q` max 2
+over 16; `p` unavailable as for the tokens.
+
+`M_CONTROL_CONTRIBUTION` (sum): `e.h` `p` 1 (`TEST`); `m.h` `p` 3 and `q` 2
+(`CHECK`); repository `p` 4 over 21 values, `q` 2 over 16.
+
+`M_REFERENCE_COUNT` (sum): the written positions that expand a definition,
+including those in replacement lists and `#if` expressions. `p`: `ONE` 7
+(`a.c` lines 4, 5, 8, 13, 15, `m.h` line 10, `b.c` line 7), `ADD` 2 (`a.c`
+line 8, `e.h` line 2), `EMPTY` 1, `STR` 2, `CAT` 2, `PAIR` 1, `NEG` 2, `B` 1,
+`LEVEL` 1, `CHECK` 3, `SIZE` 1, `ID` 1, `APPLY` 1, `M_H` and `UNUSED` 0, so
+`m.h` 25; `e.h`'s `TEST` and `WRAP` 1 each, so 2; the two `BASE` 1 each (`m.h`
+line 14); repository 29. `q` (`b.c` only): `ONE` 1, `CHECK` 2, `SIZE` 1 → `m.h`
+4; `b.c`'s `BASE` 1; repository 5.
+
+`M_PARAMETER_COUNT` (macro distribution; one row for both profiles, object-like
+definitions are `not_applicable`): `ADD` 2, `CAT` 2, `STR`, `PAIR`, `NEG`,
+`CHECK`, `ID`, `APPLY` 1 each → `m.h` sum 10 over 8 (min 1, max 2, mean 1.25);
+`TEST` and `WRAP` 1 each → `e.h` sum 2 over 2; repository sum 12 over 10 (mean
+1.2), 11 excluded.
+
+`M_UNRESOLVED_EXPANSION_COUNT` has values on the four files and on the
+definitions; the file, directory and repository groups use the files' values
+only: repository `p` 4 values, `q` 2 values (and 2 excluded), all 0.

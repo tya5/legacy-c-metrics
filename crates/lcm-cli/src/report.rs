@@ -184,6 +184,7 @@ fn unsupported(option: &str, value: &str) -> Failure {
 fn level(group_by: &str) -> Result<GroupLevel, Failure> {
     match group_by {
         "function" => Ok(GroupLevel::Function),
+        "macro" => Ok(GroupLevel::Macro),
         "file" => Ok(GroupLevel::File),
         "directory" => Ok(GroupLevel::Directory),
         "repository" => Ok(GroupLevel::Repository),

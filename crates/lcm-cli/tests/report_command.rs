@@ -383,6 +383,73 @@ fn unknown_makes_a_group_unavailable_and_an_empty_set_is_null() {
     assert_eq!(skipped["group"]["path"], "arms.c");
 }
 
+/// 契約: ADR-021の補足（二重計上の修正）。同じ指標がファイルと関数の両方に値を持つとき
+/// （`PP_BRANCH_COUNT`はファイルの値が関数の値を含む）、file・directory・repositoryには
+/// ファイルの値だけが入り、`function`には関数の値が入る。extrema（`PP_DEPTH`）も同じ。
+/// `a.c`: `#if A`と関数`f`の中の`#if B`（ファイル2、`f`1、`g`0。深さはファイル2、`f`1、`g`0）。
+/// `b.c`: 関数のない二つの`#if`（ファイル2、深さ1）。
+#[test]
+fn file_and_function_values_of_a_metric_are_not_added_together() {
+    let tree = Fixture::new();
+    tree.write(
+        "root/a.c",
+        b"#if A\nint f(void){\n#if B\nreturn 1;\n#endif\nreturn 0;}\n#endif\nint g(void){return 2;}\n",
+    );
+    tree.write("root/b.c", b"#if C\n#endif\n#if D\n#endif\n");
+    let root = tree.0.join("root");
+    let db = tree.0.join("d.sqlite");
+    analyze(&root, &db, &["a.c", "b.c"]);
+
+    for level in ["file", "directory", "repository"] {
+        let result = report(&db, &["--group-by", level, "--metric", "PP_BRANCH_COUNT"]);
+        let found = rows(&result, "PP_BRANCH_COUNT");
+        let expected: Vec<(Value, Value)> = match level {
+            "file" => vec![(json!(2), json!(1)), (json!(2), json!(1))],
+            _ => vec![(json!(4), json!(2))],
+        };
+        let actual: Vec<_> = found
+            .iter()
+            .map(|r| {
+                (
+                    r["stats"]["sum"].clone(),
+                    r["stats"]["entity_count"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "{level}");
+    }
+    let result = report(
+        &db,
+        &["--group-by", "function", "--metric", "PP_BRANCH_COUNT"],
+    );
+    let functions: Vec<_> = rows(&result, "PP_BRANCH_COUNT")
+        .iter()
+        .map(|r| {
+            (
+                r["group"]["function"]["name"].as_str().unwrap().to_owned(),
+                r["stats"]["sum"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        functions,
+        [("f".to_owned(), json!(1)), ("g".to_owned(), json!(0))]
+    );
+
+    // Extrema: the maximum over the files' values (a.c 2, b.c 1), not a function's.
+    let result = report(&db, &["--group-by", "repository", "--metric", "PP_DEPTH"]);
+    assert_eq!(
+        rows(&result, "PP_DEPTH")[0]["stats"],
+        json!({"max": 2, "min": 1, "entity_count": 2})
+    );
+    let result = report(&db, &["--group-by", "function", "--metric", "PP_DEPTH"]);
+    let depths: Vec<_> = rows(&result, "PP_DEPTH")
+        .iter()
+        .map(|r| r["stats"]["max"].clone())
+        .collect();
+    assert_eq!(depths, [json!(1), json!(0)]);
+}
+
 /// 契約: ADR-021 / agent-integration §2.3。G1が扱わない要求は未対応エラー、不正な値は
 /// 不正オプション、存在しないスナップショットは`snapshot_not_found`（すべて終了10）。
 #[test]

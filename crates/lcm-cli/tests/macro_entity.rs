@@ -400,11 +400,11 @@ fn references_written_in_excluded_files_are_not_counted() {
     assert_eq!(cells(local, &["wide"]), ["1", "1", "0", "2/2"]);
 }
 
-/// 契約: ADR-026・ADR-029（Issue #62）。`lcm report`はマクロ定義の値を集計しない。
-/// ファイルの値の集計は定義の同名の値を含まず（定義ごとの`M_UNRESOLVED_EXPANSION_COUNT`は
-/// 数えない）、定義にだけ値がある指標（ADR-029の4指標を含む）は未対応の集計。
+/// 契約: ADR-026・ADR-031。ファイルの値の集計は定義の同名の値を含まない（定義ごとの
+/// `M_UNRESOLVED_EXPANSION_COUNT`はfile以上のグループでは数えない）。定義の値の集計は
+/// `report_macros.rs`にある。
 #[test]
-fn report_does_not_aggregate_macro_definition_values() {
+fn file_groups_do_not_count_definition_values() {
     let tree = Fixture::new();
     let wide = wide(&tree);
     let narrow = database(&tree, "narrow", &[("main.c", MAIN)]);
@@ -453,33 +453,4 @@ fn report_does_not_aggregate_macro_definition_values() {
             ("narrow".to_owned(), 2, 3, json!(0)),
         ]
     );
-    for metric in [
-        "M_REFERENCE_COUNT",
-        "M_PARAMETER_COUNT",
-        "M_EXPANSION_TOKENS",
-        "M_SOURCE_EXPANSION_RATIO",
-        "M_EXPANSION_DEPTH",
-        "M_CONTROL_CONTRIBUTION",
-    ] {
-        let out = lcm(&[
-            "report",
-            "--db",
-            db,
-            "--group-by",
-            "file",
-            "--metric",
-            metric,
-        ]);
-        assert_eq!(out.status.code(), Some(10), "{metric}: {out:?}");
-        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(
-            envelope["error"]["code"], "unsupported_aggregation",
-            "{metric}"
-        );
-        assert_eq!(
-            envelope["error"]["details"],
-            json!({"option": "metric", "value": metric}),
-            "{metric}"
-        );
-    }
 }

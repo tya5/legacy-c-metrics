@@ -75,6 +75,7 @@ fn parse_doc() -> Vec<DocMetric> {
             "unique-source additive" => "unique_source_additive",
             "function distribution" => "function_distribution",
             "type distribution" => "type_distribution",
+            "macro distribution" => "macro_distribution",
             "defined max/mean" => "defined_max_mean",
             "profile statistic" => "profile_statistic",
             "ratios" => "ratio",

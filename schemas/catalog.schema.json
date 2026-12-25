@@ -29,6 +29,7 @@
         "unique_source_additive",
         "function_distribution",
         "type_distribution",
+        "macro_distribution",
         "defined_max_mean",
         "profile_statistic",
         "ratio",

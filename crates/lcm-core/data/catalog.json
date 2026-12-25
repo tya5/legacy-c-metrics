@@ -780,7 +780,7 @@
       "phase": "P1",
       "definition": "function-likeマクロ引数数",
       "formula_version": "M_PARAMETER_COUNT/v1",
-      "aggregation_class": "unique_source_additive",
+      "aggregation_class": "macro_distribution",
       "catalog_status": "implemented"
     },
     {
@@ -794,7 +794,7 @@
       "phase": "P1",
       "definition": "展開後トークン数",
       "formula_version": "M_EXPANSION_TOKENS/v1",
-      "aggregation_class": "unique_source_additive",
+      "aggregation_class": "macro_distribution",
       "catalog_status": "implemented"
     },
     {
