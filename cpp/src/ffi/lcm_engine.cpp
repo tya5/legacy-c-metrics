@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 5;
-constexpr int64_t kResultVersion = 14;
+constexpr int64_t kResultVersion = 15;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -216,19 +216,21 @@ llvm::json::Object profileRecord(const lcm::ProfileAnalysis &analysis,
     dependencies.push_back(llvm::json::Object{
         {"path", dependency.path}, {"sha256", "sha256:" + dependency.sha256}});
   llvm::json::Array functions;
-  for (const auto &value : analysis.source)
-    functions.push_back(effective(value));
+  for (const auto &function : analysis.source)
+    functions.push_back(llvm::json::Object{
+        {"name", function.name ? llvm::json::Value(*function.name)
+                               : llvm::json::Value(nullptr)},
+        {"effective", effective(function.value)}});
   llvm::json::Array effectiveOnly;
   for (const auto &function : analysis.effectiveOnly) {
-    llvm::json::Value written = nullptr;
-    if (const auto &w = function.written)
-      written = llvm::json::Object{{"name", position(w->name)},
-                                   {"body_open", position(w->bodyOpen)},
-                                   {"body_close", position(w->bodyClose)}};
+    llvm::json::Value braces = nullptr;
+    if (const auto &b = function.braces)
+      braces = llvm::json::Object{{"open", position(b->open)},
+                                  {"close", position(b->close)}};
     effectiveOnly.push_back(
         llvm::json::Object{{"name", function.name},
                            {"source_range", range(function.range)},
-                           {"written", std::move(written)},
+                           {"braces", std::move(braces)},
                            {"effective", effective(function.value)}});
   }
   return llvm::json::Object{

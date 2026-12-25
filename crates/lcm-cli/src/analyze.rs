@@ -13,7 +13,7 @@ use lcm_core::{
 use lcm_cpp_bridge::{
     ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
     EffectiveUnavailableReason, Engine, EngineFunction, Measurement, ProfileDiagnosticCode,
-    ProfileRequest, ProfileResult, ProfileStatus, Severity, SourceOnlyResult, WrittenDefinition,
+    ProfileRequest, ProfileResult, ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
 };
 
 use crate::compile_commands::{Entry, Input};
@@ -152,6 +152,16 @@ fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> 
 pub(super) enum Code {
     Source(DiagnosticCode),
     Profile(ProfileCode),
+    Function(FunctionCode),
+}
+
+/// Diagnostics about one function across the build profiles.
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum FunctionCode {
+    /// ADR-022: the profiles that compile the function give it different Clang
+    /// names.
+    InconsistentEffectiveName,
 }
 
 /// `ProfileDiagnosticCode` as serialized in the envelope.
@@ -381,6 +391,7 @@ fn project_source_with(
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
     let mut function_loc = Vec::new();
     let mut s_complexity = Vec::new();
+    let mut name_diagnostics = Vec::new();
     let functions = result
         .functions
         .into_iter()
@@ -442,22 +453,34 @@ fn project_source_with(
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            let mut names = Vec::new();
             for run in &runs {
-                let effective = run.analyzed.as_ref().map(|(_, p)| &p.functions[index]);
+                let effect = run.analyzed.as_ref().map(|(_, p)| &p.functions[index]);
+                if let Some(name) = effect.and_then(|e| e.name.as_deref()) {
+                    names.push((run.id, name));
+                }
                 values.extend(effective_values(
                     &id,
                     run.id,
-                    effective,
+                    effect.map(|e| &e.effective),
                     Some(&s_measurement),
                 )?);
             }
             if profile_stats {
                 push_profile_statistics(&mut values, &id)?;
             }
+            let effective_name = match effective_name(&names) {
+                Ok(name) => name.filter(|&name| name != function.name),
+                Err(()) => {
+                    name_diagnostics.push(inconsistent_names(&relative, range, &names));
+                    None
+                }
+            };
             Ok(FunctionSnapshot {
                 values,
                 id,
                 name: function.name,
+                effective_name: effective_name.map(str::to_owned),
                 origin: FunctionOrigin::Source,
                 source_range: range,
             })
@@ -515,7 +538,12 @@ fn project_source_with(
         values.push(unresolved_expansion_count(run, &file_entity)?);
     }
     let mut functions = functions;
-    functions.extend(effective_only_functions(&relative, &runs, profile_stats)?);
+    functions.extend(effective_only_functions(
+        &relative,
+        &runs,
+        profile_stats,
+        &mut name_diagnostics,
+    )?);
 
     let mut diagnostics: Vec<Diagnostic> = result
         .diagnostics
@@ -591,6 +619,7 @@ fn project_source_with(
             }
         });
     }
+    diagnostics.extend(name_diagnostics);
     let snapshot = FileSnapshot {
         path: relative,
         input_hash: result.input_hash,
@@ -789,11 +818,11 @@ fn push_profile_statistics(values: &mut Vec<MetricValue>, id: &str) -> Result<()
 }
 
 /// One `effective_only` record: identified across the profiles by where its
-/// name and body braces are written, or of one profile only (ADR-020).
+/// body braces are written, or of one profile only (ADR-022).
 enum EffectiveOnlyRecord<'a> {
     Written {
         first: &'a EffectiveOnlyFunction,
-        written: WrittenDefinition,
+        braces: WrittenBraces,
     },
     Profile {
         profile_id: &'a str,
@@ -803,16 +832,18 @@ enum EffectiveOnlyRecord<'a> {
 }
 
 /// E functions with no source function, in profile order. A definition whose
-/// name token and body braces are written in the file is one record across the
-/// profiles (ADR-020); in a profile where the file was analyzed without it, it
-/// is not compiled (`not_applicable`); where an error withheld the file's E, it
-/// has that reason; without a database entry, `missing_build_profile`. A
-/// definition whose name or braces come from a macro expansion is a record of
-/// its profile only (ADR-016).
+/// body braces are written in the file is one record across the profiles
+/// (ADR-022); in a profile where the file was analyzed without it, it is not
+/// compiled (`not_applicable`); where an error withheld the file's E, it has
+/// that reason; without a database entry, `missing_build_profile`. Its name is
+/// the one of the first profile it appears in, with a warning when the
+/// profiles name it differently. A definition whose braces come from a macro
+/// expansion is a record of its profile only (ADR-016).
 fn effective_only_functions(
     relative: &str,
     runs: &[ProfileRun],
     profile_stats: bool,
+    diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<FunctionSnapshot>, AnalyzeError> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
@@ -821,12 +852,12 @@ fn effective_only_functions(
             continue;
         };
         for (index, function) in profile.effective_only.iter().enumerate() {
-            match function.written {
-                Some(written) => {
-                    if seen.insert((function.name.as_str(), written)) {
+            match function.braces {
+                Some(braces) => {
+                    if seen.insert(braces) {
                         records.push(EffectiveOnlyRecord::Written {
                             first: function,
-                            written,
+                            braces,
                         });
                     }
                 }
@@ -859,19 +890,20 @@ fn effective_only_functions(
                     values: effective_values(&id, profile_id, Some(&function.effective), None)?,
                     id,
                     name: function.name.clone(),
+                    effective_name: None,
                     origin: FunctionOrigin::EffectiveOnly,
                     source_range: function.source_range,
                 })
             }
-            EffectiveOnlyRecord::Written { first, written } => {
+            EffectiveOnlyRecord::Written { first, braces } => {
                 let id = serde_json::to_string(&(
                     "effective_only",
                     relative,
-                    &first.name,
-                    [written.name, written.body_open, written.body_close],
+                    [braces.open, braces.close],
                 ))
                 .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
                 let mut values = Vec::new();
+                let mut names = Vec::new();
                 for run in runs {
                     let effective = match &run.analyzed {
                         None => None,
@@ -879,9 +911,12 @@ fn effective_only_functions(
                             match profile
                                 .effective_only
                                 .iter()
-                                .find(|f| f.written == Some(written) && f.name == first.name)
+                                .find(|f| f.braces == Some(braces))
                             {
-                                Some(function) => function.effective.clone(),
+                                Some(function) => {
+                                    names.push((run.id, function.name.as_str()));
+                                    function.effective.clone()
+                                }
                                 None => EffectiveMeasurement::Unavailable {
                                     reason: withheld(profile)?
                                         .unwrap_or(EffectiveUnavailableReason::NotApplicable),
@@ -894,10 +929,14 @@ fn effective_only_functions(
                 if profile_stats {
                     push_profile_statistics(&mut values, &id)?;
                 }
+                if effective_name(&names).is_err() {
+                    diagnostics.push(inconsistent_names(relative, first.source_range, &names));
+                }
                 Ok(FunctionSnapshot {
                     values,
                     id,
                     name: first.name.clone(),
+                    effective_name: None,
                     origin: FunctionOrigin::EffectiveOnly,
                     // As written in the first profile it appears in.
                     source_range: first.source_range,
@@ -905,6 +944,37 @@ fn effective_only_functions(
             }
         })
         .collect()
+}
+
+/// ADR-022: the one Clang name of a function in the profiles that compile it
+/// (`None` when no E function corresponds in any), or `Err` when the profiles
+/// name it differently.
+fn effective_name<'a>(names: &[(&str, &'a str)]) -> Result<Option<&'a str>, ()> {
+    match names {
+        [] => Ok(None),
+        [(_, first), rest @ ..] if rest.iter().all(|(_, name)| name == first) => Ok(Some(first)),
+        _ => Err(()),
+    }
+}
+
+/// The warning for a function whose Clang name differs between profiles.
+fn inconsistent_names(relative: &str, range: SourceRange, names: &[(&str, &str)]) -> Diagnostic {
+    let names: Vec<String> = names
+        .iter()
+        .map(|(profile, name)| format!("{profile}: {name}"))
+        .collect();
+    Diagnostic {
+        severity: "warning",
+        code: Code::Function(FunctionCode::InconsistentEffectiveName),
+        message: format!(
+            "the build profiles give this function different names ({})",
+            names.join(", ")
+        ),
+        path: relative.to_owned(),
+        build_profile_id: None,
+        source_range: Some(range),
+        location: None,
+    }
 }
 
 /// Why an error withheld E for the whole translation unit in this profile, or

@@ -42,14 +42,15 @@ ProfileAnalysis run(const std::filesystem::path &file, const IndexedMain &main,
 }
 
 // Paired with an E function: E counts, or E withheld as inexact.
-bool matched(const EffectiveValue &value) {
-  const auto *reason = std::get_if<EffectiveUnavailable>(&value);
-  return !reason || *reason == EffectiveUnavailable::UnresolvedEffectiveStructure;
+bool matched(const SourceEffect &effect) {
+  const auto *reason = std::get_if<EffectiveUnavailable>(&effect.value);
+  return effect.name &&
+         (!reason || *reason == EffectiveUnavailable::UnresolvedEffectiveStructure);
 }
 
-bool is(const EffectiveValue &value, EffectiveUnavailable reason) {
-  const auto *actual = std::get_if<EffectiveUnavailable>(&value);
-  return actual && *actual == reason;
+bool is(const SourceEffect &effect, EffectiveUnavailable reason) {
+  const auto *actual = std::get_if<EffectiveUnavailable>(&effect.value);
+  return actual && *actual == reason && !effect.name;
 }
 
 std::set<std::string> effectiveOnly(const ProfileAnalysis &result) {
@@ -106,14 +107,20 @@ void headerMacroEvidence(const std::filesystem::path &root) {
   const auto file = root / "headers.c";
   const IndexedMain source(read(file));
   const auto result = run(file, source, true);
-  require(effectiveOnly(result) ==
-              std::set<std::string>{"generated", "renamed"},
-          "ADR-019: macro expansions in the return type or parameter list do "
-          "not prevent correspondence; macro-generated names do");
+  require(effectiveOnly(result) == std::set<std::string>{"generated"},
+          "ADR-022: macro expansions in the header, the name included, do not "
+          "prevent correspondence; a macro-generated body does");
   const auto &functions = source.index().functions;
-  for (std::size_t i = 0; i < functions.size(); ++i)
+  for (std::size_t i = 0; i < functions.size(); ++i) {
     require(matched(result.source[i]),
-            "every source definition with a written name and braces matches");
+            "every source definition with written braces matches");
+    require(*result.source[i].name ==
+                (functions[i].name == "NAME" ? "renamed" : functions[i].name),
+            "the E name is Clang's, which differs only for the macro name");
+  }
+  require(std::any_of(functions.begin(), functions.end(),
+                      [](const auto &f) { return f.name == "NAME"; }),
+          "the source index sees the written NAME definition");
 
   const auto bracesFile = root / "braces.c";
   const IndexedMain braces(read(bracesFile));

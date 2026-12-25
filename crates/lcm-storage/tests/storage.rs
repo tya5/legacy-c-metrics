@@ -6,7 +6,7 @@ use lcm_core::{
     FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
     UnavailableReason,
 };
-use lcm_storage::{Error, save_snapshot};
+use lcm_storage::{Error, load_snapshot, save_snapshot};
 use rusqlite::Connection;
 
 struct TempDb(PathBuf);
@@ -73,6 +73,7 @@ fn snapshot() -> Snapshot {
     let function = FunctionSnapshot {
         id: "f-id".into(),
         name: "f".into(),
+        effective_name: None,
         origin: FunctionOrigin::Source,
         source_range: SourceRange {
             start: [3, 1],
@@ -269,7 +270,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -290,7 +291,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 2,
+            supported: 3,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -325,13 +326,14 @@ fn a_failed_write_leaves_nothing_behind() {
     assert_eq!((version, tables), (0, 0));
 }
 
-/// ADR-017 版2: ファイルごとのビルド構成の記録（NULLのハッシュを含む）と、関数レコードの
-/// 由来（source / effective_only）を、JSONと同じ値で保存する。
+/// ADR-017 版2・版3: ファイルごとのビルド構成の記録（NULLのハッシュを含む）と、関数レコードの
+/// 由来（source / effective_only）とClangの名前（ADR-022、NULLを含む）を、JSONと同じ値で保存する。
 #[test]
 fn profile_records_and_function_origin_are_stored() {
     let temp = TempDb::new();
     let mut snapshot = snapshot();
     let a = &mut snapshot.files[0];
+    a.functions[0].effective_name = Some("clang_f".into());
     a.profiles = vec![
         FileProfile {
             build_profile_id: "debug".into(),
@@ -349,6 +351,7 @@ fn profile_records_and_function_origin_are_stored() {
     a.functions.push(FunctionSnapshot {
         id: "only".into(),
         name: "generated".into(),
+        effective_name: None,
         origin: FunctionOrigin::EffectiveOnly,
         source_range: SourceRange {
             start: [20, 1],
@@ -389,23 +392,35 @@ fn profile_records_and_function_origin_are_stored() {
             ),
         ]
     );
-    let origins: Vec<(String, String)> = db
-        .prepare("SELECT function_id, origin FROM function_record ORDER BY ordinal")
+    let origins: Vec<(String, String, Option<String>)> = db
+        .prepare("SELECT function_id, origin, effective_name FROM function_record ORDER BY ordinal")
         .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(
         origins,
         [
-            ("f-id".to_owned(), "source".to_owned()),
-            ("only".to_owned(), "effective_only".to_owned())
+            (
+                "f-id".to_owned(),
+                "source".to_owned(),
+                Some("clang_f".to_owned())
+            ),
+            ("only".to_owned(), "effective_only".to_owned(), None)
         ]
     );
+    let (_, loaded) = load_snapshot(&temp.0, None).unwrap();
+    let names: Vec<Option<&str>> = loaded.files[0]
+        .functions
+        .iter()
+        .map(|f| f.effective_name.as_deref())
+        .collect();
+    assert_eq!(names, [Some("clang_f"), None]);
 }
 
-/// ADR-017: 版1のファイルを開くと版2へ移行し、既存の関数はsourceになり、既存の行は変わらない。
+/// ADR-017: 版1のファイルを開くと版3へ移行し、既存の関数はsourceでClangの名前の記録はなく（NULL）、
+/// 既存の行は変わらない。
 /// `V1`は版1の確定したスキーマ（以後変えない）。
 #[test]
 fn a_version_1_file_is_migrated_in_place() {
@@ -441,15 +456,17 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
-    let old: (String, String) = db
+    assert_eq!(version, 3);
+    let old: (String, String, Option<String>) = db
         .query_row(
-            "SELECT name, origin FROM function_record WHERE function_id = 'old-id'",
+            "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(old, ("old".into(), "source".into()));
+    assert_eq!(old, ("old".into(), "source".into(), None));
+    let (_, loaded) = load_snapshot(&temp.0, Some(1)).unwrap();
+    assert_eq!(loaded.files[0].functions[0].effective_name, None);
     let snapshots: i64 = db
         .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
         .unwrap();

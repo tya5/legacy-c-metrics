@@ -18,17 +18,15 @@ void require(bool condition, const char *message) {
 // All E candidates are synthetic inputs to the matcher: no AST, PP, or
 // locations copied from SourceFunction. The expected locations come from
 // distinct substrings of the test's physical main buffer.
-WrittenAnchors at(llvm::StringRef bytes, llvm::StringRef definition,
-                  llvm::StringRef name) {
+BodyBraces at(llvm::StringRef bytes, llvm::StringRef definition) {
   const auto begin = bytes.find(definition);
-  const auto nameAt = definition.find(name);
   const auto bodyOpen = definition.find('{');
   const auto bodyClose = definition.rfind('}');
-  require(begin != llvm::StringRef::npos && nameAt != llvm::StringRef::npos &&
+  require(begin != llvm::StringRef::npos &&
               bodyOpen != llvm::StringRef::npos && bodyClose > bodyOpen &&
               bodyClose < definition.size(),
           "test needs a literal written definition");
-  return {begin + nameAt, begin + bodyOpen, begin + bodyClose};
+  return {begin + bodyOpen, begin + bodyClose};
 }
 
 void one(const IndexedMain &source, EffectiveDefinitionCandidate effective,
@@ -49,10 +47,10 @@ void exclusiveArms() {
               functions[1].conditionPath == std::vector<Position>{{3, 1}},
           "pairs must retain the existing source conditional identity");
   one(source,
-      {"f", at(source.bytes(), "int f(void){return 1;}", "f")},
+      {at(source.bytes(), "int f(void){return 1;}")},
       0);
   one(source,
-      {"f", at(source.bytes(), "int f(void){return 0;}", "f")},
+      {at(source.bytes(), "int f(void){return 0;}")},
       1);
   require(matchFunctions(source, {source.bytes(), {}}).empty(),
           "an absent E definition creates no value or pair");
@@ -68,7 +66,7 @@ void commonDefinition() {
   require(functions.size() == 1 && functions[0].conditionPath.empty(),
           "body-only choice cannot become part of the definition identity");
   const EffectiveDefinitionCandidate definitionInEitherProfile{
-      "f", at(source.bytes(), definition, "f")};
+      at(source.bytes(), definition)};
   // The selected body arm (including its possible macro expansions) does
   // not alter any effective definition anchor.
   one(source, definitionInEitherProfile, 0);
@@ -79,7 +77,7 @@ void commonDefinition() {
               !unproven.index().functions[0].complexity.value &&
               unproven.index().functions[0].complexity.failure,
           "fixture must prove the boundary but not the branch complexity");
-  one(unproven, {"f", at(unproven.bytes(), unknown, "f")},
+  one(unproven, {at(unproven.bytes(), unknown)},
       0);
 }
 
@@ -91,22 +89,15 @@ void definitionNotDeclaration() {
   require(functions.size() == 2 && functions[0].range.start == Position{3, 1} &&
               functions[1].range.start[0] == 3,
           "#line and an asm-labelled prototype do not move the definition");
-  const auto f = at(source.bytes(), "int f(void){return 1;}", "f");
-  const auto g = at(source.bytes(), "int g(void){return 2;}", "g");
+  const auto f = at(source.bytes(), "int f(void){return 1;}");
+  const auto g = at(source.bytes(), "int g(void){return 2;}");
   // Deliberately reverse E order; pair indices must still refer to the inputs.
-  const EffectiveDefinitionCandidate reversed[] = {
-      {"g", g}, {"f", f}};
+  const EffectiveDefinitionCandidate reversed[] = {{g}, {f}};
   const auto pairs = matchFunctions(source, {source.bytes(), reversed});
   require(pairs.size() == 2 && pairs[0].sourceIndex == 0 &&
               pairs[0].effectiveIndex == 1 && pairs[1].sourceIndex == 1 &&
               pairs[1].effectiveIndex == 0,
           "same-line definitions must be distinguished by physical tokens");
-
-  const WrittenAnchors inherited{4, f.bodyOpen, f.bodyClose};
-  require(matchFunctions(
-              source, {source.bytes(), {{"f", inherited}}})
-              .empty(),
-          "an inherited or canonical-declaration name is not a match");
 }
 
 void physicalOffsetsSurviveSplices() {
@@ -119,8 +110,7 @@ void physicalOffsetsSurviveSplices() {
           source.index().functions[0].range.start == Position{2, 1} &&
           source.index().functions[0].name == "name",
       "existing physical declaration range and cleaned name survive splices");
-  one(source,
-      {"name", at(source.bytes(), definition, "na")}, 0);
+  one(source, {at(source.bytes(), definition)}, 0);
 }
 
 void closingAnchorIsATokenStart() {
@@ -128,7 +118,7 @@ void closingAnchorIsATokenStart() {
   require(source.index().functions.size() == 1 &&
               source.index().functions[0].range.end == Position{1, 27},
           "existing range includes both bytes of the closing brace digraph");
-  one(source, {"f", WrittenAnchors{4, 12, 25}}, 0);
+  one(source, {BodyBraces{12, 25}}, 0);
 }
 
 void evidenceFailures() {
@@ -137,35 +127,25 @@ void evidenceFailures() {
       std::string("#if MACRO\n#define T int\n#else\ntypedef int T;\n#endif\n") +
       definition.str());
   require(source.index().functions.size() == 1, "raw definition is available");
-  const auto anchors = at(source.bytes(), definition, "f");
-  const EffectiveDefinitionCandidate direct{"f", anchors};
+  const auto braces = at(source.bytes(), definition);
+  const EffectiveDefinitionCandidate direct{braces};
   // ADR-019: whether T is a macro or a typedef in a profile does not affect
   // the identity of the written definition.
   one(source, direct, 0);
   const EffectiveDefinitionCandidate rejected[] = {
-      {"f", std::nullopt},
-      {"wrong", anchors},
-      {"f", WrittenAnchors{anchors.name + 1, anchors.bodyOpen,
-                           anchors.bodyClose}},
-      {"f", WrittenAnchors{anchors.name, anchors.bodyOpen + 1,
-                           anchors.bodyClose}},
-      {"f", WrittenAnchors{anchors.name, anchors.bodyOpen,
-                           anchors.bodyClose - 1}},
-      {"f", WrittenAnchors{anchors.name, anchors.bodyOpen,
-                           std::numeric_limits<std::size_t>::max()}},
+      {std::nullopt},
+      {BodyBraces{braces.open + 1, braces.close}},
+      {BodyBraces{braces.open, braces.close - 1}},
+      {BodyBraces{braces.open, std::numeric_limits<std::size_t>::max()}},
   };
   for (const auto &candidate : rejected)
     require(matchFunctions(source, {source.bytes(), {candidate}}).empty(),
             "absent, mismatched or unproved evidence must not produce a pair");
 
   const EffectiveDefinitionCandidate duplicate[] = {direct, direct};
-  const EffectiveDefinitionCandidate wrongName[] = {rejected[1], direct};
-  for (llvm::ArrayRef<EffectiveDefinitionCandidate> candidates :
-       {llvm::ArrayRef<EffectiveDefinitionCandidate>(duplicate),
-        llvm::ArrayRef<EffectiveDefinitionCandidate>(wrongName)})
-    require(
-        matchFunctions(source, {source.bytes(), candidates}).empty(),
-        "a competing observation must not be filtered away to force a match");
+  require(
+      matchFunctions(source, {source.bytes(), duplicate}).empty(),
+      "a competing observation must not be filtered away to force a match");
 
   auto otherBytes = source.bytes().str();
   require(matchFunctions(source, {otherBytes, {direct}}).size() == 1,
@@ -177,14 +157,25 @@ void evidenceFailures() {
 }
 
 void generatedAndUnresolvedDefinitions() {
-  const IndexedMain generated("#define DEF(n) int n(void){return 0;}\nDEF(f)\n"
-                              "#define NAME g\nint NAME(void) {}\n");
-  const EffectiveDefinitionCandidate macroDefined[] = {
-      {"f", std::nullopt},
-      {"g", std::nullopt},
+  constexpr llvm::StringLiteral renamed("int NAME(void) {}");
+  const IndexedMain generated("#define DEF(n) int n(void){return 0;}\nDEF(f);\n"
+                              "#define NAME g\n" +
+                              renamed.str() + "\n");
+  require(generated.index().functions.size() == 1 &&
+              generated.index().functions[0].name == "NAME",
+          "the source index sees the written NAME definition only");
+  // ADR-022: the generated definition has no written braces; the one whose
+  // name comes from a macro has, and corresponds by them alone.
+  const EffectiveDefinitionCandidate observed[] = {
+      {std::nullopt},
+      {at(generated.bytes(), renamed)},
   };
-  require(matchFunctions(generated, {generated.bytes(), macroDefined}).empty(),
-          "generated names or definitions without direct anchors cannot match");
+  const auto renamedPairs =
+      matchFunctions(generated, {generated.bytes(), observed});
+  require(renamedPairs.size() == 1 && renamedPairs[0].sourceIndex == 0 &&
+              renamedPairs[0].effectiveIndex == 1,
+          "a definition without written braces cannot match; written braces "
+          "match whatever the name");
 
   constexpr llvm::StringLiteral decorated(
       "__attribute__((unused)) int attr(void) { return 0; }");
@@ -197,11 +188,9 @@ void generatedAndUnresolvedDefinitions() {
           "#12 must not create a source definition for ambiguous/unsupported "
           "syntax");
   const EffectiveDefinitionCandidate candidates[] = {
-      {"split",
-       at(unresolved.bytes(), "int split(void) {\n#if A\n  return 0; }",
-          "split")},
-      {"attr", at(unresolved.bytes(), decorated, "attr(void)")},
-      {"kept", at(unresolved.bytes(), "int kept(void) {}", "kept")},
+      {at(unresolved.bytes(), "int split(void) {\n#if A\n  return 0; }")},
+      {at(unresolved.bytes(), decorated)},
+      {at(unresolved.bytes(), "int kept(void) {}")},
   };
   const auto pairs =
       matchFunctions(unresolved, {unresolved.bytes(), candidates});

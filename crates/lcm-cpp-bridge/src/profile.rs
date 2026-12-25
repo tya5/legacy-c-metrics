@@ -38,7 +38,7 @@ pub struct ProfileResult {
     /// Every file Clang read, sorted by path (input of `dependency_hash`).
     pub dependencies: Vec<ProfileDependency>,
     /// One entry per source function of the result, in the same order.
-    pub functions: Vec<EffectiveMeasurement>,
+    pub functions: Vec<SourceEffect>,
     /// E functions with no source function counterpart.
     pub effective_only: Vec<EffectiveOnlyFunction>,
     /// M_UNRESOLVED_EXPANSION_COUNT: macro expansions in the main file whose
@@ -96,6 +96,16 @@ pub struct ProfileDependency {
     pub sha256: String,
 }
 
+/// E of one source function in this profile.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceEffect {
+    /// ADR-022: the Clang name of the corresponding E function; `None` when
+    /// no E function corresponds.
+    pub name: Option<String>,
+    pub effective: EffectiveMeasurement,
+}
+
 /// ADR-002 E counts of one function, or why it has none in this profile.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
@@ -148,18 +158,17 @@ pub struct EffectiveOnlyFunction {
     pub name: String,
     /// Main-file range of the definition (its macro invocation if generated).
     pub source_range: SourceRange,
-    /// Where the name token and the body braces are written in the main file;
-    /// `None` when any of them comes from a macro expansion (ADR-020).
-    pub written: Option<WrittenDefinition>,
+    /// Where the body braces are written in the main file; `None` when either
+    /// comes from a macro expansion (ADR-022).
+    pub braces: Option<WrittenBraces>,
     pub effective: EffectiveMeasurement,
 }
 
-/// ADR-020: the written positions (line, byte column) that identify an
-/// `effective_only` definition across build profiles.
+/// ADR-022: the written positions (line, byte column) of the body braces,
+/// which identify a definition across build profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct WrittenDefinition {
-    pub name: [u32; 2],
-    pub body_open: [u32; 2],
-    pub body_close: [u32; 2],
+pub struct WrittenBraces {
+    pub open: [u32; 2],
+    pub close: [u32; 2],
 }

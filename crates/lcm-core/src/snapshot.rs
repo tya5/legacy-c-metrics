@@ -17,7 +17,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 7;
+    pub const SCHEMA_VERSION: u32 = 8;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -71,6 +71,10 @@ pub struct FileProfile {
 pub struct FunctionSnapshot {
     pub id: String,
     pub name: String,
+    /// 対応したE関数のClangの名前が`name`と異なり、関数をコンパイルする全構成で
+    /// 同じときのその名前。構成によって異なるとき（警告の診断が付く）と、
+    /// `effective_only`レコードではnull（ADR-022）。
+    pub effective_name: Option<String>,
     pub origin: FunctionOrigin,
     pub source_range: SourceRange,
     pub values: Vec<MetricValue>,

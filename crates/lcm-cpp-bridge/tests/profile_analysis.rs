@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
-    ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio, WrittenDefinition,
+    ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio, WrittenBraces,
 };
 
 fn fixtures() -> PathBuf {
@@ -37,23 +37,19 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
     }
 }
 
-/// `written`: the name token, `{` and `}` positions, or `None` when any of
-/// them comes from a macro expansion (ADR-020).
+/// `braces`: the `{` and `}` positions, or `None` when either comes from a
+/// macro expansion (ADR-022).
 fn effective_only(
     name: &str,
     start: [u32; 2],
     end: [u32; 2],
-    written: Option<[[u32; 2]; 3]>,
+    braces: Option<[[u32; 2]; 2]>,
     effective: EffectiveMeasurement,
 ) -> EffectiveOnlyFunction {
     EffectiveOnlyFunction {
         name: name.to_string(),
         source_range: SourceRange { start, end },
-        written: written.map(|[name, body_open, body_close]| WrittenDefinition {
-            name,
-            body_open,
-            body_close,
-        }),
+        braces: braces.map(|[open, close]| WrittenBraces { open, close }),
         effective,
     }
 }
@@ -70,6 +66,9 @@ struct Case {
     headers: &'static [&'static str],
     error: Option<ProfileDiagnosticCode>,
     functions: Vec<EffectiveMeasurement>,
+    /// Clang's name of a source function (by index) where it is not the
+    /// source name (ADR-022).
+    effective_names: &'static [(usize, &'static str)],
     effective_only: Vec<EffectiveOnlyFunction>,
 }
 
@@ -92,6 +91,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -101,6 +101,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         // The same profile written as a clang-cl command (ADR-003).
@@ -111,6 +112,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -120,6 +122,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([3, 2, 1, 0, 0, 1], Some([1, 1]))],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -129,6 +132,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([2, 1, 1, 0, 0, 0], Some([1, 1]))],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -138,6 +142,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([2, 2, 0, 0, 0, 2], None), unavailable(NotApplicable)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -147,6 +152,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![unavailable(NotApplicable), counts([1, 1, 0, 0, 0, 1], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -156,6 +162,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: missing_header,
             functions: vec![unavailable(MissingHeader)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -165,6 +172,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: missing_header,
             functions: vec![unavailable(MissingHeader)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -174,6 +182,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([1, 1, 0, 0, 0, 0], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         // A target prefix in the compiler name selects the target (Issue #54);
@@ -185,6 +194,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 2], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -194,6 +204,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([2, 2, 0, 0, 0, 1], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -208,6 +219,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([2, 2, 0, 0, 0, 1], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         // ADR-002: the `if` and `&&` of CHECK's replacement are macro_body,
@@ -223,6 +235,7 @@ fn profile_effective_complexity_golden() {
                 counts([3, 1, 2, 0, 0, 0], Some([2, 2])),
                 counts([5, 3, 2, 0, 0, 0], Some([2, 2])),
             ],
+            effective_names: &[],
             effective_only: vec![],
         },
         // Definitions generated by a macro have no source function; the base
@@ -234,6 +247,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![],
+            effective_names: &[],
             effective_only: vec![
                 effective_only(
                     "get_a",
@@ -251,9 +265,9 @@ fn profile_effective_complexity_golden() {
                 ),
             ],
         },
-        // ADR-020: a definition with no source function whose name and braces
-        // are written in the file carries their positions; one generated by
-        // a macro does not.
+        // ADR-022: a definition with no source function whose braces are
+        // written in the file carries their positions; one generated by a
+        // macro does not.
         Case {
             file: "effective_only.c",
             argv: &["clang", "-DWIDE=1", "-c", "effective_only.c"],
@@ -261,19 +275,20 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![],
+            effective_names: &[],
             effective_only: vec![
                 effective_only(
                     "both",
                     [7, 1],
                     [13, 1],
-                    Some([[7, 6], [7, 19], [13, 1]]),
+                    Some([[7, 19], [13, 1]]),
                     counts([3, 3, 0, 0, 0, 1], None),
                 ),
                 effective_only(
                     "wide",
                     [16, 1],
                     [18, 1],
-                    Some([[16, 6], [16, 19], [18, 1]]),
+                    Some([[16, 19], [18, 1]]),
                     counts([1, 1, 0, 0, 0, 1], None),
                 ),
                 effective_only(
@@ -284,6 +299,30 @@ fn profile_effective_complexity_golden() {
                     counts([2, 0, 2, 0, 0, 0], Some([2, 2])),
                 ),
             ],
+        },
+        // ADR-022: written braces identify the definition whatever its name:
+        // TASK_FUNCTION(idle, ...) and DECLARE(stop) (a pasted name) are source
+        // functions with Clang's names idle and stop_impl; NAME(f) has no source
+        // function but carries its braces.
+        Case {
+            file: "brace_identity.c",
+            argv: &["clang", "-DSUFFIX=a", "-c", "brace_identity.c"],
+            system_include: false,
+            headers: &[],
+            error: None,
+            functions: vec![
+                counts([3, 2, 1, 0, 0, 0], Some([1, 1])),
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([1, 1, 0, 0, 0, 0], None),
+            ],
+            effective_names: &[(0, "idle"), (1, "stop_impl"), (2, "run_a")],
+            effective_only: vec![effective_only(
+                "f_a",
+                [25, 1],
+                [27, 1],
+                Some([[25, 19], [27, 1]]),
+                counts([1, 1, 0, 0, 0, 0], None),
+            )],
         },
         // ADR-019: Clang's builtins are registered; a builtin's arguments
         // are evaluated unless Clang marks them unevaluated.
@@ -297,6 +336,7 @@ fn profile_effective_complexity_golden() {
                 counts([2, 2, 0, 0, 0, 0], None),
                 counts([3, 3, 0, 0, 0, 0], None),
             ],
+            effective_names: &[],
             effective_only: vec![],
         },
         // ADR-019: asm statements, offsetof and block-scope records are
@@ -313,6 +353,7 @@ fn profile_effective_complexity_golden() {
                 counts([2, 2, 0, 0, 0, 0], None),
                 counts([2, 2, 0, 0, 0, 0], None),
             ],
+            effective_names: &[],
             effective_only: vec![],
         },
         // ADR-019: macros in the return type or the parameter list do not
@@ -327,6 +368,7 @@ fn profile_effective_complexity_golden() {
                 counts([2, 2, 0, 0, 0, 0], None),
                 counts([3, 3, 0, 0, 0, 0], None),
             ],
+            effective_names: &[],
             effective_only: vec![],
         },
         // ADR-019 supplement: va_arg, label addresses and asm goto labels are
@@ -342,6 +384,7 @@ fn profile_effective_complexity_golden() {
                 counts([2, 2, 0, 0, 0, 0], None),
                 counts([1, 1, 0, 0, 0, 0], None),
             ],
+            effective_names: &[],
             effective_only: vec![],
         },
         // ADR-019 supplement: a computed goto is a goto (no point); its target
@@ -353,6 +396,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: None,
             functions: vec![counts([2, 2, 0, 0, 0, 0], None)],
+            effective_names: &[],
             effective_only: vec![],
         },
         // ADR-020: attributes on functions, variables, types and statements
@@ -379,6 +423,7 @@ fn profile_effective_complexity_golden() {
                 counts([2, 2, 0, 0, 0, 0], None),
                 counts([3, 3, 0, 0, 0, 0], None),
             ],
+            effective_names: &[],
             effective_only: vec![],
         },
         Case {
@@ -388,6 +433,7 @@ fn profile_effective_complexity_golden() {
             headers: &[],
             error: Some(ProfileDiagnosticCode::UnsupportedCompilerFlag),
             functions: vec![unavailable(UnsupportedCompilerFlag)],
+            effective_names: &[],
             effective_only: vec![],
         },
     ];
@@ -424,7 +470,37 @@ fn profile_effective_complexity_golden() {
             ProfileStatus::Complete
         };
         assert_eq!(profile.status, status, "{label}");
-        assert_eq!(profile.functions, case.functions, "{label}");
+        let effective: Vec<_> = profile
+            .functions
+            .iter()
+            .map(|f| f.effective.clone())
+            .collect();
+        assert_eq!(effective, case.functions, "{label}");
+        // ADR-022: a source function with a corresponding E function carries
+        // Clang's name: the source name unless the case lists another.
+        for (index, (function, source)) in profile
+            .functions
+            .iter()
+            .zip(&analysis.source.functions)
+            .enumerate()
+        {
+            let corresponds = !matches!(
+                function.effective,
+                EffectiveMeasurement::Unavailable {
+                    reason: NotApplicable | MissingHeader | UnsupportedCompilerFlag
+                }
+            );
+            let expected = case
+                .effective_names
+                .iter()
+                .find(|(i, _)| *i == index)
+                .map_or(source.name.as_str(), |(_, name)| name);
+            assert_eq!(
+                function.name.as_deref(),
+                corresponds.then_some(expected),
+                "{label}: function {index}"
+            );
+        }
         assert_eq!(profile.effective_only, case.effective_only, "{label}");
         // Every expansion in these fixtures is written in a file, so none is
         // unresolved; an error leaves the count unknown.

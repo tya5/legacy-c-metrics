@@ -39,7 +39,7 @@ macro_rules! ordered {
 ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.engine_abi_version,"lcm_version":x.lcm_version});
 ordered!(FileSnapshot,6,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"path":x.path,"profiles":Array(&x.profiles),"values":FileValues(x)});
 ordered!(FileProfile,4,x=>{"analysis_status":x.analysis_status,"build_profile_id":x.build_profile_id,"command_hash":x.command_hash,"dependency_hash":x.dependency_hash});
-ordered!(FunctionSnapshot,5,x=>{"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
+ordered!(FunctionSnapshot,6,x=>{"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
 struct Metric<'a>(&'a MetricValue, &'a str);

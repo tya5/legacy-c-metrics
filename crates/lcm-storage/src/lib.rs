@@ -12,7 +12,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -59,6 +59,9 @@ fn migrate(transaction: &Transaction) -> Result<(), Error> {
     }
     if found < 2 {
         migrate_to_2(transaction)?;
+    }
+    if found < 3 {
+        migrate_to_3(transaction)?;
     }
     Ok(())
 }
@@ -142,6 +145,17 @@ fn migrate_to_2(transaction: &Transaction) -> Result<(), Error> {
     Ok(())
 }
 
+/// 版3: 関数レコードのClangの名前（ADR-022）。版2までの関数には記録がない（NULL）。
+fn migrate_to_3(transaction: &Transaction) -> Result<(), Error> {
+    transaction.execute_batch(
+        "
+        ALTER TABLE function_record ADD COLUMN effective_name TEXT;
+        PRAGMA user_version = 3;
+        ",
+    )?;
+    Ok(())
+}
+
 fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64, Error> {
     // 作成時刻はスナップショットの識別用で、メトリクス値には影響しない（ADR-017）。
     transaction.execute(
@@ -214,13 +228,14 @@ fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64
             let range = function.source_range;
             transaction.execute(
                 "INSERT INTO function_record (source_file_id, ordinal, function_id, name, \
-                 origin, start_line, start_column, end_line, end_column) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 effective_name, origin, start_line, start_column, end_line, end_column) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     file_id,
                     int(ordinal)?,
                     function.id,
                     function.name,
+                    function.effective_name,
                     tag(&function.origin),
                     range.start[0],
                     range.start[1],
@@ -416,9 +431,15 @@ pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Er
         }
     }
     let origin = if version >= 2 { "r.origin" } else { "'source'" };
+    // Before version 3 no Clang name was recorded.
+    let effective_name = if version >= 3 {
+        "r.effective_name"
+    } else {
+        "NULL"
+    };
     let mut statement = db.prepare(&format!(
         "SELECT r.source_file_id, r.function_id, r.name, {origin}, r.start_line, r.start_column, \
-         r.end_line, r.end_column FROM function_record r JOIN source_file f \
+         r.end_line, r.end_column, {effective_name} FROM function_record r JOIN source_file f \
          ON f.id = r.source_file_id WHERE f.snapshot_id = ?1 ORDER BY r.id"
     ))?;
     let mut rows = statement.query([id])?;
@@ -430,6 +451,7 @@ pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Er
                 .unwrap_or_default(),
             id: function_id,
             name: row.get(2)?,
+            effective_name: row.get(8)?,
             origin: parse(&row.get::<_, String>(3)?)?,
             source_range: SourceRange {
                 start: [row.get(4)?, row.get(5)?],

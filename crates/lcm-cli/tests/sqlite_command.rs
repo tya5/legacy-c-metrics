@@ -248,8 +248,8 @@ fn storage_failures_exit_with_40_and_print_no_snapshot() {
 
 /// (file, profile, status, command hash, dependency hash)
 type ProfileRow = (String, String, String, Option<String>, Option<String>);
-/// (file, ordinal, id, name, origin, range as JSON)
-type FunctionRow = (String, i64, String, String, String, String);
+/// (file, ordinal, id, name, effective name, origin, range as JSON)
+type FunctionRow = (String, i64, String, String, Option<String>, String, String);
 
 fn fixture_dir(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -349,6 +349,7 @@ fn profile_records_origin_and_effective_values_read_back_from_sqlite() {
                     ordinal as i64,
                     function["id"].as_str().unwrap().to_owned(),
                     function["name"].as_str().unwrap().to_owned(),
+                    function["effective_name"].as_str().map(str::to_owned),
                     function["origin"].as_str().unwrap().to_owned(),
                     function["source_range"].to_string(),
                 ));
@@ -371,14 +372,22 @@ fn profile_records_origin_and_effective_values_read_back_from_sqlite() {
         assert!(!json_profiles.is_empty());
         let db_functions: Vec<FunctionRow> = db
             .prepare(
-                "SELECT f.path, r.ordinal, r.function_id, r.name, r.origin, \
+                "SELECT f.path, r.ordinal, r.function_id, r.name, r.effective_name, r.origin, \
                  json_object('start', json_array(r.start_line, r.start_column), \
                  'end', json_array(r.end_line, r.end_column)) \
                  FROM function_record r JOIN source_file f ON f.id = r.source_file_id ORDER BY r.id",
             )
             .unwrap()
             .query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
             })
             .unwrap()
             .collect::<Result<_, _>>()
@@ -389,13 +398,19 @@ fn profile_records_origin_and_effective_values_read_back_from_sqlite() {
         for (stored, expected) in db_functions.iter().zip(&json_functions) {
             assert_eq!(&stored.0, &expected.0);
             assert_eq!(
-                (stored.1, &stored.2, &stored.3, &stored.4),
-                (expected.1, &expected.2, &expected.3, &expected.4)
+                (stored.1, &stored.2, &stored.3, &stored.4, &stored.5),
+                (
+                    expected.1,
+                    &expected.2,
+                    &expected.3,
+                    &expected.4,
+                    &expected.5
+                )
             );
-            assert_eq!(as_value(&stored.5), as_value(&expected.5));
+            assert_eq!(as_value(&stored.6), as_value(&expected.6));
         }
         if index == 1 {
-            assert!(json_functions.iter().any(|f| f.4 == "effective_only"));
+            assert!(json_functions.iter().any(|f| f.5 == "effective_only"));
         }
     }
 }

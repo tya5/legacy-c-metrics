@@ -8,6 +8,6 @@
 int direct_type(TYPE x) { return x; }
 int mixed_range(ALIAS(int) x) { return x; }
 int erased_parameter(EMPTY int x) { return x; }
-DEF(generated)
+DEF(generated);
 int NAME(void) { return 0; }
 int kept(void) { return 1; }

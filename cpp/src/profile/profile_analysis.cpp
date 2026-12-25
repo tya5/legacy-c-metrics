@@ -249,7 +249,7 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   ProfileAnalysis result;
   const auto &functions = main.index().functions;
   const auto withhold = [&](EffectiveUnavailable reason) {
-    result.source.assign(functions.size(), reason);
+    result.source.assign(functions.size(), {reason, std::nullopt});
     return std::move(result);
   };
 
@@ -341,24 +341,25 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     throw std::logic_error("definition evidence missing after a clean parse");
 
   result.source.assign(functions.size(),
-                       EffectiveUnavailable::UnmatchedFunction);
+                       {EffectiveUnavailable::UnmatchedFunction, std::nullopt});
   std::vector<bool> paired(evidence.functions.size(), false);
   for (const auto &pair : matching.pairs) {
     const auto found = candidates.find(pair.effectiveIndex);
     if (found == candidates.end())
       throw std::logic_error("paired definition without E evidence");
-    result.source[pair.sourceIndex] =
-        effectiveValue(evidence.functions[found->second].complexity);
+    const auto &fn = evidence.functions[found->second];
+    result.source[pair.sourceIndex] = {effectiveValue(fn.complexity),
+                                       fn.definition->getNameAsString()};
     paired[found->second] = true;
   }
   // ADR-016: an unmatched S function in an arm this profile skipped does not
   // exist in this profile.
   for (std::size_t i = 0; i < functions.size(); ++i)
-    if (std::holds_alternative<EffectiveUnavailable>(result.source[i]) &&
-        std::get<EffectiveUnavailable>(result.source[i]) ==
+    if (std::holds_alternative<EffectiveUnavailable>(result.source[i].value) &&
+        std::get<EffectiveUnavailable>(result.source[i].value) ==
             EffectiveUnavailable::UnmatchedFunction &&
         skipped(conditionals.skipped, functions[i].anchors.declaration))
-      result.source[i] = EffectiveUnavailable::NotApplicable;
+      result.source[i].value = EffectiveUnavailable::NotApplicable;
   for (std::size_t i = 0; i < evidence.functions.size(); ++i) {
     if (paired[i])
       continue;
@@ -366,14 +367,12 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     const auto definition = definitionOf.find(i);
     if (definition == definitionOf.end())
       throw std::logic_error("E definition without correspondence evidence");
-    std::optional<WrittenDefinition> written;
-    if (const auto &anchors =
-            matching.definitions[definition->second].directAnchors) {
+    std::optional<WrittenBraces> written;
+    if (const auto &braces = matching.definitions[definition->second].braces) {
       const auto at = [&](std::size_t offset) {
         return position(main.bytes(), static_cast<unsigned>(offset));
       };
-      written = WrittenDefinition{at(anchors->name), at(anchors->bodyOpen),
-                                  at(anchors->bodyClose)};
+      written = WrittenBraces{at(braces->open), at(braces->close)};
     }
     result.effectiveOnly.push_back(
         {fn.getNameAsString(),

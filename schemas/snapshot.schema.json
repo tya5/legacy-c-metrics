@@ -19,7 +19,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 7
+      "const": 8
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -152,6 +152,13 @@
     "FunctionSnapshot": {
       "type": "object",
       "properties": {
+        "effective_name": {
+          "description": "対応したE関数のClangの名前が`name`と異なり、関数をコンパイルする全構成で\n同じときのその名前。構成によって異なるとき（警告の診断が付く）と、\n`effective_only`レコードではnull（ADR-022）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -174,6 +181,7 @@
       "required": [
         "id",
         "name",
+        "effective_name",
         "origin",
         "source_range",
         "values"

@@ -22,21 +22,19 @@ private:
   SourceIndex source;
 };
 
-// ADR-019: a definition is identified by its name token and body braces as
-// written in the main file. Macro expansions elsewhere in the header (the
-// return type, the parameter list) do not affect the identity.
-struct WrittenAnchors {
-  std::size_t name;
-  std::size_t bodyOpen;
-  std::size_t bodyClose;
+// ADR-022: a definition is identified by its body braces as written in the
+// main file; only one definition has a body at those positions. The header
+// (the name included) may come from macro expansions.
+struct BodyBraces {
+  std::size_t open;
+  std::size_t close;
 };
 
 struct EffectiveDefinitionCandidate {
-  llvm::StringRef name;
-  // Present only if the producer proved all three locations are direct,
-  // non-macro token starts from the same physical main as EffectiveMain.
-  // Expansion and spelling fallbacks do not meet this contract.
-  std::optional<WrittenAnchors> directAnchors;
+  // Present only if the producer proved both braces are direct, non-macro
+  // token starts from the same physical main as EffectiveMain. Expansion and
+  // spelling fallbacks do not meet this contract.
+  std::optional<BodyBraces> braces;
 };
 
 // Borrowed observation: both fields come from one effective main snapshot.

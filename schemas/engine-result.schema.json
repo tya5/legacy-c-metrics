@@ -44,7 +44,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 14
+      "const": 15
     },
     "values": {
       "type": "array",
@@ -159,6 +159,17 @@
     "EffectiveOnlyFunction": {
       "type": "object",
       "properties": {
+        "braces": {
+          "description": "Where the body braces are written in the main file; `None` when either\ncomes from a macro expansion (ADR-022).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WrittenBraces"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
@@ -168,17 +179,6 @@
         "source_range": {
           "description": "Main-file range of the definition (its macro invocation if generated).",
           "$ref": "#/$defs/SourceRange"
-        },
-        "written": {
-          "description": "Where the name token and the body braces are written in the main file;\n`None` when any of them comes from a macro expansion (ADR-020).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WrittenDefinition"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "additionalProperties": false,
@@ -478,7 +478,7 @@
           "description": "One entry per source function of the result, in the same order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/EffectiveMeasurement"
+            "$ref": "#/$defs/SourceEffect"
           }
         },
         "status": {
@@ -551,6 +551,26 @@
         "warning"
       ]
     },
+    "SourceEffect": {
+      "description": "E of one source function in this profile.",
+      "type": "object",
+      "properties": {
+        "effective": {
+          "$ref": "#/$defs/EffectiveMeasurement"
+        },
+        "name": {
+          "description": "ADR-022: the Clang name of the corresponding E function; `None` when\nno E function corresponds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "effective"
+      ]
+    },
     "SourceRange": {
       "description": "1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。",
       "type": "object",
@@ -602,11 +622,11 @@
         "not_applicable"
       ]
     },
-    "WrittenDefinition": {
-      "description": "ADR-020: the written positions (line, byte column) that identify an\n`effective_only` definition across build profiles.",
+    "WrittenBraces": {
+      "description": "ADR-022: the written positions (line, byte column) of the body braces,\nwhich identify a definition across build profiles.",
       "type": "object",
       "properties": {
-        "body_close": {
+        "close": {
           "type": "array",
           "items": {
             "type": "integer",
@@ -616,17 +636,7 @@
           "maxItems": 2,
           "minItems": 2
         },
-        "body_open": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "uint32",
-            "minimum": 0
-          },
-          "maxItems": 2,
-          "minItems": 2
-        },
-        "name": {
+        "open": {
           "type": "array",
           "items": {
             "type": "integer",
@@ -639,9 +649,8 @@
       },
       "additionalProperties": false,
       "required": [
-        "name",
-        "body_open",
-        "body_close"
+        "open",
+        "close"
       ]
     }
   }

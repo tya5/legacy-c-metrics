@@ -146,8 +146,8 @@ fn statistic(function: &Value, metric: &str) -> Option<Value> {
         .map(|v| v["value"].clone())
 }
 
-/// 契約: ADR-020。名前のtokenと本体の`{` `}`がファイルに書かれたeffective_only関数は、
-/// 構成をまたいで1つのレコード（同じID）になる。ファイルを解析した構成に現れなければ
+/// 契約: ADR-020、ADR-022。本体の`{` `}`がファイルに書かれたeffective_only関数は、
+/// 構成をまたいで1つのレコード（波括弧の位置から作る同じID）になる。ファイルを解析した構成に現れなければ
 /// not_applicable、エラーでファイルのEが得られない構成はその理由、DBにエントリが無い構成は
 /// missing_build_profile。マクロで生じる関数は構成ごとのレコードのまま。--profile-statsは
 /// source関数と同じ集合規則（Dが無いのでD統計も無い）。値は`profiles/README.md`で手で導いた。
@@ -187,11 +187,11 @@ fn written_effective_only_functions_are_one_record_across_profiles() {
         [
             (
                 "both",
-                r#"["effective_only","effective_only.c","both",[[7,6],[7,19],[13,1]]]"#
+                r#"["effective_only","effective_only.c",[[7,19],[13,1]]]"#
             ),
             (
                 "wide",
-                r#"["effective_only","effective_only.c","wide",[[16,6],[16,19],[18,1]]]"#
+                r#"["effective_only","effective_only.c",[[16,19],[18,1]]]"#
             ),
             (
                 "generated",
@@ -314,6 +314,144 @@ fn written_effective_only_functions_are_one_record_across_profiles() {
     );
 }
 
+/// 契約: ADR-022。関数の同一性は本体の`{` `}`の物理位置だけで決まる。名前がマクロで生じる
+/// `static TASK_FUNCTION(idle, arg) {`（portTASK_FUNCTION型）と、名前を`##`で貼り合わせる
+/// `DECLARE(stop) {`は、source関数と対応してDが出て、Clangの名前が`effective_name`になる。
+/// 構成によってClangの名前が異なる関数は、source関数ならeffective_nameがnull、
+/// effective_onlyなら最初の構成の名前で、どちらも警告の診断が付く。値は`profiles/README.md`で
+/// 手で導いた。
+#[test]
+fn functions_are_identified_by_their_written_braces() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let file_name = "brace_identity.c";
+    let profile = |name: &str, argv: &[&str]| {
+        format!(
+            "{name}={}",
+            database(&tree, name, &dir, &[(file_name, argv)])
+        )
+    };
+    let a = profile("a", &["clang", "-DSUFFIX=a", "-c", file_name]);
+    let b = profile("b", &["clang", "-DSUFFIX=b", "-c", file_name]);
+    let json = ok(lcm(
+        &dir,
+        &[
+            "--compile-commands",
+            &a,
+            "--compile-commands",
+            &b,
+            "--profile-stats",
+        ],
+    ));
+    let functions = file(&json, file_name)["functions"].as_array().unwrap();
+    let records: Vec<(&str, &str, Value)> = functions
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap(),
+                f["origin"].as_str().unwrap(),
+                f["effective_name"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        records,
+        [
+            ("TASK_FUNCTION", "source", json!("idle")),
+            ("DECLARE", "source", json!("stop_impl")),
+            ("VARIANT", "source", Value::Null),
+            ("f_a", "effective_only", Value::Null),
+        ]
+    );
+    for profile in ["a", "b"] {
+        assert_eq!(
+            values(&functions[0], profile),
+            counts([3, 2, 1, 0, 0, 0, 1])
+        );
+        assert_eq!(
+            values(&functions[1], profile),
+            counts([2, 2, 0, 0, 0, 0, 0])
+        );
+        assert_eq!(
+            values(&functions[2], profile),
+            counts([1, 1, 0, 0, 0, 0, 0])
+        );
+        assert_eq!(
+            e_values(&functions[3], profile),
+            counts([1, 1, 0, 0, 0, 0, 0])[..6]
+        );
+    }
+    assert_eq!(
+        functions[3]["id"],
+        r#"["effective_only","brace_identity.c",[[25,19],[27,1]]]"#
+    );
+    let stats = |function: &Value| {
+        [
+            "E_MAX",
+            "E_MIN",
+            "E_AVERAGE",
+            "E_RANGE",
+            "E_CONFIG_COUNT",
+            "D_POSITIVE_COUNT",
+            "D_NEGATIVE_COUNT",
+        ]
+        .map(|metric| statistic(function, metric))
+    };
+    assert_eq!(
+        stats(&functions[0]),
+        [
+            Some(json!(3)),
+            Some(json!(3)),
+            Some(json!(3.0)),
+            Some(json!(0)),
+            Some(json!(1)),
+            Some(json!(2)),
+            Some(json!(0))
+        ]
+    );
+    assert_eq!(
+        stats(&functions[3]),
+        [
+            Some(json!(1)),
+            Some(json!(1)),
+            Some(json!(1.0)),
+            Some(json!(0)),
+            Some(json!(1)),
+            None,
+            None
+        ]
+    );
+    let warnings: Vec<&Value> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "inconsistent_effective_name")
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            &json!({
+                "severity": "warning",
+                "code": "inconsistent_effective_name",
+                "message": "the build profiles give this function different names (a: run_a, b: run_b)",
+                "path": file_name,
+                "build_profile_id": null,
+                "source_range": {"start": [21, 1], "end": [23, 1]},
+                "location": null,
+            }),
+            &json!({
+                "severity": "warning",
+                "code": "inconsistent_effective_name",
+                "message": "the build profiles give this function different names (a: f_a, b: f_b)",
+                "path": file_name,
+                "build_profile_id": null,
+                "source_range": {"start": [25, 1], "end": [27, 1]},
+                "location": null,
+            }),
+        ]
+    );
+}
+
 /// 契約: ADR-020 `--system-include [NAME=]DIR`。NAME付きはその構成だけに効き、
 /// 別の構成ではそのヘッダーが見つからずmissing_headerになる。NAMEなしは全構成に効く。
 /// `host.c`は`<stdio.h>`を`profiles/system`から読む（S=1、E=1、D=0）。
@@ -393,7 +531,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 7);
+    assert_eq!(json["result"]["snapshot_schema_version"], 8);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()

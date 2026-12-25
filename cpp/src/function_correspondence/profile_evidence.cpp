@@ -39,23 +39,21 @@ std::optional<PhysicalToken> mainToken(const SourceManager &sm,
   return PhysicalToken{token.getKind(), start + prefix, end};
 }
 
-// ADR-019: the name token and both body braces must be written in the main
-// file; the return type and parameters may contain macro expansions.
-std::optional<WrittenAnchors> anchors(const FunctionDecl &fn,
-                                      const SourceManager &sm,
-                                      const LangOptions &lang,
-                                      llvm::StringRef bytes) {
+// ADR-022: both body braces must be written in the main file; the header,
+// the name included, may come from macro expansions.
+std::optional<BodyBraces> braces(const FunctionDecl &fn,
+                                 const SourceManager &sm,
+                                 const LangOptions &lang,
+                                 llvm::StringRef bytes) {
   const auto *body = llvm::dyn_cast_or_null<CompoundStmt>(fn.getBody());
   if (!body)
     return std::nullopt;
-  const auto name = mainToken(sm, lang, bytes, fn.getLocation());
   const auto open = mainToken(sm, lang, bytes, body->getLBracLoc());
   const auto close = mainToken(sm, lang, bytes, body->getRBracLoc());
-  if (!name || !open || !close || name->kind != tok::raw_identifier ||
-      open->kind != tok::l_brace || close->kind != tok::r_brace ||
-      name->start >= open->start || open->start >= close->start)
+  if (!open || !close || open->kind != tok::l_brace ||
+      close->kind != tok::r_brace || open->start >= close->start)
     return std::nullopt;
-  return WrittenAnchors{name->start, open->start, close->start};
+  return BodyBraces{open->start, close->start};
 }
 
 } // namespace
@@ -74,20 +72,19 @@ ProfileCorrespondence matchDefinitions(ASTContext &ctx,
     if (!fn || !fn->doesThisDeclarationHaveABody())
       continue;
     // Keep main-related generated definitions for the internal evidence, but
-    // pass no direct anchors when a definition relies on projected positions.
+    // pass no braces when a definition relies on projected positions.
     const auto at = sm.getExpansionLoc(fn->getLocation());
     if (at.isInvalid() || sm.getFileID(at) != sm.getMainFileID())
       continue;
     if (observe)
       observe(*fn, result.definitions.size());
-    result.definitions.push_back(
-        {fn->getNameAsString(), anchors(*fn, sm, ctx.getLangOpts(), *bytes)});
+    result.definitions.push_back({braces(*fn, sm, ctx.getLangOpts(), *bytes)});
   }
 
   std::vector<EffectiveDefinitionCandidate> candidates;
   candidates.reserve(result.definitions.size());
   for (const auto &fn : result.definitions)
-    candidates.push_back({fn.name, fn.directAnchors});
+    candidates.push_back({fn.braces});
   result.pairs = matchFunctions(source, {*bytes, candidates});
   return result;
 }

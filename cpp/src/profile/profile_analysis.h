@@ -50,19 +50,26 @@ enum class EffectiveUnavailable {
 
 using EffectiveValue = std::variant<EffectiveCounts, EffectiveUnavailable>;
 
-// ADR-020: where the definition's name token and body braces are written in
-// the main file, positions as in the S index. Absent when any of them comes
-// from a macro expansion; such a definition is not identified across profiles.
-struct WrittenDefinition {
-  Position name;
-  Position bodyOpen;
-  Position bodyClose;
+// E of one S function in this profile.
+struct SourceEffect {
+  EffectiveValue value;
+  // ADR-022: the Clang name of the corresponding E function; absent when no
+  // E function corresponds.
+  std::optional<std::string> name;
+};
+
+// ADR-022: where the body braces are written in the main file, positions as
+// in the S index. Absent when either comes from a macro expansion; such a
+// definition is not identified across profiles.
+struct WrittenBraces {
+  Position open;
+  Position close;
 };
 
 struct EffectiveOnlyFunction {
   std::string name;
   SourceRange range; // In the main file, positions as in the S index.
-  std::optional<WrittenDefinition> written;
+  std::optional<WrittenBraces> braces;
   EffectiveValue value;
 };
 
@@ -89,7 +96,7 @@ struct ProfileDependency {
 struct ProfileAnalysis {
   std::vector<ProfileDiagnostic> diagnostics;
   std::vector<ProfileDependency> dependencies; // Sorted by path.
-  std::vector<EffectiveValue> source; // Aligned with the S function index.
+  std::vector<SourceEffect> source; // Aligned with the S function index.
   std::vector<EffectiveOnlyFunction> effectiveOnly;
   // M_UNRESOLVED_EXPANSION_COUNT: macro expansions while lexing the main file
   // whose expansion range the SourceManager cannot map back to a file

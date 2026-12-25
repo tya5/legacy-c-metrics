@@ -13,8 +13,7 @@ class FunctionDecl;
 namespace lcm {
 
 struct OwnedEffectiveDefinition {
-  std::string name;
-  std::optional<WrittenAnchors> directAnchors;
+  std::optional<BodyBraces> braces;
 };
 
 struct ProfileCorrespondence {
@@ -30,7 +29,7 @@ struct ProfileCorrespondence {
 using DefinitionObserver =
     llvm::function_ref<void(const clang::FunctionDecl &, std::size_t)>;
 
-// Pair the main file's E definitions with the S index (ADR-016, ADR-019).
+// Pair the main file's E definitions with the S index (ADR-016, ADR-022).
 ProfileCorrespondence matchDefinitions(clang::ASTContext &ctx,
                                        const IndexedMain &source,
                                        DefinitionObserver observe = nullptr);

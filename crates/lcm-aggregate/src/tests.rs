@@ -59,6 +59,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             functions: vec![FunctionSnapshot {
                 id: "f".into(),
                 name: "f".into(),
+                effective_name: None,
                 origin: FunctionOrigin::Source,
                 source_range: SourceRange {
                     start: [1, 1],

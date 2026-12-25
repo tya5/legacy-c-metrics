@@ -99,11 +99,10 @@ ADR-019 (real-project validation V1):
   type with an attribute written through a macro (`ADDRESS_SPACE`) and a
   `__attribute__((fallthrough))` statement; it is base + `case` + `default`
   = 3. All `source`.
-- `effective_only.c` (ADR-020): S does not take a parenthesized declarator
-  name, so no definition here has a source function. `both` and `wide` have
-  their name token and braces written in the file (`both`: name 7:6, `{`
-  7:19, `}` 13:1; `wide`: 16:6, 16:19, 18:1), so each is one record across
-  profiles; `generated` comes from `DEFINE(...)` and stays a record per
+- `effective_only.c` (ADR-020, ADR-022): S does not take a parenthesized
+  declarator name, so no definition here has a source function. `both` and
+  `wide` have their body braces written in the file (`both`: `{` 7:19, `}`
+  13:1; `wide`: 16:19, 18:1), so each is one record across profiles; `generated` comes from `DEFINE(...)` and stays a record per
   profile. With `-DWIDE=1`: `both` is base + `if` + `?:` = 3, the `if` in the
   selected `#if WIDE` arm (conditional active 1); `wide` is base = 1, its `{`
   in that arm (conditional active 1). Without `WIDE`: `both` is base + `?:` =
@@ -112,3 +111,23 @@ ADR-019 (real-project validation V1):
   `macro_body`, in every profile. With `--profile-stats`, `both` has E_MAX 3,
   E_MIN 2, E_AVERAGE 2.5, E_RANGE 1, E_CONFIG_COUNT 2; `wide` has 1, 1, 1, 0,
   1 (the profile without it is left out); no D statistics (no D).
+- `brace_identity.c` (ADR-022): every definition's body braces are written in
+  the file; names come from macros. Profiles: `a` (`-DSUFFIX=a`), `b`
+  (`-DSUFFIX=b`).
+  - `static TASK_FUNCTION(idle, arg) {` (11:1-15:1, the `portTASK_FUNCTION`
+    form): S takes it as the source function `TASK_FUNCTION`; Clang names it
+    `idle` in both profiles, so `effective_name` is `idle`. S is base + `while`
+    = 2 (`CHECK(arg)` is a call to S). E is base + the `if` in CHECK's
+    replacement + `while` = 3 (source 2, macro_body 1, MACRO_TRACE_COVERAGE
+    1/1); D = 3 - 2 = +1 in both profiles.
+  - `DECLARE(stop) {` (17:1-19:1): the name is pasted (`name##_impl`);
+    source function `DECLARE`, `effective_name` `stop_impl`. S and E are base
+    + `?:` = 2 (all source), D 0.
+  - `VARIANT(run) {` (21:1-23:1): source function `VARIANT`; Clang names it
+    `run_a` in `a` and `run_b` in `b`, so `effective_name` is null with an
+    `inconsistent_effective_name` warning. S and E are base = 1, D 0.
+  - `int NAME(f)(void) {` (25:1-27:1, `{` 25:19, `}` 27:1): S does not take
+    the parenthesized declarator, so it is one `effective_only` record by its
+    braces, named `f_a` (the first profile's name) with the same warning (`a:
+    f_a`, `b: f_b`). E is base = 1 in both; with `--profile-stats` 1, 1, 1, 0,
+    1, no D statistics.
