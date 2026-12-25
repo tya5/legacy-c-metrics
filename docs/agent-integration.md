@@ -153,8 +153,9 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - `result.rows`は、値または可用性が変わったものと、片側にしかない値（`added`・`removed`）だけ。変わらない値は出さない。entityはID（関数・マクロ定義のID、ファイルはルート相対パス）で、値は（entityの種類、ID、metric、scope、build profile）で対応させる。ある構成が片側にしかなければ、その構成の値は`added`か`removed`になる。
 - 行の順は、パス、entityの種類（`file`、`function`、`macro`）、ID、metric、scope、構成の昇順で、出力はバイト単位で決定的。行はファイルごとに二つのスナップショットを読み合わせて書き出し、全体をメモリに持たない。
 - `delta_type`: `modified`（両側が利用可能で値が違う。`delta`は head−base）、`availability_changed`（可用性か理由が違う。`delta`はnull）、`added`（headだけ。`base_*`はnull）、`removed`（baseだけ。`head_*`はnull）。`base_value`・`head_value`は利用不可ならnull。可用性と理由は`base_availability`・`base_unavailable_reason`・`head_availability`・`head_unavailable_reason`、式の版は`base_formula_version`・`head_formula_version`。
-- 同じファイルに同じ名前の`added`と`removed`の関数があれば（関数のIDは開始位置を含むので、動いた関数は別のentityになる）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。移動・改名は推測しない。それ以外の行にこの二つのキーはない。
-- `source_range`はheadの範囲（`removed`ならbase）で、ファイルの値ではnull。`cache_status`は常に`none`。
+- 位置だけが違うエンティティ: IDで対応しなかった関数・マクロ定義は、同じファイルで、関数はIDの署名（トークン列）、マクロ定義は名前が、baseとheadにちょうど一つずつあれば同じエンティティとして対応させ、値を通常どおり比べる（変わらなければ行を出さない）。マクロ定義のIDは名前トークンの位置だけなので、IDが同じでも名前が違えば同じ定義ではない。対応させたエンティティの行は`entity_id`・`source_range`をheadのものとし、`moved: true`、baseの`base_entity_id`・`base_source_range`を持つ（それ以外の行にこの三つのキーはない）。名前・署名が変わったものは対応させない（改名の推測はしない）。
+- 対応しなかった関数のうち、同じファイルに同じ名前の`added`と`removed`の関数があれば（署名が違う、同じ署名が複数ある、など）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。それ以外の行にこの二つのキーはない。
+- `source_range`はheadの範囲（`removed`ならbase。`moved`ならhead）で、ファイルの値ではnull。`cache_status`は常に`none`。
 - 二つのスナップショットのスキーマ版か、比べるmetric（`--metric`がなければ両方に値のあるすべてのmetric）の式の版が違えば、終了32の`base_snapshot_mismatch`。`--allow-incompatible`があれば実行し、違いを`result.incompatibilities`と、`diagnostics`の警告`incompatible_base`（`path`などの位置はnull）に残す。片側にしかないmetric（構成を与えない解析のE/Dなど）は版の違いではなく、`added`・`removed`になる。ソースのハッシュや構成の違いは比較の対象そのもので、エラーにしない。`--base`・`--head`が同じでもよい（行は空）。
 
 ## 3. Skill

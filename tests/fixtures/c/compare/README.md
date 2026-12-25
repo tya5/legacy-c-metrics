@@ -15,7 +15,7 @@ function's start.
 | `edit.c` | `grow`: one `if` → 2 | a second `if` → 3 | `modified`, delta +1 |
 | `gone.c` | `old`: 1 | no such file | `removed` |
 | `new.c` | no such file | `fresh`: one `if` → 2 | `added` |
-| `move.c` | `helper` at line 1: 1 | a comment line above, so `helper` starts at line 2 | `removed` (line 1 ID) and `added` (line 2 ID), both `ambiguous` and each other's candidate: the ID is the start position, so a function that moves is a different entity; the name is the same |
+| `move.c` | `helper(int x)` at line 1: 1 | a comment line above, and the signature is `helper(int x, int y)` (value 1 still) | `removed` (line 1 ID) and `added` (line 2 ID), both `ambiguous` and each other's candidate: the signature differs, so the function is not matched as one that only moved (ADR-033 supplement, `compare-moved/`); the name is the same |
 | `status.c` | `settle` is `do ++x;` without its `while`: `unknown/unproven_source_structure` | `do ++x; while (x);` → 2 (one loop) | `availability_changed`, delta null |
 
 The rows come in the order of the paths (`edit.c`, `gone.c`, `move.c`, `new.c`,

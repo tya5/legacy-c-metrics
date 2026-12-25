@@ -69,10 +69,28 @@
             }
           ]
         },
+        "base_entity_id": {
+          "description": "`moved`のとき、baseでのID。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "base_formula_version": {
           "type": [
             "string",
             "null"
+          ]
+        },
+        "base_source_range": {
+          "description": "`moved`のとき、baseでの範囲。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRange"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "base_unavailable_reason": {
@@ -160,6 +178,10 @@
         },
         "metric_id": {
           "type": "string"
+        },
+        "moved": {
+          "description": "位置だけが違うエンティティ（ADR-033の補足）。IDで対応しなかった関数・マクロ定義のうち、\n同じファイルで関数はIDの署名、マクロ定義は名前が、baseとheadにちょうど一つずつあるもの。\n`entity_id`と`source_range`はheadのもの（それ以外は出さない）。",
+          "type": "boolean"
         },
         "scope": {
           "$ref": "#/$defs/Scope"

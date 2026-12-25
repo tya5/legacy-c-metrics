@@ -20,6 +20,10 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn moved_fixture(name: &str) -> PathBuf {
+    fixture("../compare-moved").join(name)
+}
+
 fn lcm(root: Option<&Path>, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lcm"));
     command.args(args);
@@ -196,10 +200,11 @@ fn changed_added_removed_and_ambiguous_functions_are_the_rows() {
     assert_eq!(old["head_availability"], Value::Null);
     assert_eq!(old["head_formula_version"], Value::Null);
 
-    // A moved function is a removal and an addition, each the other's candidate.
+    // A function of the same name whose signature changed is a removal and an
+    // addition, each the other's candidate (nothing is matched by name alone).
     let (before, after) = (
         id("move.c", 1, "int helper ( int x )"),
-        id("move.c", 2, "int helper ( int x )"),
+        id("move.c", 2, "int helper ( int x , int y )"),
     );
     assert_eq!(rows[2]["entity_id"], before);
     assert_eq!(rows[2]["candidates"], json!([after]));
@@ -446,4 +451,132 @@ fn unknown_snapshots_and_metrics_are_input_errors() {
         envelope["error"]["details"],
         json!({"option": "metric", "value": "NOPE"})
     );
+}
+
+/// 契約: ADR-033の補足（位置だけが違うエンティティの対応）。IDで対応しなかった関数・マクロ定義は、
+/// 同じファイルで関数はIDの署名、マクロ定義は名前がbaseとheadにちょうど一つずつなら同じ
+/// エンティティで、値を通常どおり比べる（変わらなければ行なし）。行は`entity_id`・`source_range`が
+/// headのもので、`moved: true`とbaseの`base_entity_id`・`base_source_range`を持つ。一意でなければ
+/// `added`・`removed`と`ambiguous`・`candidates`のまま。マクロ定義のIDは位置だけなので、
+/// 行の挿入で別の定義がその位置に来ても、名前が違えば同じエンティティではない。
+#[test]
+fn entities_that_only_moved_are_matched_by_signature_and_name() {
+    let tree = Fixture::new();
+    let db = tree.0.join("moved.sqlite");
+    let (base, head) = (moved_fixture("base"), moved_fixture("head"));
+    let files = ["arms.c", "changed.c", "defs.c", "unchanged.c"];
+    analyze(&base, &db, &files, &[]);
+    analyze(&head, &db, &files, &[]);
+    let envelope = compare(
+        &db,
+        &[
+            "--base",
+            "1",
+            "--head",
+            "2",
+            "--metric",
+            "S_COMPLEXITY,M_PARAMETER_COUNT",
+        ],
+    );
+    let rows = rows(&envelope);
+    // unchanged.c: `keep` moved one line down with the same values: no row.
+    assert!(rows_of(&envelope, "unchanged.c").is_empty());
+
+    // changed.c: `grow` moved and gained a branch.
+    let grow = rows_of(&envelope, "changed.c");
+    assert_eq!(grow.len(), 1);
+    let grow = grow[0];
+    assert_eq!(grow["delta_type"], "modified");
+    assert_eq!(
+        (
+            grow["base_value"].clone(),
+            grow["head_value"].clone(),
+            grow["delta"].clone()
+        ),
+        (json!(2), json!(3), json!(1))
+    );
+    assert_eq!(grow["moved"], true);
+    assert_eq!(grow["entity_id"], id("changed.c", 2, "int grow ( int a )"));
+    assert_eq!(
+        grow["base_entity_id"],
+        id("changed.c", 1, "int grow ( int a )")
+    );
+    assert_eq!(
+        grow["source_range"],
+        json!({"start": [2, 1], "end": [6, 1]})
+    );
+    assert_eq!(
+        grow["base_source_range"],
+        json!({"start": [1, 1], "end": [4, 1]})
+    );
+    assert!(grow.get("ambiguous").is_none());
+
+    // defs.c: an inserted `EXTRA` takes the position of `LIMIT`, and `LIMIT` that of
+    // `ADD`; they are matched by name. `LIMIT` is unchanged (no row), `ADD` gained
+    // a parameter, `EXTRA` is new.
+    let defs: Vec<_> = rows_of(&envelope, "defs.c")
+        .into_iter()
+        .map(|row| {
+            (
+                row["symbol"].as_str().unwrap(),
+                row["delta_type"].as_str().unwrap(),
+                row["base_value"].clone(),
+                row["head_value"].clone(),
+                row["moved"].as_bool().unwrap_or(false),
+            )
+        })
+        .collect();
+    assert_eq!(
+        defs,
+        [
+            ("EXTRA", "added", json!(null), json!(null), false),
+            ("ADD", "modified", json!(1), json!(2), true),
+        ]
+    );
+    let add = rows_of(&envelope, "defs.c")[1];
+    assert_eq!(add["entity"], "macro");
+    assert_eq!(add["entity_id"], json!(["defs.c", [3, 9]]).to_string());
+    assert_eq!(add["base_entity_id"], json!(["defs.c", [2, 9]]).to_string());
+    assert_eq!(
+        add["source_range"],
+        json!({"start": [3, 1], "end": [3, 29]})
+    );
+    assert_eq!(
+        add["base_source_range"],
+        json!({"start": [2, 1], "end": [2, 24]})
+    );
+    let extra = rows_of(&envelope, "defs.c")[0];
+    assert_eq!(extra["head_availability"], "not_applicable");
+    assert!(extra.get("moved").is_none() && extra.get("base_entity_id").is_none());
+
+    // arms.c: two functions of one signature in the arms of an `#if` moved one line
+    // down. The signature is not unique, so nothing is matched: both are removed and
+    // added, each ambiguous with both of the other side as candidates.
+    let arms = rows_of(&envelope, "arms.c");
+    let short: Vec<_> = arms
+        .iter()
+        .map(|row| {
+            (
+                row["delta_type"].as_str().unwrap(),
+                row["entity_id"].as_str().unwrap(),
+                row["ambiguous"].clone(),
+                row["moved"].clone(),
+            )
+        })
+        .collect();
+    let arm = |line: u32, condition: u32| {
+        json!(["arms.c", [line, 1], "int pick ( int x )", [[condition, 1]]]).to_string()
+    };
+    assert_eq!(
+        short,
+        [
+            ("removed", arm(2, 1).as_str(), json!(true), Value::Null),
+            ("added", arm(3, 2).as_str(), json!(true), Value::Null),
+            ("removed", arm(6, 5).as_str(), json!(true), Value::Null),
+            ("added", arm(7, 6).as_str(), json!(true), Value::Null),
+        ]
+    );
+    assert_eq!(arms[0]["candidates"], json!([arm(3, 2), arm(7, 6)]));
+    assert_eq!(arms[1]["candidates"], json!([arm(2, 1), arm(6, 5)]));
+    assert_eq!(rows.len(), 1 + 2 + 4);
 }
