@@ -161,8 +161,13 @@ fn clap_and_argv_errors_exit_10_and_name_the_usage_on_stderr() {
         }
     }
     tree.write("a.c", b"int ok(void) { return 0; }");
-    let legacy = data(&run(&tree.0, &["a.c", "./a.c"]), 0);
-    assert_eq!(legacy["result"]["files"].as_array().unwrap().len(), 2);
+    // A snapshot holds a path once: naming a file twice is an input error.
+    let twice = data(&run(&tree.0, &["a.c", "./a.c"]), 10);
+    assert_eq!(twice["error"]["code"], "duplicate_source_path");
+    assert_eq!(
+        twice["error"]["details"],
+        json!({"position": 2, "first_position": 1})
+    );
 }
 
 #[test]

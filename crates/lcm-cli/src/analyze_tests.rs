@@ -1,7 +1,21 @@
 use serde_json::{Value, json};
 
-use super::{Engine, project_source_with};
+use std::path::PathBuf;
+
+use lcm_core::{
+    AnalysisStatus, Availability, Diagnostic, DiagnosticSeverity, EntityKind, FileSnapshot,
+    FunctionOrigin, FunctionSnapshot, MetricValue, Scope, SourceRange,
+};
+
+use super::{
+    AnalyzeError, Arrived, Destination, Engine, FileResult, Storing, project_source_with,
+    run_jobs_with,
+};
 use crate::capture_fixture::Fixture;
+use crate::failure::{EXIT_ANALYSIS, EXIT_GATE, EXIT_OUTPUT};
+use crate::ordered_output;
+use crate::pending::Pending;
+use lcm_storage::SnapshotWriter;
 
 /// ADR-001/004/006: the display name keys S/P.
 /// Expected physical ranges, IDs and warning are from the pre-refactor CLI
@@ -17,7 +31,6 @@ fn source_projection_of_bom_crlf_arms() {
     let (file, diagnostics) = project_source_with(
         DISPLAY.into(),
         engine.analyze_source_only(&file).unwrap(),
-        str::to_owned,
         Vec::new(),
         None,
         false,
@@ -94,4 +107,195 @@ fn source_projection_of_bom_crlf_arms() {
             "source_range": {"start": [4, 19], "end": [4, 19]}
         }])
     );
+}
+
+fn metric(entity_kind: EntityKind, entity_id: &str, availability: Availability) -> MetricValue {
+    MetricValue {
+        metric_id: "SLOC".into(),
+        scope: Scope::S,
+        entity_kind,
+        entity_id: entity_id.into(),
+        build_profile_id: None,
+        value: (availability == Availability::Available).then(|| 7.into()),
+        numerator: None,
+        denominator: None,
+        formula_version: "SLOC/v1".into(),
+        availability,
+        unavailable_reason: None,
+    }
+}
+
+/// A synthetic analyzed file: one file value, one function with a value, and one
+/// diagnostic. `availability` is the function value's.
+fn analyzed(path: &str, availability: Availability) -> FileResult {
+    FileResult {
+        clang_version: "18.1.8".into(),
+        diagnostics: vec![Diagnostic {
+            severity: DiagnosticSeverity::Warning,
+            code: "ambiguous_source_range".into(),
+            message: format!("check {path}"),
+            path: path.into(),
+            build_profile_id: None,
+            source_range: Some(SourceRange {
+                start: [1, 1],
+                end: [1, 2],
+            }),
+            location: None,
+        }],
+        file: FileSnapshot {
+            path: path.into(),
+            input_hash: format!("sha256:{path}"),
+            analysis_status: AnalysisStatus::Complete,
+            profiles: vec![],
+            values: vec![metric(EntityKind::File, path, Availability::Available)],
+            functions: vec![FunctionSnapshot {
+                id: format!("{path}#f"),
+                name: "f".into(),
+                effective_name: None,
+                origin: FunctionOrigin::Source,
+                source_range: SourceRange {
+                    start: [1, 1],
+                    end: [3, 2],
+                },
+                values: vec![metric(
+                    EntityKind::Function,
+                    &format!("{path}#f"),
+                    availability,
+                )],
+            }],
+        },
+    }
+}
+
+fn jobs(paths: &[&str]) -> impl Iterator<Item = (PathBuf, String)> {
+    paths
+        .iter()
+        .map(|path| (PathBuf::from(path), (*path).to_owned()))
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+const TEMPORARY: Destination = Destination {
+    db: None,
+    require_complete: false,
+    config: None,
+    excluded_file_count: 0,
+};
+
+/// The envelope bytes of results that arrived in `order` (indexes into `results`).
+fn envelope_of_arrival(results: &[FileResult], order: &[usize]) -> (Vec<u8>, Vec<String>) {
+    let mut storing = Storing::new(TEMPORARY, Vec::new(), SnapshotWriter::open(None).unwrap());
+    for &ordinal in order {
+        let result = results[ordinal].clone();
+        storing.store(Arrived { ordinal, result }).unwrap();
+    }
+    let stored = storing.publish().unwrap();
+    let header = ordered_output::Header::read(&stored.snapshot).unwrap();
+    let mut bytes = Vec::new();
+    crate::write_document(
+        &mut bytes,
+        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+    )
+    .unwrap();
+    (bytes, stored.completeness.files)
+}
+
+/// testing.md §8: the output does not depend on the order results complete in.
+#[test]
+fn output_is_the_same_whatever_order_results_arrive_in() {
+    let results = [
+        analyzed("a.c", Availability::Available),
+        analyzed("b.c", Availability::Unknown),
+        analyzed("c.c", Availability::Available),
+        analyzed("d.c", Availability::NotAvailable),
+    ];
+    let (in_order, files) = envelope_of_arrival(&results, &[0, 1, 2, 3]);
+    assert_eq!(files, ["b.c", "d.c"]);
+    for order in [[3, 1, 0, 2], [2, 3, 1, 0], [1, 0, 3, 2]] {
+        let (shuffled, files) = envelope_of_arrival(&results, &order);
+        assert!(
+            shuffled == in_order,
+            "arrival order {order:?} changed the output"
+        );
+        assert_eq!(files, ["b.c", "d.c"]);
+    }
+    let text = String::from_utf8(in_order).unwrap();
+    let positions: Vec<_> = ["a.c", "b.c", "c.c", "d.c"]
+        .iter()
+        .map(|path| text.find(&format!("\"path\": \"{path}\"")).unwrap())
+        .collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+fn snapshots_in(db: &std::path::Path) -> i64 {
+    rusqlite::Connection::open(db)
+        .unwrap()
+        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
+        .unwrap()
+}
+
+fn run_fake(
+    paths: &[&str],
+    destination: Destination,
+    fail_at: Option<&str>,
+    unknown_at: Option<&str>,
+) -> Result<super::Stored, crate::failure::Failure> {
+    run_jobs_with(
+        jobs(paths),
+        Vec::new(),
+        destination,
+        SnapshotWriter::open(destination.db).unwrap(),
+        &Pending::new(2),
+        |_, relative| {
+            if fail_at == Some(relative.as_str()) {
+                return Err(AnalyzeError::Analysis("the engine failed".into()));
+            }
+            let availability = if unknown_at == Some(relative.as_str()) {
+                Availability::Unknown
+            } else {
+                Availability::Available
+            };
+            Ok(analyzed(&relative, availability))
+        },
+    )
+}
+
+/// ADR-015: nothing unconfirmed is published when `--require-complete` is not met,
+/// when an analysis fails, or when storing fails.
+#[test]
+fn no_snapshot_is_published_unless_every_job_and_the_gate_succeed() {
+    let tree = Fixture::new();
+    let new_db = tree.0.join("new.sqlite");
+    let destination = |db| Destination {
+        db: Some(db),
+        require_complete: true,
+        config: None,
+        excluded_file_count: 0,
+    };
+    let paths = ["a.c", "b.c", "c.c", "d.c"];
+
+    let gate = run_fake(&paths, destination(&new_db), None, Some("c.c"));
+    assert_eq!(gate.err().unwrap().exit, EXIT_GATE);
+    assert!(!new_db.exists());
+
+    let analysis = run_fake(&paths, destination(&new_db), Some("c.c"), None);
+    assert_eq!(analysis.err().unwrap().exit, EXIT_ANALYSIS);
+    assert!(!new_db.exists());
+
+    let duplicate = run_fake(&["a.c", "b.c", "a.c"], destination(&new_db), None, None);
+    assert_eq!(duplicate.err().unwrap().exit, EXIT_OUTPUT);
+    assert!(!new_db.exists());
+
+    // Control: the same inputs publish exactly one snapshot when nothing fails.
+    run_fake(&paths, destination(&new_db), None, None).unwrap();
+    assert_eq!(snapshots_in(&new_db), 1);
+    // A database that exists keeps its snapshot and gains none from failed runs.
+    for failing in [
+        run_fake(&paths, destination(&new_db), None, Some("b.c")),
+        run_fake(&paths, destination(&new_db), Some("d.c"), None),
+        run_fake(&["a.c", "a.c"], destination(&new_db), None, None),
+    ] {
+        assert!(failing.is_err());
+        assert_eq!(snapshots_in(&new_db), 1);
+    }
 }

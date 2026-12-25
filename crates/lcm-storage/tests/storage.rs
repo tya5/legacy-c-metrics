@@ -1,13 +1,41 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
-    AnalysisStatus, Availability, ConfigSnapshot, EntityKind, FileProfile, FileSnapshot,
-    FunctionOrigin, FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange,
-    ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, ConfigSnapshot, Diagnostic, DiagnosticLocation,
+    DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
+    MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };
-use lcm_storage::{Error, load_snapshot, save_snapshot};
+use lcm_storage::{Error, SnapshotWriter, StoredSnapshot, load_snapshot};
 use rusqlite::Connection;
+
+/// Write `snapshot` in input order and publish it.
+fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<i64, Error> {
+    let mut writer = SnapshotWriter::open(Some(path))?;
+    writer.start(
+        &snapshot.tool,
+        &snapshot.profiles,
+        snapshot.config.as_ref(),
+        snapshot.excluded_file_count,
+    )?;
+    for (ordinal, file) in snapshot.files.iter().enumerate() {
+        writer.write_file(ordinal, file, &[])?;
+    }
+    Ok(writer.publish()?.snapshot_id())
+}
+
+fn open_started(path: Option<&Path>, snapshot: &Snapshot) -> SnapshotWriter {
+    let mut writer = SnapshotWriter::open(path).unwrap();
+    writer
+        .start(
+            &snapshot.tool,
+            &snapshot.profiles,
+            snapshot.config.as_ref(),
+            snapshot.excluded_file_count,
+        )
+        .unwrap();
+    writer
+}
 
 struct TempDb(PathBuf);
 
@@ -275,7 +303,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -296,7 +324,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 4,
+            supported: 5,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -312,8 +340,10 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
 
 /// ADR-017/ADR-015: 書き込みの途中で失敗したら、何も残らない（原子的公開）。
 #[test]
-fn a_failed_write_leaves_nothing_behind() {
+fn a_failed_write_leaves_no_snapshot_behind() {
     let temp = TempDb::new();
+    // The file existed before the run, so it is not the writer's to remove.
+    temp.open();
     let mut broken = snapshot();
     // The same path twice violates UNIQUE (snapshot_id, path) after other rows exist.
     broken.files.push(broken.files[0].clone());
@@ -321,14 +351,12 @@ fn a_failed_write_leaves_nothing_behind() {
         save_snapshot(&temp.0, &broken),
         Err(Error::Sqlite(_))
     ));
-    let db = temp.open();
-    let version: i64 = db
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
+    // Opening migrated the file, which is kept; the failed snapshot left no row.
+    let snapshots: i64 = temp
+        .open()
+        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
         .unwrap();
-    let tables: i64 = db
-        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!((version, tables), (0, 0));
+    assert_eq!(snapshots, 0);
 }
 
 /// ADR-017 版2・版3: ファイルごとのビルド構成の記録（NULLのハッシュを含む）と、関数レコードの
@@ -452,6 +480,11 @@ fn a_version_1_file_is_migrated_in_place() {
         INSERT INTO snapshot VALUES (1, 3, '0.1.0', 1, '18.1.8', '2026-12-01T00:00:00Z');
         INSERT INTO source_file VALUES (1, 1, 'old.c', 'sha256:o', 'complete');
         INSERT INTO function_record VALUES (1, 1, 0, 'old-id', 'old', 1, 1, 2, 2);
+        INSERT INTO source_file VALUES (2, 1, 'newer.c', 'sha256:n', 'complete');
+        INSERT INTO metric_value VALUES
+            (1, 'file', 'old.c', NULL, 'SLOC', 'S', 4, NULL, NULL, 'SLOC/v1', 'available', NULL),
+            (1, 'function', 'old-id', NULL, 'FUNCTION_LOC', 'S', 2, NULL, NULL, 'F/v1', 'available', NULL),
+            (1, 'file', 'newer.c', NULL, 'SLOC', 'S', 9, NULL, NULL, 'SLOC/v1', 'available', NULL);
         PRAGMA user_version = 1;
     ";
     let temp = TempDb::new();
@@ -461,7 +494,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -476,6 +509,208 @@ fn a_version_1_file_is_migrated_in_place() {
         .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
         .unwrap();
     assert_eq!(snapshots, 2);
+    // Order keys follow the old insertion order; every value keeps its owner and position.
+    let migrated = StoredSnapshot::open(&temp.0, Some(1)).unwrap();
+    assert_eq!(migrated.file_count(), 2);
+    let old = migrated.read_file(0).unwrap();
+    assert_eq!(old.path, "old.c");
+    assert_eq!(old.values.len(), 1);
+    assert_eq!(old.functions[0].values[0].metric_id, "FUNCTION_LOC");
+    let newer = migrated.read_file(1).unwrap();
+    assert_eq!(newer.path, "newer.c");
+    assert_eq!(newer.values[0].value, Some(9.into()));
+    assert!(newer.functions.is_empty());
+}
+
+fn with_diagnostic(file: FileSnapshot, code: &str) -> (FileSnapshot, Vec<Diagnostic>) {
+    let diagnostics = vec![
+        Diagnostic {
+            severity: DiagnosticSeverity::Warning,
+            code: code.into(),
+            message: format!("about {}", file.path),
+            path: file.path.clone(),
+            build_profile_id: None,
+            source_range: Some(SourceRange {
+                start: [1, 2],
+                end: [3, 4],
+            }),
+            location: None,
+        },
+        Diagnostic {
+            severity: DiagnosticSeverity::Error,
+            code: "missing_header".into(),
+            message: "no header".into(),
+            path: file.path.clone(),
+            build_profile_id: Some("debug".into()),
+            source_range: None,
+            location: Some(DiagnosticLocation {
+                path: "inc/x.h".into(),
+                line: 7,
+                column: 1,
+            }),
+        },
+    ];
+    (file, diagnostics)
+}
+
+/// ADR-015/017 版4: 結果は届いた順に書いてよく、読み戻しは入力順。整数と実数（3と3.0）、
+/// 診断、ビルド構成、ツール情報は書いたとおりに戻る。
+#[test]
+fn files_written_in_any_order_read_back_in_input_order() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    snapshot.files[1].values.push(MetricValue {
+        value: serde_json::Number::from_f64(3.0),
+        availability: Availability::Available,
+        ..value(EntityKind::File, "b.c", "AVERAGE", None, None)
+    });
+    snapshot.files.push(file(
+        "c.c",
+        vec![value(EntityKind::File, "c.c", "LOC", Some(3.into()), None)],
+        vec![],
+    ));
+    let written: Vec<_> = snapshot
+        .files
+        .iter()
+        .cloned()
+        .map(|file| with_diagnostic(file, "ambiguous_source_range"))
+        .collect();
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    for ordinal in [2, 0, 1] {
+        let (file, diagnostics) = &written[ordinal];
+        writer.write_file(ordinal, file, diagnostics).unwrap();
+    }
+    let stored = writer.publish().unwrap();
+    assert_eq!(stored.file_count(), 3);
+    assert_eq!(stored.tool().unwrap(), snapshot.tool);
+    assert_eq!(stored.profiles().unwrap(), snapshot.profiles);
+    for (ordinal, (file, diagnostics)) in written.iter().enumerate() {
+        assert_eq!(&stored.read_file(ordinal).unwrap(), file);
+        assert_eq!(&stored.diagnostics_of(ordinal).unwrap(), diagnostics);
+    }
+    // 3.0 is still a real after the round trip; 3 is still an integer.
+    let average = &stored.read_file(1).unwrap().values[1];
+    assert_eq!(average.value.as_ref().unwrap().to_string(), "3.0");
+    assert_eq!(
+        stored.read_file(2).unwrap().values[0]
+            .value
+            .as_ref()
+            .unwrap()
+            .to_string(),
+        "3"
+    );
+    // A published snapshot reads back from the file by itself, too.
+    let reopened = StoredSnapshot::open(&temp.0, Some(stored.snapshot_id())).unwrap();
+    assert_eq!(&reopened.read_file(0).unwrap(), &written[0].0);
+}
+
+/// ADR-015: 公開しなかったスナップショットは何も残さない。作ったファイルも消える。
+#[test]
+fn an_unpublished_snapshot_leaves_nothing_and_a_created_file_is_removed() {
+    let temp = TempDb::new();
+    let snapshot = snapshot();
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    writer.write_file(0, &snapshot.files[0], &[]).unwrap();
+    drop(writer);
+    assert!(!temp.0.exists());
+
+    save_snapshot(&temp.0, &snapshot).unwrap();
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    writer.write_file(0, &snapshot.files[0], &[]).unwrap();
+    drop(writer);
+    let snapshots: i64 = temp
+        .open()
+        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(snapshots, 1);
+}
+
+/// 順序キーに欠番があるスナップショットは公開しない。
+#[test]
+fn a_gap_in_the_file_order_is_not_published() {
+    let temp = TempDb::new();
+    temp.open();
+    let snapshot = snapshot();
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    writer.write_file(0, &snapshot.files[0], &[]).unwrap();
+    writer.write_file(2, &snapshot.files[1], &[]).unwrap();
+    assert!(matches!(
+        writer.publish(),
+        Err(Error::BrokenOrder { files: 2 })
+    ));
+    let snapshots: i64 = temp
+        .open()
+        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(snapshots, 0);
+}
+
+/// `--db`なしの解析が使う一時データベースも同じ経路で書き、読み戻せる。
+#[test]
+fn a_temporary_database_works_without_a_path() {
+    let snapshot = snapshot();
+    let mut writer = open_started(None, &snapshot);
+    for (ordinal, file) in snapshot.files.iter().enumerate() {
+        writer.write_file(ordinal, file, &[]).unwrap();
+    }
+    let stored = writer.publish().unwrap();
+    assert_eq!(stored.read_file(1).unwrap(), snapshot.files[1]);
+}
+
+/// ADR-017 版4の補足: `--db`のファイルはWALで書く。書き込み中のトランザクションがあっても、
+/// 別の接続は直前に公開したスナップショットを読める（ロックで止まらない）。
+#[test]
+fn a_reader_sees_the_published_snapshot_while_another_is_being_written() {
+    let temp = TempDb::new();
+    let snapshot = snapshot();
+    save_snapshot(&temp.0, &snapshot).unwrap();
+    let mode: String = temp
+        .open()
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    writer.write_file(0, &snapshot.files[0], &[]).unwrap();
+    let reader = StoredSnapshot::open(&temp.0, None).unwrap();
+    assert_eq!(reader.snapshot_id(), 1);
+    assert_eq!(reader.read_file(0).unwrap(), snapshot.files[0]);
+    writer.write_file(1, &snapshot.files[1], &[]).unwrap();
+    let stored = writer.publish().unwrap();
+    assert_eq!(stored.snapshot_id(), 2);
+    // The reader that began before the publication still has its own snapshot;
+    // a new one finds the new snapshot.
+    assert_eq!(
+        StoredSnapshot::open(&temp.0, None).unwrap().snapshot_id(),
+        2
+    );
+}
+
+/// 開く経路は一つ: 読み戻しでも、ファイルがなければ作らず、このツールのものでなければ
+/// 採用せず、新しい版は拒否する。
+#[test]
+fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
+    let temp = TempDb::new();
+    assert!(StoredSnapshot::open(&temp.0, None).is_err());
+    assert!(!temp.0.exists());
+    temp.open();
+    assert!(matches!(
+        StoredSnapshot::open(&temp.0, None),
+        Err(Error::NotOurDatabase)
+    ));
+    temp.open().pragma_update(None, "user_version", 99).unwrap();
+    assert!(matches!(
+        StoredSnapshot::open(&temp.0, None),
+        Err(Error::NewerSchema {
+            found: 99,
+            supported: 5
+        })
+    ));
+    let version: i64 = temp
+        .open()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 99);
 }
 
 /// ADR-023/ADR-017 版3: 解析に使った設定ファイルのパスとSHA-256、`exclude`で外した

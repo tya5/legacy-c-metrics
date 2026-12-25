@@ -1,24 +1,31 @@
-//! SQLiteへのスナップショット保存（ADR-017、ADR-015の原子的公開）。
-
-use std::path::Path;
+//! SQLiteへのスナップショット保存と読み戻し（ADR-017、ADR-015の原子的公開）。
+//!
+//! 結果はファイルごとに[`SnapshotWriter`]へ届いた順に書き、全体が確定してから
+//! [`SnapshotWriter::publish`]で一度に公開する。公開後は[`StoredSnapshot`]が
+//! 入力順（`ordinal`）にファイルを1件ずつ読み戻す。全件をメモリに持たない。
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use lcm_core::{
-    ConfigSnapshot, FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot,
-    Snapshot, SourceRange, ToolInfo,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot, FunctionSnapshot,
+    MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
 };
-use rusqlite::{Connection, OpenFlags, Transaction, params};
-use serde::{Serialize, de::DeserializeOwned};
+use rusqlite::{Connection, OpenFlags, params};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 4;
+const SCHEMA_VERSION: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// ファイルのスキーマ版がこのツールより新しい。ファイルは変更しない。
     #[error("the database schema version {found} is newer than the supported version {supported}")]
     NewerSchema { found: u32, supported: u32 },
+    /// 公開しようとしたスナップショットのファイル順に欠番がある。
+    #[error("the snapshot holds {files} files but their order keys do not run from 0 to {files}")]
+    BrokenOrder { files: i64 },
     /// 読み出すスナップショットがない（IDの指定がなければ、公開済みのものがない）。
     #[error("no such snapshot: {}", .0.map_or_else(|| "the database has none".to_owned(), |id| id.to_string()))]
     SnapshotNotFound(Option<i64>),
@@ -32,46 +39,264 @@ pub enum Error {
     Sqlite(#[from] rusqlite::Error),
 }
 
-/// `snapshot` を `path` のデータベースへ1つのトランザクションで追加し、
-/// スナップショットIDを返す。ファイルがなければ作り、版が古ければ移行する。
-/// 失敗した場合、データベースには何も追加されない。
-pub fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<i64, Error> {
-    let mut connection = Connection::open(path)?;
-    connection.pragma_update(None, "foreign_keys", true)?;
-    let transaction = connection.transaction()?;
-    migrate(&transaction)?;
-    let id = insert_snapshot(&transaction, snapshot)?;
-    transaction.commit()?;
-    Ok(id)
+/// 1つのスナップショットを1つのトランザクションで書く。[`publish`](Self::publish)
+/// するまでデータベースの内容は変わらず、捨てれば（`drop`）何も残らない。
+/// 新しく作ったファイルは、捨てたとき消す。
+pub struct SnapshotWriter {
+    connection: Option<Connection>,
+    snapshot_id: i64,
+    /// このライタが作った`--db`のファイル。公開前に捨てたときだけ消す。
+    created: Option<PathBuf>,
 }
 
-/// `PRAGMA user_version` はトランザクションの一部であり、失敗時は版も戻る。
-fn migrate(transaction: &Transaction) -> Result<(), Error> {
-    let found: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+impl SnapshotWriter {
+    /// `path`のデータベースを開き、ファイルがなければ作り、版が古ければ現在の版へ移行する。
+    /// ツールより新しい版は開かない。`path`がなければ、SQLite自身が作る解析ごとの
+    /// 一時データベースを使う。一時データベースは接続を閉じたときに消え、名前に
+    /// 入力の情報を含まない。書き始めるのは[`start`](Self::start)。
+    pub fn open(path: Option<&Path>) -> Result<Self, Error> {
+        let mut writer = Self {
+            connection: None,
+            snapshot_id: 0,
+            created: path.filter(|path| !path.exists()).map(Path::to_owned),
+        };
+        writer.connection = Some(match path {
+            Some(path) => open_database(path, true)?,
+            None => {
+                let connection = Connection::open("")?;
+                connection.pragma_update(None, "foreign_keys", true)?;
+                // 捨てる前提の一時データベースに、耐久性のための書き込みは要らない。
+                connection.pragma_update(None, "journal_mode", "OFF")?;
+                connection.pragma_update(None, "synchronous", "OFF")?;
+                upgrade(&connection, true)?;
+                connection
+            }
+        });
+        Ok(writer)
+    }
+
+    fn connection(&self) -> &Connection {
+        self.connection.as_ref().expect("open until published")
+    }
+
+    /// スナップショットを書くトランザクションを始める。これ以降の書き込みは
+    /// [`publish`](Self::publish)まで他の接続から見えない。
+    pub fn start(
+        &mut self,
+        tool: &ToolInfo,
+        profiles: &[ProfileSnapshot],
+        config: Option<&ConfigSnapshot>,
+        excluded_file_count: u64,
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        connection.execute_batch("BEGIN IMMEDIATE")?;
+        // 作成時刻はスナップショットの識別用で、メトリクス値には影響しない（ADR-017）。
+        connection.execute(
+            "INSERT INTO snapshot (snapshot_schema_version, lcm_version, engine_abi_version, \
+             clang_version, created_at_utc, config_path, config_sha256, excluded_file_count) \
+             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6, ?7)",
+            params![
+                Snapshot::SCHEMA_VERSION,
+                tool.lcm_version,
+                tool.engine_abi_version,
+                tool.clang_version,
+                config.map(|config| &config.path),
+                config.map(|config| &config.sha256),
+                int(excluded_file_count)?,
+            ],
+        )?;
+        let snapshot_id = connection.last_insert_rowid();
+        for profile in profiles {
+            connection.execute(
+                "INSERT INTO build_profile (snapshot_id, build_profile_id, compile_commands, \
+                 entry_count) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    snapshot_id,
+                    profile.build_profile_id,
+                    profile.compile_commands,
+                    int(profile.entry_count)?,
+                ],
+            )?;
+        }
+        self.snapshot_id = snapshot_id;
+        Ok(())
+    }
+
+    /// 入力順で`ordinal`番目のファイルの結果を書く。呼ぶ順序は問わない。
+    pub fn write_file(
+        &mut self,
+        ordinal: usize,
+        file: &FileSnapshot,
+        diagnostics: &[Diagnostic],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let snapshot_id = self.snapshot_id;
+        connection
+            .prepare_cached(
+                "INSERT INTO source_file (snapshot_id, ordinal, path, input_hash, analysis_status) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![
+                snapshot_id,
+                int(ordinal)?,
+                file.path,
+                file.input_hash,
+                tag(&file.analysis_status)
+            ])?;
+        let file_id = connection.last_insert_rowid();
+        insert_values(connection, snapshot_id, file_id, None, &file.values)?;
+        insert_diagnostics(connection, snapshot_id, file_id, diagnostics)?;
+        for profile in &file.profiles {
+            connection
+                .prepare_cached(
+                    "INSERT INTO file_profile (source_file_id, build_profile_id, analysis_status, \
+                 command_hash, dependency_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
+                )?
+                .execute(params![
+                    file_id,
+                    profile.build_profile_id,
+                    tag(&profile.analysis_status),
+                    profile.command_hash,
+                    profile.dependency_hash,
+                ])?;
+        }
+        for (position, function) in file.functions.iter().enumerate() {
+            let range = function.source_range;
+            connection
+                .prepare_cached(
+                    "INSERT INTO function_record (source_file_id, ordinal, function_id, name, \
+                 effective_name, origin, start_line, start_column, end_line, end_column) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                )?
+                .execute(params![
+                    file_id,
+                    int(position)?,
+                    function.id,
+                    function.name,
+                    function.effective_name,
+                    tag(&function.origin),
+                    range.start[0],
+                    range.start[1],
+                    range.end[0],
+                    range.end[1],
+                ])?;
+            let function_id = connection.last_insert_rowid();
+            insert_values(
+                connection,
+                snapshot_id,
+                file_id,
+                Some(function_id),
+                &function.values,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// スナップショットを公開（コミット）して、読み戻す窓口を返す。ファイルの順序キーが
+    /// 0からの連番でなければ公開しない。
+    pub fn publish(mut self) -> Result<StoredSnapshot, Error> {
+        let connection = self.connection();
+        let (files, dense): (i64, bool) = connection.query_row(
+            "SELECT count(*), count(*) = coalesce(max(ordinal) + 1, 0) \
+             FROM source_file WHERE snapshot_id = ?1",
+            [self.snapshot_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if !dense {
+            return Err(Error::BrokenOrder { files });
+        }
+        connection.execute_batch("COMMIT")?;
+        self.created = None;
+        let connection = self.connection.take().expect("open until published");
+        Ok(StoredSnapshot {
+            connection,
+            snapshot_id: self.snapshot_id,
+            file_count: usize::try_from(files).expect("a count is not negative"),
+        })
+    }
+}
+
+impl Drop for SnapshotWriter {
+    /// 公開しなかった場合: 接続を閉じてトランザクションを巻き戻し、作ったファイルを消す。
+    fn drop(&mut self) {
+        drop(self.connection.take());
+        if let Some(path) = self.created.take() {
+            // 作ったばかりのファイルなので、消せなくても失われるものはない。
+            // WALの付属ファイルは、最後の接続を閉じたとき通常は消えている。
+            for suffix in ["", "-wal", "-shm"] {
+                let mut name = path.clone().into_os_string();
+                name.push(suffix);
+                let _ = std::fs::remove_file(name);
+            }
+        }
+    }
+}
+
+/// ファイルを開く唯一の経路（書き込みも読み戻しも）。ツールより新しい版は、ファイルを
+/// 変えずに拒否する。`create`でなければ、ファイルがないか、このツールが作ったものでない
+/// （版が0）ときは開かない。`--db`のファイルはWALモードにして、長い書き込み中も読み手が
+/// 直前のスナップショットを読めるようにし、読み手がいてもキャッシュを書き出せるようにする。
+/// 古い版は現在の版へ移行する。
+fn open_database(path: &Path, create: bool) -> Result<Connection, Error> {
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if create {
+        flags |= OpenFlags::SQLITE_OPEN_CREATE;
+    }
+    let connection = Connection::open_with_flags(path, flags)?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    check_version(&connection, create)?;
+    connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| {
+        let mode: String = row.get(0)?;
+        Ok(mode)
+    })?;
+    upgrade(&connection, create)?;
+    Ok(connection)
+}
+
+fn check_version(connection: &Connection, create: bool) -> Result<u32, Error> {
+    let found: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if found > SCHEMA_VERSION {
         return Err(Error::NewerSchema {
             found,
             supported: SCHEMA_VERSION,
         });
     }
+    if found == 0 && !create {
+        return Err(Error::NotOurDatabase);
+    }
+    Ok(found)
+}
+
+/// 古い版のファイルを現在の版へ、1つのトランザクションで移行する。
+/// `PRAGMA user_version` もトランザクションの一部で、失敗すれば版も戻る。
+fn upgrade(connection: &Connection, create: bool) -> Result<(), Error> {
+    let found = check_version(connection, create)?;
+    if found == SCHEMA_VERSION {
+        return Ok(());
+    }
+    connection.execute_batch("BEGIN IMMEDIATE")?;
     if found < 1 {
-        migrate_to_1(transaction)?;
+        migrate_to_1(connection)?;
     }
     if found < 2 {
-        migrate_to_2(transaction)?;
+        migrate_to_2(connection)?;
     }
     if found < 3 {
-        migrate_to_3(transaction)?;
+        migrate_to_3(connection)?;
     }
     if found < 4 {
-        migrate_to_4(transaction)?;
+        migrate_to_4(connection)?;
     }
+    if found < 5 {
+        migrate_to_5(connection)?;
+    }
+    connection.execute_batch("COMMIT")?;
     Ok(())
 }
 
 /// ADR-017の最初の版のテーブル。
-fn migrate_to_1(transaction: &Transaction) -> Result<(), Error> {
-    transaction.execute_batch(
+fn migrate_to_1(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
         "
         CREATE TABLE snapshot (
             id INTEGER PRIMARY KEY,
@@ -130,8 +355,8 @@ fn migrate_to_1(transaction: &Transaction) -> Result<(), Error> {
 
 /// ADR-017 版2: ファイルごとのビルド構成の記録と、関数レコードの由来。
 /// 版1のファイルの関数はすべて入力ソースの関数だった。
-fn migrate_to_2(transaction: &Transaction) -> Result<(), Error> {
-    transaction.execute_batch(
+fn migrate_to_2(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
         "
         CREATE TABLE file_profile (
             source_file_id INTEGER NOT NULL REFERENCES source_file(id),
@@ -149,8 +374,8 @@ fn migrate_to_2(transaction: &Transaction) -> Result<(), Error> {
 }
 
 /// 版3: 関数レコードのClangの名前（ADR-022）。版2までの関数には記録がない（NULL）。
-fn migrate_to_3(transaction: &Transaction) -> Result<(), Error> {
-    transaction.execute_batch(
+fn migrate_to_3(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
         "
         ALTER TABLE function_record ADD COLUMN effective_name TEXT;
         PRAGMA user_version = 3;
@@ -161,8 +386,8 @@ fn migrate_to_3(transaction: &Transaction) -> Result<(), Error> {
 
 /// ADR-017 版4（設定ファイル、ADR-023）: 解析に使った設定ファイルのパスとSHA-256
 /// （使わなければNULL）と、`exclude`で外したファイルの数。
-fn migrate_to_4(transaction: &Transaction) -> Result<(), Error> {
-    transaction.execute_batch(
+fn migrate_to_4(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
         "
         ALTER TABLE snapshot ADD COLUMN config_path TEXT;
         ALTER TABLE snapshot ADD COLUMN config_sha256 TEXT;
@@ -173,118 +398,406 @@ fn migrate_to_4(transaction: &Transaction) -> Result<(), Error> {
     Ok(())
 }
 
-fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64, Error> {
-    // 作成時刻はスナップショットの識別用で、メトリクス値には影響しない（ADR-017）。
-    transaction.execute(
-        "INSERT INTO snapshot (snapshot_schema_version, lcm_version, engine_abi_version, \
-         clang_version, created_at_utc, config_path, config_sha256, excluded_file_count) \
-         VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6, ?7)",
-        params![
-            snapshot.snapshot_schema_version,
-            snapshot.tool.lcm_version,
-            snapshot.tool.engine_abi_version,
-            snapshot.tool.clang_version,
-            snapshot.config.as_ref().map(|config| &config.path),
-            snapshot.config.as_ref().map(|config| &config.sha256),
-            int(snapshot.excluded_file_count)?,
-        ],
-    )?;
-    let snapshot_id = transaction.last_insert_rowid();
+/// ADR-017 版5: 届いた順に書いて入力順に読み戻すための順序キーと所有関係、保存される診断。
+/// `metric_value`は`value`を型なし列にして作り直す（NUMERIC親和性は`3.0`を`3`にする）。
+/// 版2までの値は、ファイルの値をパス、関数の値を関数IDで所有者に結び付け、順序を保つ。
+fn migrate_to_5(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        ALTER TABLE source_file ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0;
+        UPDATE source_file SET ordinal = ranked.position FROM (
+            SELECT id, ROW_NUMBER() OVER (PARTITION BY snapshot_id ORDER BY id) - 1 AS position
+            FROM source_file
+        ) AS ranked WHERE source_file.id = ranked.id;
+        CREATE UNIQUE INDEX source_file_order ON source_file (snapshot_id, ordinal);
 
-    for profile in &snapshot.profiles {
-        transaction.execute(
-            "INSERT INTO build_profile (snapshot_id, build_profile_id, compile_commands, \
-             entry_count) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                snapshot_id,
-                profile.build_profile_id,
-                profile.compile_commands,
-                int(profile.entry_count)?,
-            ],
-        )?;
-    }
+        CREATE INDEX migrate_function_id ON function_record (function_id);
+        CREATE TABLE metric_value_v3 (
+            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            function_record_id INTEGER REFERENCES function_record(id),
+            entity_kind TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            build_profile_id TEXT,
+            metric_id TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            value,
+            numerator NUMERIC,
+            denominator NUMERIC,
+            formula_version TEXT NOT NULL,
+            availability TEXT NOT NULL,
+            unavailable_reason TEXT
+        );
+        INSERT INTO metric_value_v3 (snapshot_id, source_file_id, function_record_id, entity_kind,
+            entity_id, build_profile_id, metric_id, scope, value, numerator, denominator,
+            formula_version, availability, unavailable_reason)
+        SELECT mv.snapshot_id, coalesce(sf.id, owner.source_file_id), owner.id, mv.entity_kind,
+            mv.entity_id, mv.build_profile_id, mv.metric_id, mv.scope, mv.value, mv.numerator,
+            mv.denominator, mv.formula_version, mv.availability, mv.unavailable_reason
+        FROM metric_value AS mv
+        LEFT JOIN source_file AS sf ON mv.entity_kind = 'file'
+            AND sf.snapshot_id = mv.snapshot_id AND sf.path = mv.entity_id
+        LEFT JOIN (
+            SELECT fr.id AS id, fr.source_file_id AS source_file_id,
+                fr.function_id AS function_id, f.snapshot_id AS snapshot_id
+            FROM function_record AS fr JOIN source_file AS f ON f.id = fr.source_file_id
+        ) AS owner ON mv.entity_kind = 'function'
+            AND owner.snapshot_id = mv.snapshot_id AND owner.function_id = mv.entity_id
+        ORDER BY mv.rowid;
+        DROP TABLE metric_value;
+        ALTER TABLE metric_value_v3 RENAME TO metric_value;
+        DROP INDEX migrate_function_id;
+        CREATE INDEX metric_value_owner ON metric_value (source_file_id);
 
-    let mut insert_value = transaction.prepare(
-        "INSERT INTO metric_value (snapshot_id, entity_kind, entity_id, build_profile_id, \
-         metric_id, scope, value, numerator, denominator, formula_version, availability, \
-         unavailable_reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        CREATE TABLE diagnostic (
+            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            severity TEXT NOT NULL,
+            code TEXT NOT NULL,
+            message TEXT NOT NULL,
+            path TEXT NOT NULL,
+            build_profile_id TEXT,
+            range_start_line INTEGER,
+            range_start_column INTEGER,
+            range_end_line INTEGER,
+            range_end_column INTEGER,
+            location_path TEXT,
+            location_line INTEGER,
+            location_column INTEGER
+        );
+        CREATE INDEX diagnostic_owner ON diagnostic (source_file_id);
+        PRAGMA user_version = 5;
+        ",
     )?;
-    let mut insert_values = |values: &[MetricValue]| -> Result<(), Error> {
-        for value in values {
-            insert_value.execute(params![
-                snapshot_id,
-                tag(&value.entity_kind),
-                value.entity_id,
-                value.build_profile_id,
-                value.metric_id,
-                tag(&value.scope),
-                value.value.as_ref().map(number),
-                value.numerator,
-                value.denominator,
-                value.formula_version,
-                tag(&value.availability),
-                value.unavailable_reason.as_ref().map(tag),
-            ])?;
-        }
-        Ok(())
-    };
-    for file in &snapshot.files {
-        let file_id = insert_file(transaction, snapshot_id, file)?;
-        insert_values(&file.values)?;
-        for profile in &file.profiles {
-            transaction.execute(
-                "INSERT INTO file_profile (source_file_id, build_profile_id, analysis_status, \
-                 command_hash, dependency_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    file_id,
-                    profile.build_profile_id,
-                    tag(&profile.analysis_status),
-                    profile.command_hash,
-                    profile.dependency_hash,
-                ],
-            )?;
-        }
-        for (ordinal, function) in file.functions.iter().enumerate() {
-            let range = function.source_range;
-            transaction.execute(
-                "INSERT INTO function_record (source_file_id, ordinal, function_id, name, \
-                 effective_name, origin, start_line, start_column, end_line, end_column) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    file_id,
-                    int(ordinal)?,
-                    function.id,
-                    function.name,
-                    function.effective_name,
-                    tag(&function.origin),
-                    range.start[0],
-                    range.start[1],
-                    range.end[0],
-                    range.end[1],
-                ],
-            )?;
-            insert_values(&function.values)?;
-        }
-    }
-    Ok(snapshot_id)
+    Ok(())
 }
 
-fn insert_file(
-    transaction: &Transaction,
+fn insert_values(
+    connection: &Connection,
     snapshot_id: i64,
-    file: &FileSnapshot,
-) -> Result<i64, Error> {
-    transaction.execute(
-        "INSERT INTO source_file (snapshot_id, path, input_hash, analysis_status) \
-         VALUES (?1, ?2, ?3, ?4)",
-        params![
-            snapshot_id,
-            file.path,
-            file.input_hash,
-            tag(&file.analysis_status)
-        ],
+    file_id: i64,
+    function_id: Option<i64>,
+    values: &[MetricValue],
+) -> Result<(), Error> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, entity_kind, \
+         entity_id, build_profile_id, metric_id, scope, value, numerator, denominator, \
+         formula_version, availability, unavailable_reason) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
     )?;
-    Ok(transaction.last_insert_rowid())
+    for value in values {
+        insert.execute(params![
+            snapshot_id,
+            file_id,
+            function_id,
+            tag(&value.entity_kind),
+            value.entity_id,
+            value.build_profile_id,
+            value.metric_id,
+            tag(&value.scope),
+            value.value.as_ref().map(number),
+            value.numerator,
+            value.denominator,
+            value.formula_version,
+            tag(&value.availability),
+            value.unavailable_reason.as_ref().map(tag),
+        ])?;
+    }
+    Ok(())
+}
+
+fn insert_diagnostics(
+    connection: &Connection,
+    snapshot_id: i64,
+    file_id: i64,
+    diagnostics: &[Diagnostic],
+) -> Result<(), Error> {
+    for diagnostic in diagnostics {
+        let range = diagnostic.source_range;
+        let location = diagnostic.location.as_ref();
+        connection
+            .prepare_cached(
+                "INSERT INTO diagnostic (snapshot_id, source_file_id, severity, code, message, \
+                 path, build_profile_id, range_start_line, range_start_column, range_end_line, \
+                 range_end_column, location_path, location_line, location_column) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            )?
+            .execute(params![
+                snapshot_id,
+                file_id,
+                tag(&diagnostic.severity),
+                diagnostic.code,
+                diagnostic.message,
+                diagnostic.path,
+                diagnostic.build_profile_id,
+                range.map(|r| r.start[0]),
+                range.map(|r| r.start[1]),
+                range.map(|r| r.end[0]),
+                range.map(|r| r.end[1]),
+                location.map(|l| l.path.as_str()),
+                location.map(|l| l.line),
+                location.map(|l| l.column),
+            ])?;
+    }
+    Ok(())
+}
+
+/// 公開されたスナップショット。ファイルを入力順に1件ずつ読み戻す。
+pub struct StoredSnapshot {
+    connection: Connection,
+    snapshot_id: i64,
+    file_count: usize,
+}
+
+impl StoredSnapshot {
+    /// `path`のデータベースを開いて（古い版は現在の版へ移行する。[`open_database`]）、
+    /// 公開済みのスナップショット`snapshot_id`を読み戻す。`None`なら最後に公開したもの。
+    /// ファイルがなければ作らない。
+    pub fn open(path: &Path, snapshot_id: Option<i64>) -> Result<Self, Error> {
+        let connection = open_database(path, false)?;
+        let snapshot_id = match snapshot_id {
+            Some(id) => connection
+                .query_row("SELECT id FROM snapshot WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })
+                .map_err(|err| match err {
+                    rusqlite::Error::QueryReturnedNoRows => Error::SnapshotNotFound(Some(id)),
+                    other => other.into(),
+                })?,
+            None => connection
+                .query_row("SELECT max(id) FROM snapshot", [], |row| {
+                    row.get::<_, Option<i64>>(0)
+                })?
+                .ok_or(Error::SnapshotNotFound(None))?,
+        };
+        let file_count: i64 = connection.query_row(
+            "SELECT count(*) FROM source_file WHERE snapshot_id = ?1",
+            [snapshot_id],
+            |row| row.get(0),
+        )?;
+        Ok(Self {
+            connection,
+            snapshot_id,
+            file_count: usize::try_from(file_count).expect("a count is not negative"),
+        })
+    }
+
+    /// 保存されたスナップショットのスキーマ版（`snapshot_schema_version`）。
+    pub fn schema_version(&self) -> Result<u32, Error> {
+        Ok(self.connection.query_row(
+            "SELECT snapshot_schema_version FROM snapshot WHERE id = ?1",
+            [self.snapshot_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn snapshot_id(&self) -> i64 {
+        self.snapshot_id
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.file_count
+    }
+
+    pub fn tool(&self) -> Result<ToolInfo, Error> {
+        Ok(self.connection.query_row(
+            "SELECT lcm_version, engine_abi_version, clang_version FROM snapshot WHERE id = ?1",
+            [self.snapshot_id],
+            |row| {
+                Ok(ToolInfo {
+                    lcm_version: row.get(0)?,
+                    engine_abi_version: row.get(1)?,
+                    clang_version: row.get(2)?,
+                })
+            },
+        )?)
+    }
+
+    /// 解析に使った設定ファイル。使わなかったときはNone。
+    pub fn config(&self) -> Result<Option<ConfigSnapshot>, Error> {
+        let (path, sha256): (Option<String>, Option<String>) = self.connection.query_row(
+            "SELECT config_path, config_sha256 FROM snapshot WHERE id = ?1",
+            [self.snapshot_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(path
+            .zip(sha256)
+            .map(|(path, sha256)| ConfigSnapshot { path, sha256 }))
+    }
+
+    /// 設定の`exclude`で対象から外したファイルの数。
+    pub fn excluded_file_count(&self) -> Result<u64, Error> {
+        let count: i64 = self.connection.query_row(
+            "SELECT excluded_file_count FROM snapshot WHERE id = ?1",
+            [self.snapshot_id],
+            |row| row.get(0),
+        )?;
+        u64::try_from(count).map_err(|_| Error::Corrupt(format!("excluded_file_count {count}")))
+    }
+
+    /// 書いた順（`--compile-commands`の指定順）のビルド構成。
+    pub fn profiles(&self) -> Result<Vec<ProfileSnapshot>, Error> {
+        let mut select = self.connection.prepare(
+            "SELECT build_profile_id, compile_commands, entry_count FROM build_profile \
+             WHERE snapshot_id = ?1 ORDER BY rowid",
+        )?;
+        let rows = select.query_map([self.snapshot_id], |row| {
+            Ok(ProfileSnapshot {
+                build_profile_id: row.get(0)?,
+                compile_commands: row.get(1)?,
+                entry_count: u64::try_from(row.get::<_, i64>(2)?).map_err(|err| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Integer,
+                        Box::new(err),
+                    )
+                })?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// 入力順で`ordinal`番目のファイルの診断を、書いた順に返す。
+    pub fn diagnostics_of(&self, ordinal: usize) -> Result<Vec<Diagnostic>, Error> {
+        let mut select = self.connection.prepare_cached(
+            "SELECT d.severity, d.code, d.message, d.path, d.build_profile_id, \
+             d.range_start_line, d.range_start_column, d.range_end_line, d.range_end_column, \
+             d.location_path, d.location_line, d.location_column \
+             FROM diagnostic AS d JOIN source_file AS f ON f.id = d.source_file_id \
+             WHERE f.snapshot_id = ?1 AND f.ordinal = ?2 ORDER BY d.rowid",
+        )?;
+        let mut rows = select.query(params![self.snapshot_id, int(ordinal)?])?;
+        let mut diagnostics = Vec::new();
+        while let Some(row) = rows.next()? {
+            diagnostics.push(diagnostic_of(row)?);
+        }
+        Ok(diagnostics)
+    }
+
+    /// 入力順で`ordinal`番目のファイルを、値・ビルド構成の記録・関数とともに読み戻す。
+    pub fn read_file(&self, ordinal: usize) -> Result<FileSnapshot, Error> {
+        let connection = &self.connection;
+        let (file_id, path, input_hash, status): (i64, String, String, String) = connection
+            .prepare_cached(
+                "SELECT id, path, input_hash, analysis_status FROM source_file \
+                 WHERE snapshot_id = ?1 AND ordinal = ?2",
+            )?
+            .query_row(params![self.snapshot_id, int(ordinal)?], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+        let mut profiles = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT build_profile_id, analysis_status, command_hash, dependency_hash \
+             FROM file_profile WHERE source_file_id = ?1 ORDER BY rowid",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            profiles.push(FileProfile {
+                build_profile_id: row.get(0)?,
+                analysis_status: parse(&row.get::<_, String>(1)?)?,
+                command_hash: row.get(2)?,
+                dependency_hash: row.get(3)?,
+            });
+        }
+        let mut functions = Vec::new();
+        let mut function_rows = HashMap::new();
+        let mut select = connection.prepare_cached(
+            "SELECT id, function_id, name, origin, start_line, start_column, end_line, \
+             end_column, effective_name FROM function_record WHERE source_file_id = ?1 ORDER BY ordinal",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            function_rows.insert(row.get::<_, i64>(0)?, functions.len());
+            functions.push(FunctionSnapshot {
+                id: row.get(1)?,
+                name: row.get(2)?,
+                effective_name: row.get(8)?,
+                origin: parse(&row.get::<_, String>(3)?)?,
+                source_range: SourceRange {
+                    start: [row.get(4)?, row.get(5)?],
+                    end: [row.get(6)?, row.get(7)?],
+                },
+                values: Vec::new(),
+            });
+        }
+        let mut values = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT function_record_id, entity_kind, entity_id, build_profile_id, metric_id, \
+             scope, value, numerator, denominator, formula_version, availability, \
+             unavailable_reason FROM metric_value WHERE source_file_id = ?1 ORDER BY rowid",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let value = metric_value_of(row)?;
+            match row.get::<_, Option<i64>>(0)? {
+                None => values.push(value),
+                Some(function) => {
+                    let index = function_rows.get(&function).ok_or_else(|| {
+                        Error::Corrupt(format!("a value of {path} names an unknown function"))
+                    })?;
+                    functions[*index].values.push(value);
+                }
+            }
+        }
+        Ok(FileSnapshot {
+            path,
+            input_hash,
+            analysis_status: parse(&status)?,
+            profiles,
+            values,
+            functions,
+        })
+    }
+}
+
+fn metric_value_of(row: &rusqlite::Row) -> Result<MetricValue, Error> {
+    let value = stored_number(row.get::<_, rusqlite::types::Value>(6)?)?;
+    let reason: Option<String> = row.get(11)?;
+    Ok(MetricValue {
+        entity_kind: parse(&row.get::<_, String>(1)?)?,
+        entity_id: row.get(2)?,
+        build_profile_id: row.get(3)?,
+        metric_id: row.get(4)?,
+        scope: parse(&row.get::<_, String>(5)?)?,
+        value,
+        numerator: row.get(7)?,
+        denominator: row.get(8)?,
+        formula_version: row.get(9)?,
+        availability: parse(&row.get::<_, String>(10)?)?,
+        unavailable_reason: reason.as_deref().map(parse).transpose()?,
+    })
+}
+
+fn diagnostic_of(row: &rusqlite::Row) -> Result<Diagnostic, Error> {
+    let start_line: Option<u32> = row.get(5)?;
+    let source_range = match start_line {
+        None => None,
+        Some(line) => Some(SourceRange {
+            start: [line, row.get(6)?],
+            end: [row.get(7)?, row.get(8)?],
+        }),
+    };
+    let location_path: Option<String> = row.get(9)?;
+    let location = match location_path {
+        None => None,
+        Some(path) => Some(DiagnosticLocation {
+            path,
+            line: row.get(10)?,
+            column: row.get(11)?,
+        }),
+    };
+    Ok(Diagnostic {
+        severity: parse(&row.get::<_, String>(0)?)?,
+        code: row.get(1)?,
+        message: row.get(2)?,
+        path: row.get(3)?,
+        build_profile_id: row.get(4)?,
+        source_range,
+        location,
+    })
 }
 
 /// JSON出力と同じ文字列（serdeのsnake_case表記）で列挙値を保存する。
@@ -316,194 +829,21 @@ fn int<T: TryInto<i64>>(value: T) -> Result<i64, Error> {
     })
 }
 
-/// 保存済みのスナップショットを読み戻す。`id`がなければ最後に公開したもの。
-/// ファイルは読み取り専用で開き、作成も変更もしない。ツールより新しい版は拒否する。
+/// 保存済みのスナップショットを全件メモリへ読み戻す。`id`がなければ最後に公開したもの。
+/// 開く経路は[`StoredSnapshot::open`]と同じで、古い版は現在の版へ移行してから読む。
 pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version > SCHEMA_VERSION {
-        return Err(Error::NewerSchema {
-            found: version,
-            supported: SCHEMA_VERSION,
-        });
-    }
-    if version == 0 {
-        return Err(Error::NotOurDatabase);
-    }
-    let id = match id {
-        Some(id) => db
-            .query_row("SELECT id FROM snapshot WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .map_err(|err| match err {
-                rusqlite::Error::QueryReturnedNoRows => Error::SnapshotNotFound(Some(id)),
-                other => other.into(),
-            })?,
-        None => db
-            .query_row("SELECT max(id) FROM snapshot", [], |row| {
-                row.get::<_, Option<i64>>(0)
-            })?
-            .ok_or(Error::SnapshotNotFound(None))?,
-    };
-
-    // Files of an older version have no configuration columns: none was used.
-    let configuration = if version >= 4 {
-        "config_path, config_sha256, excluded_file_count"
-    } else {
-        "NULL, NULL, 0"
-    };
-    let (schema_version, tool, config, excluded_file_count) = db.query_row(
-        &format!(
-            "SELECT snapshot_schema_version, lcm_version, engine_abi_version, clang_version, \
-             {configuration} FROM snapshot WHERE id = ?1"
-        ),
-        [id],
-        |row| {
-            let path: Option<String> = row.get(4)?;
-            let sha256: Option<String> = row.get(5)?;
-            Ok((
-                row.get(0)?,
-                ToolInfo {
-                    lcm_version: row.get(1)?,
-                    engine_abi_version: row.get(2)?,
-                    clang_version: row.get(3)?,
-                },
-                path.zip(sha256)
-                    .map(|(path, sha256)| ConfigSnapshot { path, sha256 }),
-                u64::try_from(row.get::<_, i64>(6)?)
-                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(6, -1))?,
-            ))
-        },
-    )?;
-    let profiles = db
-        .prepare(
-            "SELECT build_profile_id, compile_commands, entry_count FROM build_profile \
-             WHERE snapshot_id = ?1 ORDER BY rowid",
-        )?
-        .query_map([id], |row| {
-            Ok(ProfileSnapshot {
-                build_profile_id: row.get(0)?,
-                compile_commands: row.get(1)?,
-                entry_count: u64::try_from(row.get::<_, i64>(2)?)
-                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(2, -1))?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    // Values by entity, each in stored order.
-    let mut values: HashMap<(String, String), Vec<MetricValue>> = HashMap::new();
-    let mut statement = db.prepare(
-        "SELECT entity_kind, entity_id, build_profile_id, metric_id, scope, value, numerator, \
-         denominator, formula_version, availability, unavailable_reason \
-         FROM metric_value WHERE snapshot_id = ?1 ORDER BY rowid",
-    )?;
-    let mut rows = statement.query([id])?;
-    while let Some(row) = rows.next()? {
-        let kind: String = row.get(0)?;
-        let entity_id: String = row.get(1)?;
-        let value = MetricValue {
-            metric_id: row.get(3)?,
-            scope: parse(&row.get::<_, String>(4)?)?,
-            entity_kind: parse(&kind)?,
-            entity_id: entity_id.clone(),
-            build_profile_id: row.get(2)?,
-            value: stored_number(row.get::<_, rusqlite::types::Value>(5)?)?,
-            numerator: row.get(6)?,
-            denominator: row.get(7)?,
-            formula_version: row.get(8)?,
-            availability: parse(&row.get::<_, String>(9)?)?,
-            unavailable_reason: row
-                .get::<_, Option<String>>(10)?
-                .map(|reason| parse(&reason))
-                .transpose()?,
-        };
-        values.entry((kind, entity_id)).or_default().push(value);
-    }
-    drop(rows);
-    drop(statement);
-
-    let mut files = Vec::new();
-    let mut file_ids = Vec::new();
-    let mut statement = db.prepare(
-        "SELECT id, path, input_hash, analysis_status FROM source_file \
-         WHERE snapshot_id = ?1 ORDER BY id",
-    )?;
-    let mut rows = statement.query([id])?;
-    while let Some(row) = rows.next()? {
-        let path: String = row.get(1)?;
-        file_ids.push(row.get::<_, i64>(0)?);
-        files.push(FileSnapshot {
-            values: values
-                .remove(&("file".to_owned(), path.clone()))
-                .unwrap_or_default(),
-            path,
-            input_hash: row.get(2)?,
-            analysis_status: parse(&row.get::<_, String>(3)?)?,
-            profiles: Vec::new(),
-            functions: Vec::new(),
-        });
-    }
-    drop(rows);
-    drop(statement);
-    let position: HashMap<i64, usize> = file_ids.iter().copied().zip(0..).collect();
-
-    if version >= 2 {
-        let mut statement = db.prepare(
-            "SELECT p.source_file_id, p.build_profile_id, p.analysis_status, p.command_hash, \
-             p.dependency_hash FROM file_profile p JOIN source_file f ON f.id = p.source_file_id \
-             WHERE f.snapshot_id = ?1 ORDER BY p.rowid",
-        )?;
-        let mut rows = statement.query([id])?;
-        while let Some(row) = rows.next()? {
-            let file = &mut files[position[&row.get::<_, i64>(0)?]];
-            file.profiles.push(FileProfile {
-                build_profile_id: row.get(1)?,
-                analysis_status: parse(&row.get::<_, String>(2)?)?,
-                command_hash: row.get(3)?,
-                dependency_hash: row.get(4)?,
-            });
-        }
-    }
-    let origin = if version >= 2 { "r.origin" } else { "'source'" };
-    // Before version 3 no Clang name was recorded.
-    let effective_name = if version >= 3 {
-        "r.effective_name"
-    } else {
-        "NULL"
-    };
-    let mut statement = db.prepare(&format!(
-        "SELECT r.source_file_id, r.function_id, r.name, {origin}, r.start_line, r.start_column, \
-         r.end_line, r.end_column, {effective_name} FROM function_record r JOIN source_file f \
-         ON f.id = r.source_file_id WHERE f.snapshot_id = ?1 ORDER BY r.id"
-    ))?;
-    let mut rows = statement.query([id])?;
-    while let Some(row) = rows.next()? {
-        let function_id: String = row.get(1)?;
-        let function = FunctionSnapshot {
-            values: values
-                .remove(&("function".to_owned(), function_id.clone()))
-                .unwrap_or_default(),
-            id: function_id,
-            name: row.get(2)?,
-            effective_name: row.get(8)?,
-            origin: parse(&row.get::<_, String>(3)?)?,
-            source_range: SourceRange {
-                start: [row.get(4)?, row.get(5)?],
-                end: [row.get(6)?, row.get(7)?],
-            },
-        };
-        files[position[&row.get::<_, i64>(0)?]]
-            .functions
-            .push(function);
-    }
+    let stored = StoredSnapshot::open(path, id)?;
+    let files = (0..stored.file_count())
+        .map(|ordinal| stored.read_file(ordinal))
+        .collect::<Result<_, _>>()?;
     Ok((
-        id,
+        stored.snapshot_id(),
         Snapshot {
-            snapshot_schema_version: schema_version,
-            tool,
-            profiles,
-            config,
-            excluded_file_count,
+            snapshot_schema_version: stored.schema_version()?,
+            tool: stored.tool()?,
+            profiles: stored.profiles()?,
+            config: stored.config()?,
+            excluded_file_count: stored.excluded_file_count()?,
             files,
         },
     ))

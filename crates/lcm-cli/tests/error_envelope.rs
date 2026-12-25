@@ -375,3 +375,46 @@ fn help_and_version_stay_plain_text() {
         assert!(!out.stdout.is_empty() && out.stderr.is_empty(), "{args:?}");
     }
 }
+
+/// ADR-017 版4の補足: 入力の検査（10）、データベースを開く（40）、解析（20）の順。
+/// 解析に失敗するファイルがあっても、その後ろの入力の誤りは10、保存先の誤りは40になる。
+#[cfg(unix)]
+#[test]
+fn inputs_are_checked_before_the_database_is_opened_and_both_before_analysis() {
+    use std::os::unix::fs::PermissionsExt;
+    let tree = tree();
+    tree.write("root/b.c", b"int b(void) { return 0; }\n");
+    let unreadable = tree.0.join("root/a.c");
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let newer = tree.0.join("newer.sqlite");
+    rusqlite::Connection::open(&newer)
+        .unwrap()
+        .pragma_update(None, "user_version", 99)
+        .unwrap();
+    let newer = newer.to_str().unwrap();
+    let code_of = |args: &[&str]| -> (Option<i32>, Value) {
+        let mut all = vec!["analyze", "--root", "root"];
+        all.extend_from_slice(args);
+        let out = lcm(&tree, &all);
+        let envelope = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.code(), envelope)
+    };
+    // a.c fails in analysis (20), but a repeated path after it is found first (10).
+    let (code, envelope) = code_of(&["root/a.c", "root/b.c", "root/b.c"]);
+    assert_eq!(code, Some(10));
+    assert_eq!(envelope["error"]["code"], "duplicate_source_path");
+    // A database that cannot be used is found before a.c is analyzed (40, not 20) ...
+    let (code, envelope) = code_of(&["--db", newer, "root/a.c"]);
+    assert_eq!(code, Some(40));
+    assert_eq!(envelope["error"]["details"]["path"], newer);
+    // ... but a bad input comes first (10), whatever the database.
+    for args in [
+        ["--db", newer, "root/a.c", "root/missing.c"],
+        ["--db", newer, "root/b.c", "root/b.c"],
+    ] {
+        assert_eq!(code_of(&args).0, Some(10), "{args:?}");
+    }
+    // Without the database trouble the analysis failure is reported (20).
+    assert_eq!(code_of(&["root/a.c"]).0, Some(20));
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
+}

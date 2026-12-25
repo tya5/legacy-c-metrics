@@ -5,7 +5,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{STDOUT_BUFFER_BYTES, emit_envelope, error_envelope, success_envelope, write_document};
+use super::{
+    STDOUT_BUFFER_BYTES, emit_envelope, error_envelope, ordered_output, success_envelope,
+    write_document,
+};
 use crate::failure::{EXIT_ANALYSIS, EXIT_OUTPUT, EXIT_USAGE, Failure};
 
 #[derive(Default)]
@@ -232,10 +235,96 @@ fn legacy_and_buffered_output_leave_different_prefixes_on_the_same_fault_sequenc
     }
 }
 
-// ADR-015 / agent-integration.md 2.1: one unchanged stdout envelope.
+/// What one analysis produced, as the engine returned it, and the stored snapshot
+/// the same analysis was written to.
+struct Run {
+    stored: crate::analyze::Stored,
+    header: ordered_output::Header,
+    /// The envelope as the former in-memory `Value` document wrote it.
+    expected: Vec<u8>,
+}
+
+fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
+    use crate::{
+        analyze::{self, Destination},
+        compile_commands::Input,
+        pending::Pending,
+    };
+    use lcm_core::{ConfigSnapshot, Diagnostic, FileSnapshot, Snapshot, ToolInfo};
+    use std::cell::RefCell;
+
+    let engine = lcm_cpp_bridge::Engine::load().unwrap();
+    let captured = RefCell::new(Vec::new());
+    // The configuration record travels with the snapshot (ADR-023).
+    let config = ConfigSnapshot {
+        path: "lcm.toml".into(),
+        sha256: "sha256:00".into(),
+    };
+    let stored = analyze::run_jobs_with(
+        jobs.into_iter(),
+        Vec::new(),
+        Destination {
+            db: None,
+            require_complete: false,
+            config: Some(&config),
+            excluded_file_count: 2,
+        },
+        lcm_storage::SnapshotWriter::open(None).unwrap(),
+        &Pending::new(2),
+        |absolute, relative| {
+            let result =
+                analyze::analyze_file(&engine, absolute, relative, &Input::default(), None)?;
+            captured.borrow_mut().push(result.clone());
+            Ok(result)
+        },
+    )
+    .unwrap();
+    let results = captured.into_inner();
+    let clang_version = results[0].clang_version.clone();
+    let diagnostics: Vec<Diagnostic> = results
+        .iter()
+        .flat_map(|r| r.diagnostics.iter().cloned())
+        .collect();
+    let files: Vec<FileSnapshot> = results.into_iter().map(|r| r.file).collect();
+    let snapshot = Snapshot {
+        snapshot_schema_version: Snapshot::SCHEMA_VERSION,
+        tool: ToolInfo {
+            lcm_version: env!("CARGO_PKG_VERSION").to_string(),
+            engine_abi_version: lcm_cpp_bridge::ABI_VERSION,
+            clang_version,
+        },
+        profiles: Vec::new(),
+        config: Some(config),
+        excluded_file_count: 2,
+        files,
+    };
+    let expected = original_bytes(&success_envelope(
+        "analyze",
+        &snapshot,
+        &diagnostics,
+        stored.completeness.is_complete(),
+    ));
+    let header = ordered_output::Header::read(&stored.snapshot).unwrap();
+    Run {
+        stored,
+        header,
+        expected,
+    }
+}
+
+fn streamed(run: &Run) -> impl serde::Serialize + '_ {
+    ordered_output::analyze(
+        &run.stored.snapshot,
+        &run.header,
+        run.stored.completeness.is_complete(),
+    )
+}
+
+// ADR-015 / agent-integration.md 2.1: one unchanged stdout envelope, now written
+// from the stored snapshot a file at a time.
 #[test]
-fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
-    use crate::{analyze, capture_fixture::Fixture, compile_commands::Input, ordered_output};
+fn streamed_envelope_matches_value_bytes_and_preserves_output_failures() {
+    use crate::capture_fixture::Fixture;
 
     let tree = Fixture::new();
     let good = "z \u{65e5}\u{672c}.h";
@@ -243,108 +332,60 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
         good,
         b"/* comment */\r\nint first(int a) {\r\n  if (a) return 1;\r\n  return 0;\r\n}\r\nint second(void) { return 2; }\r\n",
     );
-    let mixed_path = tree.write(
-        "a.c",
-        b"int third(void) { ({ 0; }); return 0; }\nint fourth(void) { ({ 1; }); return 0; }\n",
-    );
-    let jobs = || {
-        [
-            Ok((good_path.clone(), good.into())),
-            Ok((mixed_path.clone(), "a.c".into())),
-        ]
-    };
-    let expected_complete =
-        analyze::run_jobs(jobs().into_iter().take(1), &Input::default(), None).unwrap();
-    let mut expected_partial =
-        analyze::run_jobs(jobs().into_iter(), &Input::default(), None).unwrap();
-    let complete = analyze::run_list_jobs(jobs().into_iter().take(1)).unwrap();
-    let partial = analyze::run_list_jobs(jobs().into_iter()).unwrap();
-    assert!(complete.diagnostics().is_empty());
-    assert_eq!(complete.files()[0].functions.len(), 2);
-    assert!(!partial.diagnostics().is_empty());
-    assert_eq!(
-        partial
-            .files()
-            .iter()
-            .map(|f| f.path.as_str())
-            .collect::<Vec<_>>(),
-        [good, "a.c"]
-    );
-    for file in partial.files() {
-        // Engine file values (with the two macro counts) plus seven derived values.
-        assert_eq!(file.values.len(), 17);
-        assert!(file.values.iter().all(|v| v.entity_id.capacity() == 0));
-    }
-    let oracle = |analysis: &analyze::Analysis| {
-        original_bytes(&success_envelope(
-            "analyze",
-            &analysis.snapshot,
-            &analysis.diagnostics,
-            crate::completeness::Completeness::of(&analysis.snapshot).is_complete(),
-        ))
-    };
-    let short = oracle(&expected_complete);
+    let mixed =
+        b"int third(void) { ({ 0; }); return 0; }\nint fourth(void) { ({ 1; }); return 0; }\n";
+    let mixed_path = tree.write("a.c", mixed);
+    let complete = run(vec![(good_path.clone(), good.into())]);
+    let partial = run(vec![
+        (good_path.clone(), good.into()),
+        (mixed_path.clone(), "a.c".into()),
+    ]);
+    assert!(complete.stored.completeness.is_complete());
+    assert!(!partial.stored.completeness.is_complete());
+    let short = &complete.expected;
     assert!(short.len() < STDOUT_BUFFER_BYTES);
-    let mixed = oracle(&expected_partial);
     assert!(
-        mixed
+        partial
+            .expected
             .windows(b"\"value\": null".len())
             .any(|b| b == b"\"value\": null")
     );
     assert!(
-        mixed
+        partial
+            .expected
             .windows(b"\"availability\": \"unknown\"".len())
             .any(|b| b == b"\"availability\": \"unknown\"")
     );
-    let mut stdout = Sink::default();
-    assert_eq!(
-        emit_envelope(
-            &mut stdout,
-            io::sink(),
-            &ordered_output::source_list(&partial),
-            0
-        ),
-        ExitCode::SUCCESS
-    );
-    assert_eq!(stdout.bytes, mixed);
-    // Repeat the mixed records in test memory only to exercise buffer crossing.
-    let files = expected_partial.snapshot.files.clone();
-    for _ in 0..32 {
-        expected_partial
-            .snapshot
-            .files
-            .extend(files.iter().cloned());
+    // Many files, so that the document crosses the stdout buffer several times.
+    let mut many = vec![(good_path, good.into())];
+    for copy in 0..40 {
+        let name = format!("m{copy}.c");
+        many.push((tree.write(&name, mixed), name));
     }
-    let large = oracle(&expected_partial);
-    // Construct repeated retained rows, but keep the real diagnostic list once.
-    let partial = partial.repeat_files_for_writer_test(33);
-    assert!(large.len() > STDOUT_BUFFER_BYTES);
-    for (analysis, bytes) in [(&complete, &short), (&partial, &large)] {
+    let large = run(many);
+    assert!(large.expected.len() > 4 * STDOUT_BUFFER_BYTES);
+
+    for run in [&complete, &partial, &large] {
         let mut stdout = Sink::default();
         let mut stderr = Vec::new();
         assert_eq!(
-            emit_envelope(
-                &mut stdout,
-                &mut stderr,
-                &ordered_output::source_list(analysis),
-                0
-            ),
+            emit_envelope(&mut stdout, &mut stderr, &streamed(run), 0),
             ExitCode::SUCCESS
         );
-        assert_eq!(&stdout.bytes, bytes);
+        assert!(stdout.bytes == run.expected, "the streamed bytes differ");
         assert!(stdout.bytes.ends_with(b"}\n"));
         assert_eq!(stdout.flushes, 1);
         assert!(stderr.is_empty());
     }
-    for (analysis, mut stdout, prefix, counts, diagnostic) in [
+    for (run, mut stdout, prefix, counts, diagnostic) in [
         (
-            &partial,
+            &large,
             Sink {
                 write_limit: Some(17),
                 fail_write: Some(2),
                 ..Sink::default()
             },
-            &large[..17],
+            &large.expected[..17],
             (2, 0),
             "write",
         ),
@@ -371,12 +412,7 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
     ] {
         let mut stderr = Vec::new();
         assert_eq!(
-            emit_envelope(
-                &mut stdout,
-                &mut stderr,
-                &ordered_output::source_list(analysis),
-                0
-            ),
+            emit_envelope(&mut stdout, &mut stderr, &streamed(run), 0),
             ExitCode::from(EXIT_OUTPUT)
         );
         assert_eq!(stdout.bytes, prefix);

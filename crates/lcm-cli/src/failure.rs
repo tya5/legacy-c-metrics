@@ -85,6 +85,25 @@ impl Failure {
         }
     }
 
+    /// A storage failure: `action` failed in the `--db` file, or in the temporary
+    /// database of an analysis without `--db`, whose `path` is null.
+    pub(crate) fn storage_at(
+        db: Option<&std::path::Path>,
+        action: &str,
+        err: &dyn std::fmt::Display,
+    ) -> Self {
+        match db {
+            Some(db) => Self::storage(
+                format!("cannot {action} in {}: {err}", db.display()),
+                json!({"path": db.to_string_lossy()}),
+            ),
+            None => Self::storage(
+                format!("cannot {action} in a temporary database: {err}"),
+                json!({"path": null}),
+            ),
+        }
+    }
+
     /// A clap parse error. `--help` and `--version` never come here.
     pub(crate) fn usage(err: &clap::Error) -> Self {
         let code = if err.kind() == clap::error::ErrorKind::ArgumentConflict {

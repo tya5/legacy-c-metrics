@@ -1,13 +1,14 @@
-//! Borrowed source-list output in the legacy Value map key order.
+//! The analyze envelope, encoded from the stored snapshot one file at a time, in
+//! the key order of the former `serde_json::Value` (sorted) document (ADR-015).
 
-use crate::analyze::{Diagnostic, ListAnalysis, Location};
 use lcm_core::{
-    ConfigSnapshot, FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot,
-    Snapshot, SourceRange, ToolInfo,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot, FunctionSnapshot,
+    MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
 };
+use lcm_storage::{Error, StoredSnapshot};
 use serde::{
     Serialize, Serializer,
-    ser::{SerializeSeq, SerializeStruct},
+    ser::{Error as _, SerializeSeq, SerializeStruct},
 };
 
 struct Ordered<'a, T>(&'a T);
@@ -36,23 +37,23 @@ macro_rules! ordered {
         }
     }
 }
+ordered!(ConfigSnapshot,2,x=>{"path":x.path,"sha256":x.sha256});
 ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.engine_abi_version,"lcm_version":x.lcm_version});
-ordered!(FileSnapshot,6,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"path":x.path,"profiles":Array(&x.profiles),"values":FileValues(x)});
+ordered!(FileSnapshot,6,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"path":x.path,"profiles":Array(&x.profiles),"values":Array(&x.values)});
 ordered!(FileProfile,4,x=>{"analysis_status":x.analysis_status,"build_profile_id":x.build_profile_id,"command_hash":x.command_hash,"dependency_hash":x.dependency_hash});
 ordered!(FunctionSnapshot,6,x=>{"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
-struct Metric<'a>(&'a MetricValue, &'a str);
-impl Serialize for Metric<'_> {
+impl Serialize for Ordered<'_, MetricValue> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let Self(x, entity_id) = *self;
+        let x = self.0;
         let mut w = s.serialize_struct("MetricValue", 11)?;
         w.serialize_field("availability", &x.availability)?;
         w.serialize_field("build_profile_id", &x.build_profile_id)?;
         if let Some(denominator) = &x.denominator {
             w.serialize_field("denominator", denominator)?;
         }
-        w.serialize_field("entity_id", entity_id)?;
+        w.serialize_field("entity_id", &x.entity_id)?;
         w.serialize_field("entity_kind", &x.entity_kind)?;
         w.serialize_field("formula_version", &x.formula_version)?;
         w.serialize_field("metric_id", &x.metric_id)?;
@@ -66,18 +67,31 @@ impl Serialize for Metric<'_> {
     }
 }
 
-impl Serialize for Ordered<'_, MetricValue> {
+ordered!(DiagnosticLocation,3,x=>{"column":x.column,"line":x.line,"path":x.path});
+ordered!(Diagnostic,7,x=>{"build_profile_id":x.build_profile_id,"code":x.code,"location":x.location.as_ref().map(Ordered),"message":x.message,"path":x.path,"severity":x.severity,"source_range":x.source_range.as_ref().map(Ordered)});
+
+/// The files of the stored snapshot, each read back when its turn comes.
+struct StoredFiles<'a>(&'a StoredSnapshot);
+impl Serialize for StoredFiles<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        Metric(self.0, &self.0.entity_id).serialize(s)
+        let mut seq = s.serialize_seq(Some(self.0.file_count()))?;
+        for ordinal in 0..self.0.file_count() {
+            let file = self.0.read_file(ordinal).map_err(S::Error::custom)?;
+            seq.serialize_element(&Ordered(&file))?;
+        }
+        seq.end()
     }
 }
 
-struct FileValues<'a>(&'a FileSnapshot);
-impl Serialize for FileValues<'_> {
+/// The diagnostics of every file, in input order.
+struct StoredDiagnostics<'a>(&'a StoredSnapshot);
+impl Serialize for StoredDiagnostics<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut seq = s.serialize_seq(Some(self.0.values.len()))?;
-        for value in &self.0.values {
-            seq.serialize_element(&Metric(value, &self.0.path))?;
+        let mut seq = s.serialize_seq(None)?;
+        for ordinal in 0..self.0.file_count() {
+            for diagnostic in self.0.diagnostics_of(ordinal).map_err(S::Error::custom)? {
+                seq.serialize_element(&Ordered(&diagnostic))?;
+            }
         }
         seq.end()
     }
@@ -87,44 +101,61 @@ impl Serialize for FileValues<'_> {
 struct ResultView<'a> {
     config: Option<Ordered<'a, ConfigSnapshot>>,
     excluded_file_count: u64,
-    files: Array<'a, FileSnapshot>,
+    files: StoredFiles<'a>,
     profiles: Array<'a, ProfileSnapshot>,
     snapshot_schema_version: u32,
     tool: Ordered<'a, ToolInfo>,
 }
 
-ordered!(ConfigSnapshot,2,x=>{"path":x.path,"sha256":x.sha256});
-ordered!(Location,3,x=>{"column":x.column,"line":x.line,"path":x.path});
-ordered!(Diagnostic,7,x=>{"build_profile_id":x.build_profile_id,"code":x.code,"location":x.location.as_ref().map(Ordered),"message":x.message,"path":x.path,"severity":x.severity,"source_range":x.source_range.as_ref().map(Ordered)});
-
 #[derive(Serialize)]
 struct Envelope<'a> {
     command: &'static str,
-    diagnostics: Array<'a, Diagnostic>,
+    diagnostics: StoredDiagnostics<'a>,
     error: Option<()>,
     lcm_output_version: u32,
     result: ResultView<'a>,
     status: &'static str,
 }
 
-pub(super) fn source_list(analysis: &ListAnalysis) -> impl Serialize + '_ {
+/// The `analyze` envelope of a stored snapshot. Files and diagnostics are read
+/// from `stored` while the document is written, never collected.
+pub(super) fn analyze<'a>(
+    stored: &'a StoredSnapshot,
+    header: &'a Header,
+    complete: bool,
+) -> impl Serialize + 'a {
     Envelope {
         command: "analyze",
-        diagnostics: Array(analysis.diagnostics()),
+        diagnostics: StoredDiagnostics(stored),
         error: None,
         lcm_output_version: 1,
         result: ResultView {
-            config: analysis.config().map(Ordered),
-            excluded_file_count: analysis.excluded_file_count(),
-            files: Array(analysis.files()),
-            profiles: Array(analysis.profiles()),
+            config: header.config.as_ref().map(Ordered),
+            excluded_file_count: header.excluded_file_count,
+            files: StoredFiles(stored),
+            profiles: Array(&header.profiles),
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
-            tool: Ordered(analysis.tool()),
+            tool: Ordered(&header.tool),
         },
-        status: if analysis.completeness().is_complete() {
-            "complete"
-        } else {
-            "partial"
-        },
+        status: if complete { "complete" } else { "partial" },
+    }
+}
+
+/// What the envelope needs before its first byte: the small parts of the snapshot.
+pub(super) struct Header {
+    pub(super) profiles: Vec<ProfileSnapshot>,
+    pub(super) tool: ToolInfo,
+    config: Option<ConfigSnapshot>,
+    excluded_file_count: u64,
+}
+
+impl Header {
+    pub(super) fn read(stored: &StoredSnapshot) -> Result<Self, Error> {
+        Ok(Self {
+            profiles: stored.profiles()?,
+            tool: stored.tool()?,
+            config: stored.config()?,
+            excluded_file_count: stored.excluded_file_count()?,
+        })
     }
 }

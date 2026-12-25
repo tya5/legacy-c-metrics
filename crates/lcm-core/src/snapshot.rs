@@ -177,3 +177,35 @@ pub enum UnavailableReason {
     ToolNotInstalled,
     NotApplicable,
 }
+
+/// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと
+/// 一緒に保存される（ADR-017 版3）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub severity: DiagnosticSeverity,
+    /// 診断コード（snake_case）。入力ソースの警告とビルド構成の診断で語彙が違う。
+    pub code: String,
+    pub message: String,
+    /// 解析したファイル（ルートからの相対パス）。ビルド構成の診断も同じ。
+    pub path: String,
+    pub build_profile_id: Option<String>,
+    /// 解析したファイル自身の中を指さない診断ではnull。
+    pub source_range: Option<SourceRange>,
+    /// Clangが報告した位置（読んだヘッダーを含む）。入力ソースの警告ではnull。
+    pub location: Option<DiagnosticLocation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+}
+
+/// `path`はルート配下ならルートからの相対パス（POSIX区切り）、そうでなければ絶対パス。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagnosticLocation {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+}

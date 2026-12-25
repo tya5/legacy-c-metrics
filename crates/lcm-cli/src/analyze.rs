@@ -6,19 +6,22 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use lcm_core::{
-    AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, EntityKind, FileProfile,
-    FileSnapshot, FunctionOrigin, FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot,
-    SourceRange, ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, Diagnostic, DiagnosticLocation,
+    DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
+    MetricValue, ProfileSnapshot, Scope, SourceRange, ToolInfo, UnavailableReason,
 };
 use lcm_cpp_bridge::{
-    ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
-    EffectiveUnavailableReason, Engine, EngineFunction, Measurement, ProfileDiagnosticCode,
-    ProfileRequest, ProfileResult, ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
+    ABI_VERSION, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
+    EngineFunction, Measurement, ProfileDiagnosticCode, ProfileRequest, ProfileResult,
+    ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
 };
+use lcm_storage::SnapshotWriter;
 
 use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
 use crate::config::Excluder;
+use crate::failure::Failure;
+use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
 
@@ -49,99 +52,9 @@ impl From<AnalyzeError> for crate::failure::Failure {
     }
 }
 
-pub struct Analysis {
-    pub snapshot: Snapshot,
-    pub diagnostics: Vec<Diagnostic>,
-}
-
-// Only the list serializer may project these file metrics. Their entity IDs
-// are unallocated empty slots; output borrows the containing file's path.
-pub(super) struct ListAnalysis(Analysis);
-
-impl ListAnalysis {
-    pub(super) fn files(&self) -> &[FileSnapshot] {
-        &self.0.snapshot.files
-    }
-
-    /// The snapshot with each file value's entity ID filled in (the file's
-    /// path), for storage. Output still borrows the path, so it is unchanged.
-    pub(super) fn snapshot_with_entity_ids(&mut self) -> &Snapshot {
-        for file in &mut self.0.snapshot.files {
-            for value in &mut file.values {
-                value.entity_id.clone_from(&file.path);
-            }
-        }
-        &self.0.snapshot
-    }
-
-    pub(super) fn completeness(&self) -> Completeness {
-        Completeness::of(&self.0.snapshot)
-    }
-
-    pub(super) fn profiles(&self) -> &[ProfileSnapshot] {
-        &self.0.snapshot.profiles
-    }
-
-    /// The configuration file used and the number of files it excluded.
-    pub(super) fn set_configuration(&mut self, config: Option<ConfigSnapshot>, excluded: u64) {
-        self.0.snapshot.config = config;
-        self.0.snapshot.excluded_file_count = excluded;
-    }
-
-    pub(super) fn config(&self) -> Option<&ConfigSnapshot> {
-        self.0.snapshot.config.as_ref()
-    }
-
-    pub(super) fn excluded_file_count(&self) -> u64 {
-        self.0.snapshot.excluded_file_count
-    }
-
-    pub(super) fn tool(&self) -> &ToolInfo {
-        &self.0.snapshot.tool
-    }
-
-    pub(super) fn diagnostics(&self) -> &[Diagnostic] {
-        &self.0.diagnostics
-    }
-
-    #[cfg(test)]
-    pub(super) fn repeat_files_for_writer_test(mut self, copies: usize) -> Self {
-        let files = self.0.snapshot.files.clone();
-        for _ in 1..copies {
-            self.0.snapshot.files.extend(files.iter().cloned());
-        }
-        self
-    }
-}
-
-/// An envelope diagnostic: a source-only warning, or a build profile's
-/// diagnostic (which carries `build_profile_id`).
-#[derive(Serialize)]
-pub struct Diagnostic {
-    pub(super) severity: &'static str,
-    pub(super) code: Code,
-    pub(super) message: String,
-    /// The analyzed file (root-relative), also for a profile diagnostic.
-    pub(super) path: String,
-    pub(super) build_profile_id: Option<String>,
-    /// Null when the diagnostic does not point into the analyzed file itself.
-    pub(super) source_range: Option<SourceRange>,
-    /// Where Clang reported a profile diagnostic, a header included. Null for
-    /// source-only diagnostics, which no compiler reported.
-    pub(super) location: Option<Location>,
-}
-
-/// `path` is root-relative (POSIX) under the root, else absolute.
-#[derive(Serialize)]
-pub(super) struct Location {
-    pub(super) path: String,
-    pub(super) line: u32,
-    pub(super) column: u32,
-}
-
 /// The location of an engine diagnostic, with its path made root-relative when
 /// it lies under the root (symlinks resolved, as for the analyzed files).
-fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> Location {
+fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> DiagnosticLocation {
     let engine_path = Path::new(path);
     let relative = root.and_then(|root| {
         let resolved = engine_path.canonicalize().ok();
@@ -155,19 +68,11 @@ fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> 
             .collect::<Option<Vec<_>>>()
             .map(|parts| parts.join("/"))
     });
-    Location {
+    DiagnosticLocation {
         path: relative.unwrap_or_else(|| path.to_owned()),
         line,
         column: column.unwrap_or(1),
     }
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-pub(super) enum Code {
-    Source(DiagnosticCode),
-    Profile(ProfileCode),
-    Function(FunctionCode),
 }
 
 /// Diagnostics about one function across the build profiles.
@@ -200,13 +105,34 @@ impl From<ProfileDiagnosticCode> for ProfileCode {
     }
 }
 
-/// `files` を指定順に解析し、スナップショットを組み立てる。`input`の構成ごとに、
-/// そのデータベースにエントリのあるファイルのE/Dを出す（ADR-016）。
+/// Where the result of an analysis goes (ADR-015): the `--db` file, or a
+/// temporary database without it, whether an incomplete result is refused, and
+/// the configuration the snapshot records (ADR-023).
+#[derive(Clone, Copy)]
+pub(crate) struct Destination<'a> {
+    pub(crate) db: Option<&'a Path>,
+    pub(crate) require_complete: bool,
+    /// The configuration file used, if any.
+    pub(crate) config: Option<&'a ConfigSnapshot>,
+    /// Files its `exclude` left out of the input.
+    pub(crate) excluded_file_count: u64,
+}
+
+/// A confirmed analysis: the published snapshot, read back in input order, and
+/// the one completeness judgement over it.
+pub(crate) struct Stored {
+    pub(crate) snapshot: lcm_storage::StoredSnapshot,
+    pub(crate) completeness: Completeness,
+}
+
+/// `files` を指定順に解析し、結果を届いた順に保存して、確定したスナップショットを返す。
+/// `input`の構成ごとに、そのデータベースにエントリのあるファイルのE/Dを出す（ADR-016）。
 pub fn run(
     root: Option<&Path>,
     files: &[PathBuf],
     input: &Input,
-) -> Result<Analysis, AnalyzeError> {
+    destination: Destination,
+) -> Result<Stored, Failure> {
     let root = match root {
         Some(root) => root.to_path_buf(),
         None => std::env::current_dir().map_err(|err| AnalyzeError::Usage {
@@ -226,22 +152,46 @@ pub fn run(
     // the lexical root-relative path before the file is looked at (ADR-023): a
     // generated file that does not exist yet may still be excluded.
     let mut excluder = Excluder::new(&input.exclude);
-    let mut jobs = Vec::with_capacity(files.len());
-    for file in files {
-        if lexical_relative(&lexical_root, &root, file).is_some_and(|rel| excluder.excludes(&rel)) {
-            continue;
-        }
-        let relative = root_relative(&root, file)?;
-        let absolute = std::path::absolute(file)
-            .map_err(|err| source_path_invalid(file, "io", err.to_string()))?;
-        jobs.push(Ok((absolute, relative)));
+    let files = files
+        .iter()
+        .filter(|file| {
+            !lexical_relative(&lexical_root, &root, file).is_some_and(|rel| excluder.excludes(&rel))
+        })
+        .collect::<Vec<_>>();
+    if files.is_empty() {
+        return Err(no_files_left(excluder.excluded).into());
     }
-    if jobs.is_empty() {
-        return Err(no_files_left(excluder.excluded));
-    }
-    let mut analysis = run_jobs(jobs.into_iter(), input, Some(&root))?;
-    analysis.snapshot.excluded_file_count = excluder.excluded;
-    Ok(analysis)
+    let destination = Destination {
+        excluded_file_count: excluder.excluded,
+        ..destination
+    };
+
+    // Every path is checked before anything is analyzed or opened (agent-integration
+    // §2.3): a snapshot holds each path once (ADR-017), so a file named twice is
+    // refused like a duplicate in a source list, where it is first seen.
+    let mut first_seen = std::collections::HashMap::new();
+    let jobs = files
+        .into_iter()
+        .enumerate()
+        .map(|(index, file)| {
+            let relative = root_relative(&root, file)?;
+            if let Some(first) = first_seen.insert(relative.clone(), index) {
+                return Err(AnalyzeError::Usage {
+                    code: "duplicate_source_path",
+                    message: format!(
+                        "{relative} is named by arguments {} and {}",
+                        first + 1,
+                        index + 1
+                    ),
+                    details: json!({"position": index + 1, "first_position": first + 1}),
+                });
+            }
+            let absolute = std::path::absolute(file)
+                .map_err(|err| source_path_invalid(file, "io", err.to_string()))?;
+            Ok((absolute, relative))
+        })
+        .collect::<Result<Vec<_>, AnalyzeError>>()?;
+    run_jobs(jobs.into_iter(), input, Some(&root), destination)
 }
 
 /// `file` relative to the root, by its lexically normalized absolute path (no
@@ -270,71 +220,156 @@ pub(crate) fn no_files_left(excluded: u64) -> AnalyzeError {
     }
 }
 
-/// Execute a nonempty list of jobs in input order. The argv adapter resolves
-/// each job lazily to preserve its existing error order; the list adapter
-/// prepares every job before entering this pipeline.
+/// Execute a nonempty list of validated jobs in input order: open the database
+/// (exit 40 on failure), then analyze. Inputs are checked by the callers.
 pub(crate) fn run_jobs(
-    jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
+    jobs: impl Iterator<Item = (PathBuf, String)>,
     input: &Input,
     root: Option<&Path>,
-) -> Result<Analysis, AnalyzeError> {
+    destination: Destination,
+) -> Result<Stored, Failure> {
+    let writer = SnapshotWriter::open(destination.db)
+        .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
+    let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
     run_jobs_with(
         jobs,
         input.profiles.iter().map(|p| p.snapshot()).collect(),
-        |engine, absolute, relative| {
-            analyze_file(engine, absolute, relative, input, root, str::to_owned)
-        },
+        destination,
+        writer,
+        &Pending::new(PENDING_RESULTS),
+        |absolute, relative| analyze_file(&engine, absolute, relative, input, root),
     )
 }
 
 pub(super) fn run_list_jobs(
-    jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
-) -> Result<ListAnalysis, AnalyzeError> {
-    let no_profiles = Input::default();
-    run_jobs_with(jobs, Vec::new(), |engine, absolute, relative| {
-        analyze_file(engine, absolute, relative, &no_profiles, None, |_| {
-            String::new()
-        })
-    })
-    .map(ListAnalysis)
+    jobs: impl Iterator<Item = (PathBuf, String)>,
+    destination: Destination,
+) -> Result<Stored, Failure> {
+    run_jobs(jobs, &Input::default(), None, destination)
 }
+
+/// How many analyzed results may wait for the storage thread. Analysis stops
+/// producing at this limit, so memory does not grow with the number of files.
+const PENDING_RESULTS: usize = 4;
 
 /// One analyzed file.
-struct FileResult {
-    file: FileSnapshot,
-    diagnostics: Vec<Diagnostic>,
-    clang_version: String,
+#[derive(Clone)]
+pub(crate) struct FileResult {
+    pub(crate) file: FileSnapshot,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) clang_version: String,
 }
 
-fn run_jobs_with(
-    jobs: impl ExactSizeIterator<Item = Result<(PathBuf, String), AnalyzeError>>,
+/// A result on its way to storage, with the file's position in the input.
+pub(crate) struct Arrived {
+    pub(crate) ordinal: usize,
+    pub(crate) result: FileResult,
+}
+
+/// The storage side of the pipeline: writes each result as it arrives, in any
+/// order, and keeps only what the publication decision needs.
+pub(crate) struct Storing<'a> {
+    destination: Destination<'a>,
     profiles: Vec<ProfileSnapshot>,
-    analyze: impl Fn(&Engine, &Path, String) -> Result<FileResult, AnalyzeError>,
-) -> Result<Analysis, AnalyzeError> {
-    let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-    let mut clang_version = None;
-    let mut diagnostics = Vec::new();
-    let mut snapshots = Vec::with_capacity(jobs.len());
-    for job in jobs {
-        let (absolute, relative) = job?;
-        let result = analyze(&engine, &absolute, relative)?;
-        clang_version.get_or_insert(result.clang_version);
-        snapshots.push(result.file);
-        diagnostics.extend(result.diagnostics);
+    writer: SnapshotWriter,
+    /// The snapshot starts when its first result arrives: the tool's Clang
+    /// version is known only from an analysis.
+    started: bool,
+    completeness: Completeness,
+}
+
+impl<'a> Storing<'a> {
+    pub(crate) fn new(
+        destination: Destination<'a>,
+        profiles: Vec<ProfileSnapshot>,
+        writer: SnapshotWriter,
+    ) -> Self {
+        Self {
+            destination,
+            profiles,
+            writer,
+            started: false,
+            completeness: Completeness::default(),
+        }
     }
 
-    Ok(Analysis {
-        snapshot: Snapshot {
-            snapshot_schema_version: Snapshot::SCHEMA_VERSION,
-            // Both input adapters require a nonempty plan.
-            tool: tool_info(clang_version.expect("at least one file")),
-            profiles,
-            config: None,
-            excluded_file_count: 0,
-            files: snapshots,
+    pub(crate) fn store(&mut self, arrived: Arrived) -> Result<(), lcm_storage::Error> {
+        let Arrived { ordinal, result } = arrived;
+        if !self.started {
+            self.writer.start(
+                &tool_info(result.clang_version),
+                &self.profiles,
+                self.destination.config,
+                self.destination.excluded_file_count,
+            )?;
+            self.started = true;
+        }
+        self.completeness.observe(ordinal, &result.file);
+        self.writer
+            .write_file(ordinal, &result.file, &result.diagnostics)
+    }
+
+    /// Publish the stored results, unless `--require-complete` is not met.
+    /// Dropping `self` instead publishes nothing.
+    pub(crate) fn publish(self) -> Result<Stored, Failure> {
+        if self.destination.require_complete && !self.completeness.is_complete() {
+            return Err(Failure::incomplete(&self.completeness));
+        }
+        let snapshot = self
+            .writer
+            .publish()
+            .map_err(|err| storage_failure(self.destination, "store the snapshot", &err))?;
+        Ok(Stored {
+            snapshot,
+            completeness: self.completeness,
+        })
+    }
+}
+
+/// Analyze the jobs on this thread while another thread stores each result as it
+/// arrives (ADR-015). All jobs must succeed and `--require-complete` must hold
+/// before the snapshot is published; otherwise nothing is published and a
+/// database file created for the run is removed.
+pub(crate) fn run_jobs_with(
+    jobs: impl Iterator<Item = (PathBuf, String)>,
+    profiles: Vec<ProfileSnapshot>,
+    destination: Destination,
+    writer: SnapshotWriter,
+    pending: &Pending<Arrived>,
+    analyze: impl Fn(&Path, String) -> Result<FileResult, AnalyzeError>,
+) -> Result<Stored, Failure> {
+    let mut storing = Storing::new(destination, profiles, writer);
+    let (produced, stored) = pipelined(
+        pending,
+        |arrived| storing.store(arrived),
+        |pending| -> Result<(), AnalyzeError> {
+            for (ordinal, (absolute, relative)) in jobs.enumerate() {
+                let result = analyze(&absolute, relative)?;
+                if pending.push(Arrived { ordinal, result }).is_err() {
+                    // The storage thread failed; its error is reported.
+                    break;
+                }
+            }
+            Ok(())
         },
-        diagnostics,
-    })
+    );
+    // A storage failure came from a result before any analysis failure.
+    if let Err(err) = stored {
+        return Err(storage_failure(destination, "store the snapshot", &err));
+    }
+    produced?;
+    // Both input adapters require a nonempty plan.
+    storing.publish()
+}
+
+/// A failure of the database that holds the result: `--db`'s file, or the
+/// temporary one (whose `path` is null).
+pub(crate) fn storage_failure(
+    destination: Destination,
+    action: &str,
+    err: &lcm_storage::Error,
+) -> Failure {
+    Failure::storage_at(destination.db, action, err)
 }
 
 /// One profile's outcome for one file: the database's entry and the engine's
@@ -346,13 +381,12 @@ struct ProfileRun<'a> {
 
 /// S/P come from one engine call per file, never per profile: from the first
 /// profile with an entry, or from a source-only call when there is none.
-fn analyze_file(
+pub(crate) fn analyze_file(
     engine: &Engine,
     absolute: &Path,
     relative: String,
     input: &Input,
     root: Option<&Path>,
-    file_id: impl Fn(&str) -> String,
 ) -> Result<FileResult, AnalyzeError> {
     let fail = |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
     let mut source: Option<SourceOnlyResult> = None;
@@ -395,7 +429,7 @@ fn analyze_file(
     };
     let clang_version = source.clang_version.clone();
     let (file, diagnostics) =
-        project_source_with(relative, source, file_id, runs, root, input.profile_stats)?;
+        project_source_with(relative, source, runs, root, input.profile_stats)?;
     Ok(FileResult {
         file,
         diagnostics,
@@ -417,12 +451,11 @@ fn tool_info(clang_version: String) -> ToolInfo {
 fn project_source_with(
     relative: String,
     result: SourceOnlyResult,
-    file_id: impl Fn(&str) -> String,
     runs: Vec<ProfileRun>,
     root: Option<&Path>,
     profile_stats: bool,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
-    let file_entity = file_id(&relative);
+    let file_entity = relative.clone();
     let sloc = result
         .values
         .iter()
@@ -606,8 +639,8 @@ fn project_source_with(
         .diagnostics
         .into_iter()
         .map(|d| Diagnostic {
-            severity: "warning",
-            code: Code::Source(d.code),
+            severity: DiagnosticSeverity::Warning,
+            code: code_tag(&d.code),
             message: d.message,
             path: relative.clone(),
             build_profile_id: None,
@@ -640,10 +673,10 @@ fn project_source_with(
                 diagnostics.extend(profile.diagnostics.iter().map(|d| {
                     Diagnostic {
                         severity: match d.severity {
-                            Severity::Error => "error",
-                            Severity::Warning => "warning",
+                            Severity::Error => DiagnosticSeverity::Error,
+                            Severity::Warning => DiagnosticSeverity::Warning,
                         },
-                        code: Code::Profile(d.code.into()),
+                        code: code_tag(&ProfileCode::from(d.code)),
                         message: d.message.clone(),
                         path: relative.clone(),
                         build_profile_id: Some(run.id.to_owned()),
@@ -686,6 +719,14 @@ fn project_source_with(
         functions,
     };
     Ok((snapshot, diagnostics))
+}
+
+/// The envelope's snake_case spelling of a diagnostic code.
+fn code_tag(code: &impl Serialize) -> String {
+    match serde_json::to_value(code) {
+        Ok(serde_json::Value::String(tag)) => tag,
+        other => unreachable!("diagnostic codes serialize as strings: {other:?}"),
+    }
 }
 
 fn sha256_tag(bytes: &[u8]) -> String {
@@ -1021,8 +1062,8 @@ fn inconsistent_names(relative: &str, range: SourceRange, names: &[(&str, &str)]
         .map(|(profile, name)| format!("{profile}: {name}"))
         .collect();
     Diagnostic {
-        severity: "warning",
-        code: Code::Function(FunctionCode::InconsistentEffectiveName),
+        severity: DiagnosticSeverity::Warning,
+        code: code_tag(&FunctionCode::InconsistentEffectiveName),
         message: format!(
             "the build profiles give this function different names ({})",
             names.join(", ")

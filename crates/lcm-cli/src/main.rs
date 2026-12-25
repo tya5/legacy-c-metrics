@@ -4,6 +4,7 @@ mod completeness;
 mod config;
 mod failure;
 mod ordered_output;
+mod pending;
 mod profile_stats;
 mod report;
 mod source_list;
@@ -24,7 +25,6 @@ use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use serde_json::json;
 
-use completeness::Completeness;
 use failure::{EXIT_OUTPUT, Failure};
 
 const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
@@ -227,22 +227,16 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     )
                 });
             }
-            let mut result = analyze::run(root.as_deref(), &files, &input)?;
-            result.snapshot.config = config.as_ref().map(config_snapshot);
-            let completeness = Completeness::of(&result.snapshot);
-            gate(
-                require_complete || config.as_ref().is_some_and(|c| c.require_complete),
-                &completeness,
-            )?;
-            if let Some(db) = &db {
-                store(db, &result.snapshot)?;
-            }
-            Ok(print_envelope(
-                "analyze",
-                &result.snapshot,
-                &result.diagnostics,
-                completeness.is_complete(),
-            ))
+            let config = config.as_ref();
+            let config_record = config.map(config_snapshot);
+            let destination = analyze::Destination {
+                db: db.as_deref(),
+                require_complete: require_complete || config.is_some_and(|c| c.require_complete),
+                config: config_record.as_ref(),
+                excluded_file_count: 0,
+            };
+            let stored = analyze::run(root.as_deref(), &files, &input, destination)?;
+            print_analysis(&stored, db.as_deref())
         }
     }
 }
@@ -313,40 +307,31 @@ fn analyze_source_list(
     if jobs.is_empty() {
         return Err(analyze::no_files_left(excluded).into());
     }
-    let mut result = analyze::run_list_jobs(
+    let config_record = config.map(config_snapshot);
+    let destination = analyze::Destination {
+        db,
+        require_complete: require_complete || config.is_some_and(|c| c.require_complete),
+        config: config_record.as_ref(),
+        excluded_file_count: excluded,
+    };
+    let stored = analyze::run_list_jobs(
         jobs.into_iter()
-            .map(|job| Ok((job.path, job.display.to_string()))),
+            .map(|job| (job.path, job.display.to_string())),
+        destination,
     )?;
-    result.set_configuration(config.map(config_snapshot), excluded);
-    gate(
-        require_complete || config.is_some_and(|c| c.require_complete),
-        &result.completeness(),
-    )?;
-    if let Some(db) = db {
-        store(db, result.snapshot_with_entity_ids())?;
-    }
-    Ok(write_envelope(&ordered_output::source_list(&result), 0))
+    print_analysis(&stored, db)
 }
 
-/// ADR-006: with `--require-complete`, an incomplete result is neither stored
-/// nor printed; the command ends with exit 30 and one error envelope.
-fn gate(require_complete: bool, completeness: &Completeness) -> Result<(), Failure> {
-    if require_complete && !completeness.is_complete() {
-        return Err(Failure::incomplete(completeness));
-    }
-    Ok(())
-}
-
-/// ADR-017: append the snapshot before anything is printed.
-fn store(db: &Path, snapshot: &lcm_core::Snapshot) -> Result<(), Failure> {
-    lcm_storage::save_snapshot(db, snapshot)
-        .map(drop)
-        .map_err(|err| {
-            Failure::storage(
-                format!("cannot store the snapshot in {}: {err}", db.display()),
-                json!({"path": db.to_string_lossy()}),
-            )
-        })
+/// The `analyze` envelope of the published snapshot, read back file by file
+/// (ADR-015). A failure to read it back ends the output like a write failure:
+/// exit 40 and no second envelope.
+fn print_analysis(stored: &analyze::Stored, db: Option<&Path>) -> Result<ExitCode, Failure> {
+    let header = ordered_output::Header::read(&stored.snapshot)
+        .map_err(|err| Failure::storage_at(db, "read the stored snapshot", &err))?;
+    Ok(write_envelope(
+        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+        0,
+    ))
 }
 
 fn error_envelope(command: Option<&str>, failure: &Failure) -> serde_json::Value {
@@ -368,7 +353,7 @@ fn error_envelope(command: Option<&str>, failure: &Failure) -> serde_json::Value
 fn print_envelope(
     command: &str,
     result: &impl Serialize,
-    diagnostics: &[analyze::Diagnostic],
+    diagnostics: &[lcm_core::Diagnostic],
     complete: bool,
 ) -> ExitCode {
     write_envelope(&success_envelope(command, result, diagnostics, complete), 0)

@@ -9,7 +9,7 @@
 //! still output. The envelope `status` and `--require-complete` both use
 //! this.
 
-use lcm_core::{AnalysisStatus, Availability, MetricValue, Snapshot, UnavailableReason};
+use lcm_core::{AnalysisStatus, Availability, FileSnapshot, MetricValue, UnavailableReason};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Completeness {
@@ -18,29 +18,30 @@ pub(crate) struct Completeness {
     /// Root-relative paths of the files with such a value or a file status other
     /// than `complete`, in output order.
     pub(crate) files: Vec<String>,
+    /// The input position of each entry of `files`, so that results arriving in
+    /// any order still list their files in output order.
+    ordinals: Vec<usize>,
 }
 
 impl Completeness {
-    pub(crate) fn of(snapshot: &Snapshot) -> Self {
-        let mut found = Self::default();
-        for file in &snapshot.files {
-            let before = found.not_available + found.unknown;
-            let values = file
-                .values
-                .iter()
-                .chain(file.functions.iter().flat_map(|f| &f.values));
-            for value in values {
-                found.count(value);
-            }
-            if found.not_available + found.unknown > before
-                || file.analysis_status != AnalysisStatus::Complete
-            {
-                found.files.push(file.path.clone());
-            }
+    /// Judge the file that is `ordinal`th in the input. Files may arrive in any order.
+    pub(crate) fn observe(&mut self, ordinal: usize, file: &FileSnapshot) {
+        let before = self.not_available + self.unknown;
+        let values = file
+            .values
+            .iter()
+            .chain(file.functions.iter().flat_map(|f| &f.values));
+        for value in values {
+            self.count(value);
         }
-        found
+        if self.not_available + self.unknown > before
+            || file.analysis_status != AnalysisStatus::Complete
+        {
+            let at = self.ordinals.partition_point(|&seen| seen < ordinal);
+            self.ordinals.insert(at, ordinal);
+            self.files.insert(at, file.path.clone());
+        }
     }
-
     fn count(&mut self, value: &MetricValue) {
         if value.unavailable_reason == Some(UnavailableReason::MissingBuildProfile) {
             return;
