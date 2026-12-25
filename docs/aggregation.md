@@ -139,7 +139,7 @@ Eは構成ごとに保持する。必要な場合、明示的な`source_view`ま
 ```text
 lcm report \
   --snapshot <id> \
-  --group-by directory,build-profile,scope \
+  --group-by directory \
   --metric S_COMPLEXITY,E_COMPLEXITY,D_COMPLEXITY \
   --stats sum,max,mean,p95 \
   --profile target-a \
@@ -195,11 +195,17 @@ paths = ["src/boot/**"]
   },
   "evidence": {
     "measured_count": 6,
-    "estimated_count": 0,
-    "unknown_count": 0
-  }
+    "unknown_count": 0,
+    "not_available_count": 0,
+    "excluded_count": 1
+  },
+  "worst_profile": [
+    {"metric_id": "E_COMPLEXITY", "stat": "sum", "value": 31, "build_profile_id": "target-a"}
+  ]
 }
 ```
+
+G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`file`/`directory`/`repository`。moduleはG2）だけを書く。
 
 ## 10. 増分差分との統合
 
