@@ -99,6 +99,7 @@ macro_trace_coverage =
 
 各関数の基準点`1`も必ず一つの起源へ帰属させる。基準点の起源は関数本体の開き波括弧`{`のspelling locationで決め、解決できなければ`E_UNRESOLVED`へ置く（2026-12-24: 関数名は`##`連結でscratch bufferに置かれることがあり、同じマクロ生成関数の分類が名前の作り方で変わるため、`{`を基準にする）。
 基準点のactivationは関数定義の位置で決める。関数定義そのものが選択された条件アームの中にあれば、基準点も`selected_conditional_arm`として`E_CONDITIONAL_ACTIVE_COUNT`に数える（2026-12-24明確化）。
+ファイルの多重読み込みを防ぐinclude guard（ファイルの最初のトークンが`#ifndef X`または`#if !defined X`で始まり、それに対応する`#endif`の後にトークンがなく、Clangがそのファイルの制御マクロ（controlling macro）と認める条件グループ）は、activationの判定では条件アームとみなさない。ガードの中の点は、ほかの条件アームの中になければ`unconditional`とする（2026-12-26明確化。ADR-024でヘッダーを解析するようになり、ガードのためにヘッダー関数の全点が`E_CONDITIONAL_ACTIVE_COUNT`に入っていた）。ファイル全体を囲んでいても、制御マクロでない条件（例: `#if LWIP_TCP`）は従来どおり条件アームとする。Pの計数（`PP_BRANCH_COUNT`等）は変えない。
 
 ### 検証例
 
@@ -330,6 +331,7 @@ ambiguous_source_range
 unproven_source_structure
 unresolved_effective_structure
 unmatched_function
+translation_unit_dependent
 frontend_error
 analysis_limit_exceeded
 missing_external_evidence
