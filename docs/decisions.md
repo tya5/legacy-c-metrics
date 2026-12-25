@@ -810,3 +810,14 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - 関数・ファイルと定義の両方に値がある指標（`M_UNRESOLVED_EXPANSION_COUNT`、`MACRO_TRACE_COVERAGE`）は、`file`・`directory`・`repository`のグループでは従来どおり関数・ファイルの値だけを使い、定義の値は`macro`のグループにだけ出す（同じ点や展開を二重に数えないため）。
 - 欠損・対象集合・`evidence`・profileの行の分け方・`--worst-profile`は、ADR-021と同じ規則による。
 - これにより、ADR-026/029/030の「`lcm report`では`unsupported_aggregation`（Issue #62まで）」は、この決定の範囲で解除する。
+
+## ADR-032: マクロの品質指標（P2: 再定義・未使用・多重評価・副作用疑い）
+
+### 決定（2026-12-26、ロードマップP2「マクロ再定義、未使用マクロ、副作用・多重評価疑い」）
+
+- `M_MULTIPLE_EVALUATION_COUNT`（M、マクロ定義ごと、構成なし）: function-likeマクロの仮引数（`__VA_ARGS__`を含む）のうち、置換リストの中で2回以上展開される位置に現れるものの数。`#`と`##`の被演算子として現れる位置は展開されないので数えない。object-likeは`not_applicable`。展開前の走査で決まり、`M_PARAMETER_COUNT`と同じく仮引数リストが閉じていなければ`unknown/unproven_source_structure`。
+- `M_SIDE_EFFECT_COUNT`（M、マクロ定義ごと、構成ごと）: その定義のソース呼び出し（ADR-029の補足の集合。`#if`の中を除く）の位置のうち、2回以上展開される仮引数に対応する実引数の未展開のトークンに、代入・複合代入・`++`・`--`、または関数呼び出しの形（識別子の直後の`(`。マクロ呼び出しを含む）があるものの数。位置ごとに1回、一致規則・可否は`M_EXPANSION_TOKENS`と同じ。
+- `M_REDEFINITION_COUNT`（M、ファイル、構成ごと）: そのファイルに書かれた`#define`のうち、その構成のどれかの翻訳単位で処理された時点で、同じ名前の別の定義が有効で、置換リストが同一でなかったもの（Clangの同一性判定。`-Wmacro-redefined`の対象と同じ）の、異なる位置の数。同一の再定義（Cで許される）は数えない。可否は`PP_ACTIVE_BRANCH_COUNT`と同じ。
+- `M_UNUSED_COUNT`（M、ファイル、構成ごと）: そのファイルのマクロ定義のうち、その構成で`M_REFERENCE_COUNT`が`available`で0、かつ`defined`・`#ifdef`・`#ifndef`のどれでも調べられなかったもの（Clangがその定義を指すと示した検査がない）の数。include guardは`#ifndef`で調べられるので未使用にならない。その構成で`not_applicable`の定義は数えない。対象の定義のどれかの`M_REFERENCE_COUNT`が利用不可なら、最初のその理由で利用不可とする。
+- 集計（ADR-031）: `M_MULTIPLE_EVALUATION_COUNT`と`M_SIDE_EFFECT_COUNT`はunique-source additive（定義をファイルへsum）。`M_REDEFINITION_COUNT`と`M_UNUSED_COUNT`はdistinct setで、G1では従来どおり未対応のエラーとする。
+- この決定に含めないもの: マクロ以外のP2指標（認知複雑度、状態変更、ポインタ参照など）、副作用の型による判定（`volatile`アクセス等、P3）。
