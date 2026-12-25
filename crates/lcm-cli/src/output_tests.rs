@@ -250,10 +250,10 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         pending::Pending,
     };
     use lcm_core::{ConfigSnapshot, Diagnostic, FileSnapshot, Snapshot, ToolInfo};
-    use std::cell::RefCell;
+    use std::sync::Mutex;
 
     let engine = lcm_cpp_bridge::Engine::load().unwrap();
-    let captured = RefCell::new(Vec::new());
+    let captured = Mutex::new(Vec::new());
     // The configuration record travels with the snapshot (ADR-023).
     let config = ConfigSnapshot {
         path: "lcm.toml".into(),
@@ -267,17 +267,19 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
             require_complete: false,
             config: Some(&config),
             excluded_file_count: 2,
+            // One job at a time: the results are captured in input order.
+            jobs: 1,
         },
         lcm_storage::SnapshotWriter::open(None).unwrap(),
         &Pending::new(2),
         analyze::EachFile(|absolute: &std::path::Path, relative| {
             let result = analyze::analyze_source(&engine, absolute, relative)?;
-            captured.borrow_mut().push(result.clone());
+            captured.lock().unwrap().push(result.clone());
             Ok(result)
         }),
     )
     .unwrap();
-    let results = captured.into_inner();
+    let results = captured.into_inner().unwrap();
     let clang_version = results[0].clang_version.clone();
     let diagnostics: Vec<Diagnostic> = results
         .iter()

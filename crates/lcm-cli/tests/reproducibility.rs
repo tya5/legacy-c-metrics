@@ -1,8 +1,10 @@
 //! M2 completion condition "the target is reproducible from the same input"
 //! (product-milestones.md §5, testing.md §6): `lcm analyze` run twice on the same
 //! input writes the same stdout envelope, byte for byte, with and without `--db`,
-//! for source-only analysis and for an analysis with build profiles. The SQLite
-//! `created_at` is outside determinism (ADR-017) and is not in the envelope.
+//! for source-only analysis and for an analysis with build profiles. The same
+//! envelope comes out for any number of jobs at once (`--jobs`, NFR-004). The
+//! SQLite `created_at` is outside determinism (ADR-017) and is not in the
+//! envelope.
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
@@ -49,15 +51,19 @@ fn analyze(root: &Path, args: &[&str], db: Option<&Path>) -> Output {
     command.output().unwrap()
 }
 
-/// Two runs without `--db` and two with a fresh database each: all four stdout
-/// envelopes (and exit codes) are the same bytes, which also shows `--db` does
-/// not change the envelope (ADR-017).
+/// Runs without `--db` (twice), with a fresh database each, and with 1, 2 and 8
+/// jobs at once: all the stdout envelopes (and exit codes) are the same bytes.
+/// This also shows `--db` does not change the envelope (ADR-017).
 fn assert_reproducible(tree: &Fixture, root: &Path, args: &[&str]) -> Value {
+    let with_jobs = |jobs: &'static str| [args, &["--jobs", jobs]].concat();
     let runs = [
         analyze(root, args, None),
         analyze(root, args, None),
         analyze(root, args, Some(&tree.0.join("first.db"))),
         analyze(root, args, Some(&tree.0.join("second.db"))),
+        analyze(root, &with_jobs("1"), None),
+        analyze(root, &with_jobs("2"), None),
+        analyze(root, &with_jobs("8"), Some(&tree.0.join("third.db"))),
     ];
     let first = &runs[0];
     assert_eq!(first.status.code(), Some(0), "{first:?}");

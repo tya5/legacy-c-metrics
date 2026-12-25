@@ -13,7 +13,7 @@ use lcm_core::{
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
-    EngineFunction, EngineMacro, MacroPoints, Measurement, ProfileDiagnostic,
+    EngineFunction, EngineMacro, MacroPoints, Measurement, ProfileAnalysis, ProfileDiagnostic,
     ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus, Severity,
     SourceOnlyResult, WrittenBraces,
 };
@@ -25,6 +25,7 @@ use crate::config::Excluder;
 use crate::failure::Failure;
 use crate::headers::{self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, Verdict};
 use crate::macros::{FileMacroValues, MacroLedger, agreed_points};
+use crate::parallel::ordered;
 use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
@@ -164,6 +165,9 @@ pub(crate) struct Destination<'a> {
     /// Files its `exclude` left out of the input; those it leaves out of the
     /// files the analysis adds (ADR-024) are counted by the analysis.
     pub(crate) excluded_file_count: u64,
+    /// How many jobs (one translation unit of one build profile, or one file
+    /// without profiles) run at once. The result does not depend on it.
+    pub(crate) jobs: usize,
 }
 
 /// A confirmed analysis: the published snapshot, read back in input order, and
@@ -271,7 +275,7 @@ pub(crate) fn no_files_left(excluded: u64) -> AnalyzeError {
 /// Execute a nonempty list of validated jobs in input order: open the database
 /// (exit 40 on failure), then analyze. Inputs are checked by the callers.
 pub(crate) fn run_jobs(
-    jobs: impl Iterator<Item = (PathBuf, String)>,
+    jobs: impl Iterator<Item = (PathBuf, String)> + Send,
     input: &Input,
     root: Option<&Path>,
     destination: Destination,
@@ -291,7 +295,7 @@ pub(crate) fn run_jobs(
 }
 
 pub(super) fn run_list_jobs(
-    jobs: impl Iterator<Item = (PathBuf, String)>,
+    jobs: impl Iterator<Item = (PathBuf, String)> + Send,
     destination: Destination,
 ) -> Result<Stored, Failure> {
     run_jobs(
@@ -400,23 +404,41 @@ impl<'a> Storing<'a> {
 
 /// The analysis side of the pipeline.
 pub(crate) trait Analysis {
-    /// The result of the `ordinal`th job, or `None` when it must wait until
-    /// every job has been analyzed.
-    fn analyze(
-        &mut self,
-        ordinal: usize,
-        absolute: &Path,
-        relative: String,
-    ) -> Result<Option<FileResult>, AnalyzeError>;
-
-    /// After the `jobs` jobs: hand the results that waited, those of files the
-    /// jobs added, and the macro values to `store` (`false`: stop). Gives how
-    /// many files the jobs added that `exclude` left out.
-    fn finish(
+    /// Analyze `jobs` (the files in input order) with `workers` jobs at once,
+    /// and hand their results, those of files the jobs added, and the macro
+    /// values to `store` (`false`: stop). The results and what the jobs add
+    /// depend on the input only, never on `workers` or on how the jobs
+    /// complete (NFR-004). Gives how many files the jobs added that `exclude`
+    /// left out.
+    fn run(
         self,
-        jobs: usize,
+        jobs: impl Iterator<Item = (PathBuf, String)> + Send,
+        workers: usize,
         store: &mut dyn FnMut(Arrived) -> bool,
     ) -> Result<u64, AnalyzeError>;
+}
+
+/// Why a run of parallel jobs ended before its last job.
+enum Halt {
+    Failed(AnalyzeError),
+    /// The storage thread failed; its error is reported.
+    Stopped,
+}
+
+impl From<AnalyzeError> for Halt {
+    fn from(err: AnalyzeError) -> Self {
+        Self::Failed(err)
+    }
+}
+
+/// The end of a run of parallel jobs: `None` when every job was done, else what
+/// the analysis gives when the storage thread stopped it, `stopped`.
+fn ended(run: Result<(), Halt>, stopped: u64) -> Result<Option<u64>, AnalyzeError> {
+    match run {
+        Ok(()) => Ok(None),
+        Err(Halt::Stopped) => Ok(Some(stopped)),
+        Err(Halt::Failed(err)) => Err(err),
+    }
 }
 
 /// An analysis of each job on its own.
@@ -424,49 +446,52 @@ pub(crate) trait Analysis {
 pub(crate) struct EachFile<F>(pub(crate) F);
 
 #[cfg(test)]
-impl<F: FnMut(&Path, String) -> Result<FileResult, AnalyzeError>> Analysis for EachFile<F> {
-    fn analyze(
-        &mut self,
-        _: usize,
-        absolute: &Path,
-        relative: String,
-    ) -> Result<Option<FileResult>, AnalyzeError> {
-        (self.0)(absolute, relative).map(Some)
-    }
-
-    fn finish(self, _: usize, _: &mut dyn FnMut(Arrived) -> bool) -> Result<u64, AnalyzeError> {
-        Ok(0)
+impl<F: Fn(&Path, String) -> Result<FileResult, AnalyzeError> + Sync> Analysis for EachFile<F> {
+    fn run(
+        self,
+        jobs: impl Iterator<Item = (PathBuf, String)> + Send,
+        workers: usize,
+        store: &mut dyn FnMut(Arrived) -> bool,
+    ) -> Result<u64, AnalyzeError> {
+        let run = ordered(
+            jobs.enumerate(),
+            workers,
+            |(ordinal, (absolute, relative))| (ordinal, (self.0)(&absolute, relative)),
+            |_, (ordinal, result)| {
+                if store(Arrived::File {
+                    ordinal,
+                    result: result?,
+                }) {
+                    Ok(())
+                } else {
+                    Err(Halt::Stopped)
+                }
+            },
+        );
+        ended(run, 0).map(|_| 0)
     }
 }
 
-/// Analyze the jobs on this thread while another thread stores each result as it
-/// arrives (ADR-015). All jobs must succeed and `--require-complete` must hold
+/// Analyze the jobs on worker threads while another thread stores each result as
+/// it arrives (ADR-015). All jobs must succeed and `--require-complete` must hold
 /// before the snapshot is published; otherwise nothing is published and a
 /// database file created for the run is removed.
 pub(crate) fn run_jobs_with(
-    jobs: impl Iterator<Item = (PathBuf, String)>,
+    jobs: impl Iterator<Item = (PathBuf, String)> + Send,
     profiles: Vec<ProfileSnapshot>,
     destination: Destination,
     writer: SnapshotWriter,
     pending: &Pending<Arrived>,
-    mut analysis: impl Analysis,
+    analysis: impl Analysis,
 ) -> Result<Stored, Failure> {
     let mut storing = Storing::new(destination, profiles, writer);
     let (produced, stored) = pipelined(
         pending,
         |arrived| storing.store(arrived),
-        |pending| -> Result<u64, AnalyzeError> {
-            let mut count = 0;
-            for (ordinal, (absolute, relative)) in jobs.enumerate() {
-                count = ordinal + 1;
-                if let Some(result) = analysis.analyze(ordinal, &absolute, relative)?
-                    && pending.push(Arrived::File { ordinal, result }).is_err()
-                {
-                    // The storage thread failed; its error is reported.
-                    return Ok(0);
-                }
-            }
-            analysis.finish(count, &mut |arrived| pending.push(arrived).is_ok())
+        |pending| {
+            analysis.run(jobs, destination.jobs, &mut |arrived| {
+                pending.push(arrived).is_ok()
+            })
         },
     );
     // A storage failure came from a result before any analysis failure.
@@ -524,11 +549,135 @@ type Units<'a> = Vec<Option<(&'a Entry, ProfileResult)>>;
 /// A file's S/P with its units.
 type Analyzed<'a> = (SourceOnlyResult, Units<'a>);
 
+/// What the engine calls of an analysis need; shared by every worker.
+#[derive(Clone, Copy)]
+struct Calls<'a> {
+    engine: &'a Engine,
+    input: &'a Input,
+    root: Option<&'a Path>,
+    /// Tests: runs when a job's engine call is over, before the job is done.
+    #[cfg(test)]
+    finished: Option<&'a (dyn Fn(&Job<'a>) + Sync)>,
+}
+
+/// One engine call for an input file, and where it lies in the input.
+struct Job<'a> {
+    ordinal: usize,
+    absolute: PathBuf,
+    relative: String,
+    step: Step<'a>,
+    /// The file's last job: its result is complete once this one is merged.
+    last: bool,
+}
+
+enum Step<'a> {
+    /// The file's unit of the profile at `index`.
+    Unit { index: usize, entry: &'a Entry },
+    /// The file has no build profiles to analyze with: a source-only analysis.
+    Source,
+    /// No profile has an entry for the file: its S/P come after the units.
+    NoUnit,
+}
+
+/// What an engine call returned.
+enum Done {
+    Unit(Box<ProfileAnalysis>),
+    Source(FileResult),
+    NoUnit,
+}
+
+impl<'a> Calls<'a> {
+    /// The engine calls of the input files, one per unit, in input order.
+    fn plan(
+        self,
+        jobs: impl Iterator<Item = (PathBuf, String)> + Send,
+    ) -> impl Iterator<Item = Job<'a>> + Send {
+        jobs.enumerate()
+            .flat_map(move |(ordinal, (absolute, relative))| {
+                let mut steps: Vec<Step<'a>> = self
+                    .input
+                    .profiles
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, profile)| {
+                        profile
+                            .entry_for(&absolute)
+                            .map(|entry| Step::Unit { index, entry })
+                    })
+                    .collect();
+                if steps.is_empty() {
+                    steps.push(if self.input.profiles.is_empty() {
+                        Step::Source
+                    } else {
+                        Step::NoUnit
+                    });
+                }
+                let count = steps.len();
+                steps.into_iter().enumerate().map(move |(at, step)| Job {
+                    ordinal,
+                    absolute: absolute.clone(),
+                    relative: relative.clone(),
+                    step,
+                    last: at + 1 == count,
+                })
+            })
+    }
+
+    fn call(self, job: &Job<'a>) -> Result<Done, AnalyzeError> {
+        let done = self.engine_call(job);
+        #[cfg(test)]
+        if let Some(finished) = self.finished {
+            finished(job);
+        }
+        done
+    }
+
+    fn engine_call(self, job: &Job<'a>) -> Result<Done, AnalyzeError> {
+        match &job.step {
+            Step::Unit { index, entry } => {
+                let root = self
+                    .root
+                    .expect("an analysis with build profiles has a root");
+                self.engine
+                    .analyze_profile(&ProfileRequest {
+                        path: entry.file.clone(),
+                        directory: entry.directory.clone(),
+                        arguments: entry.arguments.clone(),
+                        system_include: self.input.profiles[*index].system_includes.clone(),
+                        root: root.to_path_buf(),
+                    })
+                    .map(|analysis| Done::Unit(Box::new(analysis)))
+                    .map_err(|err| AnalyzeError::Analysis(format!("{}: {err}", job.relative)))
+            }
+            Step::Source => {
+                analyze_source(self.engine, &job.absolute, job.relative.clone()).map(Done::Source)
+            }
+            Step::NoUnit => Ok(Done::NoUnit),
+        }
+    }
+
+    /// The file's S/P from a source-only call.
+    fn source_only(
+        self,
+        absolute: &Path,
+        relative: &str,
+    ) -> Result<SourceOnlyResult, AnalyzeError> {
+        self.engine
+            .analyze_source_only(absolute)
+            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))
+    }
+}
+
 /// The analysis of the jobs with the input's build profiles. S/P come from one
 /// engine call per file, never per profile: from the first profile with an
 /// entry, or from a source-only call when there is none.
+///
+/// The engine calls ([`Calls`]) run in parallel. Everything that depends on the
+/// order of the input happens here, on the results taken in job order: the
+/// first unit to read a header, the first reason, the first unit whose warning
+/// is kept, the macro uses (NFR-004).
 pub(crate) struct Analyzer<'a> {
-    engine: &'a Engine,
+    calls: Calls<'a>,
     input: &'a Input,
     root: Option<&'a Path>,
     headers: Headers,
@@ -540,6 +689,15 @@ pub(crate) struct Analyzer<'a> {
     waiting: Vec<Waiting<'a>>,
     /// ADR-026: what the units did with the analyzed files' macro definitions.
     ledger: MacroLedger,
+    /// The results of the units of the file whose jobs are being merged.
+    assembling: Assembling<'a>,
+}
+
+/// The file's S/P and its units so far, by profile.
+#[derive(Default)]
+struct Assembling<'a> {
+    source: Option<SourceOnlyResult>,
+    units: Units<'a>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -550,7 +708,13 @@ impl<'a> Analyzer<'a> {
         excluder: Excluder<'a>,
     ) -> Self {
         Self {
-            engine,
+            calls: Calls {
+                engine,
+                input,
+                root,
+                #[cfg(test)]
+                finished: None,
+            },
             input,
             root,
             headers: Headers::new(input.profiles.len()),
@@ -565,89 +729,104 @@ impl<'a> Analyzer<'a> {
                     .map(|profile| profile.id.clone())
                     .collect(),
             ),
+            assembling: Assembling::default(),
         }
     }
 
-    /// The results of the file's entries; their units' header observations
-    /// are merged here.
-    fn units(
+    /// Tests: `finished` runs when each job's engine call is over.
+    #[cfg(test)]
+    fn with_finished(mut self, finished: &'a (dyn Fn(&Job<'a>) + Sync)) -> Self {
+        self.calls.finished = Some(finished);
+        self
+    }
+
+    /// Take the result of one engine call, in input order. Gives the file's
+    /// result when this was its last call and it does not wait.
+    fn merge(&mut self, job: Job<'a>, done: Done) -> Result<Option<FileResult>, AnalyzeError> {
+        let Job {
+            ordinal,
+            absolute,
+            relative,
+            step,
+            last,
+        } = job;
+        match (step, done) {
+            (Step::Source, Done::Source(result)) => return Ok(Some(result)),
+            (Step::Unit { index, entry }, Done::Unit(analysis)) => {
+                self.observe_unit(ordinal, &relative, index, entry, *analysis)?;
+            }
+            (Step::NoUnit, Done::NoUnit) => {}
+            _ => unreachable!("a call returns the result of its own step"),
+        }
+        if !last {
+            return Ok(None);
+        }
+        self.jobs.insert(relative.clone());
+        let Assembling { source, mut units } = std::mem::take(&mut self.assembling);
+        units.resize_with(self.input.profiles.len(), || None);
+        let analyzed = source.map(|source| (source, units));
+        if !analyzed
+            .as_ref()
+            .is_some_and(|(_, units)| units.iter().all(Option::is_some))
+        {
+            self.waiting.push(Waiting {
+                ordinal,
+                absolute,
+                relative,
+                analyzed,
+            });
+            return Ok(None);
+        }
+        let (source, units) = analyzed.expect("a unit in every profile comes with S/P");
+        let runs = self.runs(units, None);
+        self.project(ordinal, relative, source, runs).map(Some)
+    }
+
+    /// One unit's result: its header observations are merged here.
+    fn observe_unit(
         &mut self,
         ordinal: usize,
-        absolute: &Path,
         relative: &str,
-    ) -> Result<Option<Analyzed<'a>>, AnalyzeError> {
+        index: usize,
+        entry: &'a Entry,
+        mut analysis: ProfileAnalysis,
+    ) -> Result<(), AnalyzeError> {
         let fail =
             |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
-        let mut source: Option<SourceOnlyResult> = None;
-        let mut units = Vec::with_capacity(self.input.profiles.len());
-        for (index, profile) in self.input.profiles.iter().enumerate() {
-            let Some(entry) = profile.entry_for(absolute) else {
-                units.push(None);
-                continue;
-            };
-            let root = self
-                .root
-                .expect("an analysis with build profiles has a root");
-            let mut analysis = self
-                .engine
-                .analyze_profile(&ProfileRequest {
-                    path: entry.file.clone(),
-                    directory: entry.directory.clone(),
-                    arguments: entry.arguments.clone(),
-                    system_include: profile.system_includes.clone(),
-                    root: root.to_path_buf(),
-                })
-                .map_err(|err| fail(&err))?;
-            // Units are analyzed in input order, also those whose result waits.
-            self.warnings.drop_repeated(
-                self.root,
-                index,
-                &entry.file,
-                &mut analysis.profile.diagnostics,
-            );
-            match &source {
-                None => source = Some(analysis.source),
-                Some(first) if *first == analysis.source => {}
-                Some(_) => {
-                    return Err(fail(
-                        &"profiles disagree on the file's S/P (the engine must not depend on the profile)",
-                    ));
-                }
+        let root = self
+            .root
+            .expect("an analysis with build profiles has a root");
+        // Units are merged in input order, also those whose result waits.
+        self.warnings.drop_repeated(
+            self.root,
+            index,
+            &entry.file,
+            &mut analysis.profile.diagnostics,
+        );
+        match &self.assembling.source {
+            None => self.assembling.source = Some(analysis.source),
+            Some(first) if *first == analysis.source => {}
+            Some(_) => {
+                return Err(fail(
+                    &"profiles disagree on the file's S/P (the engine must not depend on the profile)",
+                ));
             }
-            let unit_withheld = withheld(&analysis.profile)?;
-            self.observe_macros(root, index, relative, &mut analysis.profile, unit_withheld)
-                .map_err(|err| fail(&err))?;
-            let headers = std::mem::take(&mut analysis.profile.headers);
-            let unit = headers::Unit {
-                ordinal,
-                path: relative,
-                status: analysis.profile.status,
-                withheld: unit_withheld,
-            };
-            self.headers.observe(root, index, &unit, headers)?;
-            units.push(Some((entry, analysis.profile)));
         }
-        Ok(source.map(|source| (source, units)))
-    }
-
-    /// The file's S/P from a source-only call; when units read the file, the
-    /// bytes must be the ones they read.
-    fn source_only(
-        &self,
-        absolute: &Path,
-        relative: &str,
-        read: Option<&str>,
-    ) -> Result<SourceOnlyResult, AnalyzeError> {
-        let source = self
-            .engine
-            .analyze_source_only(absolute)
-            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
-        if read.is_some_and(|sha256| sha256 != source.input_hash) {
-            return Err(AnalyzeError::Analysis(format!(
-                "{relative} changed during the analysis"
-            )));
-        }
-        Ok(source)
+        let unit_withheld = withheld(&analysis.profile)?;
+        self.observe_macros(root, index, relative, &mut analysis.profile, unit_withheld)
+            .map_err(|err| fail(&err))?;
+        let headers = std::mem::take(&mut analysis.profile.headers);
+        let unit = headers::Unit {
+            ordinal,
+            path: relative,
+            status: analysis.profile.status,
+            withheld: unit_withheld,
+        };
+        self.headers.observe(root, index, &unit, headers)?;
+        // The profiles between the last unit and this one have no entry.
+        self.assembling.units.resize_with(index, || None);
+        self.assembling.units.push(Some((entry, analysis.profile)));
+        Ok(())
     }
 
     /// ADR-026: number the unit's analyzed files (the unit's own file, then
@@ -807,70 +986,91 @@ impl<'a> Analyzer<'a> {
 }
 
 impl Analysis for Analyzer<'_> {
-    fn analyze(
-        &mut self,
-        ordinal: usize,
-        absolute: &Path,
-        relative: String,
-    ) -> Result<Option<FileResult>, AnalyzeError> {
-        self.jobs.insert(relative.clone());
-        let analyzed = self.units(ordinal, absolute, &relative)?;
-        let units_everywhere = analyzed
-            .as_ref()
-            .is_some_and(|(_, units)| units.iter().all(Option::is_some));
-        if !self.input.profiles.is_empty() && !units_everywhere {
-            self.waiting.push(Waiting {
-                ordinal,
-                absolute: absolute.to_path_buf(),
-                relative,
-                analyzed,
-            });
-            return Ok(None);
-        }
-        match analyzed {
-            Some((source, units)) => {
-                let runs = self.runs(units, None);
-                self.project(ordinal, relative, source, runs).map(Some)
-            }
-            None => analyze_source(self.engine, absolute, relative).map(Some),
+    fn run(
+        mut self,
+        jobs: impl Iterator<Item = (PathBuf, String)> + Send,
+        workers: usize,
+        store: &mut dyn FnMut(Arrived) -> bool,
+    ) -> Result<u64, AnalyzeError> {
+        let calls = self.calls;
+        let mut files = 0;
+        let run = ordered(
+            calls.plan(jobs),
+            workers,
+            |job| {
+                let done = calls.call(&job);
+                (job, done)
+            },
+            |_, (job, done)| {
+                let ordinal = job.ordinal;
+                files = ordinal + 1;
+                if let Some(result) = self.merge(job, done?)?
+                    && !store(Arrived::File { ordinal, result })
+                {
+                    return Err(Halt::Stopped);
+                }
+                Ok(())
+            },
+        );
+        match ended(run, 0)? {
+            Some(stopped) => Ok(stopped),
+            None => self.finish(files, workers, store),
         }
     }
+}
 
-    /// The waiting input files in input order, then the files the units read
-    /// that are neither jobs nor excluded, by path, after the jobs (ADR-024).
+impl<'a> Analyzer<'a> {
+    /// After the `jobs` jobs: the waiting input files in input order, then the
+    /// files the units read that are neither jobs nor excluded, by path, after
+    /// the jobs (ADR-024); then the macro values.
     fn finish(
         mut self,
         jobs: usize,
+        workers: usize,
         store: &mut dyn FnMut(Arrived) -> bool,
     ) -> Result<u64, AnalyzeError> {
+        let calls = self.calls;
+        let profiles = self.input.profiles.len();
         let mut headers = std::mem::replace(&mut self.headers, Headers::new(0));
-        for waiting in std::mem::take(&mut self.waiting) {
-            let read = headers.take(&waiting.relative);
-            let (source, units) = match waiting.analyzed {
-                Some((source, units)) => (source, units),
-                None => (
-                    self.source_only(
-                        &waiting.absolute,
-                        &waiting.relative,
-                        read.as_ref().map(|header| header.sha256.as_str()),
-                    )?,
-                    (0..self.input.profiles.len()).map(|_| None).collect(),
-                ),
-            };
-            if let Some(header) = &read
-                && header.sha256 != source.input_hash
-            {
-                return Err(AnalyzeError::Analysis(format!(
-                    "{} changed during the analysis",
-                    waiting.relative
-                )));
-            }
-            let runs = self.runs(units, read);
-            let ordinal = waiting.ordinal;
-            let result = self.project(ordinal, waiting.relative, source, runs)?;
-            if !store(Arrived::File { ordinal, result }) {
-                return Ok(0);
-            }
+        let waiting = std::mem::take(&mut self.waiting);
+        let run = ordered(
+            waiting.into_iter(),
+            workers,
+            // A file without any unit is analyzed source-only.
+            |waiting: Waiting<'a>| {
+                let called = waiting
+                    .analyzed
+                    .is_none()
+                    .then(|| calls.source_only(&waiting.absolute, &waiting.relative));
+                (waiting, called)
+            },
+            |_, (waiting, called)| {
+                let read = headers.take(&waiting.relative);
+                let (source, units) = match (waiting.analyzed, called) {
+                    (Some(analyzed), _) => analyzed,
+                    (None, Some(source)) => (source?, (0..profiles).map(|_| None).collect()),
+                    (None, None) => unreachable!("a file without units is analyzed source-only"),
+                };
+                if let Some(header) = &read
+                    && header.sha256 != source.input_hash
+                {
+                    return Err(Halt::from(AnalyzeError::Analysis(format!(
+                        "{} changed during the analysis",
+                        waiting.relative
+                    ))));
+                }
+                let runs = self.runs(units, read);
+                let ordinal = waiting.ordinal;
+                let result = self.project(ordinal, waiting.relative, source, runs)?;
+                if store(Arrived::File { ordinal, result }) {
+                    Ok(())
+                } else {
+                    Err(Halt::Stopped)
+                }
+            },
+        );
+        if let Some(stopped) = ended(run, 0)? {
+            return Ok(stopped);
         }
         // A job that is a unit in every profile keeps its own E.
         for job in &self.jobs {
@@ -885,21 +1085,36 @@ impl Analysis for Analyzer<'_> {
             .filter(|(relative, _)| !self.excluder.excludes(relative))
             .collect::<Vec<_>>();
         let added_excluded = self.excluder.count() - input_excluded;
-        for (ordinal, (relative, header)) in (jobs..).zip(added) {
-            let source =
-                self.source_only(&root.join(&relative), &relative, Some(&header.sha256))?;
-            let units = (0..self.input.profiles.len()).map(|_| None).collect();
-            let runs = self.runs(units, Some(header));
-            let result = self.project(ordinal, relative, source, runs)?;
-            if !store(Arrived::File { ordinal, result }) {
-                return Ok(added_excluded);
-            }
+        let run = ordered(
+            added.into_iter().zip(jobs..),
+            workers,
+            |((relative, header), ordinal)| {
+                let source = calls.source_only(&root.join(&relative), &relative);
+                (relative, header, ordinal, source)
+            },
+            |_, (relative, header, ordinal, source)| {
+                let source = source?;
+                if header.sha256 != source.input_hash {
+                    return Err(Halt::from(AnalyzeError::Analysis(format!(
+                        "{relative} changed during the analysis"
+                    ))));
+                }
+                let units = (0..profiles).map(|_| None).collect();
+                let runs = self.runs(units, Some(header));
+                let result = self.project(ordinal, relative, source, runs)?;
+                if store(Arrived::File { ordinal, result }) {
+                    Ok(())
+                } else {
+                    Err(Halt::Stopped)
+                }
+            },
+        );
+        if let Some(stopped) = ended(run, added_excluded)? {
+            return Ok(stopped);
         }
         self.store_macros(added_excluded, store)
     }
-}
 
-impl Analyzer<'_> {
     /// Hand every stored file's macro values to `store`, once every unit has
     /// been analyzed (ADR-026); gives `added_excluded` back.
     fn store_macros(

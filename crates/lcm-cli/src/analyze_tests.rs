@@ -182,6 +182,7 @@ const TEMPORARY: Destination = Destination {
     require_complete: false,
     config: None,
     excluded_file_count: 0,
+    jobs: 1,
 };
 
 /// The envelope bytes of results that arrived in `order` (indexes into `results`).
@@ -273,6 +274,7 @@ fn no_snapshot_is_published_unless_every_job_and_the_gate_succeed() {
         require_complete: true,
         config: None,
         excluded_file_count: 0,
+        jobs: 1,
     };
     let paths = ["a.c", "b.c", "c.c", "d.c"];
 
@@ -363,4 +365,138 @@ fn a_repeated_header_warning_stays_with_the_first_unit_and_errors_stay_with_each
         ]
     );
     assert_eq!(kept(&mut warnings, 1, "/p/b.c"), all("/p/b.c"));
+}
+
+/// The envelope bytes of a stored snapshot.
+fn bytes_of(stored: &super::Stored) -> Vec<u8> {
+    let header = ordered_output::Header::read(&stored.snapshot).unwrap();
+    let mut bytes = Vec::new();
+    crate::write_document(
+        &mut bytes,
+        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+    )
+    .unwrap();
+    bytes
+}
+
+/// NFR-004 / testing.md §8: the output does not depend on how many jobs run at
+/// once or in which order they complete. The units of the macro fixture
+/// (`tests/fixtures/c/macros`: three profiles, `main.c` in all of them, `one.c`
+/// and `two.c` in one, sharing headers, one profile failing in its frontend)
+/// are forced to complete in the reverse of their order; everything that
+/// depends on the input order (the units that read a header, the first reason,
+/// the first unit whose header warning stays, the macro uses) still comes out
+/// as it does with one job at a time.
+#[test]
+fn output_is_the_same_whatever_order_the_units_complete_in() {
+    use std::sync::{Condvar, Mutex};
+
+    use super::Analyzer;
+    use crate::compile_commands::Input;
+    use crate::config::Excluder;
+
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c/macros/project");
+    let tree = Fixture::new();
+    let database = |name: &str, entries: &[(&str, &[&str])]| {
+        let entries: Vec<Value> = entries
+            .iter()
+            .map(|(file, argv)| {
+                json!({"directory": project.to_str().unwrap(), "file": file, "arguments": argv})
+            })
+            .collect();
+        let path = tree.write(
+            &format!("{name}/compile_commands.json"),
+            serde_json::to_string(&entries).unwrap().as_bytes(),
+        );
+        format!("{name}={}", path.to_str().unwrap())
+    };
+    let main = |extra: &[&'static str]| {
+        let mut argv = vec!["clang"];
+        argv.extend(extra);
+        argv.extend(["-DCMD=1", "-Iinclude", "-I../outside", "-c", "main.c"]);
+        argv
+    };
+    let specs = [
+        database(
+            "wide",
+            &[
+                ("main.c", &main(&["-DWIDE"])),
+                ("one.c", &["clang", "-c", "one.c"]),
+                ("two.c", &["clang", "-c", "two.c"]),
+            ],
+        ),
+        database("narrow", &[("main.c", &main(&[]))]),
+        database("broken", &[("main.c", &main(&["-DBROKEN"]))]),
+    ];
+    let input = Input::load(&specs, &[]).unwrap();
+    let engine = Engine::load().unwrap();
+    let jobs = || {
+        ["main.c", "one.c", "two.c"]
+            .map(|file| (project.join(file), file.to_owned()))
+            .into_iter()
+    };
+    let run = |workers: usize, finished: Option<&(dyn Fn(&super::Job) + Sync)>| {
+        let destination = Destination {
+            jobs: workers,
+            ..TEMPORARY
+        };
+        let analyzer = Analyzer::new(&engine, &input, Some(&project), Excluder::new(&[]));
+        let analyzer = match finished {
+            Some(finished) => analyzer.with_finished(finished),
+            None => analyzer,
+        };
+        run_jobs_with(
+            jobs(),
+            input
+                .profiles
+                .iter()
+                .map(|profile| profile.snapshot())
+                .collect(),
+            destination,
+            SnapshotWriter::open(None).unwrap(),
+            &Pending::new(2),
+            analyzer,
+        )
+        .unwrap()
+    };
+    let one_at_a_time = bytes_of(&run(1, None));
+
+    // The five units, in input order: main.c in three profiles, one.c, two.c.
+    const UNITS: usize = 5;
+    let position = |job: &super::Job| match (job.ordinal, &job.step) {
+        (0, super::Step::Unit { index, .. }) => *index,
+        (1, _) => 3,
+        _ => 4,
+    };
+    let gates: Vec<(Mutex<bool>, Condvar)> = (0..UNITS)
+        .map(|_| (Mutex::new(false), Condvar::new()))
+        .collect();
+    let completed = Mutex::new(Vec::new());
+    // Each unit completes after the next one: the last first, the first last.
+    let reversed = |job: &super::Job| {
+        let at = position(job);
+        if at + 1 < UNITS {
+            let (done, changed) = &gates[at + 1];
+            let mut done = done.lock().unwrap();
+            while !*done {
+                done = changed.wait(done).unwrap();
+            }
+        }
+        completed.lock().unwrap().push(at);
+        let (done, changed) = &gates[at];
+        *done.lock().unwrap() = true;
+        changed.notify_all();
+    };
+    let all_at_once = bytes_of(&run(UNITS, Some(&reversed)));
+    assert_eq!(completed.into_inner().unwrap(), [4, 3, 2, 1, 0]);
+    assert!(
+        all_at_once == one_at_a_time,
+        "the completion order changed the output"
+    );
+    let text = String::from_utf8(one_at_a_time).unwrap();
+    assert!(text.contains("frontend_error"), "the broken profile fails");
 }

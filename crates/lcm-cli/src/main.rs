@@ -6,6 +6,7 @@ mod failure;
 mod headers;
 mod macros;
 mod ordered_output;
+mod parallel;
 mod pending;
 mod profile_stats;
 mod report;
@@ -20,6 +21,7 @@ mod output_tests;
 mod capture_fixture;
 
 use std::io::{BufWriter, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -30,6 +32,9 @@ use serde_json::json;
 use failure::{EXIT_OUTPUT, Failure};
 
 const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
+
+/// How many jobs `lcm analyze` runs at once without `--jobs`.
+const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::MIN;
 
 #[derive(Parser)]
 #[command(name = "lcm", version, about = "legacy-c-metrics")]
@@ -91,6 +96,10 @@ enum Command {
         /// not_availableまたはunknownの値が一つでもあれば、公開・出力せず終了30にする
         #[arg(long)]
         require_complete: bool,
+        /// 同時に走らせるジョブ（翻訳単位×ビルド構成、構成なしならファイル）の数。
+        /// 結果はこの値に依らない
+        #[arg(long, value_name = "N", default_value_t = DEFAULT_JOBS)]
+        jobs: NonZeroUsize,
         /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
@@ -157,6 +166,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             source_list: Some(list),
             db,
             require_complete,
+            jobs,
             ..
         } => {
             let config = config::load(config.as_deref(), root.as_deref())?;
@@ -165,6 +175,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 &list,
                 db.as_deref(),
                 require_complete,
+                jobs.get(),
                 config.as_ref(),
             )
         }
@@ -177,6 +188,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             system_include,
             profile_stats,
             require_complete,
+            jobs,
             db,
         } => {
             let config = config::load(config.as_deref(), root.as_deref())?;
@@ -236,6 +248,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 require_complete: require_complete || config.is_some_and(|c| c.require_complete),
                 config: config_record.as_ref(),
                 excluded_file_count: 0,
+                jobs: jobs.get(),
             };
             let stored = analyze::run(root.as_deref(), &files, &input, destination)?;
             print_analysis(&stored, db.as_deref())
@@ -301,6 +314,7 @@ fn analyze_source_list(
     list: &Path,
     db: Option<&Path>,
     require_complete: bool,
+    workers: usize,
     config: Option<&config::Config>,
 ) -> Result<ExitCode, Failure> {
     let mut excluder = config::Excluder::new(config.map_or(&[][..], |c| c.exclude.as_slice()));
@@ -315,12 +329,13 @@ fn analyze_source_list(
         require_complete: require_complete || config.is_some_and(|c| c.require_complete),
         config: config_record.as_ref(),
         excluded_file_count: excluded,
+        jobs: workers,
     };
-    let stored = analyze::run_list_jobs(
-        jobs.into_iter()
-            .map(|job| (job.path, job.display.to_string())),
-        destination,
-    )?;
+    let jobs = jobs
+        .into_iter()
+        .map(|job| (job.path, job.display.to_string()))
+        .collect::<Vec<_>>();
+    let stored = analyze::run_list_jobs(jobs.into_iter(), destination)?;
     print_analysis(&stored, db)
 }
 

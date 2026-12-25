@@ -385,3 +385,20 @@ fn retired_profile_input_option_is_not_exposed_by_the_cli() {
     assert_eq!(rejected.status.code(), Some(10));
     assert!(!rejected.stderr.is_empty());
 }
+
+/// `--jobs` takes a positive number (a usage error otherwise, exit 10, one error
+/// envelope); the value does not change the result.
+#[test]
+fn jobs_must_be_a_positive_number() {
+    for bad in ["0", "-1", "many", ""] {
+        let output = analyze(&["--jobs", bad, "crlf.c"]);
+        assert_eq!(output.status.code(), Some(10), "--jobs {bad:?}: {output:?}");
+        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(envelope["status"], "error");
+        assert_eq!(envelope["error"]["code"], "usage_error");
+    }
+    let sequential = analyze(&["--jobs", "1", "crlf.c"]);
+    let parallel = analyze(&["--jobs", "3", "crlf.c"]);
+    assert_eq!(sequential.status.code(), Some(0), "{sequential:?}");
+    assert!(sequential.stdout == parallel.stdout);
+}
