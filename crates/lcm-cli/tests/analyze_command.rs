@@ -203,7 +203,10 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "E_UNRESOLVED",
         "E_CONDITIONAL_ACTIVE_COUNT",
         "D_COMPLEXITY",
+        "MACRO_TRACE_COVERAGE",
     ];
+    // Per file and profile, beside the file's S/P values.
+    let file_effective = ["M_UNRESOLVED_EXPANSION_COUNT"];
     // Cross-profile statistics are output only on request (--profile-stats).
     let statistics = [
         "E_MAX",
@@ -215,10 +218,15 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "D_NEGATIVE_COUNT",
     ];
     assert!(effective.iter().all(|id| implemented.contains(*id)));
+    assert!(file_effective.iter().all(|id| implemented.contains(*id)));
     assert!(statistics.iter().all(|id| implemented.contains(*id)));
     let source_only: BTreeSet<String> = implemented
         .iter()
-        .filter(|id| !effective.contains(&id.as_str()) && !statistics.contains(&id.as_str()))
+        .filter(|id| {
+            !effective.contains(&id.as_str())
+                && !file_effective.contains(&id.as_str())
+                && !statistics.contains(&id.as_str())
+        })
         .cloned()
         .collect();
     assert_eq!(emitted, source_only);
@@ -239,6 +247,14 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     ]);
     let file = &profiled["result"]["files"][0];
     let mut all = emitted.clone();
+    for value in file["values"].as_array().unwrap() {
+        let id = value["metric_id"].as_str().unwrap();
+        if file_effective.contains(&id) {
+            assert_eq!(value["scope"], "E");
+            assert_eq!(value["build_profile_id"], "p");
+            all.insert(id.to_owned());
+        }
+    }
     for function in file["functions"].as_array().unwrap() {
         for value in function["values"].as_array().unwrap() {
             let id = value["metric_id"].as_str().unwrap();

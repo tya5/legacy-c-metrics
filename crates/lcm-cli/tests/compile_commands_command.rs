@@ -100,7 +100,13 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     assert_eq!(paths(&json), ["a.c", "b.c", "c.c"]);
     for file in json["result"]["files"].as_array().unwrap() {
         for value in file["values"].as_array().unwrap() {
-            assert_eq!(value["build_profile_id"], Value::Null);
+            // S/P do not depend on a profile; the unresolved expansions are the
+            // profile's own (one record per profile).
+            if value["metric_id"] == "M_UNRESOLVED_EXPANSION_COUNT" {
+                assert!(value["build_profile_id"].is_string());
+            } else {
+                assert_eq!(value["build_profile_id"], Value::Null);
+            }
         }
     }
 }

@@ -879,7 +879,7 @@
       "definition": "展開元・展開先のソース位置対応を確定できないマクロ展開数",
       "formula_version": "M_UNRESOLVED_EXPANSION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "MACRO_TRACE_COVERAGE",
@@ -893,7 +893,7 @@
       "definition": "resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002）",
       "formula_version": "MACRO_TRACE_COVERAGE/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_UNUSED_COUNT",

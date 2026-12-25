@@ -505,6 +505,9 @@ fn project_source_with(
             reading,
         )?);
     }
+    for run in &runs {
+        values.push(unresolved_expansion_count(run, &file_entity)?);
+    }
     let mut functions = functions;
     for run in &runs {
         let Some((_, profile)) = &run.analyzed else {
@@ -676,7 +679,7 @@ fn effective_values(
     effective: Option<&EffectiveMeasurement>,
     s: Option<&Measurement>,
 ) -> Result<Vec<MetricValue>, AnalyzeError> {
-    let (counts, e_unavailable) = match effective {
+    let (counted, e_unavailable) = match effective {
         None => (
             None,
             Some((
@@ -691,16 +694,19 @@ fn effective_values(
             builtin_or_generated,
             unresolved,
             conditional_active,
-            macro_trace_coverage: _,
+            macro_trace_coverage,
         }) => (
-            Some([
-                *total,
-                *source,
-                *macro_body,
-                *builtin_or_generated,
-                *unresolved,
-                *conditional_active,
-            ]),
+            Some((
+                [
+                    *total,
+                    *source,
+                    *macro_body,
+                    *builtin_or_generated,
+                    *unresolved,
+                    *conditional_active,
+                ],
+                *macro_trace_coverage,
+            )),
             None,
         ),
         Some(EffectiveMeasurement::Unavailable { reason }) => (None, Some(unavailable(*reason))),
@@ -713,6 +719,7 @@ fn effective_values(
         "E_UNRESOLVED",
         "E_CONDITIONAL_ACTIVE_COUNT",
     ];
+    let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {
         (Some(counts), _) => Outcome::Value(counts[i]),
         (None, Some((availability, reason))) => Outcome::Unavailable(availability, reason),
@@ -749,7 +756,85 @@ fn effective_values(
             reading_of(d),
         )?);
     }
+    // ADR-002 追跡率: a ratio of the profile's points; null when it has no
+    // denominator. Where E is unavailable, so is the coverage, for the same reason.
+    let coverage = match (counted, e_unavailable) {
+        (Some((_, Some(ratio))), _) => {
+            let value =
+                serde_json::Number::from_f64(ratio.numerator as f64 / ratio.denominator as f64)
+                    .ok_or_else(|| {
+                        AnalyzeError::Analysis(
+                            "engine returned a macro trace coverage without a denominator".into(),
+                        )
+                    })?;
+            Reading {
+                numerator: Some(ratio.numerator),
+                denominator: Some(ratio.denominator),
+                ..Reading::available(value)
+            }
+        }
+        (Some((_, None)), _) => Reading::empty(),
+        (None, Some((availability, reason))) => Reading::unavailable(availability, reason),
+        (None, None) => unreachable!("E is either counted or unavailable"),
+    };
+    values.push(build_metric(
+        "MACRO_TRACE_COVERAGE",
+        Scope::E,
+        EntityKind::Function,
+        entity_id,
+        Some(profile_id),
+        coverage,
+    )?);
     Ok(values)
+}
+
+/// `M_UNRESOLVED_EXPANSION_COUNT` of one file in one profile. Where an error
+/// withheld E the engine has no count: the profile's error is the reason.
+fn unresolved_expansion_count(
+    run: &ProfileRun,
+    file_entity: &str,
+) -> Result<MetricValue, AnalyzeError> {
+    let reading = match &run.analyzed {
+        None => Reading::unavailable(
+            Availability::NotAvailable,
+            UnavailableReason::MissingBuildProfile,
+        ),
+        Some((_, profile)) => match profile.unresolved_expansion_count {
+            Some(count) => reading_of(Outcome::Value(count)),
+            None => {
+                let reason = profile
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.severity == Severity::Error)
+                    .and_then(|d| match d.code {
+                        ProfileDiagnosticCode::MissingHeader => {
+                            Some(UnavailableReason::MissingHeader)
+                        }
+                        ProfileDiagnosticCode::UnsupportedCompilerFlag => {
+                            Some(UnavailableReason::UnsupportedCompilerFlag)
+                        }
+                        ProfileDiagnosticCode::FrontendError => {
+                            Some(UnavailableReason::FrontendError)
+                        }
+                        ProfileDiagnosticCode::UnresolvedOrigin => None,
+                    })
+                    .ok_or_else(|| {
+                        AnalyzeError::Analysis(
+                            "engine returned no unresolved expansion count without an error".into(),
+                        )
+                    })?;
+                Reading::unavailable(Availability::NotAvailable, reason)
+            }
+        },
+    };
+    build_metric(
+        "M_UNRESOLVED_EXPANSION_COUNT",
+        Scope::E,
+        EntityKind::File,
+        file_entity,
+        Some(run.id),
+        reading,
+    )
 }
 
 /// ADR-016 値: a skipped arm is `not_applicable`; an unmatched or unresolved

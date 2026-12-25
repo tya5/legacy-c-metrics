@@ -414,7 +414,9 @@ fn macro_generated_functions_are_effective_only_records() {
             .iter()
             .map(|v| v["metric_id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, &METRICS[..6], "E values only");
+        let mut expected_ids = METRICS[..6].to_vec();
+        expected_ids.push("MACRO_TRACE_COVERAGE");
+        assert_eq!(ids, expected_ids, "E values only");
         assert!(
             function["id"]
                 .as_str()
@@ -428,6 +430,12 @@ fn macro_generated_functions_are_effective_only_records() {
             _ => [Some(1), Some(1), Some(0), Some(0), Some(0), Some(0)],
         };
         assert_eq!(values_of(function, "p"), expected);
+        // open_macro's base point is macro_body: 1/1; close_macro has no macro point.
+        let coverage = match function["name"].as_str().unwrap() {
+            "open_macro" => ratio(Some((1, 1))),
+            _ => ratio(None),
+        };
+        assert_eq!(coverage_of(function, "p"), coverage);
     }
 }
 
@@ -436,9 +444,213 @@ fn values_of(function: &Value, profile: &str) -> Vec<Option<i64>> {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|v| v["build_profile_id"] == profile)
+        .filter(|v| v["build_profile_id"] == profile && v["metric_id"] != "MACRO_TRACE_COVERAGE")
         .map(|v| v["value"].as_i64())
         .collect()
+}
+
+/// A MACRO_TRACE_COVERAGE record: (value, numerator, denominator, availability, reason).
+type Coverage = (
+    Option<f64>,
+    Option<i64>,
+    Option<i64>,
+    String,
+    Option<String>,
+);
+
+/// The coverage of a numerator/denominator pair, or null (not_applicable).
+fn ratio(counts: Option<(i64, i64)>) -> Coverage {
+    match counts {
+        Some((n, d)) => (
+            Some(n as f64 / d as f64),
+            Some(n),
+            Some(d),
+            "available".into(),
+            None,
+        ),
+        None => (
+            None,
+            None,
+            None,
+            "not_applicable".into(),
+            Some("not_applicable".into()),
+        ),
+    }
+}
+
+fn coverage_of(function: &Value, profile: &str) -> Coverage {
+    let value = function["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["metric_id"] == "MACRO_TRACE_COVERAGE" && v["build_profile_id"] == profile)
+        .unwrap_or_else(|| panic!("MACRO_TRACE_COVERAGE for {profile} is missing"));
+    assert_eq!(value["scope"], "E");
+    assert_eq!(value["entity_kind"], "function");
+    (
+        value["value"].as_f64(),
+        value["numerator"].as_i64(),
+        value["denominator"].as_i64(),
+        value["availability"].as_str().unwrap().to_owned(),
+        value["unavailable_reason"].as_str().map(str::to_owned),
+    )
+}
+
+/// The `M_UNRESOLVED_EXPANSION_COUNT` of a file in a profile: (value, availability, reason).
+fn unresolved_expansions(file: &Value, profile: &str) -> (Option<i64>, String, Option<String>) {
+    let value = file["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| {
+            v["metric_id"] == "M_UNRESOLVED_EXPANSION_COUNT" && v["build_profile_id"] == profile
+        })
+        .unwrap_or_else(|| panic!("M_UNRESOLVED_EXPANSION_COUNT for {profile} is missing"));
+    assert_eq!(value["scope"], "E");
+    assert_eq!(value["entity_kind"], "file");
+    assert_eq!(value["entity_id"], file["path"]);
+    (
+        value["value"].as_i64(),
+        value["availability"].as_str().unwrap().to_owned(),
+        value["unavailable_reason"].as_str().map(str::to_owned),
+    )
+}
+
+fn functions_named<'a>(file: &'a Value, name: &str) -> &'a Value {
+    file["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == name)
+        .unwrap_or_else(|| panic!("function {name} is missing"))
+}
+
+/// 契約: ADR-002 追跡率、カタログ MACRO_TRACE_COVERAGE / M_UNRESOLVED_EXPANSION_COUNT。
+/// 追跡率は関数（sourceもeffective_onlyも）ごと・構成ごとの比率で、分子分母を保持し、
+/// 分母0はnull（not_applicable）。Eが得られない構成では同じ状態・理由。
+/// 未解決展開数はファイルごと・構成ごとで、エラーでEが出ない構成ではそのエラーが理由、
+/// エントリのない構成はmissing_build_profile。値はtests/fixtures/c/profiles/README.mdの手導出値:
+/// nested.cとgenerated.cは2/2、check.cは両構成で1/1、update.cはnull、未解決は完全な構成で0。
+#[test]
+fn macro_trace_coverage_and_unresolved_expansions_per_profile() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[
+            ("nested.c", &["clang", "-c", "nested.c"]),
+            ("generated.c", &["clang", "-c", "generated.c"]),
+            ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
+            ("update.c", &["clang", "-c", "update.c"]),
+            ("missing.c", &["clang", "-c", "missing.c"]),
+        ],
+    );
+    let b = database(
+        &tree,
+        "b",
+        &dir,
+        &[
+            ("check.c", &["clang", "-c", "check.c"]),
+            ("update.c", &["clang", "-c", "update.c"]),
+        ],
+    );
+    let json = ok(lcm(
+        &dir,
+        &[
+            "--compile-commands",
+            &format!("a={a}"),
+            "--compile-commands",
+            &format!("b={b}"),
+        ],
+    ));
+
+    let nested = file(&json, "nested.c");
+    for name in ["nested", "argument"] {
+        assert_eq!(
+            coverage_of(functions_named(nested, name), "a"),
+            ratio(Some((2, 2))),
+            "{name}"
+        );
+        // Profile b has no entry for the file: not available, like E.
+        assert_eq!(
+            coverage_of(functions_named(nested, name), "b"),
+            (
+                None,
+                None,
+                None,
+                "not_available".into(),
+                Some("missing_build_profile".into())
+            ),
+            "{name}"
+        );
+    }
+    // generated.c has no source function; both are effective_only records.
+    let generated = file(&json, "generated.c");
+    let only: Vec<&Value> = generated["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["origin"] == "effective_only")
+        .collect();
+    let mut names: Vec<_> = only.iter().map(|f| f["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["get_a", "get_b"]);
+    for function in only {
+        assert_eq!(coverage_of(function, "a"), ratio(Some((2, 2))));
+    }
+    let check = file(&json, "check.c");
+    for profile in ["a", "b"] {
+        assert_eq!(
+            coverage_of(&check["functions"][0], profile),
+            ratio(Some((1, 1))),
+            "{profile}"
+        );
+    }
+    // No macro point at all: the denominator is 0, so null.
+    let update = file(&json, "update.c");
+    for profile in ["a", "b"] {
+        assert_eq!(
+            coverage_of(&update["functions"][0], profile),
+            ratio(None),
+            "{profile}"
+        );
+    }
+    // E is unavailable: the coverage has the same availability and reason as E.
+    let missing = file(&json, "missing.c");
+    assert_eq!(
+        coverage_of(&missing["functions"][0], "a"),
+        (
+            None,
+            None,
+            None,
+            "not_available".into(),
+            Some("missing_header".into())
+        )
+    );
+
+    let count = |file: &Value, profile: &str| unresolved_expansions(file, profile);
+    let zero = (Some(0), "available".to_owned(), None);
+    let no_entry = (
+        None,
+        "not_available".to_owned(),
+        Some("missing_build_profile".to_owned()),
+    );
+    assert_eq!(count(nested, "a"), zero);
+    assert_eq!(count(nested, "b"), no_entry);
+    assert_eq!(count(check, "a"), zero);
+    assert_eq!(count(check, "b"), zero);
+    assert_eq!(count(update, "b"), zero);
+    assert_eq!(
+        count(missing, "a"),
+        (
+            None,
+            "not_available".to_owned(),
+            Some("missing_header".to_owned())
+        )
+    );
+    assert_eq!(count(missing, "b"), no_entry);
 }
 
 const STATISTICS: [&str; 7] = [
