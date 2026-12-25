@@ -481,7 +481,8 @@ fn statistics(function: &Value) -> Vec<(Option<f64>, String, Option<String>)> {
 /// `profiles_give_each_function_e_and_d_per_profile`の手導出値から導く:
 /// check.c: E 3と2、D +1と0 → max 3, min 2, 平均2.5, 幅1, 異なる値2, D>0が1, D<0が0。
 /// update.c: E 3と3、D -1と-1。arms.c: 除外された構成を除き1構成だけ。
-/// missing.c: 構成aがmissing_headerなので、部分集合では計算せず全てnot_available。
+/// missing.c: 構成aはエントリがありmissing_headerなので、部分集合では計算せず全てnot_available（構成bはエントリがなく集合に入らない）。
+/// target.c: 構成aだけが構築する → その1構成の統計。
 #[test]
 fn profile_stats_span_the_profiles_that_compile_the_function() {
     let tree = Fixture::new();
@@ -495,6 +496,8 @@ fn profile_stats_span_the_profiles_that_compile_the_function() {
             ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
             ("arms.c", &["clang", "-DTARGET_A=1", "-c", "arms.c"]),
             ("missing.c", &["clang", "-c", "missing.c"]),
+            // Built for this configuration only.
+            ("target.c", &["gcc", "-c", "target.c"]),
         ],
     );
     let b = database(
@@ -540,6 +543,11 @@ fn profile_stats_span_the_profiles_that_compile_the_function() {
             0,
             unavailable("not_available", "missing_header"),
         ),
+        // target.c is built by profile a only (E 2, S 4, D -2): the statistics are
+        // over that one profile, and profile b's missing entry does not make them
+        // unavailable. (missing.c above: profile a has an entry and failed, so it
+        // decides; profile b has no entry and is not part of the set.)
+        ("target.c", 0, known([2.0, 2.0, 2.0, 0.0, 1.0, 0.0, 1.0])),
     ];
     for (path, index, expected) in rows {
         let function = &file(&json, path)["functions"][index];

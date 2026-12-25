@@ -40,6 +40,13 @@ const NOT_APPLICABLE: fn() -> Cell = || {
 /// (name, profiles as (E, D), the seven expected statistics)
 type Case = (&'static str, Vec<(Cell, Cell)>, [f64; 7]);
 
+const NO_ENTRY: fn() -> Cell = || {
+    missing(
+        Availability::NotAvailable,
+        UnavailableReason::MissingBuildProfile,
+    )
+};
+
 /// What each of the seven statistics is: a number, or why it is not.
 type Outcome = Result<f64, (Availability, UnavailableReason)>;
 
@@ -69,7 +76,7 @@ fn run(profiles: &[(Cell, Cell)]) -> Vec<(String, Outcome)> {
 #[test]
 fn statistics_cover_exactly_the_profiles_that_compile_the_function() {
     // (profiles as (E, D), expected [max, min, average, range, config count, D>0, D<0])
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         // check.c: E 3 and 2, D +1 and 0.
         (
             "two configurations",
@@ -87,6 +94,12 @@ fn statistics_cover_exactly_the_profiles_that_compile_the_function() {
             "excluded in one",
             vec![(known(2), known(0)), (NOT_APPLICABLE(), NOT_APPLICABLE())],
             [2.0, 2.0, 2.0, 0.0, 1.0, 0.0, 0.0],
+        ),
+        // A file the second profile's database does not list is not built there.
+        (
+            "no entry in one",
+            vec![(known(3), known(1)), (NO_ENTRY(), NO_ENTRY())],
+            [3.0, 3.0, 3.0, 0.0, 1.0, 1.0, 0.0],
         ),
         (
             "three configurations",
@@ -123,6 +136,20 @@ fn unavailable_inputs_are_never_averaged_over() {
     all_none(
         vec![(NOT_APPLICABLE(), NOT_APPLICABLE())],
         (NotApplicable, R::NotApplicable),
+    );
+    // No database lists the file: nothing is built, so nothing to span.
+    all_none(
+        vec![(NO_ENTRY(), NO_ENTRY()), (NO_ENTRY(), NO_ENTRY())],
+        (NotApplicable, R::NotApplicable),
+    );
+    // A profile with an entry that failed still decides, whatever the others say.
+    all_none(
+        vec![
+            (NO_ENTRY(), NO_ENTRY()),
+            (header, header),
+            (known(2), known(0)),
+        ],
+        (NotAvailable, R::MissingHeader),
     );
     all_none(
         vec![

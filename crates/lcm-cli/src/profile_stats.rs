@@ -11,15 +11,22 @@ use crate::source_metrics::{self, Reading};
 /// The seven statistics of a function, from its `E_COMPLEXITY` and
 /// `D_COMPLEXITY` values (one of each per profile, in profile order).
 ///
-/// - A profile where E is `not_applicable` (the function is not compiled
-///   there) is left out. None left: all seven are `not_applicable`.
+/// - A profile where the function is not compiled is left out: E is
+///   `not_applicable` (a skipped arm), or the profile's database has no entry
+///   for the file (`missing_build_profile`; the database itself says the file is
+///   not built in that configuration). None left: all seven are
+///   `not_applicable`. A profile that has an entry but whose E is unavailable
+///   is not left out.
 /// - If E is unavailable in any remaining profile, all seven take the
 ///   availability and reason of the first such profile.
 /// - `D_POSITIVE_COUNT` and `D_NEGATIVE_COUNT` follow the same rule for D.
 pub(crate) fn statistics(values: &[MetricValue]) -> Vec<(&'static str, Scope, Reading)> {
     let set: Vec<(&MetricValue, &MetricValue)> = of(values, "E_COMPLEXITY")
         .zip(of(values, "D_COMPLEXITY"))
-        .filter(|(e, _)| e.availability != Availability::NotApplicable)
+        .filter(|(e, _)| {
+            e.availability != Availability::NotApplicable
+                && e.unavailable_reason != Some(UnavailableReason::MissingBuildProfile)
+        })
         .collect();
     let e_readings: Vec<Reading> = if set.is_empty() {
         (0..5).map(|_| Reading::empty()).collect()
