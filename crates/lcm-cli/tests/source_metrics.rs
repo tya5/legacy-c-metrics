@@ -399,11 +399,11 @@ fn cases() -> Vec<Case> {
         Case {
             path: "functions/ambiguous.c",
             functions: vec![
-                ("different_end", unknown_function(3, 0)),
-                ("different_end", unknown_function(5, 0)),
+                ("different_end", known([3, 1, 0, 0, 0, 0, 1, 0])),
+                ("different_end", known([5, 1, 0, 0, 0, 0, 1, 0])),
                 ("independent", known([1, 1, 0, 0, 0, 0, 1, 0])),
-                ("different_start", unknown_function(6, 0)),
-                ("different_start", unknown_function(4, 1)),
+                ("different_start", known([6, 1, 0, 0, 0, 0, 1, 0])),
+                ("different_start", known([4, 1, 0, 0, 0, 0, 1, 1])),
                 ("second", known([1, 1, 0, 0, 0, 0, 1, 0])),
                 // ADR-025 R3: one `{`, a group inside the parameter list.
                 (
@@ -420,7 +420,7 @@ fn cases() -> Vec<Case> {
                     ],
                 ),
                 ("third", known([1, 1, 0, 0, 0, 0, 1, 0])),
-                ("implicit_alternative", unknown_function(6, 0)),
+                ("implicit_alternative", known([6, 1, 0, 0, 0, 0, 1, 0])),
             ],
             file: [Unknown("ambiguous_source_range"); 6],
             density: (Real(11.0 / 29.0), 11, 29),
@@ -468,18 +468,18 @@ fn cases() -> Vec<Case> {
         Case {
             path: "functions/pairs_shared_tail.c",
             functions: vec![
-                ("send", unknown_function(4, 1)),
-                ("send", unknown_function(8, 1)),
-                ("send_chk", unknown_function(4, 2)),
+                ("send", known([4, 1, 0, 0, 0, 0, 1, 1])),
+                ("send", known([8, 1, 0, 0, 0, 0, 1, 1])),
+                ("send_chk", known([4, 1, 0, 0, 0, 0, 1, 2])),
                 ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
             ],
-            file: [Int(4), unproven, unproven, unproven, Int(8), Real(4.25)],
+            file: [Int(4), Int(4), Int(1), Real(1.0), Int(8), Real(4.25)],
             density: (Real(2.0 / 9.0), 2, 9),
         },
         Case {
             path: "functions/pairs_dead_arm.c",
             functions: vec![
-                ("check", unknown_function(9, 1)),
+                ("check", known([9, 2, 1, 0, 0, 1, 2, 1])),
                 ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
             ],
             file: [Unknown("ambiguous_source_range"); 6],

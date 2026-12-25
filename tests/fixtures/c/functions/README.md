@@ -32,10 +32,16 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   `implicit_alternative` is one function (24–29, LOC 6) and only the arm that
   nothing else enters, the `if (check()) {` of line 26, is an
   `ambiguous_source_range`. The definitions on lines 7, 15 and 23 are
-  independent of all this. S is `unproven_source_structure` for each pair of
-  `different_end`/`different_start` and for `implicit_alternative`: the scan of
-  the range opens or closes a conditional group the range does not contain,
-  or one arm closes the function's block and the other does not. All 29
+  independent of all this. S of every pair is 1 and STATEMENT_COUNT 1, each
+  counting the one arm of a cut group that its pair passes through (ADR-025
+  supplement, Issue #65): `different_end` [1,1]–[3,13] counts `return 0;` of
+  line 3 and [1,1]–[5,13] `return 1;` of line 5; both `different_start` count
+  `{ return 0; }` of lines 9 or 11 and 13–14 (the other arm's head is not in
+  the range of either); `implicit_alternative` passes through no arm of the group of lines
+  25–27 (the combination that takes it is dropped), so it counts `{ return 0;
+  }` of lines 24 and 28–29. S of `split` is 1. The file's function
+  aggregates stay unknown: the `if (check()) {` of line 26 is still an
+  `ambiguous_source_range`. All 29
   physical lines contain code tokens (including directives); none contain
   comments.
 - `unsupported.c`: line 1 (`__attribute__` prefix), lines 2–4 (K&R declaration
@@ -175,14 +181,18 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   open. Three pairs, so three functions: `send` [1,1]–[4,1] (LOC 4, the ID's
   path is the arm of line 2), `send` [1,1]–[8,1] (LOC 8, without the arm, path
   none) and `send_chk` [5,1]–[8,1] (LOC 4, two parameters). `after` is S 1.
-  Each range holds a conditional group that is not whole in it, so S of the
-  three is `unproven_source_structure`. FUNCTION_COUNT 4, MAX 8, AVG 17/4.
-  Directives: 2 over 9 SLOC.
+  Each range cuts the group of lines 2–6, so it counts only the arm its pair
+  passes through (ADR-025 supplement, Issue #65): `send` [1,1]–[4,1] counts the
+  arm, `{ return send_chk ( p , 0 ) ; }`; `send` [1,1]–[8,1] passes through
+  none, `{ return p ; }`; `send_chk` the tokens after the `{` of line 5 (the
+  `#endif` is ignored). S is 1 and STATEMENT_COUNT 1 for each. FUNCTION_COUNT 4,
+  S total 4, MAX 1, AVG 1; MAX LOC 8, AVG LOC 17/4. Directives: 2 over 9 SLOC.
 - `pairs_dead_arm.c` (pattern Z): the `#if 0` arm opens an `if` block no `}`
   of the arm closes. The combination that takes it leaves the function open at
   the end of the file and is dropped (`#if 0` is not evaluated); `check` is
-  [1,1]–[9,1] (LOC 9, S unproven: the arm opens a block the range closes only
-  in it). The one arm only that combination enters is line 3, columns 3–12
+  [1,1]–[9,1] (LOC 9). Its pair passes through no arm of the group of lines
+  2–4, so S counts `{ if (ok) { return 1; } return 0; }` (ADR-025 supplement,
+  Issue #65): S 2, one branch, nesting 1, two returns, three statements. The one arm only that combination enters is line 3, columns 3–12
   (`if (!ok) {`), the only `ambiguous_source_range`: FUNCTION_COUNT and the
   S aggregates of the file are unknown with that reason. `after` is S 1.
   Directives: 2 over 10 SLOC.
@@ -194,3 +204,24 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   `ambiguous_source_range`; `before` and `after` keep their records (S 1,
   LOC 1). The file's function aggregates are unknown with that reason.
   Directives: 2 over 5 SLOC.
+
+- `cut_groups.c` (ADR-025 supplement, Issue #65; the shape of lwIP `ip4_output_if`,
+  by hand): the `#if OPT` of line 3 is closed by the `#endif` of line 9, and
+  lines 5 and 8 hold a `}` and a `{`, so the `{` of line 2 closes at line 5
+  (`OPT` set) or at line 20 (not set), and the `{` of line 8 only closes at
+  line 20. Three functions. (2, 5), `output` [1,1]–[5,1] (LOC 5): the range
+  cuts the group at its `#endif`, so the one arm it is in is counted and the
+  directive is not: `{ return p + 1; }`, S 1, one statement. (2, 20),
+  `output` [1,1]–[20,1] (LOC 20): the pair takes none of the arm of line 3, so
+  lines 3–9 are not counted; lines 10–19 hold two groups' worth of arms that
+  all stay: S 1 + `if (p)` + `if (used)` = 3 (the `return`s add nothing),
+  seven statements (`int used = p;`, `if (p)`, `used = 0;`, `return used + 1;`,
+  `if (used)`, `used = 2;`, `return used;`; the compound statements add
+  none). (8, 20), `output_opt` [7,1]–[20,1] (LOC 14, two parameters): the same
+  tokens after the `{`, so S 3 and seven statements. `unmatched` [22,1]–[31,1] (lines 22–31, LOC 10, one parameter): whether `A`
+  is set or not, the `{` of line 23 closes at line 31 (the `{` of line 25 closes
+  at line 29 only when it is), so one pair and every arm is counted. The scan
+  does not correlate the groups of lines 24 and 28: it also reads the arm of
+  line 25 with the `}` of line 29 not taken, which leaves a block open, so the
+  braces of the tokens do not nest and S and STATEMENT_COUNT are
+  `unknown/unproven_source_structure`. The file is partial.

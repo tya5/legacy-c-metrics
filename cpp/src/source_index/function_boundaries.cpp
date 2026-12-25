@@ -1,4 +1,5 @@
 #include "source_index/function_boundaries.h"
+#include "source_index/pair_tokens.h"
 #include "source_index/source_complexity.h"
 
 #include "llvm/ADT/StringSwitch.h"
@@ -1259,6 +1260,16 @@ private:
     }
   }
 
+  // ADR-025 supplement (Issue #65): S counts the tokens of the arms the pair
+  // needs, not every arm of a group the range cuts.
+  BranchComplexity complexityOf(size_t open, size_t close,
+                                std::uint32_t condition) const {
+    const auto range = tokens.slice(open, close - open + 1);
+    if (const auto selected = selectPairTokens(range, result, condition))
+      return scanBranchComplexity(*selected);
+    return scanBranchComplexity(range);
+  }
+
   void finish() {
     resolve();
     buildConditions();
@@ -1295,8 +1306,7 @@ private:
                body.signature,
                std::move(conditionPath),
                range(body.start, close),
-               scanBranchComplexity(
-                   tokens.slice(body.open, close - body.open + 1)),
+               complexityOf(body.open, close, pairConditions.at({index, close})),
                body.parameters,
                {tokens[body.start].physicalStart,
                 tokens[*body.nameToken].physicalStart,

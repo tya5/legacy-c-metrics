@@ -252,7 +252,7 @@ fn braces_pair_across_arms_and_only_unentered_arms_are_ambiguous() {
             // The `}` of line 4 closes `send` in the arm; the `}` of line 8
             // closes `send` (arm not taken) and `send_chk`.
             "pairs_shared_tail.c",
-            "partial",
+            "complete",
             vec![
                 ("send", 1, 4, json!([[2, 1]])),
                 ("send", 1, 8, json!([])),
@@ -600,6 +600,66 @@ fn heads_name_parameters_and_leading_calls_follow_the_adr() {
                 "MEMPOOL_DECLARE ( pool , 4 ) int after_macro ( void )"
             ),
             known("after", 41, 41, 0, "int after ( void )"),
+        ]
+    );
+}
+
+/// ADR-025 supplement (Issue #65), derived by hand in `functions/README.md`: a
+/// pair counts the arms of a group that it passes through; its other arms
+/// belong to other pairs.
+#[test]
+fn pairs_that_cut_a_group_count_the_arms_they_pass_through() {
+    let envelope = analyze(&["cut_groups.c"]);
+    let file = &envelope["result"]["files"][0];
+    let rows: Vec<_> = functions(file)
+        .iter()
+        .map(|f| {
+            let metric = |id| {
+                let value = function_metric(f, id);
+                (value["value"].clone(), value["unavailable_reason"].clone())
+            };
+            (
+                f["name"].as_str().unwrap().to_owned(),
+                f["source_range"].clone(),
+                metric("FUNCTION_LOC"),
+                metric("S_COMPLEXITY"),
+                metric("STATEMENT_COUNT"),
+            )
+        })
+        .collect();
+    let known = |value: i64| (json!(value), Value::Null);
+    let unknown = (Value::Null, json!("unproven_source_structure"));
+    assert_eq!(
+        rows,
+        [
+            (
+                "output".to_owned(),
+                json!({"start": [1, 1], "end": [5, 1]}),
+                known(5),
+                known(1),
+                known(1)
+            ),
+            (
+                "output".to_owned(),
+                json!({"start": [1, 1], "end": [20, 1]}),
+                known(20),
+                known(3),
+                known(7)
+            ),
+            (
+                "output_opt".to_owned(),
+                json!({"start": [7, 1], "end": [20, 1]}),
+                known(14),
+                known(3),
+                known(7)
+            ),
+            (
+                "unmatched".to_owned(),
+                json!({"start": [22, 1], "end": [31, 1]}),
+                known(10),
+                unknown.clone(),
+                unknown
+            ),
         ]
     );
 }

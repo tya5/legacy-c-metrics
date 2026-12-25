@@ -17,6 +17,7 @@ set(LCM_SOURCE_INDEX_SOURCES
   src/source_index/source_index.cpp
   src/source_index/directives.cpp
   src/source_index/function_boundaries.cpp
+  src/source_index/pair_tokens.cpp
   src/source_index/source_complexity.cpp)
 set(LCM_FUNCTION_CORRESPONDENCE_SOURCE src/function_correspondence/correspondence.cpp)
 
