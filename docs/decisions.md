@@ -783,4 +783,5 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
   - `sizeof`・`_Alignof`にはGNUの`__alignof__`を含める。ほかの型特性演算子は数えない。`UnaryOperator`には`__extension__`・`__real`・`__imag`も含める。
   - 関数本体に書かれたものはすべて数える（`sizeof`の被演算子、選ばれない`_Generic`の枝など、評価されない部分を含む）。無名の構造体・共用体のメンバーに対してClangが入れる暗黙の`MemberExpr`は、演算子のトークンがないので数えない。
   - カタログの`catalog_status`は指標ごとに一つなので、`STATEMENT_COUNT`はEとSの変更を同じ着地の組で入れ、mainが片方だけを出す状態を作らない。
+- 補足（2026-12-26、E17の実装で決めた細部）: Eの`STATEMENT_COUNT`はADR-024の一致の集合に加える（翻訳単位で展開後の本体が違うことを示すので、`MACRO_TRACE_COVERAGE`と同じく、文数だけが違っても関数のEの値すべてを`unknown/translation_unit_dependent`とする）。定義ごとの3つの寄与（制御・文・式）は、それぞれ別に一致を判定する。
 - この決定に含めないもの: 関数外（大域の初期化子など）の式と文、Halstead等の演算子・被演算子の数（P2）。
