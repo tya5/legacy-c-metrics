@@ -778,4 +778,9 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - `M_STATEMENT_CONTRIBUTION`（M/E、マクロ定義ごと、構成ごと）: その構成の関数のEの`STATEMENT_COUNT`に数えた文のうち、最初のトークンのspelling locationがその定義の置換リストの中にあるものの数。
 - `M_EXPRESSION_CONTRIBUTION`（M/E、マクロ定義ごと、構成ごと）: その構成の関数本体にある演算子の式のうち、演算子のトークンのspelling locationがその定義の置換リストの中にあるものの数。演算子の式とトークンは次のとおり: 単項演算子（`UnaryOperator`、演算子の位置）、二項・複合代入演算子（`BinaryOperator`、演算子の位置）、条件演算子（`?`の位置）、関数呼び出し（`CallExpr`、閉じ括弧の位置）、添字（`]`の位置）、メンバー参照（`.`・`->`の位置）、明示的なキャスト（`CStyleCastExpr`、開き括弧の位置）、`sizeof`・`_Alignof`（演算子の位置）。暗黙のキャストなどimplicitなノードは数えない。
 - 寄与の2つは`M_CONTROL_CONTRIBUTION`（ADR-029）と同じ規則による。関数の同一性ごとに一度数え、関数のEが`available`の翻訳単位から数える。翻訳単位で違えば`unknown/translation_unit_dependent`。可否も同じで、`lcm report`では`unsupported_aggregation`とする（Issue #62まで）。
+- 補足（2026-12-26、E17の質問への回答）:
+  - `for`の初期化部が宣言（`for (int i = 0; ...)`）なら宣言文1、式（`for (i = 0; ...)`）なら文の位置ではないので0。条件部と増分部の式も文ではない。Sも同じ規則で数える。
+  - `sizeof`・`_Alignof`にはGNUの`__alignof__`を含める。ほかの型特性演算子は数えない。`UnaryOperator`には`__extension__`・`__real`・`__imag`も含める。
+  - 関数本体に書かれたものはすべて数える（`sizeof`の被演算子、選ばれない`_Generic`の枝など、評価されない部分を含む）。無名の構造体・共用体のメンバーに対してClangが入れる暗黙の`MemberExpr`は、演算子のトークンがないので数えない。
+  - カタログの`catalog_status`は指標ごとに一つなので、`STATEMENT_COUNT`はEとSの変更を同じ着地の組で入れ、mainが片方だけを出す状態を作らない。
 - この決定に含めないもの: 関数外（大域の初期化子など）の式と文、Halstead等の演算子・被演算子の数（P2）。
