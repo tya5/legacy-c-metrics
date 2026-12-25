@@ -73,6 +73,21 @@ struct DefinitionAnchors {
   std::size_t bodyClose;
 };
 
+// ADR-025 R2: what a profile must select for a (`{`, `}`) pair to be a function
+// of it. A formula over the file's `arms`, stored as nodes whose operands have
+// smaller indexes; `kNoCondition` stands for "always".
+//   Arm:    `arm` is selected and `first` holds.
+//   NotArm: `arm` is not selected and `first` holds.
+//   Join:   `first` or `second` holds (arm combinations that form the same pair).
+constexpr std::uint32_t kNoCondition = 0xffffffffu;
+enum class PairConditionKind : std::uint8_t { Arm, NotArm, Join };
+struct PairCondition {
+  PairConditionKind kind;
+  std::uint32_t first;
+  std::uint32_t second;
+  std::uint32_t arm;
+};
+
 struct SourceFunction {
   std::string name;
   std::string signature;
@@ -88,6 +103,9 @@ struct SourceFunction {
   // [begin, end) into the file's `arms`.
   std::size_t armsBegin = 0;
   std::size_t armsEnd = 0;
+  // ADR-025 R2: the node of the file's `pairConditions` that says which arms
+  // make this pair a function.
+  std::uint32_t condition = kNoCondition;
 };
 struct SourceDiagnostic {
   const char *code;
@@ -135,6 +153,7 @@ struct SourceIndex {
   PreprocessorMetrics pp;
   std::vector<SourceMacro> macros;
   std::vector<ConditionalArm> arms; // in source order
+  std::vector<PairCondition> pairConditions;
   std::vector<SourceFunction> functions;
   BoundaryLoss boundaries = BoundaryLoss::None;
   std::vector<SourceDiagnostic> diagnostics;

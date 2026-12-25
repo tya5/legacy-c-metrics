@@ -705,6 +705,38 @@ struct Observed {
   const UndefinedNames &undefined;
 };
 
+// ADR-025 R2: for each function of the file, whether the arms `selected` make
+// its (`{`, `}`) pair exist. The pair's condition is a formula over the arms
+// whose operands have smaller indexes.
+std::vector<char> pairsExisting(const SourceIndex &index,
+                                const std::vector<unsigned> &selected) {
+  std::vector<char> isSelected(index.arms.size(), 0);
+  for (const auto arm : selected)
+    isSelected[arm] = 1;
+  std::vector<char> holds(index.pairConditions.size(), 0);
+  const auto at = [&](std::uint32_t node) {
+    return node == kNoCondition || holds[node];
+  };
+  for (std::size_t i = 0; i < index.pairConditions.size(); ++i) {
+    const auto &node = index.pairConditions[i];
+    switch (node.kind) {
+    case PairConditionKind::Arm:
+      holds[i] = isSelected[node.arm] && at(node.first);
+      break;
+    case PairConditionKind::NotArm:
+      holds[i] = !isSelected[node.arm] && at(node.first);
+      break;
+    case PairConditionKind::Join:
+      holds[i] = at(node.first) || at(node.second);
+      break;
+    }
+  }
+  std::vector<char> exists;
+  for (const auto &function : index.functions)
+    exists.push_back(at(function.condition));
+  return exists;
+}
+
 // The E of the functions written in one analyzed file, whose inclusions in
 // the translation unit are `inclusions` (none: the unit read the file but did
 // not enter it, so none of its functions is compiled).
@@ -773,21 +805,21 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                                        contributions(fn)};
     paired.insert(found->second);
   }
-  // ADR-016: an unmatched S function in an arm this profile skipped (in every
-  // inclusion of the file) does not exist in this profile. A (`{`, `}`) pair
-  // (ADR-025 R2) whose head, `{` or `}` is in such an arm is not a function
-  // of this profile either.
+  // ADR-016: an unmatched S function that does not exist in this profile is
+  // not applicable. A (`{`, `}`) pair (ADR-025 R2) exists in a profile when
+  // the arms it was formed from are the ones the profile selected, including
+  // the unwritten false side of an `#if` without `#else`; a function whose
+  // head is in a skipped arm is such a case. A file the unit did not enter
+  // has no function.
+  std::vector<char> exists;
   for (std::size_t i = 0; i < functions.size(); ++i) {
-    const auto &anchors = functions[i].anchors;
-    if (std::holds_alternative<EffectiveUnavailable>(result.source[i].value) &&
-        std::get<EffectiveUnavailable>(result.source[i].value) ==
-            EffectiveUnavailable::UnmatchedFunction &&
-        (skippedEverywhere(observed.conditionals, inclusions,
-                           anchors.declaration) ||
-         skippedEverywhere(observed.conditionals, inclusions,
-                           anchors.bodyOpen) ||
-         skippedEverywhere(observed.conditionals, inclusions,
-                           anchors.bodyClose)))
+    if (!std::holds_alternative<EffectiveUnavailable>(result.source[i].value) ||
+        std::get<EffectiveUnavailable>(result.source[i].value) !=
+            EffectiveUnavailable::UnmatchedFunction)
+      continue;
+    if (exists.empty())
+      exists = pairsExisting(file.index(), *result.selectedArms);
+    if (inclusions.empty() || !exists[i])
       result.source[i].value = EffectiveUnavailable::NotApplicable;
   }
   for (const auto i : own) {

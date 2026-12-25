@@ -347,7 +347,9 @@ private:
 // unit) and the ones that were dropped.
 constexpr uint32_t kNoFact = std::numeric_limits<uint32_t>::max();
 
-enum class FactKind : uint8_t { Join, Arm, Close };
+// Arm: the combinations entered an arm; NotArm: they took none of a group's
+// arms there (the unwritten `#else` of an `#if` without one).
+enum class FactKind : uint8_t { Join, Arm, NotArm, Close };
 
 struct Fact {
   FactKind kind;
@@ -360,6 +362,8 @@ struct Fact {
 struct Arm {
   size_t first;
   size_t end = std::numeric_limits<size_t>::max();
+  // The arm in the file's `arms` (ADR-027), which profiles select.
+  size_t fileArm = 0;
 };
 
 enum class Role {
@@ -423,6 +427,7 @@ struct Choice {
   bool hasElse = false;
   bool hasSyntax = false;
   size_t arm = 0; // the arm being scanned
+  std::vector<size_t> armIds; // every arm of the group
 };
 
 // A body `{` that follows a function-shaped head. Each `}` that closes it in
@@ -526,8 +531,8 @@ private:
   void directive(size_t i, size_t next, DirectiveKind kind) {
     if (kind == DirectiveKind::If || kind == DirectiveKind::Ifdef ||
         kind == DirectiveKind::Ifndef) {
-      choices.push_back({i, states, {}, false, false, 0});
-      enterArm(choices.back(), next);
+      choices.push_back({i, states, {}, false, false, 0, {}});
+      enterArm(choices.back(), i, next);
       path.push_back(i);
     } else if (kind == DirectiveKind::Elif || kind == DirectiveKind::Else ||
                kind == DirectiveKind::Endif) {
@@ -540,10 +545,10 @@ private:
       if (kind != DirectiveKind::Endif) {
         choice.hasElse |= kind == DirectiveKind::Else;
         states = choice.entry;
-        enterArm(choice, next);
+        enterArm(choice, i, next);
         path.back() = i;
       } else {
-        if (!choice.hasElse && !mergeExits(choice, choice.entry, i))
+        if (!choice.hasElse && !mergeExits(choice, notTaken(choice), i))
           return;
         const bool hasSyntax = choice.hasSyntax;
         states = std::move(choice.exits);
@@ -557,11 +562,26 @@ private:
 
   // Every state in the arm has entered it. The entry states of the choice are
   // not tagged: they stand for the arms not taken.
-  void enterArm(Choice &choice, size_t first) {
+  void enterArm(Choice &choice, size_t directive, size_t first) {
+    const auto hash = tokens[directive].physicalStart;
+    const auto fileArm = std::lower_bound(
+        result.arms.begin(), result.arms.end(), hash,
+        [](const ConditionalArm &arm, size_t start) { return arm.hash < start; });
     choice.arm = arms.size();
-    arms.push_back({first});
+    choice.armIds.push_back(choice.arm);
+    arms.push_back({first, std::numeric_limits<size_t>::max(),
+                    static_cast<size_t>(fileArm - result.arms.begin())});
     for (auto &state : states)
       state.fact = addFact(FactKind::Arm, state.fact, kNoFact, choice.arm, 0);
+  }
+
+  // The states that skip every arm of a group without an `#else`.
+  std::vector<State> notTaken(const Choice &choice) {
+    auto skipped = choice.entry;
+    for (auto &state : skipped)
+      for (const auto arm : choice.armIds)
+        state.fact = addFact(FactKind::NotArm, state.fact, kNoFact, arm, 0);
+    return skipped;
   }
 
   bool mergeExits(Choice &choice, const std::vector<State> &incoming,
@@ -1000,18 +1020,20 @@ private:
           continue;
         seen[node] = 1;
         const auto &fact = facts[node];
-        visit(fact);
+        visit(node, fact);
         work.push_back(fact.parent[0]);
         work.push_back(fact.parent[1]);
       }
     };
     closes.assign(candidates.size(), {});
     const auto stay = [&](uint32_t root) {
-      reach(stays, root, [&](const Fact &fact) {
-        if (fact.kind == FactKind::Close)
+      reach(stays, root, [&](uint32_t node, const Fact &fact) {
+        if (fact.kind == FactKind::Close) {
           closes[fact.a].push_back(fact.b);
-        else if (fact.kind == FactKind::Arm)
+          closeNodes[{fact.a, fact.b}].push_back(node);
+        } else if (fact.kind == FactKind::Arm) {
           covered[fact.a] = 1;
+        }
       });
     };
     for (const auto &state : states)
@@ -1029,7 +1051,7 @@ private:
     std::vector<char> seen(facts.size(), 0);
     std::vector<char> entered(arms.size(), 0);
     for (const auto root : droppedFacts)
-      reach(seen, root, [&](const Fact &fact) {
+      reach(seen, root, [&](uint32_t, const Fact &fact) {
         if (fact.kind == FactKind::Arm)
           entered[fact.a] = 1;
       });
@@ -1051,8 +1073,77 @@ private:
     }
   }
 
+  uint32_t addCondition(PairCondition condition) {
+    result.pairConditions.push_back(condition);
+    return static_cast<uint32_t>(result.pairConditions.size() - 1);
+  }
+
+  // The arms each pair needs (ADR-025 R2), from the facts of the states that
+  // stayed: the arms its combinations entered, the arms of a group they took
+  // none of, and the union of the combinations that form the same pair. Only
+  // what the pairs use is kept.
+  void buildConditions() {
+    std::vector<char> used(facts.size(), 0);
+    std::vector<uint32_t> work;
+    for (const auto &[pair, nodes] : closeNodes)
+      work.insert(work.end(), nodes.begin(), nodes.end());
+    while (!work.empty()) {
+      const auto node = work.back();
+      work.pop_back();
+      if (node == kNoFact || used[node])
+        continue;
+      used[node] = 1;
+      work.push_back(facts[node].parent[0]);
+      work.push_back(facts[node].parent[1]);
+    }
+    std::vector<uint32_t> mapped(facts.size(), kNoCondition);
+    const auto at = [&](uint32_t node) {
+      return node == kNoFact ? kNoCondition : mapped[node];
+    };
+    const auto join = [&](uint32_t a, uint32_t b) {
+      if (a == b || b == kNoCondition)
+        return a;
+      if (a == kNoCondition)
+        return b;
+      return addCondition({PairConditionKind::Join, a, b, 0});
+    };
+    for (uint32_t node = 0; node < facts.size(); ++node) {
+      if (!used[node])
+        continue;
+      const auto &fact = facts[node];
+      switch (fact.kind) {
+      case FactKind::Close:
+        mapped[node] = at(fact.parent[0]);
+        break;
+      case FactKind::Arm:
+      case FactKind::NotArm:
+        mapped[node] = addCondition(
+            {fact.kind == FactKind::Arm ? PairConditionKind::Arm
+                                        : PairConditionKind::NotArm,
+             at(fact.parent[0]), kNoCondition,
+             static_cast<uint32_t>(arms[fact.a].fileArm)});
+        break;
+      case FactKind::Join:
+        // One side that always holds makes the union always hold.
+        mapped[node] = at(fact.parent[0]) == kNoCondition ||
+                               at(fact.parent[1]) == kNoCondition
+                           ? kNoCondition
+                           : join(at(fact.parent[0]), at(fact.parent[1]));
+        break;
+      }
+    }
+    for (const auto &[pair, nodes] : closeNodes) {
+      auto condition = at(nodes.front());
+      for (size_t i = 1; i < nodes.size() && condition != kNoCondition; ++i)
+        condition = at(nodes[i]) == kNoCondition ? kNoCondition
+                                                 : join(condition, at(nodes[i]));
+      pairConditions[pair] = condition;
+    }
+  }
+
   void finish() {
     resolve();
+    buildConditions();
     for (size_t index = 0; index < candidates.size(); ++index) {
       auto &body = candidates[index];
       if (body.omitted)
@@ -1082,6 +1173,8 @@ private:
                 tokens[*body.nameToken].physicalStart,
                 tokens[body.open].physicalStart,
                 tokens[close].physicalStart}});
+          result.functions.back().condition =
+              pairConditions.at({index, close});
         }
       }
     }
@@ -1105,6 +1198,10 @@ private:
   std::map<size_t, Path> closePaths;
   // The `}` tokens that close each candidate in a state that stays.
   std::vector<std::vector<size_t>> closes;
+  // The facts of the states that stayed that close each pair, and the node of
+  // `pairConditions` that says which arms form it.
+  std::map<std::pair<size_t, size_t>, std::vector<uint32_t>> closeNodes;
+  std::map<std::pair<size_t, size_t>, uint32_t> pairConditions;
   // Some `extern "C" {` has been scanned: a later top-level `}` may close it.
   std::set<size_t> linkageOpens;
   std::set<size_t> linkageCloses;

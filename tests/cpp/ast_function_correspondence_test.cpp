@@ -125,6 +125,35 @@ void alternativeEnds(const std::filesystem::path &root) {
   }
 }
 
+// ADR-025 R2: `#if ENABLE` without `#else` closes `out` early and starts
+// `out_opt`; the shared `}` closes `out_opt`, or `out` when ENABLE is 0 (the
+// unwritten false side). Three pairs: the AST of each profile sees the ones its
+// arms form, and the third is not applicable there, although its head, `{` and
+// `}` are all in code the profile compiles (the lwIP ip4_output_if form).
+void optionalTail(const std::filesystem::path &root) {
+  const auto file = root / "optional_tail.c";
+  const IndexedMain source(read(file));
+  require(source.index().functions.size() == 4 &&
+              source.index().diagnostics.empty(),
+          "three pairs and an independent function");
+  for (const bool enabled : {true, false}) {
+    const auto result = run(file, source, enabled);
+    require(result.complete() && result.effectiveOnly.empty(),
+            "every AST function pairs with a source function");
+    // [0] out up to the `}` in the arm, [1] out to the last `}`,
+    // [2] out_opt, [3] kept.
+    require(matched(result.source[enabled ? 0 : 1]) &&
+                matched(result.source[3]),
+            "the pairs this profile forms match");
+    require(is(result.source[enabled ? 1 : 0],
+               EffectiveUnavailable::NotApplicable),
+            "the pair of the other profile is not applicable");
+    require(enabled ? matched(result.source[2])
+                    : is(result.source[2], EffectiveUnavailable::NotApplicable),
+            "out_opt exists only with ENABLE");
+  }
+}
+
 void failedAst(const std::filesystem::path &root) {
   const auto errorFile = root / "error.c";
   const IndexedMain bad(read(errorFile));
@@ -145,5 +174,6 @@ int main(int argc, char **argv) {
   selectedDefinitions(argv[1]);
   physicalLocations(argv[1]);
   alternativeEnds(argv[1]);
+  optionalTail(argv[1]);
   failedAst(argv[1]);
 }
