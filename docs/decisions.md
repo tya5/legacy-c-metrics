@@ -879,3 +879,33 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - 保存: グラフそのものを保存する。スナップショットのJSONでは各ファイルに`includes`（構成ID、ディレクティブの位置、解決先のノードIDと種類`file`/`external`の列。構成ID・位置・解決先の順）を置き、SQLiteには同じ内容の表`include_directive`を加える（スキーマの版を上げる。ADR-017）。値はこの記録から計算する。
 - 集計（ADR-021、カタログ§11のgraph-derived）: ファイルの値の和は禁止。グループのグラフを組み直す集計は別の決定とし、それまで`lcm report`では`unsupported_aggregation`とする。
 - この決定に含めないもの: シンボル依存・結合系（`EXTERNAL_SYMBOL_COUNT`、`*_COUPLING`）、モジュール循環（`CIRCULAR_DEPENDENCY_COUNT`）、展開前（S）のinclude数、差分解析でのinclude逆参照（FR-024以降）、`#embed`・`__has_include`（ファイルを読み込むディレクティブではない、または辺を作らない）。
+
+## ADR-036: 品質ゲートの最初の形（`lcm gate`、閾値・除外・SARIF）
+
+### 決定（2026-12-26、M3「閾値・除外・品質プロファイル」「ゲート終了コード」「SARIF」、M3完了条件の「閾値超過時にCIが失敗」「誤検出除外に根拠と期限を保持」「SARIF診断が元ソースへ戻せる」）
+
+- `lcm gate --db PATH --config PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--format json|sarif]`: 保存済みのスナップショット（既定はDBの最後のもの）の値を、設定ファイルの規則で検査する。解析は再実行しない（`lcm report`・`lcm compare`と同じく、解析とゲートを分ける）。
+- 設定（ADR-023に、ゲートを作るこの決定でキーを加える。未知のキー・型違いは従来どおり`invalid_config`。`lcm analyze`はこれらのキーを受け付けて使わない）:
+
+```toml
+[[gate.rules]]
+metric = "S_COMPLEXITY"     # カタログのimplementedで数値のmetric
+entity = "function"         # function / file / macro。そのmetricが値を持つentityでなければinvalid_config
+max = 15                    # 値 > max が違反
+profile = "host"            # 省略可。省略すれば全構成（構成のない値を含む）
+
+[[gate.exceptions]]
+path = "src/legacy/parser.c"   # ルート相対の完全一致
+symbol = "parse_line"          # 関数名・マクロ名。fileのentityの規則には書かない
+metric = "S_COMPLEXITY"
+reason = "移植元の構造を保つ。#123で分割予定"   # 必須、空不可
+expires = "2027-03-31"         # 必須。この日（UTC）を過ぎたら適用しない
+```
+
+- 違反: 規則のmetric・entity・構成に当たる値のうち、`available`で`max`を超えるもの。利用不可の値は違反にせず、規則ごとの`unchecked`の件数として出す（完全性は`--require-complete`の役目で、ここでは推測しない）。
+- 除外: 違反の（パス、symbol、metric）が除外に一致すれば、その違反は除外済みとして結果に残し、失敗の数に入れない。位置ではなく名前で一致させる（行がずれても除外が外れないため）。期限切れの除外は適用せず警告`gate_exception_expired`、どの違反にも当たらなかった除外は警告`gate_exception_unused`を出す。判定に使った日付を`result.evaluated_on`に出す。
+- 新しい違反だけで落とす（`--base ID`、既存のレガシーコードに導入するため）: baseのスナップショットの値とADR-033の対応（IDと、補足の位置だけが違うエンティティの対応）で突き合わせ、各違反を`new`（baseに対応する値がないか、baseでは違反でない）、`worsened`（baseでも違反で、値が増えた）、`existing`（baseでも違反で、値が増えていない）に分ける。`--base`のときは`new`と`worsened`だけを失敗に数える。版の照合はADR-033と同じ（終了32、`--allow-incompatible`）。
+- 終了: 失敗に数える違反が1件以上なら30、なければ0。設定やオプションの誤りは10、DBの失敗は40（FR-036）。
+- JSON（既定）: FR-036の封筒。`result`は`snapshot_id`、`base_snapshot_id`、`evaluated_on`、規則ごとの集計（規則、`checked`・`unchecked`・`violations`・`failing`の件数）、違反の行（`metric_id`、`entity`、`source`、`symbol`、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`、`status`（`new`・`worsened`・`existing`。`--base`がなければnull）、`exception`（適用した除外の`reason`と`expires`。なければnull）、`source_range`）。行の順は`lcm compare`と同じ安定順で、出力はバイト単位で決定的とする。ファイルごとに読んで書き出し、全体をメモリに持たない（ADR-015）。
+- SARIF（`--format sarif`）: SARIF 2.1.0の1つの`run`。`tool.driver.name`は`lcm`、規則ごとに`reportingDescriptor`（`id`は`METRIC/entity`、例`S_COMPLEXITY/function`）。違反ごとに`result`を出し、`locations`は`uriBaseId: "SRCROOT"`とルート相対のパス、`region`はそのentityの`source_range`（展開前の元ソースの位置。ADR-022の関数範囲、マクロ定義の位置。ファイルのentityは`region`なし）とする。`message.text`はmetric・値・`max`・構成。`--base`のときは`baselineState`を`new`→`new`、`worsened`→`updated`、`existing`→`unchanged`とする。除外した違反は`suppressions`（`kind: "external"`、`justification`に`reason`）を付けて出す。失敗に数える違反の`level`は`error`、それ以外は`note`。エラー（終了10・32・40）は`--format`にかかわらずFR-036のエラー封筒とする。
+- この決定に含めないもの: 品質プロファイル（FR-018の計数プロファイル・必須構成・未解決件数の許容値）、`min`や比率の下限、ディレクトリ・モジュールの集計値への閾値、差分入力（patch・PR）による範囲の限定（FR-023以降）、CSV・HTML出力、GitHub/GitLabの連携例。
