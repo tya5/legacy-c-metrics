@@ -31,6 +31,7 @@ definition
 formula_version
 aggregation_class
 catalog_status
+entity_kinds
 build_profile_required
 ```
 
@@ -41,6 +42,7 @@ D_COMPLEXITYは`LCM-BC-v1`、P_COMPLEXITYは`LCM-PC-v1`、COGNITIVE_COMPLEXITY�
 MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric ID>/v1`とする。定義を変更したら版を上げる。
 不確実性・未解決数は定義ではなく値レコードに持つ。
 
+`entity_kinds`は、そのmetricが値を持つentityの種類（`file`、`function`、`macro`をこの順に）。§3-§9の表では「entity」列に`/`でつなぐ。`implemented`のmetricだけが持ち、`planned`のmetricは決まっていないので`—`とする（JSONでは持たない）。スナップショットの値の`entity_kind`は、そのmetricの`entity_kinds`に含まれるものだけである（テストで確かめる）。
 `catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
 解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
 `S_COMPLEXITY`（`LCM-BC-v1`）は範囲を確定した各関数に1件出力する。E/D（E_COMPLEXITY、起源内訳、E_CONDITIONAL_ACTIVE_COUNT、D_COMPLEXITY）は`--compile-commands`で与えたビルド構成ごとに、`build_profile_id`つきで関数単位に出力する（ADR-016）。
@@ -59,45 +61,45 @@ MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric 
 
 ## 3. 基本規模
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
-|---|---|---|---|---|---|
-| LOC | 総行数 | S | lines | P1 | ファイルの物理行数 |
-| BLOC | 空行を除く行数 | S | lines | P1 | 空白文字だけで、かつトークンに覆われない行を除く物理行数（ADR-004） |
-| CLOC | コメント行数 | S | lines | P1 | コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004） |
-| SLOC | ソース行数 | S | lines | P1 | コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004） |
-| STATEMENT_COUNT | 文数 | S/E | count | P1 | 解析対象スコープの文数 |
-| FUNCTION_COUNT | 関数数 | S/E | count | P1 | 定義を検出した関数数 |
-| AVG_FUNCTION_LOC | 平均関数LOC | S | lines | P1 | 関数LOC合計 / 関数数 |
-| MAX_FUNCTION_LOC | 最大関数LOC | S | lines | P1 | 最大関数LOC |
-| FUNCTION_LOC | 関数LOC | S | lines | P1 | 関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004） |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 定義 |
+|---|---|---|---|---|---|---|
+| LOC | 総行数 | S | lines | file | P1 | ファイルの物理行数 |
+| BLOC | 空行を除く行数 | S | lines | file | P1 | 空白文字だけで、かつトークンに覆われない行を除く物理行数（ADR-004） |
+| CLOC | コメント行数 | S | lines | file | P1 | コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004） |
+| SLOC | ソース行数 | S | lines | file | P1 | コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004） |
+| STATEMENT_COUNT | 文数 | S/E | count | function | P1 | 解析対象スコープの文数 |
+| FUNCTION_COUNT | 関数数 | S/E | count | file | P1 | 定義を検出した関数数 |
+| AVG_FUNCTION_LOC | 平均関数LOC | S | lines | file | P1 | 関数LOC合計 / 関数数 |
+| MAX_FUNCTION_LOC | 最大関数LOC | S | lines | file | P1 | 最大関数LOC |
+| FUNCTION_LOC | 関数LOC | S | lines | function | P1 | 関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004） |
 
 ## 4. 展開前・展開後複雑度
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
-|---|---|---|---|---|---|
-| S_COMPLEXITY | 展開前分岐複雑度 | S | points | P1 | 全条件アームの直接記述を`LCM-BC-v1`で計数 |
-| S_MAX | 最大展開前複雑度 | S | points | P1 | 関数Sの最大値 |
-| S_AVERAGE | 平均展開前複雑度 | S | points | P1 | 関数Sの算術平均 |
-| S_TOTAL | 展開前複雑度合計 | S | points | P1 | 関数Sの合計 |
-| S_BRANCH_COUNT | 展開前分岐数 | S | count | P1 | if文数 + switch内case/defaultラベル数 + 三項演算子数 |
-| S_LOOP_COUNT | 展開前ループ数 | S | count | P1 | while文数 + do文数 + for文数 |
-| S_CONDITION_COUNT | 展開前条件数 | S | count | P1 | 論理演算子（&&と論理OR）の数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT |
-| E_COMPLEXITY | 展開後実効分岐複雑度 | E | points | P1 | ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数 |
-| E_SOURCE | ソース記述トークン由来分岐 | E | points | P1 | 判定トークンが入力ソースに記述されている |
-| E_MACRO_BODY | マクロ置換リスト由来分岐 | E/M | points | P1 | 判定トークンがマクロ置換リストから生成 |
-| E_BUILTIN_OR_GENERATED | 組み込み/生成起源分岐 | E | points | P1 | コンパイラ組み込み等から生成され、別起源へ分類不能 |
-| E_UNRESOLVED | 起源未解決分岐 | E | points | P1 | 判定トークンの起源を確定できない |
-| E_CONDITIONAL_ACTIVE_COUNT | 条件アーム内の実効分岐 | E/P | count | P1 | 選択された条件アーム内の分岐。E加算内訳ではない |
-| E_MAX | 最大実効複雑度 | E | points | P1 | 構成間の最大値 |
-| E_MIN | 最小実効複雑度 | E | points | P1 | 構成間の最小値 |
-| E_AVERAGE | 平均実効複雑度 | E | points | P1 | 構成間の算術平均 |
-| E_RANGE | 実効複雑度幅 | D | points | P1 | E_MAX - E_MIN |
-| E_CONFIG_COUNT | 異なるE値の数 | D | count | P1 | 対象関数のE_COMPLEXITYが構成間で取る異なる値の数。全構成で一致すれば1 |
-| D_COMPLEXITY | 展開差分 | D | points | P1 | E_COMPLEXITY - S_COMPLEXITY |
-| D_POSITIVE_COUNT | 増加構成数 | D | count | P1 | D > 0の構成数 |
-| D_NEGATIVE_COUNT | 減少構成数 | D | count | P1 | D < 0の構成数 |
-| D_MACRO_SHARE | マクロ由来比率 | D/M | ratio | P2 | E_MACRO_BODY / E_COMPLEXITY |
-| D_CONDITION_SHARE | 条件選択比率 | D/P | ratio | P2 | 条件アーム内実効点数 / E_COMPLEXITY。起源別内訳と重複するため加算不可 |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 定義 |
+|---|---|---|---|---|---|---|
+| S_COMPLEXITY | 展開前分岐複雑度 | S | points | function | P1 | 全条件アームの直接記述を`LCM-BC-v1`で計数 |
+| S_MAX | 最大展開前複雑度 | S | points | file | P1 | 関数Sの最大値 |
+| S_AVERAGE | 平均展開前複雑度 | S | points | file | P1 | 関数Sの算術平均 |
+| S_TOTAL | 展開前複雑度合計 | S | points | file | P1 | 関数Sの合計 |
+| S_BRANCH_COUNT | 展開前分岐数 | S | count | function | P1 | if文数 + switch内case/defaultラベル数 + 三項演算子数 |
+| S_LOOP_COUNT | 展開前ループ数 | S | count | function | P1 | while文数 + do文数 + for文数 |
+| S_CONDITION_COUNT | 展開前条件数 | S | count | function | P1 | 論理演算子（&&と論理OR）の数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT |
+| E_COMPLEXITY | 展開後実効分岐複雑度 | E | points | function | P1 | ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数 |
+| E_SOURCE | ソース記述トークン由来分岐 | E | points | function | P1 | 判定トークンが入力ソースに記述されている |
+| E_MACRO_BODY | マクロ置換リスト由来分岐 | E/M | points | function | P1 | 判定トークンがマクロ置換リストから生成 |
+| E_BUILTIN_OR_GENERATED | 組み込み/生成起源分岐 | E | points | function | P1 | コンパイラ組み込み等から生成され、別起源へ分類不能 |
+| E_UNRESOLVED | 起源未解決分岐 | E | points | function | P1 | 判定トークンの起源を確定できない |
+| E_CONDITIONAL_ACTIVE_COUNT | 条件アーム内の実効分岐 | E/P | count | function | P1 | 選択された条件アーム内の分岐。E加算内訳ではない |
+| E_MAX | 最大実効複雑度 | E | points | function | P1 | 構成間の最大値 |
+| E_MIN | 最小実効複雑度 | E | points | function | P1 | 構成間の最小値 |
+| E_AVERAGE | 平均実効複雑度 | E | points | function | P1 | 構成間の算術平均 |
+| E_RANGE | 実効複雑度幅 | D | points | function | P1 | E_MAX - E_MIN |
+| E_CONFIG_COUNT | 異なるE値の数 | D | count | function | P1 | 対象関数のE_COMPLEXITYが構成間で取る異なる値の数。全構成で一致すれば1 |
+| D_COMPLEXITY | 展開差分 | D | points | function | P1 | E_COMPLEXITY - S_COMPLEXITY |
+| D_POSITIVE_COUNT | 増加構成数 | D | count | function | P1 | D > 0の構成数 |
+| D_NEGATIVE_COUNT | 減少構成数 | D | count | function | P1 | D < 0の構成数 |
+| D_MACRO_SHARE | マクロ由来比率 | D/M | ratio | — | P2 | E_MACRO_BODY / E_COMPLEXITY |
+| D_CONDITION_SHARE | 条件選択比率 | D/P | ratio | — | P2 | 条件アーム内実効点数 / E_COMPLEXITY。起源別内訳と重複するため加算不可 |
 
 基準式は要件仕様書で固定し、プロファイル名と式バージョンをスナップショットへ保存する。
 基本式は`LCM-BC-v1`であり、標準McCabe式との数値互換性を主張しない。
@@ -106,119 +108,119 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 
 ## 5. 認知・保守性
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
-|---|---|---|---|---|---|
-| COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | P2 | `LCM-COG-v1`。制御ネストと論理演算列を加味 |
-| NESTING_DEPTH | 最大ネスト深度 | S/E | depth | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
-| PARAMETER_COUNT | 引数数 | S | count | P1 | 関数定義の仮引数数。`(void)`は0、`...`は数えない |
-| LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | P2 | スコープ内のローカル宣言数 |
-| GLOBAL_ACCESS_COUNT | グローバル参照数 | S/I | count | P2 | グローバルシンボル参照数 |
-| STATE_MUTATION_COUNT | 状態変更数 | S/E | count | P2 | 代入・インクリメント・ポインタ更新数 |
-| RETURN_COUNT | return数 | S | count | P1 | 関数内return文数 |
-| EXIT_POINT_COUNT | 終了地点数 | S | count | P2 | return、break等を含む実効終了地点 |
-| CONTINUATION_COUNT | 継続制御数 | S | count | P2 | return、break、continue、goto数 |
-| POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | S/E | count | P2 | 間接参照式数 |
-| FAN_OUT | ファンアウト | I | count | P2 | 呼び出し先関数・参照シンボル数 |
-| FAN_IN | ファンイン | I | count | P2 | 呼び出し元箇所数 |
-| HALSTEAD_VOLUME | Halstead量 | S | score | P2 | ISO Cトークンから標準volume式。集約時は基礎カウントから再計算 |
-| MAINTAINABILITY_INDEX | 保守性指数 | C | 0-100 | P2 | `MAINTAINABILITY_INDEX_V1`。group集約時は入力要素から再計算 |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 定義 |
+|---|---|---|---|---|---|---|
+| COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | — | P2 | `LCM-COG-v1`。制御ネストと論理演算列を加味 |
+| NESTING_DEPTH | 最大ネスト深度 | S/E | depth | function | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
+| PARAMETER_COUNT | 引数数 | S | count | function | P1 | 関数定義の仮引数数。`(void)`は0、`...`は数えない |
+| LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | — | P2 | スコープ内のローカル宣言数 |
+| GLOBAL_ACCESS_COUNT | グローバル参照数 | S/I | count | — | P2 | グローバルシンボル参照数 |
+| STATE_MUTATION_COUNT | 状態変更数 | S/E | count | — | P2 | 代入・インクリメント・ポインタ更新数 |
+| RETURN_COUNT | return数 | S | count | function | P1 | 関数内return文数 |
+| EXIT_POINT_COUNT | 終了地点数 | S | count | — | P2 | return、break等を含む実効終了地点 |
+| CONTINUATION_COUNT | 継続制御数 | S | count | — | P2 | return、break、continue、goto数 |
+| POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | S/E | count | — | P2 | 間接参照式数 |
+| FAN_OUT | ファンアウト | I | count | — | P2 | 呼び出し先関数・参照シンボル数 |
+| FAN_IN | ファンイン | I | count | — | P2 | 呼び出し元箇所数 |
+| HALSTEAD_VOLUME | Halstead量 | S | score | — | P2 | ISO Cトークンから標準volume式。集約時は基礎カウントから再計算 |
+| MAINTAINABILITY_INDEX | 保守性指数 | C | 0-100 | — | P2 | `MAINTAINABILITY_INDEX_V1`。group集約時は入力要素から再計算 |
 
 ## 6. プリプロセッサ・マクロ
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
-|---|---|---|---|---|---|
-| P_COMPLEXITY | プリプロセッサ複雑度 | P | points | P1 | `LCM-PC-v1`で条件ディレクティブと論理演算子を算出 |
-| PP_BRANCH_COUNT | プリプロセッサ分岐数 | P | count | P1 | if/ifdef/ifndef数 |
-| PP_ELIF_COUNT | elif数 | P | count | P1 | #elifディレクティブ数 |
-| PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P/M | count | P1 | ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く |
-| PP_DEPTH | プリプロセッサネスト深度 | P | depth | P1 | 最大ネスト |
-| PP_ACTIVE_BRANCH_COUNT | 有効分岐数 | P/E | count | P1 | 特定構成で選択された分岐数 |
-| PP_VARIANT_COUNT | プリプロセッサバリアント数 | P/E | count | P2 | 定義集合から生成可能な有効バリアント数 |
-| PP_UNDEFINED_MACRO_COUNT | 未定義参照数 | P/M | count | P1 | 展開または条件式で未解決となるマクロ数 |
-| PP_DIRECTIVE_DENSITY | ディレクティブ密度 | P | ratio | P1 | ディレクティブ数 / SLOC |
-| M_REFERENCE_COUNT | マクロ参照数 | M | count | P1 | 展開前呼び出し回数 |
-| M_DEFINITION_COUNT | マクロ定義数 | M | count | P1 | ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない |
-| M_REDEFINITION_COUNT | 再定義数 | M | count | P2 | ファイル内の#defineのうち、構成のどれかの翻訳単位で処理された時点で同名の別の定義が有効で、置換リストが同一でなかったものの数（-Wmacro-redefinedの対象） |
-| M_PARAMETER_COUNT | マクロ引数数 | M | count | P1 | function-likeマクロ引数数 |
-| M_EXPANSION_TOKENS | 展開トークン数 | M/E | count | P1 | 展開後トークン数 |
-| M_EXPANSION_DEPTH | 展開ネスト深度 | M/E | depth | P1 | 最大マクロ展開ネスト |
-| M_CONTROL_CONTRIBUTION | 制御寄与数 | M/E | count | P1 | 展開後に生成された制御構造数 |
-| M_EXPRESSION_CONTRIBUTION | 式寄与数 | M/E | count | P1 | 展開後式・演算子数 |
-| M_STATEMENT_CONTRIBUTION | 文寄与数 | M/E | count | P1 | 展開後文数 |
-| M_SOURCE_EXPANSION_RATIO | 展開比率 | M/E | ratio | P1 | 展開後トークン数 / 展開前トークン数 |
-| M_UNRESOLVED_EXPANSION_COUNT | 未解決展開数 | M/E | count | P1 | 展開元・展開先のソース位置対応を確定できないマクロ展開数 |
-| MACRO_TRACE_COVERAGE | マクロ起源追跡率 | M/E | ratio | P1 | resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002） |
-| M_UNUSED_COUNT | 未使用マクロ数 | M | count | P2 | ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数 |
-| M_SIDE_EFFECT_COUNT | 副作用疑い数 | M | count | P2 | ソース呼び出しのうち、2回以上展開される仮引数の実引数に代入・複合代入・++・--・呼び出しの形があるものの数 |
-| M_MULTIPLE_EVALUATION_COUNT | 多重評価数 | M | count | P2 | function-likeマクロの仮引数のうち、置換リストの#・##の被演算子でない位置に2回以上現れるものの数 |
-| PP_CONDITIONAL_RATIO | 条件付き行比率 | P | ratio | P2 | 条件付きソース行数 / 線形ソース行数 |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 定義 |
+|---|---|---|---|---|---|---|
+| P_COMPLEXITY | プリプロセッサ複雑度 | P | points | file/function | P1 | `LCM-PC-v1`で条件ディレクティブと論理演算子を算出 |
+| PP_BRANCH_COUNT | プリプロセッサ分岐数 | P | count | file/function | P1 | if/ifdef/ifndef数 |
+| PP_ELIF_COUNT | elif数 | P | count | file/function | P1 | #elifディレクティブ数 |
+| PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P/M | count | file | P1 | ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く |
+| PP_DEPTH | プリプロセッサネスト深度 | P | depth | file/function | P1 | 最大ネスト |
+| PP_ACTIVE_BRANCH_COUNT | 有効分岐数 | P/E | count | file/function | P1 | 特定構成で選択された分岐数 |
+| PP_VARIANT_COUNT | プリプロセッサバリアント数 | P/E | count | — | P2 | 定義集合から生成可能な有効バリアント数 |
+| PP_UNDEFINED_MACRO_COUNT | 未定義参照数 | P/M | count | file | P1 | 展開または条件式で未解決となるマクロ数 |
+| PP_DIRECTIVE_DENSITY | ディレクティブ密度 | P | ratio | file | P1 | ディレクティブ数 / SLOC |
+| M_REFERENCE_COUNT | マクロ参照数 | M | count | macro | P1 | 展開前呼び出し回数 |
+| M_DEFINITION_COUNT | マクロ定義数 | M | count | file | P1 | ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない |
+| M_REDEFINITION_COUNT | 再定義数 | M | count | file | P2 | ファイル内の#defineのうち、構成のどれかの翻訳単位で処理された時点で同名の別の定義が有効で、置換リストが同一でなかったものの数（-Wmacro-redefinedの対象） |
+| M_PARAMETER_COUNT | マクロ引数数 | M | count | macro | P1 | function-likeマクロ引数数 |
+| M_EXPANSION_TOKENS | 展開トークン数 | M/E | count | macro | P1 | 展開後トークン数 |
+| M_EXPANSION_DEPTH | 展開ネスト深度 | M/E | depth | macro | P1 | 最大マクロ展開ネスト |
+| M_CONTROL_CONTRIBUTION | 制御寄与数 | M/E | count | macro | P1 | 展開後に生成された制御構造数 |
+| M_EXPRESSION_CONTRIBUTION | 式寄与数 | M/E | count | macro | P1 | 展開後式・演算子数 |
+| M_STATEMENT_CONTRIBUTION | 文寄与数 | M/E | count | macro | P1 | 展開後文数 |
+| M_SOURCE_EXPANSION_RATIO | 展開比率 | M/E | ratio | macro | P1 | 展開後トークン数 / 展開前トークン数 |
+| M_UNRESOLVED_EXPANSION_COUNT | 未解決展開数 | M/E | count | file/macro | P1 | 展開元・展開先のソース位置対応を確定できないマクロ展開数 |
+| MACRO_TRACE_COVERAGE | マクロ起源追跡率 | M/E | ratio | function/macro | P1 | resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002） |
+| M_UNUSED_COUNT | 未使用マクロ数 | M | count | file | P2 | ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数 |
+| M_SIDE_EFFECT_COUNT | 副作用疑い数 | M | count | macro | P2 | ソース呼び出しのうち、2回以上展開される仮引数の実引数に代入・複合代入・++・--・呼び出しの形があるものの数 |
+| M_MULTIPLE_EVALUATION_COUNT | 多重評価数 | M | count | macro | P2 | function-likeマクロの仮引数のうち、置換リストの#・##の被演算子でない位置に2回以上現れるものの数 |
+| PP_CONDITIONAL_RATIO | 条件付き行比率 | P | ratio | — | P2 | 条件付きソース行数 / 線形ソース行数 |
 
 P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関数の両方で出す。関数の値は、関数の物理範囲（開始宣言トークンから対応する終端`}`まで、ADR-004）の中にある条件ディレクティブだけで計算する。PP_DEPTHは範囲内で開始した`#if`グループの最大入れ子数とし、範囲の外で開いたグループ（関数定義全体を囲む`#if`等）は数えない。範囲内に条件ディレクティブがなければP_COMPLEXITYは1、ほかは0。
 
 ## 7. 依存・結合
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
-|---|---|---|---|---|---|
-| INCLUDE_COUNT | 直接include数 | I | count | P2 | 構成で処理された、ファイルに書かれた#include・#include_nextディレクティブの異なる位置の数 |
-| RECURSIVE_INCLUDE_COUNT | 再帰到達ヘッダー数 | I | count | P2 | 構成のincludeグラフで、ファイルから辺をたどって到達する自分以外の異なるノードの数（解析対象ファイルの先だけたどる） |
-| INCLUDE_FAN_OUT | includeファンアウト | I | count | P2 | 構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数 |
-| INCLUDE_FAN_IN | includeファンイン | I | count | P2 | 構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数 |
-| EXTERNAL_SYMBOL_COUNT | 外部シンボル数 | I | count | P2 | 定義外シンボル参照数 |
-| HEADER_COUPLING | ヘッダー結合数 | I | count | P2 | 共通ヘッダー依存数 |
-| DATA_COUPLING | データ結合数 | I | count | P2 | 共通グローバル経由の依存数 |
-| CONTROL_COUPLING | 制御結合数 | I | count | P2 | 関数ポインタ等を介する依存数 |
-| MACRO_COUPLING | マクロ結合数 | I/M | count | P2 | 共通マクロ参照数 |
-| CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | P2 | 構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0 |
-| CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | P2 | モジュール依存で検出した循環数 |
-| PUBLIC_API_COUNT | 公開API数 | I | count | P2 | `static`でない関数・公開シンボル数 |
-| STATIC_FUNCTION_RATIO | static関数比率 | I | ratio | P2 | static関数数 / 関数総数 |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 定義 |
+|---|---|---|---|---|---|---|
+| INCLUDE_COUNT | 直接include数 | I | count | file | P2 | 構成で処理された、ファイルに書かれた#include・#include_nextディレクティブの異なる位置の数 |
+| RECURSIVE_INCLUDE_COUNT | 再帰到達ヘッダー数 | I | count | file | P2 | 構成のincludeグラフで、ファイルから辺をたどって到達する自分以外の異なるノードの数（解析対象ファイルの先だけたどる） |
+| INCLUDE_FAN_OUT | includeファンアウト | I | count | file | P2 | 構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数 |
+| INCLUDE_FAN_IN | includeファンイン | I | count | file | P2 | 構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数 |
+| EXTERNAL_SYMBOL_COUNT | 外部シンボル数 | I | count | — | P2 | 定義外シンボル参照数 |
+| HEADER_COUPLING | ヘッダー結合数 | I | count | — | P2 | 共通ヘッダー依存数 |
+| DATA_COUPLING | データ結合数 | I | count | — | P2 | 共通グローバル経由の依存数 |
+| CONTROL_COUPLING | 制御結合数 | I | count | — | P2 | 関数ポインタ等を介する依存数 |
+| MACRO_COUPLING | マクロ結合数 | I/M | count | — | P2 | 共通マクロ参照数 |
+| CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | file | P2 | 構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0 |
+| CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | — | P2 | モジュール依存で検出した循環数 |
+| PUBLIC_API_COUNT | 公開API数 | I | count | — | P2 | `static`でない関数・公開シンボル数 |
+| STATIC_FUNCTION_RATIO | static関数比率 | I | ratio | — | P2 | static関数数 / 関数総数 |
 
 ### 7.1 データ構造
 
 struct/union定義を型entity（`entity_kind=record`）として計測する（FR-039、ADR-008）。
 Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
-|---|---|---|---|---|---|
-| RECORD_TYPE_COUNT | record型定義数 | S/E | count | P2 | struct/union定義数。匿名定義を含む。typedef aliasは数えない |
-| TYPE_MEMBER_COUNT | member数 | S/E | count | P2 | recordの直接member宣言数。匿名入れ子aggregateは1 memberとし、その中身は入れ子recordに帰属 |
-| TYPE_NESTING_DEPTH | by-value入れ子深度 | S/E | depth | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない |
-| TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S/E | depth | P2 | member宣言子の最大pointer段数 |
-| TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S/E | depth | P2 | member宣言子の最大配列次元数 |
-| TYPE_FAN_OUT | 型ファンアウト | I | count | P2 | memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持 |
-| TYPE_FAN_IN | 型ファンイン | I | count | P2 | 当該recordをmemberで参照する異なるrecord型数 |
-| TYPE_CYCLE_COUNT | 型依存循環数 | I | count | P2 | 型依存グラフの非自明SCC数と自己参照record数の和 |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 定義 |
+|---|---|---|---|---|---|---|
+| RECORD_TYPE_COUNT | record型定義数 | S/E | count | — | P2 | struct/union定義数。匿名定義を含む。typedef aliasは数えない |
+| TYPE_MEMBER_COUNT | member数 | S/E | count | — | P2 | recordの直接member宣言数。匿名入れ子aggregateは1 memberとし、その中身は入れ子recordに帰属 |
+| TYPE_NESTING_DEPTH | by-value入れ子深度 | S/E | depth | — | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない |
+| TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S/E | depth | — | P2 | member宣言子の最大pointer段数 |
+| TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S/E | depth | — | P2 | member宣言子の最大配列次元数 |
+| TYPE_FAN_OUT | 型ファンアウト | I | count | — | P2 | memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持 |
+| TYPE_FAN_IN | 型ファンイン | I | count | — | P2 | 当該recordをmemberで参照する異なるrecord型数 |
+| TYPE_CYCLE_COUNT | 型依存循環数 | I | count | — | P2 | 型依存グラフの非自明SCC数と自己参照record数の和 |
 
 ## 8. 組み込み固有
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
-|---|---|---|---|---|---|
-| ISR_COUNT | 割込みハンドラ数 | EMB | count | P3 | 属性・命名・設定で判定したISR数 |
-| ISR_COMPLEXITY | ISR複雑度 | EMB/E | points | P3 | ISRの展開後複雑度 |
-| VOLATILE_ACCESS_COUNT | volatile参照数 | EMB/E | count | P3 | volatile変数への読み書き数 |
-| REGISTER_ACCESS_COUNT | レジスタ操作数 | EMB/E | count | P3 | レジスタ型・MMIO参照数 |
-| BIT_FIELD_COUNT | ビットフィールド数 | EMB | count | P3 | ビットフィールド宣言数 |
-| BITWISE_EXPRESSION_COUNT | ビット演算式数 | EMB/E | count | P3 | ビット演算式数 |
-| FIXED_WIDTH_TYPE_RATIO | 固定幅型比率 | EMB | ratio | P3 | 固定幅型宣言数 / 整数型宣言数 |
-| HEAP_API_COUNT | heap API使用数 | EMB | count | P3 | malloc/free等の検出数 |
-| RECURSIVE_CALL_COUNT | 再帰呼び出し数 | EMB/I | count | P3 | 直接・間接再帰の検出数 |
-| BLOCKING_CALL_COUNT | ブロッキング呼び出し数 | EMB/I | count | P3 | プロファイル登録APIの使用数 |
-| CALL_CHAIN_DEPTH | コールチェーン深度 | I/EXT | depth | P4 | コールグラフ上の最大深度 |
-| REALTIME_PATH_DEPTH | リアルタイム経路深度 | EMB/I | depth | P4 | ISR等から到達する最大経路 |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 定義 |
+|---|---|---|---|---|---|---|
+| ISR_COUNT | 割込みハンドラ数 | EMB | count | — | P3 | 属性・命名・設定で判定したISR数 |
+| ISR_COMPLEXITY | ISR複雑度 | EMB/E | points | — | P3 | ISRの展開後複雑度 |
+| VOLATILE_ACCESS_COUNT | volatile参照数 | EMB/E | count | — | P3 | volatile変数への読み書き数 |
+| REGISTER_ACCESS_COUNT | レジスタ操作数 | EMB/E | count | — | P3 | レジスタ型・MMIO参照数 |
+| BIT_FIELD_COUNT | ビットフィールド数 | EMB | count | — | P3 | ビットフィールド宣言数 |
+| BITWISE_EXPRESSION_COUNT | ビット演算式数 | EMB/E | count | — | P3 | ビット演算式数 |
+| FIXED_WIDTH_TYPE_RATIO | 固定幅型比率 | EMB | ratio | — | P3 | 固定幅型宣言数 / 整数型宣言数 |
+| HEAP_API_COUNT | heap API使用数 | EMB | count | — | P3 | malloc/free等の検出数 |
+| RECURSIVE_CALL_COUNT | 再帰呼び出し数 | EMB/I | count | — | P3 | 直接・間接再帰の検出数 |
+| BLOCKING_CALL_COUNT | ブロッキング呼び出し数 | EMB/I | count | — | P3 | プロファイル登録APIの使用数 |
+| CALL_CHAIN_DEPTH | コールチェーン深度 | I/EXT | depth | — | P4 | コールグラフ上の最大深度 |
+| REALTIME_PATH_DEPTH | リアルタイム経路深度 | EMB/I | depth | — | P4 | ISR等から到達する最大経路 |
 
 ## 9. コンパイラ・リンカ・実行証跡
 
-| ID | 指標 | スコープ | 単位 | フェーズ | 追加証跡 |
-|---|---|---|---|---|---|
-| STACK_ALLOCATION_ESTIMATE | 推定スタック量 | EXT | bytes | P4 | コンパイラスタック情報またはプロファイル |
-| STACK_ALLOCATION_MEASURED | 測定スタック量 | EXT | bytes | P4 | 実行時計測 |
-| RECURSIVE_CALL_FEASIBLE | 再帰実行可能性 | EXT/I | boolean | P4 | コールグラフ |
-| BINARY_SIZE | バイナリサイズ | EXT | bytes | P4 | リンカ成果物 |
-| TEXT_SIZE | text領域サイズ | EXT | bytes | P4 | リンカマップ |
-| BSS_SIZE | BSS領域サイズ | EXT | bytes | P4 | リンカマップ |
-| DATA_SIZE | data領域サイズ | EXT | bytes | P4 | リンカマップ |
-| COVERAGE_LINES | 行カバレッジ | EXT | ratio | P4 | gcov等 |
-| COVERAGE_BRANCHES | 分岐カバレッジ | EXT | ratio | P4 | gcov等 |
+| ID | 指標 | スコープ | 単位 | entity | フェーズ | 追加証跡 |
+|---|---|---|---|---|---|---|
+| STACK_ALLOCATION_ESTIMATE | 推定スタック量 | EXT | bytes | — | P4 | コンパイラスタック情報またはプロファイル |
+| STACK_ALLOCATION_MEASURED | 測定スタック量 | EXT | bytes | — | P4 | 実行時計測 |
+| RECURSIVE_CALL_FEASIBLE | 再帰実行可能性 | EXT/I | boolean | — | P4 | コールグラフ |
+| BINARY_SIZE | バイナリサイズ | EXT | bytes | — | P4 | リンカ成果物 |
+| TEXT_SIZE | text領域サイズ | EXT | bytes | — | P4 | リンカマップ |
+| BSS_SIZE | BSS領域サイズ | EXT | bytes | — | P4 | リンカマップ |
+| DATA_SIZE | data領域サイズ | EXT | bytes | — | P4 | リンカマップ |
+| COVERAGE_LINES | 行カバレッジ | EXT | ratio | — | P4 | gcov等 |
+| COVERAGE_BRANCHES | 分岐カバレッジ | EXT | ratio | — | P4 | gcov等 |
 
 推定値には `estimated=true`、測定値には `measured=true` を付ける。
 

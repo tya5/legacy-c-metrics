@@ -2,6 +2,7 @@
 
 mod catalog;
 mod compare;
+mod gate;
 mod report;
 mod snapshot;
 
@@ -11,6 +12,7 @@ pub use catalog::{
 pub use compare::{
     CacheStatus, Compare, CompareRow, DeltaType, Incompatibility, IncompatibilityKind,
 };
+pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
 pub use report::{
     Evidence, Group, GroupFunction, GroupLevel, GroupMacro, Report, ReportRow, WorstProfile,
 };

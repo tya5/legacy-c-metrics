@@ -33,6 +33,8 @@ struct DocMetric {
     name: String,
     scopes: Vec<String>,
     unit: String,
+    /// `file/function/macro`をそのまま。予定の指標は`—`。
+    entity_kinds: String,
     phase: String,
     definition: String,
     aggregation_class: String,
@@ -103,7 +105,7 @@ fn parse_doc() -> Vec<DocMetric> {
         if !is_metric_id(cells[0]) {
             continue;
         }
-        assert_eq!(cells.len(), 6, "unexpected column count in `{line}`");
+        assert_eq!(cells.len(), 7, "unexpected column count in `{line}`");
         let aggregation_class = class_of
             .remove(cells[0])
             .unwrap_or_else(|| panic!("{} has no aggregation row", cells[0]));
@@ -116,8 +118,9 @@ fn parse_doc() -> Vec<DocMetric> {
                 unit => unit,
             }
             .to_string(),
-            phase: cells[4].to_string(),
-            definition: cells[5].to_string(),
+            entity_kinds: cells[4].to_string(),
+            phase: cells[5].to_string(),
+            definition: cells[6].to_string(),
             aggregation_class: aggregation_class.to_string(),
         });
     }
@@ -130,7 +133,7 @@ fn parse_doc() -> Vec<DocMetric> {
 }
 
 /// 契約: 文書同期（docs/testing.md §5）。catalog.jsonはdocs/metric-catalog.md §3-§9と§11の
-/// 表と、ID集合・順序・name/scopes/unit/phase/definition/aggregation_classまで一致する。
+/// 表と、ID集合・順序・name/scopes/unit/entity_kinds/phase/definition/aggregation_classまで一致する。
 #[test]
 fn catalog_matches_metric_catalog_doc() {
     let doc = parse_doc();
@@ -149,6 +152,17 @@ fn catalog_matches_metric_catalog_doc() {
             "{id}: scopes"
         );
         assert_eq!(json_name(&data.unit), doc.unit, "{id}: unit");
+        assert_eq!(
+            data.entity_kinds
+                .as_ref()
+                .map_or("—".to_string(), |kinds| kinds
+                    .iter()
+                    .map(json_name)
+                    .collect::<Vec<_>>()
+                    .join("/")),
+            doc.entity_kinds,
+            "{id}: entity_kinds"
+        );
         assert_eq!(json_name(&data.phase), doc.phase, "{id}: phase");
         assert_eq!(data.definition, doc.definition, "{id}: definition");
         assert_eq!(
@@ -201,5 +215,30 @@ fn formula_versions_and_derived_fields() {
             "{}",
             metric.id
         );
+    }
+}
+
+/// 契約: metric-catalog §1。`entity_kinds`は実装済みの指標だけが持ち（予定の指標のentityは未決）、
+/// `file`、`function`、`macro`の順に重複なく並べる。
+#[test]
+fn entity_kinds_are_declared_for_implemented_metrics_only() {
+    use lcm_core::{CatalogStatus, EntityKind};
+    let rank = |kind: &EntityKind| match kind {
+        EntityKind::File => 0,
+        EntityKind::Function => 1,
+        EntityKind::Macro => 2,
+    };
+    for metric in &catalog().metrics {
+        match (&metric.catalog_status, &metric.entity_kinds) {
+            (CatalogStatus::Implemented, Some(kinds)) => {
+                assert!(
+                    !kinds.is_empty() && kinds.windows(2).all(|w| rank(&w[0]) < rank(&w[1])),
+                    "{}: entity_kinds must be non-empty, in the order file/function/macro",
+                    metric.id
+                );
+            }
+            (CatalogStatus::Planned, None) => {}
+            (status, kinds) => panic!("{}: {status:?} with entity_kinds {kinds:?}", metric.id),
+        }
     }
 }

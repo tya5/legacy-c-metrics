@@ -36,17 +36,7 @@ pub(crate) fn prepare(
             return Err(crate::report::invalid("metric", metric));
         }
     }
-    let unreadable = |err: lcm_storage::Error| match err {
-        lcm_storage::Error::SnapshotNotFound(requested) => Failure::input(
-            "snapshot_not_found",
-            err.to_string(),
-            json!({"snapshot": requested}),
-        ),
-        other => Failure::storage(
-            format!("cannot read the snapshots from {}: {other}", db.display()),
-            json!({"path": db.to_string_lossy()}),
-        ),
-    };
+    let unreadable = |err| unreadable(db, err);
     let base = StoredSnapshot::open(db, Some(base)).map_err(unreadable)?;
     let head = StoredSnapshot::open(db, Some(head)).map_err(unreadable)?;
     let incompatibilities = lcm_diff::incompatibilities(
@@ -80,8 +70,24 @@ pub(crate) fn prepare(
     })
 }
 
+/// A snapshot that cannot be read from the database: not found (a usage error) or a
+/// storage failure.
+pub(crate) fn unreadable(db: &Path, err: lcm_storage::Error) -> Failure {
+    match err {
+        lcm_storage::Error::SnapshotNotFound(requested) => Failure::input(
+            "snapshot_not_found",
+            err.to_string(),
+            json!({"snapshot": requested}),
+        ),
+        other => Failure::storage(
+            format!("cannot read the snapshots from {}: {other}", db.display()),
+            json!({"path": db.to_string_lossy()}),
+        ),
+    }
+}
+
 /// The files of both snapshots joined by path; both lists are in path order.
-fn pair_by_path(
+pub(crate) fn pair_by_path(
     base: Vec<(String, usize)>,
     head: Vec<(String, usize)>,
 ) -> Vec<(Option<usize>, Option<usize>)> {

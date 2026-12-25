@@ -49,6 +49,23 @@
         "planned"
       ]
     },
+    "EntityKind": {
+      "description": "値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "file",
+            "function"
+          ]
+        },
+        {
+          "description": "ADR-026: マクロ定義。",
+          "type": "string",
+          "const": "macro"
+        }
+      ]
+    },
     "MetricSpec": {
       "description": "カタログの1メトリクス。\n\n`build_profile_required` はデータファイルに持たず、`scopes` から導出する。",
       "type": "object",
@@ -66,6 +83,16 @@
         },
         "definition": {
           "type": "string"
+        },
+        "entity_kinds": {
+          "description": "値を持つentityの種類。`file`、`function`、`macro`の順。実装済みの指標だけが持つ\n（予定の指標のentityは未決）。スナップショットのこの指標の値の`entity_kind`は、\nこれに含まれるものだけである。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/EntityKind"
+          }
         },
         "formula_version": {
           "type": "string"

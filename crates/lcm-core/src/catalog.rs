@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::EntityKind;
+
 const CATALOG_JSON: &str = include_str!("../data/catalog.json");
 
 /// 計測スコープ（`docs/metric-catalog.md` §1）。
@@ -88,6 +90,11 @@ pub struct MetricSpec {
     pub formula_version: String,
     pub aggregation_class: AggregationClass,
     pub catalog_status: CatalogStatus,
+    /// 値を持つentityの種類。`file`、`function`、`macro`の順。実装済みの指標だけが持つ
+    /// （予定の指標のentityは未決）。スナップショットのこの指標の値の`entity_kind`は、
+    /// これに含まれるものだけである。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_kinds: Option<Vec<EntityKind>>,
     #[serde(skip_deserializing)]
     pub build_profile_required: bool,
 }

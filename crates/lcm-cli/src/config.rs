@@ -133,6 +133,8 @@ pub(crate) struct Config {
     /// `analysis.require_complete`; false when absent.
     pub(crate) require_complete: bool,
     pub(crate) profiles: Vec<ConfigProfile>,
+    /// `[[gate.rules]]` and `[[gate.exceptions]]` (ADR-036); `lcm gate` only.
+    pub(crate) gate: crate::gate_config::GateConfig,
 }
 
 /// `--config PATH`, else `lcm.toml` directly under the root if it exists, else
@@ -206,14 +208,18 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
             format!("{}: {key}: {message}", path.display()),
         )
     };
-    unknown_keys(table, &["analysis", "profiles"], "", &bad)?;
+    unknown_keys(table, &["analysis", "gate", "profiles"], "", &bad)?;
     let mut config = Config {
         display: String::new(),
         sha256: String::new(),
         exclude: Vec::new(),
         require_complete: false,
         profiles: Vec::new(),
+        gate: crate::gate_config::GateConfig::default(),
     };
+    if let Some(gate) = table.get("gate") {
+        config.gate = crate::gate_config::parse(gate, &bad)?;
+    }
     if let Some(analysis) = table.get("analysis") {
         let analysis = analysis
             .as_table()
@@ -300,7 +306,7 @@ fn strings(value: &Value) -> Option<Vec<&str>> {
     value.as_array()?.iter().map(Value::as_str).collect()
 }
 
-fn unknown_keys(
+pub(crate) fn unknown_keys(
     table: &toml::Table,
     known: &[&str],
     prefix: &str,

@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gate",
+  "description": "保存済みスナップショットを設定の規則で検査した結果。封筒の`result`。",
+  "type": "object",
+  "properties": {
+    "base_snapshot_id": {
+      "description": "`--base`のときだけ。",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "evaluated_on": {
+      "description": "除外の期限の判定に使った日付（UTC、`YYYY-MM-DD`）。",
+      "type": "string"
+    },
+    "incompatibilities": {
+      "description": "互換でない点。`--base`と`--allow-incompatible`のときだけ空でなくなる。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Incompatibility"
+      }
+    },
+    "rules": {
+      "description": "設定の`[[gate.rules]]`の順。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GateRule"
+      }
+    },
+    "snapshot_id": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "violations": {
+      "description": "違反（除外済み、`existing`を含む）。entityの安定順（パス、entityの種類、ID、metric、\nscope、ビルド構成）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Violation"
+      }
+    }
+  },
+  "required": [
+    "base_snapshot_id",
+    "evaluated_on",
+    "incompatibilities",
+    "rules",
+    "snapshot_id",
+    "violations"
+  ],
+  "$defs": {
+    "AppliedException": {
+      "description": "違反に適用した`[[gate.exceptions]]`。",
+      "type": "object",
+      "properties": {
+        "expires": {
+          "description": "この日（UTC）まで適用する。",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "expires"
+      ]
+    },
+    "EntityKind": {
+      "description": "値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "file",
+            "function"
+          ]
+        },
+        {
+          "description": "ADR-026: マクロ定義。",
+          "type": "string",
+          "const": "macro"
+        }
+      ]
+    },
+    "GateRule": {
+      "description": "規則一つの集計。",
+      "type": "object",
+      "properties": {
+        "checked": {
+          "description": "検査した値（`available`）の数。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "entity": {
+          "$ref": "#/$defs/EntityKind"
+        },
+        "failing": {
+          "description": "終了30に数える違反の数（除外済みと、`--base`のときの`existing`を除く）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max": {
+          "type": "number"
+        },
+        "metric_id": {
+          "type": "string"
+        },
+        "profile": {
+          "description": "省略した規則はnull（全構成と、構成のない値）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unchecked": {
+          "description": "検査できなかった値（`not_available`・`unknown`）の数。違反にも合格にも数えない。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "violations": {
+          "description": "`max`を超えた値の数（除外済みを含む）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "metric_id",
+        "entity",
+        "profile",
+        "max",
+        "checked",
+        "unchecked",
+        "violations",
+        "failing"
+      ]
+    },
+    "Incompatibility": {
+      "description": "二つのスナップショットで違った版（FR-024）。",
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/IncompatibilityKind"
+        },
+        "metric_id": {
+          "description": "`formula_version`のとき、その式のmetric。スキーマ版ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "metric_id",
+        "base",
+        "head"
+      ]
+    },
+    "IncompatibilityKind": {
+      "type": "string",
+      "enum": [
+        "snapshot_schema_version",
+        "formula_version"
+      ]
+    },
+    "Scope": {
+      "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
+      "type": "string",
+      "enum": [
+        "S",
+        "P",
+        "M",
+        "E",
+        "D",
+        "I",
+        "C",
+        "EMB",
+        "EXT"
+      ]
+    },
+    "SourceRange": {
+      "description": "1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。",
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "Violation": {
+      "type": "object",
+      "properties": {
+        "base_value": {
+          "description": "`--base`で対応した値が`available`のとき、baseの値。",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "build_profile_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entity": {
+          "$ref": "#/$defs/EntityKind"
+        },
+        "entity_id": {
+          "type": "string"
+        },
+        "exception": {
+          "description": "適用した除外。なければnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppliedException"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max": {
+          "type": "number"
+        },
+        "metric_id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "source": {
+          "description": "entityのあるファイルのルート相対パス。",
+          "type": "string"
+        },
+        "source_range": {
+          "description": "展開前の元ソースでのentityの範囲。ファイルではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "description": "`--base`のときだけ。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ViolationStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "symbol": {
+          "description": "関数名・マクロ名。ファイルではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "metric_id",
+        "scope",
+        "entity",
+        "source",
+        "symbol",
+        "entity_id",
+        "build_profile_id",
+        "value",
+        "max",
+        "base_value",
+        "status",
+        "exception",
+        "source_range"
+      ]
+    },
+    "ViolationStatus": {
+      "description": "`--base`のときの違反の分類。`new`と`worsened`だけを失敗に数える。",
+      "oneOf": [
+        {
+          "description": "baseに対応する値がないか、baseでは違反でない。",
+          "type": "string",
+          "const": "new"
+        },
+        {
+          "description": "baseでも違反で、値が増えた。",
+          "type": "string",
+          "const": "worsened"
+        },
+        {
+          "description": "baseでも違反で、値が増えていない。",
+          "type": "string",
+          "const": "existing"
+        }
+      ]
+    }
+  }
+}

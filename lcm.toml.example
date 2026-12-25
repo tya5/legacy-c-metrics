@@ -1,4 +1,4 @@
-# lcm.toml — the configuration file of `lcm analyze` (ADR-023).
+# lcm.toml — the configuration file of `lcm analyze` (ADR-023) and `lcm gate` (ADR-036).
 #
 # `lcm analyze` reads the file given by `--config PATH`, or else `lcm.toml`
 # directly under `--root` if there is one. Without either it runs from the
@@ -9,6 +9,9 @@
 # merged): any `--compile-commands` means the `[[profiles]]` below are not
 # used, and `--system-include` replaces every profile's `system_include`.
 # `--source-list` does not use `[[profiles]]`.
+#
+# `lcm gate --db PATH --config PATH` reads `[[gate.rules]]` and `[[gate.exceptions]]`
+# (at the end of this file); `lcm analyze` accepts them and does not use them.
 
 [analysis]
 # Files left out of the analysis, for every input mode (FILE arguments,
@@ -37,3 +40,36 @@ compile_commands = "build/compile_commands.json"
 # Directories searched for system headers for this profile only, like
 # `--system-include NAME=DIR`; relative paths are relative to this file's directory.
 system_include = ["/opt/sdk/include"]
+
+# `lcm gate` checks the values of a stored snapshot against these rules; it exits
+# 30 when a violation counts as failing. With `--base ID` only the violations that
+# are new or got worse count. Any mistake in the tables below is `invalid_config`.
+
+# One rule per metric and entity (and build profile): a value above `max` is a
+# violation. At least one rule is needed.
+[[gate.rules]]
+# An implemented metric with a number as its value.
+metric = "S_COMPLEXITY"
+# function, file or macro: one the metric has values for (`entity_kinds` of
+# `lcm catalog`).
+entity = "function"
+max = 15
+# Optional: only the values of this build profile. Without it the rule covers every
+# build profile and the values that have none, so no other rule may name the same
+# metric and entity.
+# profile = "host"
+
+# A violation excused for a while. It is matched by (path, symbol, metric), not by
+# line, so it holds when the function moves. `reason` and `expires` are required:
+# the exception holds through the day `expires` (UTC) and then warns
+# (`gate_exception_expired`) instead of excusing. One that excuses no violation
+# warns too (`gate_exception_unused`).
+[[gate.exceptions]]
+# Root-relative path, written with `/`.
+path = "src/legacy/parser.c"
+# The function or macro name. Leave it out for a violation of the file itself.
+symbol = "parse_line"
+metric = "S_COMPLEXITY"
+reason = "kept as ported; to be split in #123"
+# YYYY-MM-DD, in quotes.
+expires = "2027-03-31"

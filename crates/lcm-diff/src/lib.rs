@@ -373,6 +373,29 @@ fn ambiguous_candidates(
     candidates
 }
 
+/// Walk the values of both sides in key order and hand each pair to `visit`: both
+/// when the sides have the value, one when only one side does.
+fn merge<'a>(
+    base_items: &[Item<'a>],
+    head_items: &[Item<'a>],
+    mut visit: impl FnMut(Option<&Item<'a>>, Option<&Item<'a>>),
+) {
+    let (mut b, mut h) = (base_items.iter().peekable(), head_items.iter().peekable());
+    loop {
+        let order = match (b.peek(), h.peek()) {
+            (None, None) => return,
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(base), Some(head)) => base.key().cmp(&head.key()),
+        };
+        match order {
+            Ordering::Less => visit(b.next(), None),
+            Ordering::Greater => visit(None, h.next()),
+            Ordering::Equal => visit(b.next(), h.next()),
+        }
+    }
+}
+
 /// The rows of one file: the values that changed, and those only one side has.
 /// `base` or `head` is none when the file is only in the other snapshot.
 pub fn compare_file(
@@ -394,20 +417,8 @@ pub fn compare_file(
         .unwrap_or_default();
 
     let mut rows = Vec::new();
-    let (mut b, mut h) = (base_items.iter().peekable(), head_items.iter().peekable());
-    loop {
-        let order = match (b.peek(), h.peek()) {
-            (None, None) => break,
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (Some(base), Some(head)) => base.key().cmp(&head.key()),
-        };
-        let pair = match order {
-            Ordering::Less => (b.next(), None),
-            Ordering::Greater => (None, h.next()),
-            Ordering::Equal => (b.next(), h.next()),
-        };
-        if let Some(mut row) = row(path, &moves, pair.0, pair.1) {
+    merge(&base_items, &head_items, |base, head| {
+        if let Some(mut row) = row(path, &moves, base, head) {
             if row.entity == EntityKind::Function
                 && let Some(ids) = candidates.get(&row.entity_id)
                 && matches!(row.delta_type, DeltaType::Added | DeltaType::Removed)
@@ -417,8 +428,47 @@ pub fn compare_file(
             }
             rows.push(row);
         }
-    }
+    });
     rows
+}
+
+/// A value of the head with the value of the same entity in the base: the entity is
+/// matched as `compare_file` does (ID, and a function or macro definition that only
+/// moved), and the value by (metric, scope, build profile).
+pub struct HeadValue<'a> {
+    pub value: &'a MetricValue,
+    /// None when the base has no such entity or value.
+    pub base: Option<&'a MetricValue>,
+    /// The function or macro name; none for the file.
+    pub symbol: Option<&'a str>,
+    /// The range in the head; none for the file.
+    pub source_range: Option<SourceRange>,
+}
+
+/// Every value of the head file in key order (the order of `compare_file`'s rows),
+/// restricted to `metrics` when it is not empty, each with its base value. `base`
+/// is none when there is no base to match or the file is new.
+pub fn head_values(
+    base: Option<&FileSnapshot>,
+    head: &FileSnapshot,
+    metrics: &[String],
+    mut visit: impl FnMut(HeadValue<'_>),
+) {
+    let moves = moves_of(base, Some(head));
+    let base_items = base
+        .map(|file| items(file, metrics, Some(&moves)))
+        .unwrap_or_default();
+    let head_items = items(head, metrics, None);
+    merge(&base_items, &head_items, |base, head| {
+        if let Some(head) = head {
+            visit(HeadValue {
+                value: head.value,
+                base: base.map(|item| item.value),
+                symbol: head.symbol,
+                source_range: head.range,
+            });
+        }
+    });
 }
 
 /// The row of a pair of values, none when nothing changed.

@@ -50,7 +50,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 | 0 | 成功（`status`が`complete`または`partial`） |
 | 10 | 入力・設定・使用法エラー（未知metric ID、未知オプション、スキーマ不一致を含む） |
 | 20 | 解析エラー |
-| 30 | 品質ゲート違反（`--require-complete`の未完了を含む） |
+| 30 | 品質ゲート違反（`--require-complete`の未完了、`lcm gate`の失敗に数える違反を含む） |
 | 31 | fast/verified不一致 |
 | 32 | ベーススナップショット不一致 |
 | 40 | 保存・出力エラー |
@@ -66,7 +66,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 `--help`と`--version`はエラーではなく、プレーンテキストで終了コード0。
 `details`のキーは`error.code`ごとに固定し、該当する値がないキーは`null`とする。
 stdoutへの書き込み自体が失敗した場合は終了40とし、第二の封筒は出さない（ADR-015）。
-結果を書き出し始めた後に、保存したスナップショットの読み戻しで失敗した場合（`analyze`の読み戻し、`lcm report`の集計中・`lcm compare`の比較中のSQLite読み出しの失敗やスナップショット内部の不整合）も同じく、終了40、stderrに1行、第二の封筒なしとする。結果を読み終えてから書き出すと出力量に比例したメモリが要るため（ADR-015）。利用側は終了40の出力を破棄する。書き出し前に分かる失敗（スナップショットを開けない、未知のmetric、`snapshot_not_found`等）は従来どおりエラー封筒になる。
+結果を書き出し始めた後に、保存したスナップショットの読み戻しで失敗した場合（`analyze`の読み戻し、`lcm report`の集計中・`lcm compare`の比較中・`lcm gate`の出力中のSQLite読み出しの失敗やスナップショット内部の不整合）も同じく、終了40、stderrに1行、第二の封筒なしとする。結果を読み終えてから書き出すと出力量に比例したメモリが要るため（ADR-015）。利用側は終了40の出力を破棄する。書き出し前に分かる失敗（スナップショットを開けない、未知のmetric、`snapshot_not_found`等）は従来どおりエラー封筒になる。
 
 | `error.code` | 終了 | `details`のキー | 原因 |
 |---|---|---|---|
@@ -83,15 +83,16 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
 | `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
 | `invalid_system_include` | 10 | `path` | `--system-include`のDIRが存在するディレクトリでない |
-| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
+| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。スナップショットは保存も出力もしない（ADR-006） |
 | `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`、`lcm compare`の`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある） |
 | `unsupported_aggregation` | 10 | `option`, `value` | G1が扱わない要求（`--group-by module`、median/p90/p95/top-N、G1の3分類以外または未実装のmetric。ADR-021） |
-| `snapshot_not_found` | 10 | `snapshot` | `lcm report`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`がDBにない。`snapshot`は指定したIDまたは`null` |
-| `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`で、二つのスナップショットのスキーマ版か、比べるmetricの値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`）、`metric_id`（式の版のとき。それ以外は`null`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
-| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
+| `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
+| `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、および`lcm gate --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`）、`metric_id`（式の版のとき。それ以外は`null`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
+| `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
+| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
 ### 2.4 結果サイズ制御
 
@@ -157,6 +158,35 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - 対応しなかった関数のうち、同じファイルに同じ名前の`added`と`removed`の関数があれば（署名が違う、同じ署名が複数ある、など）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。それ以外の行にこの二つのキーはない。
 - `source_range`はheadの範囲（`removed`ならbase。`moved`ならhead）で、ファイルの値ではnull。`cache_status`は常に`none`。
 - 二つのスナップショットのスキーマ版か、比べるmetric（`--metric`がなければ両方に値のあるすべてのmetric）の式の版が違えば、終了32の`base_snapshot_mismatch`。`--allow-incompatible`があれば実行し、違いを`result.incompatibilities`と、`diagnostics`の警告`incompatible_base`（`path`などの位置はnull）に残す。片側にしかないmetric（構成を与えない解析のE/Dなど）は版の違いではなく、`added`・`removed`になる。ソースのハッシュや構成の違いは比較の対象そのもので、エラーにしない。`--base`・`--head`が同じでもよい（行は空）。
+
+### 2.7 `gate --db PATH --config PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--format json|sarif]`
+
+保存済みのスナップショット（既定はDBで最後のもの）の値を、`lcm.toml`の規則で検査する（ADR-036）。解析は再実行しない。`result`は`schemas/gate.schema.json`。終了コードは、失敗に数える違反が1件以上なら30、なければ0。設定やオプションの誤りは10、DBの失敗は40。`lcm analyze`は`[[gate.*]]`のキーを受け付けて使わない。
+
+設定（`lcm.toml.example`）:
+
+- `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
+- `[[gate.exceptions]]`: `path`（ルート相対の完全一致）、`symbol`（関数名・マクロ名。ファイルのentityの違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
+- 誤りはすべて`invalid_config`（`details.key`が`gate.rules[0].max`のように指す）。
+
+検査:
+
+- 違反は、規則のmetric・entity・構成に当たる`available`な値のうち`max`を超えるもの。`not_available`・`unknown`の値は違反にせず、規則ごとの`unchecked`に数える（`not_applicable`は数えない。完全性は`lcm analyze --require-complete`の役目）。
+- 除外は違反の（パス、symbol、metric）に一致すれば、その違反を除外済みとして`violations`に残し（`exception`に適用した`reason`と`expires`）、失敗に数えない。位置ではなく名前で一致するので、行がずれても外れない。アームごとに名前が違う関数（`name`がnull、ADR-025 R3）には、`symbol`のない除外も含め、どの除外も当たらない（Issue #71で決めるまで）。`expires`の日（UTC）までは適用し、その翌日からは適用せず警告`gate_exception_expired`を出す。期限内で、どの違反にも当たらなかった除外は警告`gate_exception_unused`を出す。判定の日付は`result.evaluated_on`。警告は`diagnostics`に、設定の順に出る。
+- `--base ID`: baseの値と`lcm compare`と同じ対応（ID、および位置だけが違う関数・マクロ定義の対応。§2.6）で突き合わせ、各違反に`status`を付ける。`new`（baseに対応する値がないか、baseでは違反でない）、`worsened`（baseでも違反で、値が増えた）、`existing`（baseでも違反で、値が増えていない）。失敗に数えるのは`new`と`worsened`だけ。`--base`がなければ`status`はnullで、除外済みでない違反がすべて失敗に数える。版の照合は§2.6と同じ（`--allow-incompatible`は`--base`と一緒にだけ指定でき、警告`incompatible_base`と`result.incompatibilities`を出す）。
+
+`result`:
+
+- `snapshot_id`、`base_snapshot_id`（`--base`がなければnull）、`evaluated_on`、`incompatibilities`、`rules`（設定の順。`metric_id`、`entity`、`profile`、`max`と、`checked`・`unchecked`・`violations`・`failing`の件数）、`violations`。
+- `violations`の各行は`metric_id`、`scope`、`entity`、`source`、`symbol`、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`（対応する値が`available`のときだけ）、`status`、`exception`、`source_range`（展開前の元ソースの範囲。ファイルのentityではnull）。失敗に数える違反は、`exception`がnullで`status`が`existing`でないもの。行は§2.6と同じ安定順（パス、entityの種類、ID、metric、scope、構成）で、ファイルごとに読んで書き出し、全体をメモリに持たない。出力はバイト単位で決定的（`evaluated_on`は日付による）。
+
+`--format sarif`（SARIF 2.1.0。`result`の封筒ではなく、ログそのものを出す）:
+
+- `runs[0].tool.driver.name`は`lcm`。`rules`は規則のmetricとentityごとに一つ（`id`は`S_COMPLEXITY/function`のような`METRIC/entity`。構成だけが違う規則は同じ`id`を共有する）。
+- 違反ごとに`result`を出す。`ruleId`・`ruleIndex`、`message.text`（metric、symbol、値、`max`、構成）、`locations[0].physicalLocation`は`artifactLocation`（`uriBaseId: "SRCROOT"`、ルート相対のパスをURIとして）と`region`（`source_range`から。`endColumn`はSARIFの規則で最後の文字の次の列なので`source_range`の終了列+1。列はバイト位置で、ASCIIでない行ではSARIFの`columnKind`の単位と一致しない。ファイルのentityは`region`なし）。
+- 失敗に数える違反の`level`は`error`、それ以外は`note`。除外した違反は`suppressions`（`kind: "external"`、`justification`は`reason`）を持つ。`--base`のときだけ`baselineState`を付け、`new`→`new`、`worsened`→`updated`、`existing`→`unchanged`とする。
+- `runs[0].invocations[0]`は`executionSuccessful: true`と終了コード`exitCode`を持ち、警告（`diagnostics`と同じもの）は`toolExecutionNotifications`に出す。
+- エラー（終了10・32・40）は`--format`にかかわらず§2.2のエラー封筒で、SARIFではない。
 
 ## 3. Skill
 

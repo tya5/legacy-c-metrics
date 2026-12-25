@@ -3,7 +3,11 @@ mod compare;
 mod compile_commands;
 mod completeness;
 mod config;
+mod date;
 mod failure;
+mod gate;
+mod gate_config;
+mod gate_sarif;
 mod headers;
 mod includes;
 mod macros;
@@ -92,6 +96,28 @@ enum Command {
         #[arg(long)]
         allow_incompatible: bool,
     },
+    /// 保存済みスナップショットの値を、設定ファイルの閾値で検査する（解析は再実行しない）。
+    /// 失敗に数える違反が一つでもあれば終了30
+    Gate {
+        /// `lcm analyze --db`で保存したSQLiteファイル
+        #[arg(long, value_name = "PATH")]
+        db: PathBuf,
+        /// `[[gate.rules]]`と`[[gate.exceptions]]`を持つlcm.toml
+        #[arg(long, value_name = "PATH")]
+        config: PathBuf,
+        /// 検査するスナップショットID（省略時はDBで最後に公開したもの）
+        #[arg(long, value_name = "ID")]
+        snapshot: Option<i64>,
+        /// このスナップショットと比べ、新しい違反と悪化した違反だけを失敗に数える
+        #[arg(long, value_name = "ID")]
+        base: Option<i64>,
+        /// 式・スキーマの版が違っても、警告を付けて比べる（--baseのとき）
+        #[arg(long, requires = "base")]
+        allow_incompatible: bool,
+        /// 出力の形式
+        #[arg(long, value_enum, default_value = "json")]
+        format: gate::Format,
+    },
     /// ソースファイルを解析し、スナップショットをJSONで出力する
     Analyze {
         /// パスの基準ディレクトリ（既定: カレントディレクトリ）
@@ -147,6 +173,7 @@ fn main() -> ExitCode {
         Command::Analyze { .. } => "analyze",
         Command::Report { .. } => "report",
         Command::Compare { .. } => "compare",
+        Command::Gate { .. } => "gate",
     };
     match run(cli.command) {
         Ok(code) => code,
@@ -193,6 +220,28 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
         } => {
             let compare = compare::prepare(&db, base, head, &metric, allow_incompatible)?;
             Ok(write_envelope(&compare.envelope(), 0))
+        }
+        Command::Gate {
+            db,
+            config,
+            snapshot,
+            base,
+            allow_incompatible,
+            format,
+        } => {
+            let gate = gate::prepare(
+                &db,
+                &config,
+                snapshot,
+                base,
+                allow_incompatible,
+                gate::today()?,
+            )?;
+            let exit = gate.exit();
+            Ok(match format {
+                gate::Format::Json => write_envelope(&gate.envelope(), exit),
+                gate::Format::Sarif => write_envelope(&gate_sarif::document(&gate), exit),
+            })
         }
         Command::Analyze {
             root,

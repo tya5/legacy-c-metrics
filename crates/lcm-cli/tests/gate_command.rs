@@ -1,0 +1,740 @@
+//! `lcm gate` (ADR-036): the values of a stored snapshot against the thresholds of
+//! `lcm.toml`. The expected values are derived by hand in
+//! `tests/fixtures/c/gate/README.md`. The expiry dates of the fixture are far from
+//! any run (2000-01-01 and 2999-12-31); the day an exception expires on is tested
+//! with an injected date in `src/gate_tests.rs`.
+
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use capture_fixture::Fixture;
+use serde_json::{Value, json};
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c/gate")
+}
+
+fn lcm(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// `base/` is snapshot 1 and `head/` snapshot 2 of one database.
+fn database(tree: &Fixture) -> PathBuf {
+    let db = tree.0.join("c.sqlite");
+    for side in ["base", "head"] {
+        let root = fixture().join(side);
+        let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+            .args(["analyze", "--root", root.to_str().unwrap()])
+            .args(["--db", db.to_str().unwrap()])
+            .args(["funcs.c", "legacy/parser.c", "macros.c"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    db
+}
+
+fn config() -> String {
+    fixture().join("lcm.toml").to_str().unwrap().to_owned()
+}
+
+fn gate(db: &Path, extra: &[&str]) -> Output {
+    let config = config();
+    let mut args = vec!["gate", "--db", db.to_str().unwrap(), "--config", &config];
+    args.extend(extra);
+    lcm(&args)
+}
+
+fn parsed(out: &Output, exit: i32) -> Value {
+    assert_eq!(out.status.code(), Some(exit), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// (source, symbol, metric, value, base value, status, exception reason)
+type Short = (
+    String,
+    Option<String>,
+    String,
+    Value,
+    Value,
+    Value,
+    Option<String>,
+);
+
+fn violations(envelope: &Value) -> Vec<Short> {
+    envelope["result"]["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v["source"].as_str().unwrap().to_owned(),
+                v["symbol"].as_str().map(str::to_owned),
+                v["metric_id"].as_str().unwrap().to_owned(),
+                v["value"].clone(),
+                v["base_value"].clone(),
+                v["status"].clone(),
+                v["exception"]["reason"].as_str().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+fn short(
+    source: &str,
+    symbol: Option<&str>,
+    metric: &str,
+    value: i64,
+    base: Option<i64>,
+    status: Option<&str>,
+    reason: Option<&str>,
+) -> Short {
+    (
+        source.to_owned(),
+        symbol.map(str::to_owned),
+        metric.to_owned(),
+        json!(value),
+        json!(base),
+        json!(status),
+        reason.map(str::to_owned),
+    )
+}
+
+fn totals(envelope: &Value) -> Vec<(String, u64, u64, u64, u64)> {
+    envelope["result"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| {
+            let count = |key: &str| rule[key].as_u64().unwrap();
+            (
+                format!(
+                    "{}/{}",
+                    rule["metric_id"].as_str().unwrap(),
+                    rule["entity"].as_str().unwrap()
+                ),
+                count("checked"),
+                count("unchecked"),
+                count("violations"),
+                count("failing"),
+            )
+        })
+        .collect()
+}
+
+fn warnings(envelope: &Value) -> Vec<(String, String)> {
+    envelope["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            assert_eq!(d["severity"], "warning");
+            (
+                d["code"].as_str().unwrap().to_owned(),
+                d["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// 契約: ADR-036。規則のmetric・entity・構成に当たる`available`な値のうち`max`を超えるものが
+/// 違反で、利用不可の値は違反にせず規則ごとの`unchecked`に数える。除外の（パス、symbol、metric）に
+/// 一致した違反は除外済みとして残り、失敗に数えない。期限切れの除外は適用せず
+/// `gate_exception_expired`、どの違反にも当たらない除外は`gate_exception_unused`。失敗に数える
+/// 違反があれば終了30。
+#[test]
+fn violations_exceptions_and_unchecked_values_in_absolute_mode() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let out = gate(&db, &[]);
+    let envelope = parsed(&out, 30);
+    assert_eq!(envelope["command"], "gate");
+    assert_eq!(envelope["status"], "complete");
+    assert_eq!(envelope["result"]["snapshot_id"], 2);
+    assert_eq!(envelope["result"]["base_snapshot_id"], Value::Null);
+    assert_eq!(envelope["result"]["incompatibilities"], json!([]));
+    let date = envelope["result"]["evaluated_on"].as_str().unwrap();
+    assert!(
+        date.len() == 10
+            && date
+                .char_indices()
+                .all(|(i, c)| matches!(i, 4 | 7) == (c == '-') && (c == '-' || c.is_ascii_digit())),
+        "{date}"
+    );
+    assert_eq!(
+        warnings(&envelope),
+        [
+            (
+                "gate_exception_expired".to_owned(),
+                "legacy/parser.c".to_owned()
+            ),
+            (
+                "gate_exception_unused".to_owned(),
+                "legacy/parser.c".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        totals(&envelope),
+        [
+            ("S_COMPLEXITY/function".to_owned(), 7, 0, 6, 5),
+            ("S_TOTAL/file".to_owned(), 3, 0, 1, 1),
+            ("M_PARAMETER_COUNT/macro".to_owned(), 2, 1, 1, 1),
+        ]
+    );
+    let parse_line = "kept as ported; split in #123";
+    assert_eq!(
+        violations(&envelope),
+        [
+            short("funcs.c", None, "S_TOTAL", 19, None, None, None),
+            short("funcs.c", Some("grew"), "S_COMPLEXITY", 6, None, None, None),
+            short(
+                "funcs.c",
+                Some("steady"),
+                "S_COMPLEXITY",
+                4,
+                None,
+                None,
+                None
+            ),
+            short(
+                "funcs.c",
+                Some("shrunk"),
+                "S_COMPLEXITY",
+                4,
+                None,
+                None,
+                None
+            ),
+            short(
+                "funcs.c",
+                Some("crossed"),
+                "S_COMPLEXITY",
+                4,
+                None,
+                None,
+                None
+            ),
+            short(
+                "legacy/parser.c",
+                Some("parse_line"),
+                "S_COMPLEXITY",
+                5,
+                None,
+                None,
+                Some(parse_line)
+            ),
+            short(
+                "legacy/parser.c",
+                Some("old_exc"),
+                "S_COMPLEXITY",
+                4,
+                None,
+                None,
+                None
+            ),
+            short(
+                "macros.c",
+                Some("THREE"),
+                "M_PARAMETER_COUNT",
+                3,
+                None,
+                None,
+                None
+            ),
+        ]
+    );
+    let rows = envelope["result"]["violations"].as_array().unwrap();
+    // The excepted violation names the reason and the day it ends; the rule's max is on every row.
+    assert_eq!(
+        rows[5]["exception"],
+        json!({"reason": parse_line, "expires": "2999-12-31"})
+    );
+    assert_eq!(rows[0]["source_range"], Value::Null);
+    assert_eq!(
+        rows[1]["source_range"],
+        json!({"start": [10, 1], "end": [18, 1]})
+    );
+    assert_eq!(
+        rows[7]["source_range"],
+        json!({"start": [3, 1], "end": [3, 40]})
+    );
+    assert_eq!(rows[1]["max"], 3);
+    assert_eq!(
+        rows[1]["entity_id"],
+        json!(["funcs.c", [10, 1], "int grew ( int x )", []]).to_string()
+    );
+    // The output does not depend on the run: the rows and the warnings are the same.
+    let again = parsed(&gate(&db, &[]), 30);
+    assert_eq!(
+        again["result"]["violations"],
+        envelope["result"]["violations"]
+    );
+    assert_eq!(again["diagnostics"], envelope["diagnostics"]);
+}
+
+/// 契約: ADR-036 `--base`。baseの値とADR-033の対応（IDと、位置だけが違うエンティティ）で
+/// 突き合わせ、違反を`new`・`worsened`・`existing`に分け、`new`と`worsened`だけを失敗に数える。
+#[test]
+fn only_new_and_worsened_violations_fail_against_a_base() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let envelope = parsed(&gate(&db, &["--base", "1"]), 30);
+    assert_eq!(envelope["result"]["base_snapshot_id"], 1);
+    assert_eq!(
+        totals(&envelope),
+        [
+            ("S_COMPLEXITY/function".to_owned(), 7, 0, 6, 3),
+            ("S_TOTAL/file".to_owned(), 3, 0, 1, 0),
+            ("M_PARAMETER_COUNT/macro".to_owned(), 2, 1, 1, 0),
+        ]
+    );
+    let parse_line = "kept as ported; split in #123";
+    assert_eq!(
+        violations(&envelope),
+        [
+            short(
+                "funcs.c",
+                None,
+                "S_TOTAL",
+                19,
+                Some(23),
+                Some("existing"),
+                None
+            ),
+            short(
+                "funcs.c",
+                Some("grew"),
+                "S_COMPLEXITY",
+                6,
+                Some(5),
+                Some("worsened"),
+                None
+            ),
+            short(
+                "funcs.c",
+                Some("steady"),
+                "S_COMPLEXITY",
+                4,
+                Some(4),
+                Some("existing"),
+                None
+            ),
+            short(
+                "funcs.c",
+                Some("shrunk"),
+                "S_COMPLEXITY",
+                4,
+                Some(6),
+                Some("existing"),
+                None
+            ),
+            short(
+                "funcs.c",
+                Some("crossed"),
+                "S_COMPLEXITY",
+                4,
+                Some(3),
+                Some("new"),
+                None
+            ),
+            short(
+                "legacy/parser.c",
+                Some("parse_line"),
+                "S_COMPLEXITY",
+                5,
+                Some(5),
+                Some("existing"),
+                Some(parse_line)
+            ),
+            short(
+                "legacy/parser.c",
+                Some("old_exc"),
+                "S_COMPLEXITY",
+                4,
+                None,
+                Some("new"),
+                None
+            ),
+            short(
+                "macros.c",
+                Some("THREE"),
+                "M_PARAMETER_COUNT",
+                3,
+                Some(3),
+                Some("existing"),
+                None
+            ),
+        ]
+    );
+    // A snapshot against itself has no new violation: exit 0 although it has violations.
+    let same = parsed(&gate(&db, &["--base", "2"]), 0);
+    assert_eq!(
+        totals(&same).iter().map(|t| t.4).collect::<Vec<_>>(),
+        [0, 0, 0]
+    );
+    assert_eq!(violations(&same).len(), 8);
+}
+
+/// 契約: ADR-036 SARIF。規則は`METRIC/entity`、場所はSRCROOT相対のパスと展開前の元ソースの範囲
+/// （ファイルのentityは範囲なし）、`--base`では`baselineState`、除外した違反は`suppressions`
+/// （external、justificationは理由）、失敗に数える違反は`error`でほかは`note`。出力はバイト単位で
+/// 決定的で、エラーはSARIFでもFR-036の封筒。
+#[test]
+fn sarif_log_of_the_same_check() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let out = gate(&db, &["--base", "1", "--format", "sarif"]);
+    assert_eq!(out.status.code(), Some(30), "{out:?}");
+    let log: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(log["version"], "2.1.0");
+    assert!(
+        log["$schema"]
+            .as_str()
+            .unwrap()
+            .ends_with("sarif-schema-2.1.0.json")
+    );
+    let run = &log["runs"][0];
+    assert_eq!(run["tool"]["driver"]["name"], "lcm");
+    let rules: Vec<_> = run["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            "S_COMPLEXITY/function",
+            "S_TOTAL/file",
+            "M_PARAMETER_COUNT/macro"
+        ]
+    );
+    let invocation = &run["invocations"][0];
+    assert_eq!(invocation["exitCode"], 30);
+    assert_eq!(invocation["executionSuccessful"], true);
+    let notifications: Vec<_> = invocation["toolExecutionNotifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["descriptor"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        notifications,
+        ["gate_exception_expired", "gate_exception_unused"]
+    );
+
+    // (symbol in the message, baselineState, level, suppressed, rule index, region)
+    let results = run["results"].as_array().unwrap();
+    let state = |result: &Value| {
+        (
+            result["message"]["text"].as_str().unwrap().to_owned(),
+            result["baselineState"].as_str().unwrap().to_owned(),
+            result["level"].as_str().unwrap().to_owned(),
+            result["suppressions"][0]["justification"]
+                .as_str()
+                .map(str::to_owned),
+            result["ruleIndex"].as_u64().unwrap(),
+        )
+    };
+    let expected = [
+        ("S_TOTAL is 19, above max 18", "unchanged", "note", None, 1),
+        (
+            "S_COMPLEXITY of grew is 6, above max 3",
+            "updated",
+            "error",
+            None,
+            0,
+        ),
+        (
+            "S_COMPLEXITY of steady is 4, above max 3",
+            "unchanged",
+            "note",
+            None,
+            0,
+        ),
+        (
+            "S_COMPLEXITY of shrunk is 4, above max 3",
+            "unchanged",
+            "note",
+            None,
+            0,
+        ),
+        (
+            "S_COMPLEXITY of crossed is 4, above max 3",
+            "new",
+            "error",
+            None,
+            0,
+        ),
+        (
+            "S_COMPLEXITY of parse_line is 5, above max 3",
+            "unchanged",
+            "note",
+            Some("kept as ported; split in #123"),
+            0,
+        ),
+        (
+            "S_COMPLEXITY of old_exc is 4, above max 3",
+            "new",
+            "error",
+            None,
+            0,
+        ),
+        (
+            "M_PARAMETER_COUNT of THREE is 3, above max 2",
+            "unchanged",
+            "note",
+            None,
+            2,
+        ),
+    ];
+    assert_eq!(
+        results.iter().map(state).collect::<Vec<_>>(),
+        expected
+            .iter()
+            .map(|(m, s, l, j, i)| (
+                m.to_string(),
+                s.to_string(),
+                l.to_string(),
+                j.map(str::to_owned),
+                *i
+            ))
+            .collect::<Vec<_>>()
+    );
+    for (result, rule_id) in results.iter().zip([
+        "S_TOTAL/file",
+        "S_COMPLEXITY/function",
+        "S_COMPLEXITY/function",
+        "S_COMPLEXITY/function",
+        "S_COMPLEXITY/function",
+        "S_COMPLEXITY/function",
+        "S_COMPLEXITY/function",
+        "M_PARAMETER_COUNT/macro",
+    ]) {
+        assert_eq!(result["ruleId"], rule_id);
+    }
+    // The excused violation says it is suppressed from outside the source.
+    assert_eq!(results[5]["suppressions"][0]["kind"], "external");
+    // A file has no region; a function has its range, the end column one past the last.
+    let location = |at: usize| &results[at]["locations"][0]["physicalLocation"];
+    assert_eq!(
+        location(0),
+        &json!({"artifactLocation": {"uri": "funcs.c", "uriBaseId": "SRCROOT"}})
+    );
+    assert_eq!(
+        location(1)["region"],
+        json!({"startLine": 10, "startColumn": 1, "endLine": 18, "endColumn": 2})
+    );
+    assert_eq!(location(5)["artifactLocation"]["uri"], "legacy/parser.c");
+    assert_eq!(
+        location(7)["region"],
+        json!({"startLine": 3, "startColumn": 1, "endLine": 3, "endColumn": 41})
+    );
+
+    // Without a base there is no baselineState.
+    let absolute = gate(&db, &["--format", "sarif"]);
+    let log: Value = serde_json::from_slice(&absolute.stdout).unwrap();
+    assert!(
+        log["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|result| result.get("baselineState").is_none())
+    );
+    // Byte for byte the same output.
+    assert_eq!(gate(&db, &["--format", "sarif"]).stdout, absolute.stdout);
+    assert_eq!(
+        gate(&db, &["--base", "1", "--format", "sarif"]).stdout,
+        out.stdout
+    );
+
+    // An error is the FR-036 envelope, whatever the format.
+    let out = lcm(&[
+        "gate",
+        "--db",
+        db.to_str().unwrap(),
+        "--config",
+        "/no/such/lcm.toml",
+        "--format",
+        "sarif",
+    ]);
+    let error = parsed(&out, 10);
+    assert_eq!(error["status"], "error");
+    assert_eq!(error["command"], "gate");
+    assert_eq!(error["error"]["code"], "invalid_config");
+}
+
+fn write(tree: &Fixture, name: &str, text: &str) -> String {
+    tree.write(name, text.as_bytes())
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// 契約: ADR-036。規則・除外の誤りは、どれも`invalid_config`（終了10）で、`details.key`が
+/// 誤りのキーを指す。
+#[test]
+fn a_rule_or_exception_that_cannot_be_used_is_invalid_config() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let rule = "[[gate.rules]]\nmetric = \"S_COMPLEXITY\"\nentity = \"function\"\nmax = 3\n";
+    let exception = "[[gate.exceptions]]\npath = \"a.c\"\nmetric = \"S_COMPLEXITY\"\nreason = \"r\"\nexpires = \"2999-12-31\"\n";
+    let cases: [(&str, String, &str); 18] = [
+        ("no rule", exception.to_owned(), "gate.rules"),
+        (
+            "unknown key",
+            format!("{rule}color = 1\n"),
+            "gate.rules[0].color",
+        ),
+        (
+            "unknown metric",
+            rule.replace("S_COMPLEXITY", "NO_SUCH"),
+            "gate.rules[0].metric",
+        ),
+        (
+            "metric not implemented",
+            rule.replace("S_COMPLEXITY", "COGNITIVE_COMPLEXITY"),
+            "gate.rules[0].metric",
+        ),
+        (
+            "entity the metric has no value of",
+            rule.replace("function", "file"),
+            "gate.rules[0].entity",
+        ),
+        (
+            "unknown entity",
+            rule.replace("function", "module"),
+            "gate.rules[0].entity",
+        ),
+        (
+            "max is text",
+            rule.replace("max = 3", "max = \"3\""),
+            "gate.rules[0].max",
+        ),
+        (
+            "max is not finite",
+            rule.replace("max = 3", "max = nan"),
+            "gate.rules[0].max",
+        ),
+        ("no max", rule.replace("max = 3\n", ""), "gate.rules[0].max"),
+        (
+            "bad profile name",
+            format!("{rule}profile = \"a b\"\n"),
+            "gate.rules[0].profile",
+        ),
+        (
+            "overlapping rules",
+            format!("{rule}{rule}"),
+            "gate.rules[1]",
+        ),
+        (
+            "a rule for every profile overlaps one for a profile",
+            format!("{rule}{rule}profile = \"host\"\n"),
+            "gate.rules[1]",
+        ),
+        (
+            "empty reason",
+            format!("{rule}{}", exception.replace("\"r\"", "\"  \"")),
+            "gate.exceptions[0].reason",
+        ),
+        (
+            "no reason",
+            format!("{rule}{}", exception.replace("reason = \"r\"\n", "")),
+            "gate.exceptions[0].reason",
+        ),
+        (
+            "no such day",
+            format!("{rule}{}", exception.replace("2999-12-31", "2027-02-29")),
+            "gate.exceptions[0].expires",
+        ),
+        (
+            "date written without quotes",
+            format!(
+                "{rule}{}",
+                exception.replace("\"2999-12-31\"", "2999-12-31")
+            ),
+            "gate.exceptions[0].expires",
+        ),
+        (
+            "unknown metric of an exception",
+            format!("{rule}{}", exception.replace("S_COMPLEXITY", "NO_SUCH")),
+            "gate.exceptions[0].metric",
+        ),
+        (
+            "the same exception twice",
+            format!("{rule}{exception}{exception}"),
+            "gate.exceptions[1]",
+        ),
+    ];
+    for (name, text, key) in cases {
+        let config = write(&tree, "bad.toml", &text);
+        let out = lcm(&["gate", "--db", db.to_str().unwrap(), "--config", &config]);
+        let error = parsed(&out, 10);
+        assert_eq!(error["error"]["code"], "invalid_config", "{name}");
+        assert_eq!(error["error"]["details"]["key"], key, "{name}: {error}");
+    }
+}
+
+/// 契約: ADR-036。`lcm analyze`は`gate`のキーを受け付けて使わない。
+#[test]
+fn analyze_accepts_the_gate_keys_and_ignores_them() {
+    let root = fixture().join("head");
+    let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .args(["analyze", "--root", root.to_str().unwrap()])
+        .args(["--config", &config(), "macros.c"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+/// 契約: ADR-036・FR-024。`--base`の版の照合は`lcm compare`と同じで、規則のmetricの式の版だけを
+/// 見る。違えば`base_snapshot_mismatch`（終了32）、`--allow-incompatible`では`incompatible_base`
+/// 警告を付けて検査する。
+#[test]
+fn a_base_of_another_version_is_a_mismatch_unless_allowed() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection
+        .execute(
+            "UPDATE metric_value SET formula_version = 'LCM-BC-v2' \
+             WHERE snapshot_id = 2 AND metric_id = 'S_COMPLEXITY'",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    let out = gate(&db, &["--base", "1"]);
+    let error = parsed(&out, 32);
+    assert_eq!(error["error"]["code"], "base_snapshot_mismatch");
+    assert_eq!(
+        error["error"]["details"]["incompatibilities"],
+        json!([{"kind": "formula_version", "metric_id": "S_COMPLEXITY", "base": "LCM-BC-v1", "head": "LCM-BC-v2"}])
+    );
+    let allowed = parsed(&gate(&db, &["--base", "1", "--allow-incompatible"]), 30);
+    assert_eq!(allowed["diagnostics"][0]["code"], "incompatible_base");
+    assert_eq!(
+        allowed["result"]["incompatibilities"][0]["head"],
+        "LCM-BC-v2"
+    );
+    // Without a base there is nothing to be incompatible with.
+    let out = gate(&db, &["--allow-incompatible"]);
+    assert_eq!(parsed(&out, 10)["error"]["code"], "usage_error");
+    // A snapshot that is not there.
+    let out = gate(&db, &["--snapshot", "9"]);
+    assert_eq!(parsed(&out, 10)["error"]["code"], "snapshot_not_found");
+    let out = gate(&db, &["--base", "9"]);
+    assert_eq!(parsed(&out, 10)["error"]["code"], "snapshot_not_found");
+}

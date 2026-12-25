@@ -12,7 +12,10 @@
       "definition": "ファイルの物理行数",
       "formula_version": "LOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "BLOC",
@@ -25,7 +28,10 @@
       "definition": "空白文字だけで、かつトークンに覆われない行を除く物理行数（ADR-004）",
       "formula_version": "BLOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "CLOC",
@@ -38,7 +44,10 @@
       "definition": "コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004）",
       "formula_version": "CLOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "SLOC",
@@ -51,7 +60,10 @@
       "definition": "コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004）",
       "formula_version": "SLOC/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "STATEMENT_COUNT",
@@ -65,7 +77,10 @@
       "definition": "解析対象スコープの文数",
       "formula_version": "STATEMENT_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "FUNCTION_COUNT",
@@ -79,7 +94,10 @@
       "definition": "定義を検出した関数数",
       "formula_version": "FUNCTION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "AVG_FUNCTION_LOC",
@@ -92,7 +110,10 @@
       "definition": "関数LOC合計 / 関数数",
       "formula_version": "AVG_FUNCTION_LOC/v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "MAX_FUNCTION_LOC",
@@ -105,7 +126,10 @@
       "definition": "最大関数LOC",
       "formula_version": "MAX_FUNCTION_LOC/v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "FUNCTION_LOC",
@@ -118,7 +142,10 @@
       "definition": "関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004）",
       "formula_version": "FUNCTION_LOC/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "S_COMPLEXITY",
@@ -131,7 +158,10 @@
       "definition": "全条件アームの直接記述を`LCM-BC-v1`で計数",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "S_MAX",
@@ -144,7 +174,10 @@
       "definition": "関数Sの最大値",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "S_AVERAGE",
@@ -157,7 +190,10 @@
       "definition": "関数Sの算術平均",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "defined_max_mean",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "S_TOTAL",
@@ -170,7 +206,10 @@
       "definition": "関数Sの合計",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "S_BRANCH_COUNT",
@@ -183,7 +222,10 @@
       "definition": "if文数 + switch内case/defaultラベル数 + 三項演算子数",
       "formula_version": "S_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "S_LOOP_COUNT",
@@ -196,7 +238,10 @@
       "definition": "while文数 + do文数 + for文数",
       "formula_version": "S_LOOP_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "S_CONDITION_COUNT",
@@ -209,7 +254,10 @@
       "definition": "論理演算子（&&と論理OR）の数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT",
       "formula_version": "S_CONDITION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_COMPLEXITY",
@@ -222,7 +270,10 @@
       "definition": "ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_SOURCE",
@@ -235,7 +286,10 @@
       "definition": "判定トークンが入力ソースに記述されている",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_MACRO_BODY",
@@ -249,7 +303,10 @@
       "definition": "判定トークンがマクロ置換リストから生成",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_BUILTIN_OR_GENERATED",
@@ -262,7 +319,10 @@
       "definition": "コンパイラ組み込み等から生成され、別起源へ分類不能",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_UNRESOLVED",
@@ -275,7 +335,10 @@
       "definition": "判定トークンの起源を確定できない",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_CONDITIONAL_ACTIVE_COUNT",
@@ -289,7 +352,10 @@
       "definition": "選択された条件アーム内の分岐。E加算内訳ではない",
       "formula_version": "E_CONDITIONAL_ACTIVE_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_MAX",
@@ -302,7 +368,10 @@
       "definition": "構成間の最大値",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_MIN",
@@ -315,7 +384,10 @@
       "definition": "構成間の最小値",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_AVERAGE",
@@ -328,7 +400,10 @@
       "definition": "構成間の算術平均",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_RANGE",
@@ -341,7 +416,10 @@
       "definition": "E_MAX - E_MIN",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "E_CONFIG_COUNT",
@@ -354,7 +432,10 @@
       "definition": "対象関数のE_COMPLEXITYが構成間で取る異なる値の数。全構成で一致すれば1",
       "formula_version": "E_CONFIG_COUNT/v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "D_COMPLEXITY",
@@ -367,7 +448,10 @@
       "definition": "E_COMPLEXITY - S_COMPLEXITY",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "D_POSITIVE_COUNT",
@@ -380,7 +464,10 @@
       "definition": "D > 0の構成数",
       "formula_version": "D_POSITIVE_COUNT/v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "D_NEGATIVE_COUNT",
@@ -393,7 +480,10 @@
       "definition": "D < 0の構成数",
       "formula_version": "D_NEGATIVE_COUNT/v1",
       "aggregation_class": "profile_statistic",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "D_MACRO_SHARE",
@@ -449,7 +539,10 @@
       "definition": "if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0",
       "formula_version": "NESTING_DEPTH/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "PARAMETER_COUNT",
@@ -462,7 +555,10 @@
       "definition": "関数定義の仮引数数。`(void)`は0、`...`は数えない",
       "formula_version": "PARAMETER_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "LOCAL_VARIABLE_COUNT",
@@ -516,7 +612,10 @@
       "definition": "関数内return文数",
       "formula_version": "RETURN_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ]
     },
     {
       "id": "EXIT_POINT_COUNT",
@@ -621,7 +720,11 @@
       "definition": "`LCM-PC-v1`で条件ディレクティブと論理演算子を算出",
       "formula_version": "LCM-PC-v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "function"
+      ]
     },
     {
       "id": "PP_BRANCH_COUNT",
@@ -634,7 +737,11 @@
       "definition": "if/ifdef/ifndef数",
       "formula_version": "PP_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "function"
+      ]
     },
     {
       "id": "PP_ELIF_COUNT",
@@ -647,7 +754,11 @@
       "definition": "#elifディレクティブ数",
       "formula_version": "PP_ELIF_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "function"
+      ]
     },
     {
       "id": "PP_DEPENDENCY_COUNT",
@@ -661,7 +772,10 @@
       "definition": "ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く",
       "formula_version": "PP_DEPENDENCY_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "PP_DEPTH",
@@ -674,7 +788,11 @@
       "definition": "最大ネスト",
       "formula_version": "PP_DEPTH/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "function"
+      ]
     },
     {
       "id": "PP_ACTIVE_BRANCH_COUNT",
@@ -688,7 +806,11 @@
       "definition": "特定構成で選択された分岐数",
       "formula_version": "PP_ACTIVE_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "function"
+      ]
     },
     {
       "id": "PP_VARIANT_COUNT",
@@ -716,7 +838,10 @@
       "definition": "展開または条件式で未解決となるマクロ数",
       "formula_version": "PP_UNDEFINED_MACRO_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "PP_DIRECTIVE_DENSITY",
@@ -729,7 +854,10 @@
       "definition": "ディレクティブ数 / SLOC",
       "formula_version": "PP_DIRECTIVE_DENSITY/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "M_REFERENCE_COUNT",
@@ -742,7 +870,10 @@
       "definition": "展開前呼び出し回数",
       "formula_version": "M_REFERENCE_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_DEFINITION_COUNT",
@@ -755,7 +886,10 @@
       "definition": "ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない",
       "formula_version": "M_DEFINITION_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "M_REDEFINITION_COUNT",
@@ -768,7 +902,10 @@
       "definition": "ファイル内の#defineのうち、構成のどれかの翻訳単位で処理された時点で同名の別の定義が有効で、置換リストが同一でなかったものの数（-Wmacro-redefinedの対象）",
       "formula_version": "M_REDEFINITION_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "M_PARAMETER_COUNT",
@@ -781,7 +918,10 @@
       "definition": "function-likeマクロ引数数",
       "formula_version": "M_PARAMETER_COUNT/v1",
       "aggregation_class": "macro_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_EXPANSION_TOKENS",
@@ -795,7 +935,10 @@
       "definition": "展開後トークン数",
       "formula_version": "M_EXPANSION_TOKENS/v1",
       "aggregation_class": "macro_distribution",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_EXPANSION_DEPTH",
@@ -809,7 +952,10 @@
       "definition": "最大マクロ展開ネスト",
       "formula_version": "M_EXPANSION_DEPTH/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_CONTROL_CONTRIBUTION",
@@ -823,7 +969,10 @@
       "definition": "展開後に生成された制御構造数",
       "formula_version": "M_CONTROL_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_EXPRESSION_CONTRIBUTION",
@@ -837,7 +986,10 @@
       "definition": "展開後式・演算子数",
       "formula_version": "M_EXPRESSION_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_STATEMENT_CONTRIBUTION",
@@ -851,7 +1003,10 @@
       "definition": "展開後文数",
       "formula_version": "M_STATEMENT_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_SOURCE_EXPANSION_RATIO",
@@ -865,7 +1020,10 @@
       "definition": "展開後トークン数 / 展開前トークン数",
       "formula_version": "M_SOURCE_EXPANSION_RATIO/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_UNRESOLVED_EXPANSION_COUNT",
@@ -879,7 +1037,11 @@
       "definition": "展開元・展開先のソース位置対応を確定できないマクロ展開数",
       "formula_version": "M_UNRESOLVED_EXPANSION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "macro"
+      ]
     },
     {
       "id": "MACRO_TRACE_COVERAGE",
@@ -893,7 +1055,11 @@
       "definition": "resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002）",
       "formula_version": "MACRO_TRACE_COVERAGE/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function",
+        "macro"
+      ]
     },
     {
       "id": "M_UNUSED_COUNT",
@@ -906,7 +1072,10 @@
       "definition": "ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数",
       "formula_version": "M_UNUSED_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "M_SIDE_EFFECT_COUNT",
@@ -919,7 +1088,10 @@
       "definition": "ソース呼び出しのうち、2回以上展開される仮引数の実引数に代入・複合代入・++・--・呼び出しの形があるものの数",
       "formula_version": "M_SIDE_EFFECT_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "M_MULTIPLE_EVALUATION_COUNT",
@@ -932,7 +1104,10 @@
       "definition": "function-likeマクロの仮引数のうち、置換リストの#・##の被演算子でない位置に2回以上現れるものの数",
       "formula_version": "M_MULTIPLE_EVALUATION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ]
     },
     {
       "id": "PP_CONDITIONAL_RATIO",
@@ -958,7 +1133,10 @@
       "definition": "構成で処理された、ファイルに書かれた#include・#include_nextディレクティブの異なる位置の数",
       "formula_version": "INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "RECURSIVE_INCLUDE_COUNT",
@@ -971,7 +1149,10 @@
       "definition": "構成のincludeグラフで、ファイルから辺をたどって到達する自分以外の異なるノードの数（解析対象ファイルの先だけたどる）",
       "formula_version": "RECURSIVE_INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "INCLUDE_FAN_OUT",
@@ -984,7 +1165,10 @@
       "definition": "構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数",
       "formula_version": "INCLUDE_FAN_OUT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "INCLUDE_FAN_IN",
@@ -997,7 +1181,10 @@
       "definition": "構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数",
       "formula_version": "INCLUDE_FAN_IN/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "EXTERNAL_SYMBOL_COUNT",
@@ -1076,7 +1263,10 @@
       "definition": "構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0",
       "formula_version": "CIRCULAR_INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "implemented"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ]
     },
     {
       "id": "CIRCULAR_DEPENDENCY_COUNT",

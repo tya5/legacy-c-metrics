@@ -1,0 +1,35 @@
+[[gate.rules]]
+metric = "S_COMPLEXITY"
+entity = "function"
+max = 3
+
+[[gate.rules]]
+metric = "S_TOTAL"
+entity = "file"
+max = 18
+
+[[gate.rules]]
+metric = "M_PARAMETER_COUNT"
+entity = "macro"
+max = 2
+
+[[gate.exceptions]]
+path = "legacy/parser.c"
+symbol = "parse_line"
+metric = "S_COMPLEXITY"
+reason = "kept as ported; split in #123"
+expires = "2999-12-31"
+
+[[gate.exceptions]]
+path = "legacy/parser.c"
+symbol = "old_exc"
+metric = "S_COMPLEXITY"
+reason = "was to be split in #98"
+expires = "2000-01-01"
+
+[[gate.exceptions]]
+path = "legacy/parser.c"
+symbol = "removed_fn"
+metric = "S_COMPLEXITY"
+reason = "the function is gone"
+expires = "2999-12-31"
