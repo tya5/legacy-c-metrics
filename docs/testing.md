@@ -75,3 +75,5 @@ NFR-003、ADR-015、M2に対応する。通常の`cargo test`とは別に実行�
 - 目安（利用者合意、2026-12-25）: 100万物理LOCで、source-only解析が数秒、構成付き解析が1構成あたり1分程度のオーダーであれば許容する。lwIP 2.2.1・FreeRTOS-Kernel 11.3.0の実測（source-only 13〜23万行で0.2〜0.5秒、構成付き155翻訳単位で5〜8秒）からの比例見積もりに対する合意であり、正式な閾値はこの節の100万LOC実測の後に、このオーダーを基準に記録する。
 
 初期の[source-only基準測定](https://github.com/tya5/legacy-c-metrics/issues/11#issuecomment-7877676101)では、1,000ファイル・100万物理LOCの合成入力を一つのスナップショットに出力できた。行数4指標のみで、複数構成の展開後解析やM2合格を示すものではない。
+
+100万物理LOCの合成入力（3,302ファイル、3,000翻訳単位、2構成）の測定: source-only 2.2〜2.4秒、2構成の`--compile-commands` 87〜120秒（1構成あたり約45〜60秒）、ピークRSS約1.1 GiB。入力生成と実行のスクリプトは`tests/benchmark/`、結果は[Issue #11のコメント](https://github.com/tya5/legacy-c-metrics/issues/11#issuecomment-8064829055)。
