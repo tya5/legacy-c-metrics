@@ -7,6 +7,8 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::config::Excluder;
+
 #[derive(Clone, Copy)]
 struct Limits {
     document: usize,
@@ -77,7 +79,11 @@ impl InputError {
     }
 }
 
-pub(crate) fn prepare(root: Option<&Path>, list: &Path) -> Result<Vec<Job>, InputError> {
+pub(crate) fn prepare(
+    root: Option<&Path>,
+    list: &Path,
+    excluder: &mut Excluder,
+) -> Result<Vec<Job>, InputError> {
     let root = match root {
         Some(root) => root.to_owned(),
         None => std::env::current_dir().map_err(|err| {
@@ -118,7 +124,7 @@ pub(crate) fn prepare(root: Option<&Path>, list: &Path) -> Result<Vec<Job>, Inpu
     require_file(fs::metadata(list))?;
     let file = File::open(list).map_err(|err| InputError::io(None, list, err))?;
     require_file(file.metadata())?;
-    prepare_reader(&root, list, BufReader::new(file), LIMITS)
+    prepare_reader(&root, list, BufReader::new(file), LIMITS, excluder)
 }
 
 fn prepare_reader(
@@ -126,6 +132,7 @@ fn prepare_reader(
     list: &Path,
     mut reader: impl BufRead,
     limits: Limits,
+    excluder: &mut Excluder,
 ) -> Result<Vec<Job>, InputError> {
     let mut jobs = Vec::new();
     let mut logical_paths = BTreeMap::<String, usize>::new();
@@ -135,6 +142,11 @@ fn prepare_reader(
         let logical = logical_path(name).ok_or_else(|| {
             InputError::invalid(Some(line), "invalid relative name in source list")
         })?;
+        // The configuration's `exclude` is judged on the logical name, before the
+        // file is looked at (ADR-023).
+        if excluder.excludes(&logical) {
+            return Ok(());
+        }
         if let Some(first) = logical_paths.get(&logical) {
             return Err(InputError::duplicate(line, *first, "logical"));
         }

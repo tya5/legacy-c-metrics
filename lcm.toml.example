@@ -1,0 +1,39 @@
+# lcm.toml — the configuration file of `lcm analyze` (ADR-023).
+#
+# `lcm analyze` reads the file given by `--config PATH`, or else `lcm.toml`
+# directly under `--root` if there is one. Without either it runs from the
+# command line alone. Every key below is optional. An unknown key, or a value
+# of another type, is rejected with the error code `invalid_config`.
+#
+# A command-line option replaces the whole item of this file (it is never
+# merged): any `--compile-commands` means the `[[profiles]]` below are not
+# used, and `--system-include` replaces every profile's `system_include`.
+# `--source-list` does not use `[[profiles]]`.
+
+[analysis]
+# Files left out of the analysis, for every input mode (FILE arguments,
+# --source-list, --compile-commands). Globs are relative to `--root` and use
+# `/`: `*` and `?` stay inside one path segment, a segment of `**` matches any
+# number of segments. There is no other glob syntax: a pattern with `[`, `]`,
+# `{` or `}` is rejected (`invalid_config`) instead of matching nothing. A file
+# is excluded by its path alone, before it is looked at, so one that does not
+# exist yet (a generated file) can be excluded too. The number of files left out is printed as
+# `result.excluded_file_count`.
+exclude = ["third_party/**", "build/**"]
+
+# The same as `--require-complete`: an analysis with any not_available or
+# unknown value is neither stored nor printed (exit 30).
+require_complete = false
+
+# One build profile per table, like `--compile-commands NAME=PATH`. The first
+# one is analyzed first, and profile statistics and `--worst-profile` follow
+# this order. A `name` may be used once. `compile_commands` is recorded in the
+# snapshot as written here.
+[[profiles]]
+# NAME: [A-Za-z0-9._-]+, unique in the file.
+name = "host"
+# The compilation database; a relative path is relative to this file's directory.
+compile_commands = "build/compile_commands.json"
+# Directories searched for system headers for this profile only, like
+# `--system-include NAME=DIR`; relative paths are relative to this file's directory.
+system_include = ["/opt/sdk/include"]

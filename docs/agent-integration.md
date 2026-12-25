@@ -69,8 +69,8 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 
 | `error.code` | 終了 | `details`のキー | 原因 |
 |---|---|---|---|
-| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む） |
-| `conflicting_options` | 10 | なし | 併用できないオプション（`--source-list`と位置引数、`--source-list`と`--compile-commands`） |
+| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`や`--profile-stats`に対して構成がない、など） |
+| `conflicting_options` | 10 | なし | 併用できないオプション（`--source-list`と、位置引数・`--compile-commands`・`--system-include`・`--profile-stats`のどれか） |
 | `invalid_root` | 10 | `path` | `--root`（または既定のカレントディレクトリ）を解決できない。カレントディレクトリが読めない場合`path`は`null` |
 | `source_path_invalid` | 10 | `path`, `reason` | 位置引数・データベースのファイルが使えない。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io` |
 | `invalid_source_list` / `source_list_io` / `source_list_limit` / `duplicate_source_list_path` | 10 | `line`, `first_line` | §2.5。値は1始まりの行番号または`null` |
@@ -82,7 +82,8 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
 | `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
 | `invalid_system_include` | 10 | `path` | `--system-include`のDIRが存在するディレクトリでない |
-| `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない |
+| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
+| `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。スナップショットは保存も出力もしない（ADR-006） |
 | `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある） |

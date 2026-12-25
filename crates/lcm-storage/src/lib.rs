@@ -5,14 +5,14 @@ use std::path::Path;
 use std::collections::HashMap;
 
 use lcm_core::{
-    FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot,
-    SourceRange, ToolInfo,
+    ConfigSnapshot, FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot,
+    Snapshot, SourceRange, ToolInfo,
 };
 use rusqlite::{Connection, OpenFlags, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -62,6 +62,9 @@ fn migrate(transaction: &Transaction) -> Result<(), Error> {
     }
     if found < 3 {
         migrate_to_3(transaction)?;
+    }
+    if found < 4 {
+        migrate_to_4(transaction)?;
     }
     Ok(())
 }
@@ -156,17 +159,34 @@ fn migrate_to_3(transaction: &Transaction) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-017 版4（設定ファイル、ADR-023）: 解析に使った設定ファイルのパスとSHA-256
+/// （使わなければNULL）と、`exclude`で外したファイルの数。
+fn migrate_to_4(transaction: &Transaction) -> Result<(), Error> {
+    transaction.execute_batch(
+        "
+        ALTER TABLE snapshot ADD COLUMN config_path TEXT;
+        ALTER TABLE snapshot ADD COLUMN config_sha256 TEXT;
+        ALTER TABLE snapshot ADD COLUMN excluded_file_count INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 4;
+        ",
+    )?;
+    Ok(())
+}
+
 fn insert_snapshot(transaction: &Transaction, snapshot: &Snapshot) -> Result<i64, Error> {
     // 作成時刻はスナップショットの識別用で、メトリクス値には影響しない（ADR-017）。
     transaction.execute(
         "INSERT INTO snapshot (snapshot_schema_version, lcm_version, engine_abi_version, \
-         clang_version, created_at_utc) \
-         VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+         clang_version, created_at_utc, config_path, config_sha256, excluded_file_count) \
+         VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6, ?7)",
         params![
             snapshot.snapshot_schema_version,
             snapshot.tool.lcm_version,
             snapshot.tool.engine_abi_version,
             snapshot.tool.clang_version,
+            snapshot.config.as_ref().map(|config| &config.path),
+            snapshot.config.as_ref().map(|config| &config.sha256),
+            int(snapshot.excluded_file_count)?,
         ],
     )?;
     let snapshot_id = transaction.last_insert_rowid();
@@ -326,11 +346,21 @@ pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Er
             .ok_or(Error::SnapshotNotFound(None))?,
     };
 
-    let (schema_version, tool) = db.query_row(
-        "SELECT snapshot_schema_version, lcm_version, engine_abi_version, clang_version \
-         FROM snapshot WHERE id = ?1",
+    // Files of an older version have no configuration columns: none was used.
+    let configuration = if version >= 4 {
+        "config_path, config_sha256, excluded_file_count"
+    } else {
+        "NULL, NULL, 0"
+    };
+    let (schema_version, tool, config, excluded_file_count) = db.query_row(
+        &format!(
+            "SELECT snapshot_schema_version, lcm_version, engine_abi_version, clang_version, \
+             {configuration} FROM snapshot WHERE id = ?1"
+        ),
         [id],
         |row| {
+            let path: Option<String> = row.get(4)?;
+            let sha256: Option<String> = row.get(5)?;
             Ok((
                 row.get(0)?,
                 ToolInfo {
@@ -338,6 +368,10 @@ pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Er
                     engine_abi_version: row.get(2)?,
                     clang_version: row.get(3)?,
                 },
+                path.zip(sha256)
+                    .map(|(path, sha256)| ConfigSnapshot { path, sha256 }),
+                u64::try_from(row.get::<_, i64>(6)?)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(6, -1))?,
             ))
         },
     )?;
@@ -468,6 +502,8 @@ pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Er
             snapshot_schema_version: schema_version,
             tool,
             profiles,
+            config,
+            excluded_file_count,
             files,
         },
     ))

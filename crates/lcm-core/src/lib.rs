@@ -9,7 +9,7 @@ pub use catalog::{
 };
 pub use report::{Evidence, Group, GroupFunction, GroupLevel, Report, ReportRow, WorstProfile};
 pub use snapshot::{
-    AnalysisStatus, Availability, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
-    FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
-    UnavailableReason,
+    AnalysisStatus, Availability, ConfigSnapshot, EntityKind, FileProfile, FileSnapshot,
+    FunctionOrigin, FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange,
+    ToolInfo, UnavailableReason,
 };

@@ -2,8 +2,8 @@
 
 use crate::analyze::{Diagnostic, ListAnalysis, Location};
 use lcm_core::{
-    FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot,
-    SourceRange, ToolInfo,
+    ConfigSnapshot, FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot,
+    Snapshot, SourceRange, ToolInfo,
 };
 use serde::{
     Serialize, Serializer,
@@ -85,12 +85,15 @@ impl Serialize for FileValues<'_> {
 
 #[derive(Serialize)]
 struct ResultView<'a> {
+    config: Option<Ordered<'a, ConfigSnapshot>>,
+    excluded_file_count: u64,
     files: Array<'a, FileSnapshot>,
     profiles: Array<'a, ProfileSnapshot>,
     snapshot_schema_version: u32,
     tool: Ordered<'a, ToolInfo>,
 }
 
+ordered!(ConfigSnapshot,2,x=>{"path":x.path,"sha256":x.sha256});
 ordered!(Location,3,x=>{"column":x.column,"line":x.line,"path":x.path});
 ordered!(Diagnostic,7,x=>{"build_profile_id":x.build_profile_id,"code":x.code,"location":x.location.as_ref().map(Ordered),"message":x.message,"path":x.path,"severity":x.severity,"source_range":x.source_range.as_ref().map(Ordered)});
 
@@ -111,6 +114,8 @@ pub(super) fn source_list(analysis: &ListAnalysis) -> impl Serialize + '_ {
         error: None,
         lcm_output_version: 1,
         result: ResultView {
+            config: analysis.config().map(Ordered),
+            excluded_file_count: analysis.excluded_file_count(),
             files: Array(analysis.files()),
             profiles: Array(analysis.profiles()),
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,

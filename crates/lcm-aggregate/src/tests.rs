@@ -42,6 +42,8 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             engine_abi_version: 1,
             clang_version: "18".into(),
         },
+        config: None,
+        excluded_file_count: 0,
         profiles: ["a", "b"]
             .into_iter()
             .map(|id| ProfileSnapshot {

@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
-    AnalysisStatus, Availability, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
-    FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
-    UnavailableReason,
+    AnalysisStatus, Availability, ConfigSnapshot, EntityKind, FileProfile, FileSnapshot,
+    FunctionOrigin, FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange,
+    ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, load_snapshot, save_snapshot};
 use rusqlite::Connection;
@@ -108,6 +108,11 @@ fn snapshot() -> Snapshot {
             compile_commands: "out/compile_commands.json".into(),
             entry_count: 2,
         }],
+        config: Some(ConfigSnapshot {
+            path: "lcm.toml".into(),
+            sha256: "sha256:cfg".into(),
+        }),
+        excluded_file_count: 3,
         files: vec![
             file(
                 "a.c",
@@ -270,7 +275,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -291,7 +296,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 3,
+            supported: 4,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -456,7 +461,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -471,4 +476,26 @@ fn a_version_1_file_is_migrated_in_place() {
         .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
         .unwrap();
     assert_eq!(snapshots, 2);
+}
+
+/// ADR-023/ADR-017 版3: 解析に使った設定ファイルのパスとSHA-256、`exclude`で外した
+/// ファイル数を保存し、スナップショットのJSONと同じ値で読み戻す。設定を使わなければ
+/// config は null（版2までのファイルも同じ）。
+#[test]
+fn the_configuration_record_reads_back_with_the_snapshot() {
+    let temp = TempDb::new();
+    let mut with_config = snapshot();
+    save_snapshot(&temp.0, &with_config).unwrap();
+    let (id, loaded) = load_snapshot(&temp.0, None).unwrap();
+    assert_eq!(id, 1);
+    assert_eq!(loaded.config, with_config.config);
+    assert_eq!(loaded.excluded_file_count, 3);
+    assert_eq!(loaded, with_config);
+
+    with_config.config = None;
+    with_config.excluded_file_count = 0;
+    save_snapshot(&temp.0, &with_config).unwrap();
+    let (_, loaded) = load_snapshot(&temp.0, Some(2)).unwrap();
+    assert_eq!(loaded.config, None);
+    assert_eq!(loaded.excluded_file_count, 0);
 }

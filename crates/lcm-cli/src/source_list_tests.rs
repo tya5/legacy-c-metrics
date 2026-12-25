@@ -138,7 +138,8 @@ fn retained_path_budget_charges_logical_canonical_and_shared_display_bytes() {
             Limits {
                 paths: exact,
                 ..LIMITS
-            }
+            },
+            &mut Excluder::new(&[]),
         )
         .unwrap()
         .len(),
@@ -152,6 +153,7 @@ fn retained_path_budget_charges_logical_canonical_and_shared_display_bytes() {
             paths: exact - 1,
             ..LIMITS
         },
+        &mut Excluder::new(&[]),
     )
     .unwrap_err();
     assert_eq!(err.code, "source_list_limit");

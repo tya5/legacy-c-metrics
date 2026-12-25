@@ -24,6 +24,8 @@ pub(crate) struct Input {
     pub(crate) files: Vec<PathBuf>,
     /// `--profile-stats`: also output the cross-profile statistics.
     pub(crate) profile_stats: bool,
+    /// The configuration's `exclude`: files left out of the analysis (ADR-023).
+    pub(crate) exclude: Vec<crate::config::Glob>,
 }
 
 /// One build profile: a database's entries by file.
@@ -46,6 +48,12 @@ impl Profile {
             compile_commands: self.compile_commands.clone(),
             entry_count: self.entry_count,
         }
+    }
+
+    /// Record the database path as the user wrote it in the configuration
+    /// file, not as it was found from the current directory (ADR-023).
+    pub(crate) fn record_as_written(&mut self, written: &str) {
+        self.compile_commands = posix_separators(written);
     }
 
     /// The entry of `file`, if the database has one. Aliases of one file
@@ -126,6 +134,7 @@ impl Input {
             profiles,
             files,
             profile_stats: false,
+            exclude: Vec::new(),
         })
     }
 }
@@ -143,7 +152,7 @@ fn posix_separators(path: &str) -> String {
     }
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
@@ -485,7 +494,7 @@ fn split_command(command: &str) -> Result<Vec<String>, String> {
 
 /// Drop `.` and apply `..` without touching the file system (no symlink
 /// resolution).
-fn normalize(path: &Path) -> PathBuf {
+pub(crate) fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {

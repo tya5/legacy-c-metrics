@@ -4,6 +4,23 @@
   "description": "`lcm analyze` の封筒の `result`。",
   "type": "object",
   "properties": {
+    "config": {
+      "description": "使った設定ファイル（`lcm.toml`）。使わなかったときはnull（ADR-023）。",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConfigSnapshot"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "excluded_file_count": {
+      "description": "設定の`exclude`で対象から外したファイルの数（ADR-023）。",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
     "files": {
       "type": "array",
       "items": {
@@ -19,7 +36,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 8
+      "const": 9
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -29,6 +46,8 @@
     "snapshot_schema_version",
     "tool",
     "profiles",
+    "config",
+    "excluded_file_count",
     "files"
   ],
   "$defs": {
@@ -48,6 +67,24 @@
         "not_available",
         "unknown",
         "not_applicable"
+      ]
+    },
+    "ConfigSnapshot": {
+      "description": "解析に使った設定ファイル。同じ設定で解析したと分かるように記録する（ADR-023）。",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "`--root`配下ならroot相対のPOSIXパス、そうでなければ見つけたときのパス（相対のこともある）。",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "ファイル内容のSHA-256（`sha256:<hex>`）。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
       ]
     },
     "EntityKind": {

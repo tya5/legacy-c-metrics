@@ -1,6 +1,7 @@
 mod analyze;
 mod compile_commands;
 mod completeness;
+mod config;
 mod failure;
 mod ordered_output;
 mod profile_stats;
@@ -69,6 +70,10 @@ enum Command {
         /// UTF-8の入力文書（1行につきroot相対ファイル名1件）
         #[arg(long)]
         source_list: Option<PathBuf>,
+        /// 設定ファイル（既定: --root直下のlcm.toml、あれば）。CLIで同じ項目を指定したらCLIが優先し、
+        /// 項目ごとに丸ごと置き換える。--source-listでは[[profiles]]を使わない
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
         /// スナップショットを追加保存するSQLiteファイル（なければ作る）
         #[arg(long, value_name = "PATH")]
         db: Option<PathBuf>,
@@ -76,10 +81,10 @@ enum Command {
         #[arg(long, value_name = "[NAME=]PATH", conflicts_with = "source_list")]
         compile_commands: Vec<String>,
         /// システムヘッダーの場所（複数可）。NAMEを付けるとその構成だけ、付けなければ全構成に適用
-        #[arg(long, value_name = "[NAME=]DIR", requires = "compile_commands")]
+        #[arg(long, value_name = "[NAME=]DIR", conflicts_with = "source_list")]
         system_include: Vec<String>,
         /// 関数ごとにビルド構成をまたぐ統計（E_MAX、E_MIN、E_AVERAGE等）も出す
-        #[arg(long, requires = "compile_commands")]
+        #[arg(long, conflicts_with = "source_list")]
         profile_stats: bool,
         /// not_availableまたはunknownの値が一つでもあれば、公開・出力せず終了30にする
         #[arg(long)]
@@ -87,10 +92,7 @@ enum Command {
         /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
-        #[arg(
-            required_unless_present_any = ["source_list", "compile_commands"],
-            conflicts_with = "source_list"
-        )]
+        #[arg(conflicts_with = "source_list")]
         files: Vec<PathBuf>,
     },
 }
@@ -149,13 +151,24 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
         }
         Command::Analyze {
             root,
+            config,
             source_list: Some(list),
             db,
             require_complete,
             ..
-        } => analyze_source_list(root.as_deref(), &list, db.as_deref(), require_complete),
+        } => {
+            let config = config::load(config.as_deref(), root.as_deref())?;
+            analyze_source_list(
+                root.as_deref(),
+                &list,
+                db.as_deref(),
+                require_complete,
+                config.as_ref(),
+            )
+        }
         Command::Analyze {
             root,
+            config,
             source_list: None,
             files,
             compile_commands,
@@ -164,8 +177,34 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             require_complete,
             db,
         } => {
-            let mut input = compile_commands::Input::load(&compile_commands, &system_include)?;
+            let config = config::load(config.as_deref(), root.as_deref())?;
+            // CLI items replace the configuration's whole item (ADR-023).
+            let compile_commands_from_config = compile_commands.is_empty()
+                && config.as_ref().is_some_and(|c| !c.profiles.is_empty());
+            let (specs, system_include) =
+                profile_specs(config.as_ref(), compile_commands, system_include);
+            if specs.is_empty() {
+                if !system_include.is_empty() {
+                    return Err(profile_option_needs_profiles("--system-include"));
+                }
+                if profile_stats {
+                    return Err(profile_option_needs_profiles("--profile-stats"));
+                }
+            }
+            let mut input = compile_commands::Input::load(&specs, &system_include)?;
+            // Profiles from the configuration are recorded as written there, not
+            // as found from the current directory (ADR-023).
+            if compile_commands_from_config {
+                let written = config.iter().flat_map(|c| &c.profiles).map(|p| &p.recorded);
+                for (profile, written) in input.profiles.iter_mut().zip(written) {
+                    profile.record_as_written(written);
+                }
+            }
             input.profile_stats = profile_stats;
+            input.exclude = config
+                .as_ref()
+                .map(|config| config.exclude.clone())
+                .unwrap_or_default();
             // ADR-016: FILE arguments select the files; without them the
             // databases do. S/P are per file, so each file appears once.
             let files = if files.is_empty() {
@@ -174,15 +213,27 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 files
             };
             if files.is_empty() {
-                return Err(Failure::input(
-                    "no_source_files",
-                    "the compilation databases list no files to analyze",
-                    json!({}),
-                ));
+                return Err(if specs.is_empty() {
+                    Failure::input(
+                        "usage_error",
+                        "no file to analyze: give FILE arguments, --source-list, --compile-commands or a [[profiles]] table in lcm.toml",
+                        json!({}),
+                    )
+                } else {
+                    Failure::input(
+                        "no_source_files",
+                        "the compilation databases list no files to analyze",
+                        json!({}),
+                    )
+                });
             }
-            let result = analyze::run(root.as_deref(), &files, &input)?;
+            let mut result = analyze::run(root.as_deref(), &files, &input)?;
+            result.snapshot.config = config.as_ref().map(config_snapshot);
             let completeness = Completeness::of(&result.snapshot);
-            gate(require_complete, &completeness)?;
+            gate(
+                require_complete || config.as_ref().is_some_and(|c| c.require_complete),
+                &completeness,
+            )?;
             if let Some(db) = &db {
                 store(db, &result.snapshot)?;
             }
@@ -196,18 +247,81 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
     }
 }
 
+/// The profiles to analyze, as `[NAME=]PATH` and `--system-include` values: the
+/// command line's if it gives any `--compile-commands`, else the configuration's.
+/// A command-line `--system-include` replaces the configuration's.
+fn profile_specs(
+    config: Option<&config::Config>,
+    compile_commands: Vec<String>,
+    system_include: Vec<String>,
+) -> (Vec<String>, Vec<String>) {
+    if !compile_commands.is_empty() {
+        return (compile_commands, system_include);
+    }
+    let Some(config) = config.filter(|config| !config.profiles.is_empty()) else {
+        return (compile_commands, system_include);
+    };
+    let specs = config
+        .profiles
+        .iter()
+        .map(|profile| format!("{}={}", profile.name, profile.compile_commands))
+        .collect();
+    let system_include = if system_include.is_empty() {
+        config
+            .profiles
+            .iter()
+            .flat_map(|profile| {
+                profile
+                    .system_include
+                    .iter()
+                    .map(|dir| format!("{}={dir}", profile.name))
+            })
+            .collect()
+    } else {
+        system_include
+    };
+    (specs, system_include)
+}
+
+fn profile_option_needs_profiles(option: &str) -> Failure {
+    Failure::input(
+        "usage_error",
+        format!(
+            "{option} needs build profiles: give --compile-commands or a [[profiles]] table in lcm.toml"
+        ),
+        json!({}),
+    )
+}
+
+fn config_snapshot(config: &config::Config) -> lcm_core::ConfigSnapshot {
+    lcm_core::ConfigSnapshot {
+        path: config.display.clone(),
+        sha256: config.sha256.clone(),
+    }
+}
+
 fn analyze_source_list(
     root: Option<&Path>,
     list: &Path,
     db: Option<&Path>,
     require_complete: bool,
+    config: Option<&config::Config>,
 ) -> Result<ExitCode, Failure> {
-    let jobs = source_list::prepare(root, list)?;
+    let mut excluder = config::Excluder::new(config.map_or(&[][..], |c| c.exclude.as_slice()));
+    let jobs = source_list::prepare(root, list, &mut excluder)?;
+    let excluded = excluder.excluded;
+    if jobs.is_empty() {
+        return Err(analyze::no_files_left(excluded).into());
+    }
     let mut result = analyze::run_list_jobs(
         jobs.into_iter()
             .map(|job| Ok((job.path, job.display.to_string()))),
     )?;
-    gate(require_complete, &result.completeness())?;
+    result.set_configuration(config.map(config_snapshot), excluded);
+    gate(
+        require_complete || config.is_some_and(|c| c.require_complete),
+        &result.completeness(),
+    )?;
     if let Some(db) = db {
         store(db, result.snapshot_with_entity_ids())?;
     }

@@ -1,0 +1,302 @@
+//! The configuration file `lcm.toml` (ADR-023, M2). Only the keys of
+//! `lcm.toml.example` are accepted; an unknown key or a value of another type
+//! is `invalid_config`, never skipped.
+
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use toml::Value;
+
+use crate::compile_commands::valid_name;
+use crate::failure::Failure;
+
+/// A root-relative POSIX glob: `*` and `?` stay inside one path segment, a
+/// segment of `**` matches any number of segments (also none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Glob(Vec<String>);
+
+impl Glob {
+    fn parse(pattern: &str) -> Result<Self, &'static str> {
+        if pattern.contains('\\') {
+            return Err("a glob uses `/`, not `\\`");
+        }
+        // Only `*`, `?` and `**` are special; anything else that globs use
+        // elsewhere is refused instead of silently matching nothing.
+        if pattern.contains(['[', ']', '{', '}']) {
+            return Err("a glob may use only `*`, `?` and `**` (no `[]` or `{}`)");
+        }
+        let segments: Vec<&str> = pattern.split('/').collect();
+        if segments.iter().any(|segment| segment.is_empty()) {
+            return Err("a glob has no empty segment and is relative to the root");
+        }
+        if segments
+            .iter()
+            .any(|segment| matches!(*segment, "." | ".."))
+        {
+            return Err("a glob has no `.` or `..` segment");
+        }
+        Ok(Self(segments.into_iter().map(str::to_owned).collect()))
+    }
+
+    pub(crate) fn matches(&self, path: &str) -> bool {
+        let path: Vec<&str> = path.split('/').collect();
+        let pattern: Vec<&str> = self.0.iter().map(String::as_str).collect();
+        segments_match(&pattern, &path)
+    }
+}
+
+fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
+    match pattern.split_first() {
+        None => path.is_empty(),
+        Some((&"**", rest)) => (0..=path.len()).any(|skip| segments_match(rest, &path[skip..])),
+        Some((segment, rest)) => path
+            .split_first()
+            .is_some_and(|(name, tail)| wildcard(segment, name) && segments_match(rest, tail)),
+    }
+}
+
+/// `*` (any run of characters) and `?` (one character) within one segment.
+fn wildcard(pattern: &str, text: &str) -> bool {
+    fn go(pattern: &[char], text: &[char]) -> bool {
+        match pattern.split_first() {
+            None => text.is_empty(),
+            Some(('*', rest)) => (0..=text.len()).any(|skip| go(rest, &text[skip..])),
+            Some(('?', rest)) => text.split_first().is_some_and(|(_, tail)| go(rest, tail)),
+            Some((c, rest)) => text
+                .split_first()
+                .is_some_and(|(t, tail)| t == c && go(rest, tail)),
+        }
+    }
+    go(
+        &pattern.chars().collect::<Vec<_>>(),
+        &text.chars().collect::<Vec<_>>(),
+    )
+}
+
+/// Counts the files a configuration's `exclude` leaves out (ADR-023).
+pub(crate) struct Excluder<'a> {
+    globs: &'a [Glob],
+    pub(crate) excluded: u64,
+}
+
+impl<'a> Excluder<'a> {
+    pub(crate) fn new(globs: &'a [Glob]) -> Self {
+        Self { globs, excluded: 0 }
+    }
+
+    /// Whether `relative` (a root-relative POSIX path) is excluded; counted.
+    pub(crate) fn excludes(&mut self, relative: &str) -> bool {
+        let excluded = self.globs.iter().any(|glob| glob.matches(relative));
+        self.excluded += u64::from(excluded);
+        excluded
+    }
+}
+
+/// `[[profiles]]`: a build profile, as `--compile-commands NAME=PATH` and
+/// `--system-include NAME=DIR` would give it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfigProfile {
+    pub(crate) name: String,
+    /// The database path as written in the file (recorded in the snapshot).
+    pub(crate) recorded: String,
+    /// The same path joined to the configuration file's directory, to read it.
+    pub(crate) compile_commands: String,
+    pub(crate) system_include: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Config {
+    /// Where it is recorded in the snapshot: root-relative POSIX under the
+    /// root, else the path as located.
+    pub(crate) display: String,
+    /// `sha256:<hex>` of the file's bytes.
+    pub(crate) sha256: String,
+    pub(crate) exclude: Vec<Glob>,
+    /// `analysis.require_complete`; false when absent.
+    pub(crate) require_complete: bool,
+    pub(crate) profiles: Vec<ConfigProfile>,
+}
+
+/// `--config PATH`, else `lcm.toml` directly under the root if it exists, else
+/// none. `root` is the `--root` option (default: the current directory).
+pub(crate) fn load(
+    explicit: Option<&Path>,
+    root: Option<&Path>,
+) -> Result<Option<Config>, Failure> {
+    let root = match root {
+        Some(root) => root.to_path_buf(),
+        None => std::env::current_dir().map_err(|err| {
+            Failure::input(
+                "invalid_root",
+                format!("cannot read the current directory: {err}"),
+                serde_json::json!({"path": null}),
+            )
+        })?,
+    };
+    let path = match explicit {
+        Some(path) => path.to_path_buf(),
+        None => {
+            let default = root.join("lcm.toml");
+            if !default.is_file() {
+                return Ok(None);
+            }
+            default
+        }
+    };
+    let bytes = std::fs::read(&path).map_err(|err| {
+        Failure::invalid_config(&path, None, format!("{}: {err}", path.display()))
+    })?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        Failure::invalid_config(
+            &path,
+            None,
+            format!("{} is not valid UTF-8", path.display()),
+        )
+    })?;
+    let table: toml::Table = text.parse().map_err(|err| {
+        Failure::invalid_config(&path, None, format!("{}: {err}", path.display()))
+    })?;
+    let directory = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let mut config = parse(&path, &directory, &table)?;
+    config.sha256 = format!("sha256:{:x}", Sha256::digest(&bytes));
+    config.display = display(&path, &root);
+    Ok(Some(config))
+}
+
+/// Root-relative POSIX when the file is under the root (symlinks resolved).
+fn display(path: &Path, root: &Path) -> String {
+    let relative = path
+        .canonicalize()
+        .ok()
+        .zip(root.canonicalize().ok())
+        .and_then(|(path, root)| path.strip_prefix(root).ok().map(Path::to_path_buf))
+        .and_then(|relative| {
+            relative
+                .components()
+                .map(|c| c.as_os_str().to_str())
+                .collect::<Option<Vec<_>>>()
+                .map(|parts| parts.join("/"))
+        });
+    relative.unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"))
+}
+
+fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, Failure> {
+    let bad = |key: &str, message: &str| {
+        Failure::invalid_config(
+            path,
+            Some(key),
+            format!("{}: {key}: {message}", path.display()),
+        )
+    };
+    unknown_keys(table, &["analysis", "profiles"], "", &bad)?;
+    let mut config = Config {
+        display: String::new(),
+        sha256: String::new(),
+        exclude: Vec::new(),
+        require_complete: false,
+        profiles: Vec::new(),
+    };
+    if let Some(analysis) = table.get("analysis") {
+        let analysis = analysis
+            .as_table()
+            .ok_or_else(|| bad("analysis", "must be a table"))?;
+        unknown_keys(
+            analysis,
+            &["exclude", "require_complete"],
+            "analysis.",
+            &bad,
+        )?;
+        if let Some(exclude) = analysis.get("exclude") {
+            let key = "analysis.exclude";
+            let patterns =
+                strings(exclude).ok_or_else(|| bad(key, "must be an array of strings"))?;
+            for (index, pattern) in patterns.iter().enumerate() {
+                let glob = Glob::parse(pattern)
+                    .map_err(|message| bad(&format!("{key}[{index}]"), message))?;
+                config.exclude.push(glob);
+            }
+        }
+        if let Some(value) = analysis.get("require_complete") {
+            config.require_complete = value
+                .as_bool()
+                .ok_or_else(|| bad("analysis.require_complete", "must be a boolean"))?;
+        }
+    }
+    if let Some(profiles) = table.get("profiles") {
+        let profiles = profiles
+            .as_array()
+            .ok_or_else(|| bad("profiles", "must be an array of tables ([[profiles]])"))?;
+        for (index, profile) in profiles.iter().enumerate() {
+            let at = |key: &str| format!("profiles[{index}].{key}");
+            let profile = profile
+                .as_table()
+                .ok_or_else(|| bad(&format!("profiles[{index}]"), "must be a table"))?;
+            unknown_keys(
+                profile,
+                &["name", "compile_commands", "system_include"],
+                &format!("profiles[{index}]."),
+                &bad,
+            )?;
+            let text = |key: &str| -> Result<&str, Failure> {
+                profile
+                    .get(key)
+                    .ok_or_else(|| bad(&at(key), "is required"))?
+                    .as_str()
+                    .ok_or_else(|| bad(&at(key), "must be a string"))
+            };
+            let name = text("name")?;
+            if !valid_name(name) {
+                return Err(bad(&at("name"), "must match [A-Za-z0-9._-]+"));
+            }
+            let written = text("compile_commands")?;
+            let compile_commands = join(directory, written);
+            if config.profiles.iter().any(|other| other.name == name) {
+                return Err(bad(&at("name"), "is used by an earlier profile"));
+            }
+            let system_include = match profile.get("system_include") {
+                None => Vec::new(),
+                Some(value) => strings(value)
+                    .ok_or_else(|| bad(&at("system_include"), "must be an array of strings"))?
+                    .into_iter()
+                    .map(|dir| join(directory, dir))
+                    .collect(),
+            };
+            config.profiles.push(ConfigProfile {
+                name: name.to_owned(),
+                recorded: written.to_owned(),
+                compile_commands,
+                system_include,
+            });
+        }
+    }
+    Ok(config)
+}
+
+/// A relative path is relative to the configuration file's directory.
+fn join(directory: &Path, path: &str) -> String {
+    let joined: PathBuf = directory.join(path);
+    joined.to_string_lossy().into_owned()
+}
+
+fn strings(value: &Value) -> Option<Vec<&str>> {
+    value.as_array()?.iter().map(Value::as_str).collect()
+}
+
+fn unknown_keys(
+    table: &toml::Table,
+    known: &[&str],
+    prefix: &str,
+    bad: &dyn Fn(&str, &str) -> Failure,
+) -> Result<(), Failure> {
+    match table.keys().find(|key| !known.contains(&key.as_str())) {
+        Some(key) => Err(bad(
+            &format!("{prefix}{key}"),
+            "is not a key lcm.toml accepts",
+        )),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

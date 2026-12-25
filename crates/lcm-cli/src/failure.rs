@@ -62,6 +62,20 @@ impl Failure {
         }
     }
 
+    /// A configuration file that cannot be used (ADR-023). `key` is the offending
+    /// key, e.g. `analysis.exclude` or `profiles[0].name`; null for the whole file.
+    pub(crate) fn invalid_config(
+        path: &std::path::Path,
+        key: Option<&str>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::input(
+            "invalid_config",
+            message,
+            json!({"path": path.to_string_lossy(), "key": key}),
+        )
+    }
+
     pub(crate) fn storage(message: impl Into<String>, details: Value) -> Self {
         Self {
             exit: EXIT_OUTPUT,

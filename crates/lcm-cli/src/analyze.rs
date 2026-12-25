@@ -6,9 +6,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use lcm_core::{
-    AnalysisStatus, Availability, CatalogStatus, EntityKind, FileProfile, FileSnapshot,
-    FunctionOrigin, FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange,
-    ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, EntityKind, FileProfile,
+    FileSnapshot, FunctionOrigin, FunctionSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot,
+    SourceRange, ToolInfo, UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
@@ -16,8 +16,9 @@ use lcm_cpp_bridge::{
     ProfileRequest, ProfileResult, ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
 };
 
-use crate::compile_commands::{Entry, Input};
+use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
+use crate::config::Excluder;
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
 
@@ -79,6 +80,20 @@ impl ListAnalysis {
 
     pub(super) fn profiles(&self) -> &[ProfileSnapshot] {
         &self.0.snapshot.profiles
+    }
+
+    /// The configuration file used and the number of files it excluded.
+    pub(super) fn set_configuration(&mut self, config: Option<ConfigSnapshot>, excluded: u64) {
+        self.0.snapshot.config = config;
+        self.0.snapshot.excluded_file_count = excluded;
+    }
+
+    pub(super) fn config(&self) -> Option<&ConfigSnapshot> {
+        self.0.snapshot.config.as_ref()
+    }
+
+    pub(super) fn excluded_file_count(&self) -> u64 {
+        self.0.snapshot.excluded_file_count
     }
 
     pub(super) fn tool(&self) -> &ToolInfo {
@@ -200,19 +215,59 @@ pub fn run(
             details: json!({"path": null}),
         })?,
     };
+    let lexical_root = normalize(&std::path::absolute(&root).unwrap_or_else(|_| root.clone()));
     let root = root.canonicalize().map_err(|err| AnalyzeError::Usage {
         code: "invalid_root",
         message: format!("root {}: {err}", root.display()),
         details: json!({"path": root.to_string_lossy()}),
     })?;
 
-    let jobs = files.iter().map(|file| {
+    // The configuration's `exclude` drops files from every input mode, judged on
+    // the lexical root-relative path before the file is looked at (ADR-023): a
+    // generated file that does not exist yet may still be excluded.
+    let mut excluder = Excluder::new(&input.exclude);
+    let mut jobs = Vec::with_capacity(files.len());
+    for file in files {
+        if lexical_relative(&lexical_root, &root, file).is_some_and(|rel| excluder.excludes(&rel)) {
+            continue;
+        }
         let relative = root_relative(&root, file)?;
         let absolute = std::path::absolute(file)
             .map_err(|err| source_path_invalid(file, "io", err.to_string()))?;
-        Ok((absolute, relative))
-    });
-    run_jobs(jobs, input, Some(&root))
+        jobs.push(Ok((absolute, relative)));
+    }
+    if jobs.is_empty() {
+        return Err(no_files_left(excluder.excluded));
+    }
+    let mut analysis = run_jobs(jobs.into_iter(), input, Some(&root))?;
+    analysis.snapshot.excluded_file_count = excluder.excluded;
+    Ok(analysis)
+}
+
+/// `file` relative to the root, by its lexically normalized absolute path (no
+/// file system access), or None when it is not under the root.
+fn lexical_relative(lexical_root: &Path, canonical_root: &Path, file: &Path) -> Option<String> {
+    let file = normalize(&std::path::absolute(file).ok()?);
+    let relative = file
+        .strip_prefix(lexical_root)
+        .or_else(|_| file.strip_prefix(canonical_root))
+        .ok()?;
+    relative
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join("/"))
+}
+
+/// Every selected file was excluded by the configuration (ADR-023).
+pub(crate) fn no_files_left(excluded: u64) -> AnalyzeError {
+    AnalyzeError::Usage {
+        code: "no_source_files",
+        message: format!(
+            "the configuration's exclude leaves no file to analyze ({excluded} excluded)"
+        ),
+        details: json!({}),
+    }
 }
 
 /// Execute a nonempty list of jobs in input order. The argv adapter resolves
@@ -274,6 +329,8 @@ fn run_jobs_with(
             // Both input adapters require a nonempty plan.
             tool: tool_info(clang_version.expect("at least one file")),
             profiles,
+            config: None,
+            excluded_file_count: 0,
             files: snapshots,
         },
         diagnostics,

@@ -13,11 +13,24 @@ pub struct Snapshot {
     pub tool: ToolInfo,
     /// `--compile-commands` で与えたビルド構成。与えなければ空（ADR-016）。
     pub profiles: Vec<ProfileSnapshot>,
+    /// 使った設定ファイル（`lcm.toml`）。使わなかったときはnull（ADR-023）。
+    pub config: Option<ConfigSnapshot>,
+    /// 設定の`exclude`で対象から外したファイルの数（ADR-023）。
+    pub excluded_file_count: u64,
     pub files: Vec<FileSnapshot>,
 }
 
+/// 解析に使った設定ファイル。同じ設定で解析したと分かるように記録する（ADR-023）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ConfigSnapshot {
+    /// `--root`配下ならroot相対のPOSIXパス、そうでなければ見つけたときのパス（相対のこともある）。
+    pub path: String,
+    /// ファイル内容のSHA-256（`sha256:<hex>`）。
+    pub sha256: String,
+}
+
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 8;
+    pub const SCHEMA_VERSION: u32 = 9;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
