@@ -55,7 +55,7 @@ fn input_error() -> Value {
 #[test]
 fn buffer_preserves_original_pretty_bytes_and_exit_codes() {
     let complete =
-        success_envelope::<Value>("analyze", &json!({"files": ["z 日本.c", "a.c"]}), &[]);
+        success_envelope::<Value>("analyze", &json!({"files": ["z 日本.c", "a.c"]}), &[], true);
     let mut partial = complete.clone();
     partial["status"] = json!("partial");
     partial["diagnostics"] = json!([{"code": "source_complexity_unproven_syntax"}]);
@@ -63,7 +63,7 @@ fn buffer_preserves_original_pretty_bytes_and_exit_codes() {
         (complete, 0),
         (partial, 0),
         (
-            success_envelope::<Value>("catalog", lcm_core::catalog(), &[]),
+            success_envelope::<Value>("catalog", lcm_core::catalog(), &[], true),
             0,
         ),
         (input_error(), EXIT_USAGE),
@@ -73,7 +73,12 @@ fn buffer_preserves_original_pretty_bytes_and_exit_codes() {
         ),
         // Cross the capacity using small serializer writes, not only a single large slice.
         (
-            success_envelope::<Value>("analyze", &vec!["z 日本.c"; STDOUT_BUFFER_BYTES / 4], &[]),
+            success_envelope::<Value>(
+                "analyze",
+                &vec!["z 日本.c"; STDOUT_BUFFER_BYTES / 4],
+                &[],
+                true,
+            ),
             0,
         ),
     ] {
@@ -97,7 +102,8 @@ fn buffer_preserves_original_pretty_bytes_and_exit_codes() {
 
 #[test]
 fn partial_write_failure_leaves_only_the_original_prefix() {
-    let envelope = success_envelope::<Value>("analyze", &vec!["entry"; STDOUT_BUFFER_BYTES], &[]);
+    let envelope =
+        success_envelope::<Value>("analyze", &vec!["entry"; STDOUT_BUFFER_BYTES], &[], true);
     let expected = original_bytes(&envelope);
     let mut stdout = Sink {
         write_limit: Some(17),
@@ -274,6 +280,7 @@ fn borrowed_source_list_matches_value_bytes_and_preserves_output_failures() {
             "analyze",
             &analysis.snapshot,
             &analysis.diagnostics,
+            crate::completeness::Completeness::of(&analysis.snapshot).is_complete(),
         ))
     };
     let short = oracle(&expected_complete);

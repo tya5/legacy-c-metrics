@@ -420,7 +420,10 @@ fn a_file_in_no_database_has_s_p_and_missing_build_profile() {
         values(&host["functions"][0], "a"),
         none("not_available", "missing_build_profile")
     );
+    // The file is not built in profile a: its E/D are not_available, but that is
+    // outside the required scope (ADR-006), so the result is complete.
     assert_eq!(json["status"], "complete");
+    assert_eq!(json["diagnostics"], json!([]));
 }
 
 /// 契約: ADR-016 値。S関数に対応しないE関数は`origin: "effective_only"`の関数

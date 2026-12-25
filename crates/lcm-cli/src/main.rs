@@ -1,5 +1,6 @@
 mod analyze;
 mod compile_commands;
+mod completeness;
 mod failure;
 mod ordered_output;
 mod profile_stats;
@@ -21,6 +22,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use serde_json::json;
 
+use completeness::Completeness;
 use failure::{EXIT_OUTPUT, Failure};
 
 const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
@@ -56,6 +58,9 @@ enum Command {
         /// 関数ごとにビルド構成をまたぐ統計（E_MAX、E_MIN、E_AVERAGE等）も出す
         #[arg(long, requires = "compile_commands")]
         profile_stats: bool,
+        /// not_availableまたはunknownの値が一つでもあれば、公開・出力せず終了30にする
+        #[arg(long)]
+        require_complete: bool,
         /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
@@ -106,13 +111,14 @@ fn report(command: Option<&str>, failure: Failure) -> ExitCode {
 
 fn run(command: Command) -> Result<ExitCode, Failure> {
     match command {
-        Command::Catalog => Ok(print_envelope("catalog", lcm_core::catalog(), &[])),
+        Command::Catalog => Ok(print_envelope("catalog", lcm_core::catalog(), &[], true)),
         Command::Analyze {
             root,
             source_list: Some(list),
             db,
+            require_complete,
             ..
-        } => analyze_source_list(root.as_deref(), &list, db.as_deref()),
+        } => analyze_source_list(root.as_deref(), &list, db.as_deref(), require_complete),
         Command::Analyze {
             root,
             source_list: None,
@@ -120,6 +126,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             compile_commands,
             system_include,
             profile_stats,
+            require_complete,
             db,
         } => {
             let mut input = compile_commands::Input::load(&compile_commands, &system_include)?;
@@ -139,6 +146,8 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 ));
             }
             let result = analyze::run(root.as_deref(), &files, &input)?;
+            let completeness = Completeness::of(&result.snapshot);
+            gate(require_complete, &completeness)?;
             if let Some(db) = &db {
                 store(db, &result.snapshot)?;
             }
@@ -146,6 +155,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 "analyze",
                 &result.snapshot,
                 &result.diagnostics,
+                completeness.is_complete(),
             ))
         }
     }
@@ -155,16 +165,27 @@ fn analyze_source_list(
     root: Option<&Path>,
     list: &Path,
     db: Option<&Path>,
+    require_complete: bool,
 ) -> Result<ExitCode, Failure> {
     let jobs = source_list::prepare(root, list)?;
     let mut result = analyze::run_list_jobs(
         jobs.into_iter()
             .map(|job| Ok((job.path, job.display.to_string()))),
     )?;
+    gate(require_complete, &result.completeness())?;
     if let Some(db) = db {
         store(db, result.snapshot_with_entity_ids())?;
     }
     Ok(write_envelope(&ordered_output::source_list(&result), 0))
+}
+
+/// ADR-006: with `--require-complete`, an incomplete result is neither stored
+/// nor printed; the command ends with exit 30 and one error envelope.
+fn gate(require_complete: bool, completeness: &Completeness) -> Result<(), Failure> {
+    if require_complete && !completeness.is_complete() {
+        return Err(Failure::incomplete(completeness));
+    }
+    Ok(())
 }
 
 /// ADR-017: append the snapshot before anything is printed.
@@ -199,19 +220,21 @@ fn print_envelope(
     command: &str,
     result: &impl Serialize,
     diagnostics: &[analyze::Diagnostic],
+    complete: bool,
 ) -> ExitCode {
-    write_envelope(&success_envelope(command, result, diagnostics), 0)
+    write_envelope(&success_envelope(command, result, diagnostics, complete), 0)
 }
 
 fn success_envelope<T: Serialize>(
     command: &str,
     result: &impl Serialize,
     diagnostics: &[T],
+    complete: bool,
 ) -> serde_json::Value {
     serde_json::json!({
         "lcm_output_version": 1,
         "command": command,
-        "status": if diagnostics.is_empty() { "complete" } else { "partial" },
+        "status": if complete { "complete" } else { "partial" },
         "result": result,
         "diagnostics": diagnostics,
         "error": null,

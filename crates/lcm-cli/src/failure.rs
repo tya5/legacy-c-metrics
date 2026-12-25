@@ -4,10 +4,14 @@
 
 use serde_json::{Value, json};
 
+use crate::completeness::Completeness;
+
 /// 入力・設定・使用法エラー。
 pub(crate) const EXIT_USAGE: u8 = 10;
 /// 解析エラー。
 pub(crate) const EXIT_ANALYSIS: u8 = 20;
+/// 品質ゲート違反（`--require-complete`の未完了）。
+pub(crate) const EXIT_GATE: u8 = 30;
 /// 保存・出力エラー。
 pub(crate) const EXIT_OUTPUT: u8 = 40;
 
@@ -36,6 +40,25 @@ impl Failure {
             code: "analysis_failed",
             message: message.into(),
             details: json!({}),
+        }
+    }
+
+    /// `--require-complete` and the result has `not_available` or `unknown` values.
+    pub(crate) fn incomplete(found: &Completeness) -> Self {
+        Self {
+            exit: EXIT_GATE,
+            code: "incomplete_result",
+            message: format!(
+                "--require-complete: {} values are not_available and {} are unknown, in {} files",
+                found.not_available,
+                found.unknown,
+                found.files.len()
+            ),
+            details: json!({
+                "not_available": found.not_available,
+                "unknown": found.unknown,
+                "files": found.files,
+            }),
         }
     }
 

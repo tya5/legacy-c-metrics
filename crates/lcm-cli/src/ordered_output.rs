@@ -116,7 +116,7 @@ pub(super) fn source_list(analysis: &ListAnalysis) -> impl Serialize + '_ {
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
             tool: Ordered(analysis.tool()),
         },
-        status: if analysis.diagnostics().is_empty() {
+        status: if analysis.completeness().is_complete() {
             "complete"
         } else {
             "partial"

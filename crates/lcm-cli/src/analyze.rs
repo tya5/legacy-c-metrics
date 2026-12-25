@@ -16,6 +16,7 @@ use lcm_cpp_bridge::{
 };
 
 use crate::compile_commands::{Entry, Input};
+use crate::completeness::Completeness;
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
 
@@ -69,6 +70,10 @@ impl ListAnalysis {
             }
         }
         &self.0.snapshot
+    }
+
+    pub(super) fn completeness(&self) -> Completeness {
+        Completeness::of(&self.0.snapshot)
     }
 
     pub(super) fn profiles(&self) -> &[ProfileSnapshot] {
