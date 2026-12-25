@@ -88,7 +88,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある） |
 | `unsupported_aggregation` | 10 | `option`, `value` | G1が扱わない要求（`--group-by module`、median/p90/p95/top-N、G1の3分類以外または未実装のmetric。ADR-021） |
 | `snapshot_not_found` | 10 | `snapshot` | `lcm report`で指定したスナップショットID（またはDBの最後のもの）がDBにない。`snapshot`は指定したIDまたは`null` |
-| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存できなかった、または`lcm report`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017） |
+| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
 ### 2.4 結果サイズ制御
 
