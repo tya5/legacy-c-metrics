@@ -83,3 +83,7 @@ ADR-019 (real-project validation V1):
   (written in the macro argument, so `source`). `resume` is base + `?:` = 2;
   `&&again` is a label address, not a logical `&&`. `jump` is base = 1. All
   `source`.
+- `computed_goto.c` (ADR-019 supplement): `goto *expr` is a `goto` with no
+  point of its own (ADR-004); its target expression is evaluated. `dispatch`
+  is base + the `?:` in the target = 2; the label addresses add nothing.
+  `source`.

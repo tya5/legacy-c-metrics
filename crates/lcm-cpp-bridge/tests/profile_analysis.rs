@@ -300,6 +300,17 @@ fn profile_effective_complexity_golden() {
             ],
             effective_only: vec![],
         },
+        // ADR-019 supplement: a computed goto is a goto (no point); its target
+        // expression counts.
+        Case {
+            file: "computed_goto.c",
+            argv: &["clang", "-c", "computed_goto.c"],
+            system_include: false,
+            headers: &[],
+            error: None,
+            functions: vec![counts([2, 2, 0, 0, 0, 0], None)],
+            effective_only: vec![],
+        },
         Case {
             file: "update.c",
             argv: &["clang", "-fno-such-flag", "-c", "update.c"],

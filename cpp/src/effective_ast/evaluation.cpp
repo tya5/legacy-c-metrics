@@ -72,6 +72,8 @@ bool ordinaryChildren(const Stmt &s) {
   return ordinaryExpressionLeaf(s) ||
          llvm::isa<CompoundStmt, NullStmt, LabelStmt, IfStmt, SwitchStmt,
                    DefaultStmt, ForStmt, WhileStmt, DoStmt, GotoStmt,
+                   // ADR-019: like goto; the target expression is a child.
+                   IndirectGotoStmt,
                    ContinueStmt, BreakStmt, ReturnStmt, ImaginaryLiteral,
                    ParenExpr, UnaryOperator, BinaryOperator,
                    AbstractConditionalOperator, OpaqueValueExpr,
