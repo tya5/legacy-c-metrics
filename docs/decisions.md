@@ -793,3 +793,18 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
   - カタログの`catalog_status`は指標ごとに一つなので、`STATEMENT_COUNT`はEとSの変更を同じ着地の組で入れ、mainが片方だけを出す状態を作らない。
 - 補足（2026-12-26、E17の実装で決めた細部）: Eの`STATEMENT_COUNT`はADR-024の一致の集合に加える（翻訳単位で展開後の本体が違うことを示すので、`MACRO_TRACE_COVERAGE`と同じく、文数だけが違っても関数のEの値すべてを`unknown/translation_unit_dependent`とする）。定義ごとの3つの寄与（制御・文・式）は、それぞれ別に一致を判定する。
 - この決定に含めないもの: 関数外（大域の初期化子など）の式と文、Halstead等の演算子・被演算子の数（P2）。
+
+## ADR-031: マクロ定義の値の集計（`lcm report`、Issue #62）
+
+### 決定（2026-12-26）
+
+- マクロ定義の値（`entity_kind`が`macro`、ADR-026/029/030）は、定義が書かれたファイルに属し、ADR-021の規則（値はそのentityと同じかより粗い単位のグループにだけ属する）で`file`・`directory`・`repository`のグループに集まる。`function`グループには現れない。
+- 集計単位に`macro`を加える（`--group-by macro`）。各行は定義一つ（`function`と同じく、そのentityの値をそのまま出す）。
+- 集約分類（メトリクスカタログ §11を改める）:
+  - `M_REFERENCE_COUNT`、`M_CONTROL_CONTRIBUTION`、`M_STATEMENT_CONTRIBUTION`、`M_EXPRESSION_CONTRIBUTION`: unique-source additive（sum）のまま。参照は定義ごとに異なる書かれた位置、寄与はspellingで一つの定義にだけ帰属するので、和は重複しない。
+  - `M_EXPANSION_TOKENS`と`M_PARAMETER_COUNT`: 新しい分類macro distribution（対象の定義の値からsum/min/max/mean）へ移す。`M_EXPANSION_TOKENS`は実引数の中の呼び出しが外側の定義にも含まれる（ADR-029）ので、和は展開トークンの総数ではなく、定義ごとの値の和である。仮引数の数の和にも総量の意味はない。
+  - `M_EXPANSION_DEPTH`（extrema）: グループ内の定義の最大値（max）。G1で扱う分類にextrema（max/min）を加える。
+  - `M_SOURCE_EXPANSION_RATIO`と定義ごとの`MACRO_TRACE_COVERAGE`（ratios）: 比率の再計算はG2のまま（ADR-021）。G1で要求されたら従来どおり未対応のエラーとする。
+- 関数・ファイルと定義の両方に値がある指標（`M_UNRESOLVED_EXPANSION_COUNT`、`MACRO_TRACE_COVERAGE`）は、`file`・`directory`・`repository`のグループでは従来どおり関数・ファイルの値だけを使い、定義の値は`macro`のグループにだけ出す（同じ点や展開を二重に数えないため）。
+- 欠損・対象集合・`evidence`・profileの行の分け方・`--worst-profile`は、ADR-021と同じ規則による。
+- これにより、ADR-026/029/030の「`lcm report`では`unsupported_aggregation`（Issue #62まで）」は、この決定の範囲で解除する。
