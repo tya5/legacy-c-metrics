@@ -575,3 +575,18 @@ lwIP 2.2.1とFreeRTOS-Kernel 11.3.0の検証で、関数の64%・82%のSが`unpr
   - profile統計（FR-030）はsource関数と同じ集合規則で計算する。
 - `--system-include [NAME=]DIR`: 名前付きはその名前の構成だけに、名前なしは全構成に適用する（`--compile-commands [NAME=]PATH`と同じ形）。クロス構成にホストのlibcヘッダーを混ぜないため。
 - マクロ本体の`do { ... } while (0)`も、ADR-004どおりループとして1点とする。マクロ本体由来の点は`E_MACRO_BODY`に分かれるので、利用者は区別できる。変更しない。
+
+## ADR-021: 集計G1（`lcm report`）の入力・欠損の扱い・worst profile
+
+### 決定（2026-12-25）
+
+- 集計は保存済みスナップショットから行う: `lcm report --db PATH [--snapshot ID] --group-by LEVEL[,build-profile][,scope] --metric ID,... --stats sum,min,max,mean [--worst-profile]`。`--snapshot`を省略すると、そのDBで最後に公開されたスナップショットを使う。解析は再実行しない。出力はFR-036の封筒で、各行は[集計仕様 §9](aggregation.md#9-出力モデル)の形（group、metric_id、stats、evidence）とする。
+- G1の集計単位（LEVEL）は`function`、`file`、`directory`、`repository`。`module`（`lcm.toml`が必要）、比率の再計算、median/p90/p95/top-NはG2で扱う。G1で要求されたら、未対応を示すエラー封筒を返す（推測で代用しない）。
+- 集約方法は[メトリクスカタログ §11](metric-catalog.md#11-式集約ポリシー)の分類に従う。G1で扱うのは`unique-source additive`（sum）、`function distribution`（sum/min/max/mean）、`defined max/mean`（基になる関数の値から再計算）の3分類だけとし、それ以外の指標を要求されたらエラーとする。
+- 対象集合と欠損:
+  - `not_applicable`の値と、profileのデータベースにエントリが無いファイルの`missing_build_profile`は対象集合から外す（ADR-006、FR-030と同じ集合規則）。
+  - 残った集合に`not_available`または`unknown`の値が一つでもあれば、そのグループの統計値はすべてunavailableとし、集合の中で最初に現れた値の可用性と理由を付ける。欠けた値を除いた合計や最大値を、確定値として出さない（ADR-019と同じ考え方）。
+  - `evidence`には、対象集合のmeasured件数とunknown/not_available件数を必ず出す。どれだけ測れたかは、ここで分かる。
+  - 対象集合が空なら、sum/min/max/meanはnull（not_applicable）とし、0にしない（集計仕様 §4.2）。
+- ビルド構成: `--group-by`に`build-profile`が無い場合も、E/D由来の指標はprofileごとの行に分ける（集計仕様 §5）。S/Pの値はprofile数だけ重複して加算しない。
+- `--worst-profile`: E/D由来の指標について、グループと統計ごとに、値が最大のprofileを`worst_profile: {metric_id, stat, value, build_profile_id}`として行に付ける。同じ値ならprofileの指定順で先のものとする。その統計値がunavailableなprofileがあるグループでは、worst_profileもunavailableとする。
