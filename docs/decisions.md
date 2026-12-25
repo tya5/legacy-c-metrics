@@ -911,3 +911,16 @@ expires = "2027-03-31"         # 必須。この日（UTC）を過ぎたら適�
 - SARIF（`--format sarif`）: SARIF 2.1.0の1つの`run`。`tool.driver.name`は`lcm`、規則ごとに`reportingDescriptor`（`id`は`METRIC/entity`、例`S_COMPLEXITY/function`）。違反ごとに`result`を出し、`locations`は`uriBaseId: "SRCROOT"`とルート相対のパス、`region`はそのentityの`source_range`（展開前の元ソースの位置。ADR-022の関数範囲、マクロ定義の位置。ファイルのentityは`region`なし）とする。`message.text`はmetric・値・`max`・構成。`--base`のときは`baselineState`を`new`→`new`、`worsened`→`updated`、`existing`→`unchanged`とする。除外した違反は`suppressions`（`kind: "external"`、`justification`に`reason`）を付けて出す。失敗に数える違反の`level`は`error`、それ以外は`note`。エラー（終了10・32・40）は`--format`にかかわらずFR-036のエラー封筒とする。
 - 補足（2026-12-26、C18の質問への回答）: metricが値を持つentityの種類はカタログが持つ。`catalog.json`の`implemented`の各metricに`entity_kinds`（`file`・`function`・`macro`の配列、この順）を加え、`lcm catalog`とカタログのスキーマ、`docs/metric-catalog.md`の表の列（`planned`は`—`）にも出す。値は各metricを決めたADRから決め、解析の出力から写さない。fixtureの解析結果がカタログの宣言した（metric、entity）の組だけを出し、宣言した組がどれかのfixtureに現れることを契約テストで確かめる。`lcm gate`の規則の検証はこの`entity_kinds`を読む。
 - この決定に含めないもの: 品質プロファイル（FR-018の計数プロファイル・必須構成・未解決件数の許容値）、`min`や比率の下限、ディレクトリ・モジュールの集計値への閾値、差分入力（patch・PR）による範囲の限定（FR-023以降）、CSV・HTML出力、GitHub/GitLabの連携例。
+
+## ADR-037: 配布はワンバイナリだけとする（リンク方式、SBOM、Windowsのランタイム）
+
+### 決定（2026-12-26、プロダクトオーナー。ライセンス監査の草案 `docs/license-audit.md` §6-1・§6-3・§6-5への回答）
+
+- 配布物は、ホストごとに`lcm`の実行ファイル1つとする（ワンバイナリ）。実行に要るのはOSに入っているものだけ（macOS: libSystem・libc++、Linux: glibc、Windows: OS同梱のDLL）。動的リンクの配布物は作らない。動的リンクを望む利用者はソースからビルドする（開発時の構成と同じ）。
+- LLVM/Clangは静的にリンクする（監査§6-1のA）。`libLLVM`を使わないので、libxml2・LGPLの`libiconv`は配布物に入らない。zlib・zstdなど解析に使わないLLVMの任意の依存は外す。LLVMのソースは改変しない（ビルドの設定だけを変える）。
+- エンジンは`lcm`に静的にリンクする（ADR-012の共有ライブラリ`lcm_engine`を改める）。開発時もリリースも同じ形とし、違いはLLVMの入手元とそのリンク（開発機はHomebrew・CIのテストはconda-forgeのまま、リリースは静的なLLVM）だけにする。実行ファイルから共有ライブラリを探す仕組み（rpath）はなくなる。
+- Clangの組み込みヘッダー（`lib/clang/18/include`）は実行ファイルに埋め込み、Clangには仮想ファイルシステムで見せる。開発時も同じ（ビルド時の絶対パス`LCM_CLANG_RESOURCE_DIR`はなくなる。Issue #68）。
+- C++のランタイム: Linuxは`libstdc++`・`libgcc`を静的にリンクする（GCCランタイム例外の対象）。glibcは動的のままとし、対応する最も古いglibcは実装で決めて記録する。macOSは`libc++`をOSのものを使う。Windowsは静的CRT（`/MT`、Rustは`crt-static`）とし、利用者に再頒布可能パッケージを求めない（監査§6-5の(iii)）。
+- 静的なLLVMの入手: まずconda-forgeの`llvmdev`/`clangdev`の静的ライブラリで足りるかをホストごとに確かめ、足りないホスト（少なくとも静的CRTが要るWindows）だけ、CIで無改変のLLVM 18.1.8をビルドしてキャッシュする。ADR-012の「入手はconda-forge」は、リリースのビルドについてこの範囲で改める。
+- SBOM: SPDX 2.3（JSON）を配布物ごとに1つ（監査§6-3）。載せるのは配布物に実際に入るものだけで、ビルド時だけのクレート（proc-macro・build script）、テストの依存、CMake・Ninja・コンパイラ等の開発ツールは載せない。`THIRD_PARTY_LICENSES`も同じ範囲とする。
+- 監査の残り（§6-4の二重ライセンスの選択の記録、§6-6の更新の運用）と、リリース・タグの作成は、引き続きプロダクトオーナーの承認による。
