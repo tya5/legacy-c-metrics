@@ -88,7 +88,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 11);
+    assert_eq!(snapshot["snapshot_schema_version"], 12);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -236,6 +236,11 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "PP_UNDEFINED_MACRO_COUNT",
         "M_REDEFINITION_COUNT",
         "M_UNUSED_COUNT",
+        "INCLUDE_COUNT",
+        "INCLUDE_FAN_OUT",
+        "RECURSIVE_INCLUDE_COUNT",
+        "INCLUDE_FAN_IN",
+        "CIRCULAR_INCLUDE_COUNT",
     ];
     // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
     // with the two above.
@@ -301,6 +306,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 "PP_UNDEFINED_MACRO_COUNT" | "M_REDEFINITION_COUNT" | "M_UNUSED_COUNT"
             ) {
                 "M"
+            } else if id.contains("INCLUDE") {
+                "I"
             } else {
                 "E"
             };

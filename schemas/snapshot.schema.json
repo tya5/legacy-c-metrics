@@ -36,7 +36,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 11
+      "const": 12
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -160,6 +160,13 @@
             "$ref": "#/$defs/FunctionSnapshot"
           }
         },
+        "includes": {
+          "description": "ADR-035: 構成で処理された、ファイルに書かれた`#include`・`#include_next`の辺。\n構成ID・位置・解決先の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IncludeRecord"
+          }
+        },
         "input_hash": {
           "description": "入力ファイル内容のSHA-256（`sha256:<hex>`）。",
           "type": "string"
@@ -196,7 +203,8 @@
         "profiles",
         "values",
         "functions",
-        "macros"
+        "macros",
+        "includes"
       ]
     },
     "FunctionOrigin": {
@@ -250,6 +258,47 @@
         "origin",
         "source_range",
         "values"
+      ]
+    },
+    "IncludeRecord": {
+      "description": "ADR-035: includeグラフの辺一つ。同じ位置のディレクティブが翻訳単位で別のファイルに\n解決されれば、位置ごとに複数の辺になる。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "position": {
+          "description": "ディレクティブの`#`の[行,列]。",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "target": {
+          "description": "解決先のノードID。`file`ならルート相対パス、`external`ならディレクティブに\n書かれた名前を区切りごと（`<stdio.h>`、`\"port.h\"`）。",
+          "type": "string"
+        },
+        "target_kind": {
+          "$ref": "#/$defs/IncludeTargetKind"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "position",
+        "target",
+        "target_kind"
+      ]
+    },
+    "IncludeTargetKind": {
+      "description": "ADR-035: 解決先がルートの中のファイルか、ルートの外か。",
+      "type": "string",
+      "enum": [
+        "file",
+        "external"
       ]
     },
     "MacroKind": {

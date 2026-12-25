@@ -6,13 +6,22 @@
 //! ADR-032), are kept per definition, never output records (ADR-015). The
 //! file's `M_UNUSED_COUNT` (ADR-032) depends on those references, so it is
 //! written with them.
+//!
+//! ADR-035: the include edges of the analyzed files come from the same units
+//! and are unavailable as their macro values are, so the ledger keeps them
+//! too; the include values of a file depend on the whole profile's graph and
+//! are written with them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use lcm_core::{Availability, EntityKind, MetricValue, Scope, UnavailableReason};
-use lcm_cpp_bridge::{EffectiveUnavailableReason, MacroPoints, MacroUses};
+use lcm_core::{
+    Availability, EntityKind, IncludeRecord, IncludeTargetKind, MetricValue, Scope,
+    UnavailableReason,
+};
+use lcm_cpp_bridge::{EffectiveUnavailableReason, Include, IncludeTarget, MacroPoints, MacroUses};
 
 use crate::analyze::{AnalyzeError, build_metric, unavailable};
+use crate::includes::{Graph, Node};
 use crate::source_metrics::Reading;
 
 /// Where a macro name token is written: (file, byte offset).
@@ -66,6 +75,9 @@ struct ProfileUse {
     /// withheld its E.
     unavailable: Option<EffectiveUnavailableReason>,
     definitions: Vec<DefinitionUse>,
+    /// ADR-035: the include edges written in the file, as (position of the
+    /// `#`, target), from every unit with an E.
+    includes: BTreeSet<([u32; 2], Node)>,
 }
 
 impl ProfileUse {
@@ -79,8 +91,11 @@ impl ProfileUse {
     }
 }
 
-/// A file whose definitions the units used, or that was stored.
+/// A file whose definitions the units used, that a unit read, or that was
+/// stored.
 struct FileUse {
+    /// Its root-relative path.
+    path: String,
     /// The stored file: its position, its path and its definitions' IDs.
     stored: Option<(usize, String, Vec<String>)>,
     profiles: Vec<ProfileUse>,
@@ -91,25 +106,38 @@ pub(crate) struct MacroLedger {
     profiles: Vec<String>,
     ids: HashMap<String, u32>,
     files: Vec<FileUse>,
+    /// ADR-035: the names written for the files outside the root, by number.
+    externals: Vec<String>,
+    external_ids: HashMap<String, u32>,
+    /// Per profile, the first unit in input order whose error withheld its E:
+    /// the profile's graph lacks its edges.
+    failed: Vec<Option<EffectiveUnavailableReason>>,
 }
 
 /// The per-profile values of one stored file's definitions, and the file's
-/// own values that depend on them.
+/// own values that depend on them, with its include edges.
 pub(crate) struct FileMacroValues {
     pub(crate) ordinal: usize,
     pub(crate) path: String,
-    /// The file's `M_UNUSED_COUNT` in profile order.
+    /// The file's `M_UNUSED_COUNT` in profile order, then its include values
+    /// (ADR-035) profile by profile.
     pub(crate) file: Vec<MetricValue>,
     /// (definition index, its values in profile order).
     pub(crate) definitions: Vec<(usize, Vec<MetricValue>)>,
+    /// ADR-035: the include edges written in the file.
+    pub(crate) includes: Vec<IncludeRecord>,
 }
 
 impl MacroLedger {
     pub(crate) fn new(profiles: Vec<String>) -> Self {
+        let failed = vec![None; profiles.len()];
         Self {
             profiles,
             ids: HashMap::new(),
             files: Vec::new(),
+            externals: Vec::new(),
+            external_ids: HashMap::new(),
+            failed,
         }
     }
 
@@ -122,6 +150,7 @@ impl MacroLedger {
         self.ids.insert(path.to_owned(), id);
         let profiles = self.profiles.len();
         self.files.push(FileUse {
+            path: path.to_owned(),
             stored: None,
             profiles: (0..profiles).map(|_| ProfileUse::default()).collect(),
         });
@@ -197,6 +226,62 @@ impl MacroLedger {
         Ok(())
     }
 
+    /// ADR-035: the include directives one unit of profile number `profile`
+    /// processed. `files` are its analyzed files as in
+    /// [`observe_unit`](Self::observe_unit), `nodes` the same files' numbers
+    /// also for the excluded ones (an edge may point to one), and `includes`
+    /// their directives (all `None` when an error withheld the unit's E, for
+    /// `withheld`). Units come in input order.
+    pub(crate) fn observe_includes(
+        &mut self,
+        profile: usize,
+        files: &[Option<u32>],
+        nodes: &[u32],
+        includes: &[Option<&[Include]>],
+        withheld: Option<EffectiveUnavailableReason>,
+    ) -> Result<(), AnalyzeError> {
+        if let Some(reason) = withheld {
+            self.failed[profile].get_or_insert(reason);
+        }
+        for (file, includes) in files.iter().zip(includes) {
+            // The directives of an excluded file are not recorded.
+            let Some(file) = *file else { continue };
+            let Some(includes) = includes else {
+                if withheld.is_none() {
+                    return Err(AnalyzeError::Analysis(
+                        "the engine withheld include directives without an error".into(),
+                    ));
+                }
+                continue;
+            };
+            for include in *includes {
+                let target = match &include.target {
+                    IncludeTarget::File(index) => {
+                        Node::File(*nodes.get(*index as usize).ok_or_else(|| {
+                            AnalyzeError::Analysis("an include names no analyzed file".into())
+                        })?)
+                    }
+                    IncludeTarget::External(name) => Node::External(self.external(name)),
+                };
+                self.files[file as usize].profiles[profile]
+                    .includes
+                    .insert((include.position, target));
+            }
+        }
+        Ok(())
+    }
+
+    /// The number of an external node's name.
+    fn external(&mut self, name: &str) -> u32 {
+        if let Some(id) = self.external_ids.get(name) {
+            return *id;
+        }
+        let id = u32::try_from(self.externals.len()).expect("fewer than 2^32 names");
+        self.external_ids.insert(name.to_owned(), id);
+        self.externals.push(name.to_owned());
+        id
+    }
+
     /// The points of one function, as the unit (or units) that decide its E
     /// in profile number `profile` give them (`file` already a file number).
     pub(crate) fn add_points(&mut self, profile: usize, points: &[MacroPoints]) {
@@ -230,37 +315,156 @@ impl MacroLedger {
         self.files[file as usize].stored = Some((ordinal, path.to_owned(), ids));
     }
 
-    /// The values of every stored file's definitions, file by file.
+    /// The values of every stored file's definitions, and its include values
+    /// and edges, file by file.
     pub(crate) fn into_values(self) -> impl Iterator<Item = Result<FileMacroValues, AnalyzeError>> {
-        let profiles = self.profiles;
-        self.files.into_iter().filter_map(move |file| {
-            let (ordinal, path, ids) = file.stored?;
-            let values = || -> Result<_, AnalyzeError> {
-                let unused = profiles
-                    .iter()
-                    .zip(&file.profiles)
-                    .map(|(profile, read)| {
-                        build_metric(
-                            "M_UNUSED_COUNT",
-                            Scope::M,
-                            EntityKind::File,
-                            &path,
-                            Some(profile),
-                            unused(read, ids.len()),
-                        )
+        let graphs: Vec<Graph> = (0..self.profiles.len())
+            .map(|profile| {
+                Graph::new(
+                    self.files
+                        .iter()
+                        .map(|file| {
+                            let mut targets: Vec<Node> = file.profiles[profile]
+                                .includes
+                                .iter()
+                                .map(|&(_, target)| target)
+                                .collect();
+                            targets.sort_unstable();
+                            targets.dedup();
+                            targets
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        let paths: Vec<String> = self.files.iter().map(|file| file.path.clone()).collect();
+        let Self {
+            profiles,
+            files,
+            externals,
+            failed,
+            ..
+        } = self;
+        files
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(number, file)| {
+                let (ordinal, path, ids) = file.stored?;
+                let number = u32::try_from(number).expect("fewer than 2^32 files");
+                let values = || -> Result<_, AnalyzeError> {
+                    let mut values = profiles
+                        .iter()
+                        .zip(&file.profiles)
+                        .map(|(profile, read)| {
+                            build_metric(
+                                "M_UNUSED_COUNT",
+                                Scope::M,
+                                EntityKind::File,
+                                &path,
+                                Some(profile),
+                                unused(read, ids.len()),
+                            )
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut includes = Vec::new();
+                    for (index, (profile, read)) in profiles.iter().zip(&file.profiles).enumerate()
+                    {
+                        let readings =
+                            include_readings(read, failed[index], &graphs[index], number);
+                        for (metric, reading) in INCLUDE_METRICS.into_iter().zip(readings) {
+                            values.push(build_metric(
+                                metric,
+                                Scope::I,
+                                EntityKind::File,
+                                &path,
+                                Some(profile),
+                                reading,
+                            )?);
+                        }
+                        includes.extend(read.includes.iter().map(|&(position, target)| {
+                            let (target, target_kind) = match target {
+                                Node::File(file) => {
+                                    (&paths[file as usize], IncludeTargetKind::File)
+                                }
+                                Node::External(name) => {
+                                    (&externals[name as usize], IncludeTargetKind::External)
+                                }
+                            };
+                            IncludeRecord {
+                                build_profile_id: profile.clone(),
+                                position,
+                                target: target.clone(),
+                                target_kind,
+                            }
+                        }));
+                    }
+                    let definitions = definition_values(&profiles, &file.profiles, &ids)?;
+                    Ok(FileMacroValues {
+                        ordinal,
+                        path: path.clone(),
+                        file: values,
+                        definitions,
+                        includes,
                     })
-                    .collect::<Result<_, _>>()?;
-                let definitions = definition_values(&profiles, &file.profiles, &ids)?;
-                Ok(FileMacroValues {
-                    ordinal,
-                    path: path.clone(),
-                    file: unused,
-                    definitions,
-                })
-            };
-            Some(values())
-        })
+                };
+                Some(values())
+            })
     }
+}
+
+/// ADR-035: a file's include metrics, in the order of [`include_readings`].
+const INCLUDE_METRICS: [&str; 5] = [
+    "INCLUDE_COUNT",
+    "INCLUDE_FAN_OUT",
+    "RECURSIVE_INCLUDE_COUNT",
+    "INCLUDE_FAN_IN",
+    "CIRCULAR_INCLUDE_COUNT",
+];
+
+/// ADR-035: the include values of the file numbered `file` in one profile.
+/// Unavailable as `PP_ACTIVE_BRANCH_COUNT` is; the values that use the graph
+/// also when any unit of the profile (`failed`: the first) withheld its E.
+fn include_readings(
+    read: &ProfileUse,
+    failed: Option<EffectiveUnavailableReason>,
+    graph: &Graph,
+    file: u32,
+) -> [Reading; 5] {
+    let all = |availability, reason| [(); 5].map(|()| Reading::unavailable(availability, reason));
+    if !read.read {
+        return all(
+            Availability::NotAvailable,
+            UnavailableReason::MissingBuildProfile,
+        );
+    }
+    if let Some(reason) = read.unavailable {
+        let (availability, reason) = unavailable(reason);
+        return all(availability, reason);
+    }
+    let count = |count: usize| Reading::available((count as i64).into());
+    let positions: BTreeSet<_> = read
+        .includes
+        .iter()
+        .map(|&(position, _)| position)
+        .collect();
+    let [recursive, fan_in, circular] = match failed {
+        Some(reason) => {
+            let (availability, reason) = unavailable(reason);
+            [(); 3].map(|()| Reading::unavailable(availability, reason))
+        }
+        None => [
+            count(graph.reachable(file)),
+            count(graph.fan_in(file) as usize),
+            count(usize::from(graph.circular(file))),
+        ],
+    };
+    [
+        count(positions.len()),
+        count(graph.fan_out(file)),
+        recursive,
+        fan_in,
+        circular,
+    ]
 }
 
 /// ADR-032 `M_UNUSED_COUNT` of a file with `definitions` definitions in one

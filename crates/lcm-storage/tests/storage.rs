@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use lcm_core::{
     AnalysisStatus, Availability, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
-    UnavailableReason,
+    IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot,
+    Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -105,6 +105,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         values,
         functions,
         macros: vec![],
+        includes: vec![],
     }
 }
 
@@ -314,7 +315,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -335,7 +336,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 7,
+            supported: 8,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -525,7 +526,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -688,6 +689,46 @@ fn macro_definitions_and_their_later_values_read_back_with_the_file() {
     assert_eq!(stored.read_file(1).unwrap().macros, []);
 }
 
+/// ADR-035 版8: includeの辺はファイルと一緒にも、あとからも書け、読み戻しは構成ID・位置・
+/// 解決先の順になる。
+#[test]
+fn include_edges_read_back_by_profile_position_and_target() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    let edge = |profile: &str, position, target: &str, target_kind| IncludeRecord {
+        build_profile_id: profile.into(),
+        position,
+        target: target.into(),
+        target_kind,
+    };
+    snapshot.files[0].includes = vec![edge("release", [1, 1], "a.h", IncludeTargetKind::File)];
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    for (ordinal, file) in snapshot.files.iter().enumerate() {
+        writer.write_file(ordinal, file, &[]).unwrap();
+    }
+    writer
+        .write_includes(
+            0,
+            &[
+                edge("debug", [2, 1], "<stdint.h>", IncludeTargetKind::External),
+                edge("debug", [2, 1], "\"stdint.h\"", IncludeTargetKind::External),
+                edge("debug", [1, 1], "b.h", IncludeTargetKind::File),
+            ],
+        )
+        .unwrap();
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
+    assert_eq!(
+        stored.read_file(0).unwrap().includes,
+        [
+            edge("debug", [1, 1], "b.h", IncludeTargetKind::File),
+            edge("debug", [2, 1], "\"stdint.h\"", IncludeTargetKind::External),
+            edge("debug", [2, 1], "<stdint.h>", IncludeTargetKind::External),
+            edge("release", [1, 1], "a.h", IncludeTargetKind::File),
+        ]
+    );
+    assert_eq!(stored.read_file(1).unwrap().includes, []);
+}
+
 /// ADR-015: 公開しなかったスナップショットは何も残さない。作ったファイルも消える。
 #[test]
 fn an_unpublished_snapshot_leaves_nothing_and_a_created_file_is_removed() {
@@ -787,7 +828,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 7
+            supported: 8
         })
     ));
     let version: i64 = temp

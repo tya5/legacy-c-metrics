@@ -166,6 +166,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
                 )],
             }],
             macros: vec![],
+            includes: vec![],
         },
     }
 }

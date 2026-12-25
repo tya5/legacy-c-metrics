@@ -108,10 +108,29 @@ ConditionalRanges withoutIncludeGuard(const SourceManager &sm,
 // Every inclusion of each file the preprocessor entered, in order.
 using Inclusions = std::map<const FileEntry *, std::vector<FileID>>;
 
+// ADR-035: an #include/#include_next the preprocessor processed, whether it
+// entered the file or not (an include guard skips it).
+struct IncludeEvent {
+  SourceLocation hash;
+  // None when Clang did not find the file, which is an error.
+  OptionalFileEntryRef file;
+  // The name as written, with its delimiters.
+  std::string written;
+};
+
 class InclusionCallbacks final : public PPCallbacks {
 public:
-  InclusionCallbacks(const SourceManager &sm, Inclusions &out)
-      : sm(sm), out(out) {}
+  InclusionCallbacks(const SourceManager &sm, Inclusions &out,
+                     std::vector<IncludeEvent> &includes)
+      : sm(sm), out(out), includes(includes) {}
+
+  void InclusionDirective(SourceLocation hash, const Token &, StringRef name,
+                          bool angled, CharSourceRange,
+                          OptionalFileEntryRef file, StringRef, StringRef,
+                          const Module *, SrcMgr::CharacteristicKind) override {
+    includes.push_back(
+        {hash, file, (angled ? "<" + name + ">" : "\"" + name + "\"").str()});
+  }
 
   void LexedFileChanged(FileID id, LexedFileChangeReason reason,
                         SrcMgr::CharacteristicKind, FileID,
@@ -125,6 +144,7 @@ public:
 private:
   const SourceManager &sm;
   Inclusions &out;
+  std::vector<IncludeEvent> &includes;
 };
 
 // Does `loc` map to a location in a file (not a scratch, built-in or
@@ -1034,6 +1054,42 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
   return result;
 }
 
+// ADR-035: the processed include directives written in each analyzed file
+// (`analyzed` maps each inclusion to its file), with the file Clang resolved
+// as an analyzed file of the unit (`targets`: each one's entry) or, for a
+// file outside the root, as the name written.
+std::vector<std::vector<Include>>
+includesOf(const SourceManager &sm, const std::vector<IncludeEvent> &events,
+           const llvm::DenseMap<FileID, unsigned> &analyzed,
+           const llvm::DenseMap<const FileEntry *, unsigned> &targets,
+           const std::vector<const IndexedMain *> &indexes,
+           const llvm::sys::fs::UniqueID &root) {
+  std::vector<std::vector<Include>> result(indexes.size());
+  for (const auto &event : events) {
+    const auto [id, offset] = sm.getDecomposedLoc(event.hash);
+    const auto file = analyzed.find(id);
+    if (file == analyzed.end())
+      continue;
+    if (!event.file)
+      throw std::logic_error("an unresolved include without an error");
+    Include include{position(indexes[file->second]->bytes(), offset),
+                    event.written};
+    if (const auto target = targets.find(&event.file->getFileEntry());
+        target != targets.end())
+      include.target = target->second;
+    else if (under(root, realPath(absolutePath(sm.getFileManager(),
+                                               event.file->getName()))))
+      throw std::logic_error("an included file under the root was not read");
+    result[file->second].push_back(std::move(include));
+  }
+  for (auto &includes : result) {
+    llvm::sort(includes);
+    includes.erase(std::unique(includes.begin(), includes.end()),
+                   includes.end());
+  }
+  return result;
+}
+
 } // namespace
 
 bool ProfileAnalysis::complete() const {
@@ -1108,7 +1164,9 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   Conditionals conditionals;
   pp.addPPCallbacks(std::make_unique<ConditionalCallbacks>(sm, conditionals));
   Inclusions inclusions;
-  pp.addPPCallbacks(std::make_unique<InclusionCallbacks>(sm, inclusions));
+  std::vector<IncludeEvent> includeEvents;
+  pp.addPPCallbacks(
+      std::make_unique<InclusionCallbacks>(sm, inclusions, includeEvents));
   Expansions expansions;
   ExpansionTree tree(sm);
   pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(pp, expansions, tree));
@@ -1176,16 +1234,26 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   }
   auto uses = macros.uses(conditionals, analyzed, definitionEvents,
                           guardDefinitions(pp, analyzed));
+  // Each analyzed file's entry: the main file, then the headers in order.
+  llvm::DenseMap<const FileEntry *, unsigned> targets{
+      {&entry->getFileEntry(), 0}};
+  unsigned target = 1;
+  for (const auto &[path, header] : headers)
+    targets.try_emplace(header.file, target++);
+  auto includes =
+      includesOf(sm, includeEvents, analyzedIds, targets, indexes, root);
   const Observed observed{ctx, evidence, conditionals, expansions, undefined};
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions);
   result.macros = std::move(uses[0]);
+  result.includes = std::move(includes[0]);
   std::size_t next = 1;
   for (const auto &[path, header] : headers) {
     result.headers.push_back(
         {path, header.sha256,
          fileEffects(observed, *indexes[next], *analyzed[next])});
     result.headers.back().effects.macros = std::move(uses[next]);
+    result.headers.back().effects.includes = std::move(includes[next]);
     ++next;
   }
   return result;

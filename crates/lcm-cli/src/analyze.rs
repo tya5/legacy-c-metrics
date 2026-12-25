@@ -323,9 +323,9 @@ pub(crate) struct FileResult {
 pub(crate) enum Arrived {
     /// The result of the file that is `ordinal`th in the input.
     File { ordinal: usize, result: FileResult },
-    /// The per-profile values of a stored file's macro definitions and its
-    /// `M_UNUSED_COUNT`, known once every unit has been analyzed (ADR-026,
-    /// ADR-032).
+    /// The per-profile values of a stored file's macro definitions, its
+    /// `M_UNUSED_COUNT`, its include values and edges, known once every unit
+    /// has been analyzed (ADR-026, ADR-032, ADR-035).
     Macros(FileMacroValues),
 }
 
@@ -361,6 +361,7 @@ impl<'a> Storing<'a> {
             Arrived::File { ordinal, result } => (ordinal, result),
             Arrived::Macros(file) => {
                 self.writer.write_file_values(file.ordinal, &file.file)?;
+                self.writer.write_includes(file.ordinal, &file.includes)?;
                 for (definition, values) in &file.definitions {
                     self.writer
                         .write_macro_values(file.ordinal, *definition, values)?;
@@ -586,7 +587,7 @@ enum Step<'a> {
 /// What an engine call returned.
 enum Done {
     Unit(Box<ProfileAnalysis>),
-    Source(FileResult),
+    Source(Box<FileResult>),
     NoUnit,
 }
 
@@ -653,9 +654,8 @@ impl<'a> Calls<'a> {
                     .map(|analysis| Done::Unit(Box::new(analysis)))
                     .map_err(|err| AnalyzeError::Analysis(format!("{}: {err}", job.relative)))
             }
-            Step::Source => {
-                analyze_source(self.engine, &job.absolute, job.relative.clone()).map(Done::Source)
-            }
+            Step::Source => analyze_source(self.engine, &job.absolute, job.relative.clone())
+                .map(|result| Done::Source(Box::new(result))),
             Step::NoUnit => Ok(Done::NoUnit),
         }
     }
@@ -760,7 +760,7 @@ impl<'a> Analyzer<'a> {
             self.paths.push(relative.clone());
         }
         match (step, done) {
-            (Step::Source, Done::Source(result)) => return Ok(Some(result)),
+            (Step::Source, Done::Source(result)) => return Ok(Some(*result)),
             (Step::Unit { index, entry }, Done::Unit(analysis)) => {
                 self.observe_unit(ordinal, &relative, index, entry, *analysis)?;
             }
@@ -839,7 +839,7 @@ impl<'a> Analyzer<'a> {
 
     /// ADR-026: number the unit's analyzed files (the unit's own file, then
     /// the headers it read; an excluded one has none), renumber its points by
-    /// them, and record its macro uses.
+    /// them, and record its macro uses and (ADR-035) include directives.
     fn observe_macros(
         &mut self,
         root: &Path,
@@ -849,7 +849,12 @@ impl<'a> Analyzer<'a> {
         withheld: Option<EffectiveUnavailableReason>,
     ) -> Result<(), AnalyzeError> {
         let mut files = Vec::with_capacity(result.headers.len() + 1);
-        files.push(Some(self.ledger.file(relative)));
+        // ADR-035: every analyzed file's number, also an excluded one's, as
+        // the target of an include edge.
+        let mut nodes = Vec::with_capacity(result.headers.len() + 1);
+        let own = self.ledger.file(relative);
+        files.push(Some(own));
+        nodes.push(own);
         for header in &result.headers {
             let path = headers::root_relative(root, Path::new(&header.path)).ok_or_else(|| {
                 AnalyzeError::Analysis(format!(
@@ -857,7 +862,9 @@ impl<'a> Analyzer<'a> {
                     header.path
                 ))
             })?;
-            files.push((!self.excluder.matches(&path)).then(|| self.ledger.file(&path)));
+            let node = self.ledger.file(&path);
+            files.push((!self.excluder.matches(&path)).then_some(node));
+            nodes.push(node);
         }
         let renumber = |points: &mut Vec<MacroPoints>| -> Result<(), AnalyzeError> {
             let mut renumbered = Vec::with_capacity(points.len());
@@ -890,7 +897,17 @@ impl<'a> Analyzer<'a> {
         let uses: Vec<_> = std::iter::once(result.macros.as_ref())
             .chain(result.headers.iter().map(|header| header.macros.as_ref()))
             .collect();
-        self.ledger.observe_unit(profile, &files, &uses, withheld)
+        self.ledger.observe_unit(profile, &files, &uses, withheld)?;
+        let includes: Vec<_> = std::iter::once(result.includes.as_deref())
+            .chain(
+                result
+                    .headers
+                    .iter()
+                    .map(|header| header.includes.as_deref()),
+            )
+            .collect();
+        self.ledger
+            .observe_includes(profile, &files, &nodes, &includes, withheld)
     }
 
     /// ADR-026: the points of the file's functions, from the units that
@@ -1561,6 +1578,8 @@ fn project_source_with(
         values,
         functions,
         macros,
+        // The edges are known once every unit has been analyzed (ADR-035).
+        includes: Vec::new(),
     };
     Ok((snapshot, diagnostics))
 }

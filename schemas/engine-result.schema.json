@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 22
+      "const": 23
     },
     "values": {
       "type": "array",
@@ -448,6 +448,16 @@
             "$ref": "#/$defs/SourceEffect"
           }
         },
+        "includes": {
+          "description": "ADR-035: the `#include`/`#include_next` directives of the header the\nunit processed; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Include"
+          }
+        },
         "macros": {
           "description": "ADR-026: the header's macro definitions (its S index's, in order) as\nthis unit used them; `None` when an error withheld E.",
           "anyOf": [
@@ -504,6 +514,63 @@
         "sha256",
         "functions",
         "effective_only"
+      ]
+    },
+    "Include": {
+      "description": "ADR-035: one processed `#include`/`#include_next` directive: the\n`[line, column]` of its `#` and the file Clang resolved. Sorted by\nposition, then target; distinct.",
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "target": {
+          "$ref": "#/$defs/IncludeTarget"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "target"
+      ]
+    },
+    "IncludeTarget": {
+      "description": "ADR-035: the file a directive resolved to.",
+      "oneOf": [
+        {
+          "description": "A file below the root the unit read: 0 for the main file, `i + 1` for\n`headers[i]`.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "description": "A file outside the root, as the name written in the directive with\nits delimiters (`<stdio.h>`, `\"port.h\"`).",
+          "type": "object",
+          "properties": {
+            "external": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "external"
+          ]
+        }
       ]
     },
     "MacroPoints": {
@@ -813,6 +880,16 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/HeaderEffects"
+          }
+        },
+        "includes": {
+          "description": "ADR-035: the `#include`/`#include_next` directives of the main file\nthe unit processed; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Include"
           }
         },
         "macros": {

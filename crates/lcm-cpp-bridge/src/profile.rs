@@ -61,6 +61,9 @@ pub struct ProfileResult {
     /// ADR-026: the main file's macro definitions (the result's `macros`) as
     /// this unit used them; `None` when an error withheld E.
     pub macros: Option<MacroUses>,
+    /// ADR-035: the `#include`/`#include_next` directives of the main file
+    /// the unit processed; `None` when an error withheld E.
+    pub includes: Option<Vec<Include>>,
 }
 
 /// ADR-024: the E of the functions written in one header the unit read, as
@@ -89,6 +92,31 @@ pub struct HeaderEffects {
     /// ADR-026: the header's macro definitions (its S index's, in order) as
     /// this unit used them; `None` when an error withheld E.
     pub macros: Option<MacroUses>,
+    /// ADR-035: the `#include`/`#include_next` directives of the header the
+    /// unit processed; `None` when an error withheld E.
+    pub includes: Option<Vec<Include>>,
+}
+
+/// ADR-035: one processed `#include`/`#include_next` directive: the
+/// `[line, column]` of its `#` and the file Clang resolved. Sorted by
+/// position, then target; distinct.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Include {
+    pub position: [u32; 2],
+    pub target: IncludeTarget,
+}
+
+/// ADR-035: the file a directive resolved to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum IncludeTarget {
+    /// A file below the root the unit read: 0 for the main file, `i + 1` for
+    /// `headers[i]`.
+    File(u32),
+    /// A file outside the root, as the name written in the directive with
+    /// its delimiters (`<stdio.h>`, `"port.h"`).
+    External(String),
 }
 
 /// ADR-026: one file's macro definitions in one translation unit. A

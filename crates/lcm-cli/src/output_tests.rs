@@ -474,6 +474,7 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
             })
             .collect(),
         macros: vec![],
+        includes: vec![],
     };
     let mut paths = vec!["z.c".to_owned(), "m/b.c".into(), "a.c".into()];
     paths.extend((0..extra_files).map(|k| format!("n{k}.c")));

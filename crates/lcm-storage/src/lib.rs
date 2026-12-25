@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::{
     ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot, FunctionSnapshot,
-    MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+    IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 7;
+const SCHEMA_VERSION: u32 = 8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -219,7 +219,7 @@ impl SnapshotWriter {
                 &definition.values,
             )?;
         }
-        Ok(())
+        insert_includes(connection, file_id, &file.includes)
     }
 
     /// 入力順で`ordinal`番目のファイルの`definition`番目のマクロ定義に、値を足す。構成ごとの
@@ -248,6 +248,20 @@ impl SnapshotWriter {
             Owner::Macro(macro_id),
             values,
         )
+    }
+
+    /// 入力順で`ordinal`番目のファイルに、includeの辺を足す。辺は全翻訳単位の解析後に
+    /// 決まるので、ファイルより後に書く（ADR-035）。
+    pub fn write_includes(
+        &mut self,
+        ordinal: usize,
+        includes: &[IncludeRecord],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let file_id: i64 = connection
+            .prepare_cached("SELECT id FROM source_file WHERE snapshot_id = ?1 AND ordinal = ?2")?
+            .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
+        insert_includes(connection, file_id, includes)
     }
 
     /// 入力順で`ordinal`番目のファイルに、ファイルの値を足す。マクロ定義の参照に依存する
@@ -373,6 +387,9 @@ fn upgrade(connection: &Connection, create: bool) -> Result<(), Error> {
     }
     if found < 7 {
         migrate_to_7(connection)?;
+    }
+    if found < 8 {
+        migrate_to_8(connection)?;
     }
     connection.execute_batch("COMMIT")?;
     Ok(())
@@ -590,6 +607,49 @@ fn migrate_to_7(connection: &Connection) -> Result<(), Error> {
         PRAGMA user_version = 7;
         ",
     )?;
+    Ok(())
+}
+
+/// ADR-035 版8: includeグラフの辺（構成、ディレクティブの`#`の位置、解決先のノード）。
+fn migrate_to_8(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE include_directive (
+            id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            build_profile_id TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            column INTEGER NOT NULL,
+            target TEXT NOT NULL,
+            target_kind TEXT NOT NULL,
+            UNIQUE (source_file_id, build_profile_id, line, column, target, target_kind)
+        );
+        PRAGMA user_version = 8;
+        ",
+    )?;
+    Ok(())
+}
+
+fn insert_includes(
+    connection: &Connection,
+    file_id: i64,
+    includes: &[IncludeRecord],
+) -> Result<(), Error> {
+    for include in includes {
+        connection
+            .prepare_cached(
+                "INSERT INTO include_directive (source_file_id, build_profile_id, line, column, \
+                 target, target_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![
+                file_id,
+                include.build_profile_id,
+                include.position[0],
+                include.position[1],
+                include.target,
+                tag(&include.target_kind),
+            ])?;
+    }
     Ok(())
 }
 
@@ -848,7 +908,7 @@ impl StoredSnapshot {
         Ok(diagnostics)
     }
 
-    /// 入力順で`ordinal`番目のファイルを、値・ビルド構成の記録・関数とともに読み戻す。
+    /// 入力順で`ordinal`番目のファイルを、値・ビルド構成の記録・関数・マクロ定義・includeの辺とともに読み戻す。
     pub fn read_file(&self, ordinal: usize) -> Result<FileSnapshot, Error> {
         let connection = &self.connection;
         let (file_id, path, input_hash, status): (i64, String, String, String) = connection
@@ -949,6 +1009,20 @@ impl StoredSnapshot {
                 }
             }
         }
+        let mut includes = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT build_profile_id, line, column, target, target_kind FROM include_directive \
+             WHERE source_file_id = ?1 ORDER BY build_profile_id, line, column, target, target_kind",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            includes.push(IncludeRecord {
+                build_profile_id: row.get(0)?,
+                position: [row.get(1)?, row.get(2)?],
+                target: row.get(3)?,
+                target_kind: parse(&row.get::<_, String>(4)?)?,
+            });
+        }
         Ok(FileSnapshot {
             path,
             input_hash,
@@ -957,6 +1031,7 @@ impl StoredSnapshot {
             values,
             functions,
             macros,
+            includes,
         })
     }
 }

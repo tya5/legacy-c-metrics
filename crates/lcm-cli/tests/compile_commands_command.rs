@@ -91,7 +91,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 11);
+    assert_eq!(json["result"]["snapshot_schema_version"], 12);
     assert_eq!(
         json["result"]["profiles"],
         json!([
@@ -103,14 +103,20 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     for file in json["result"]["files"].as_array().unwrap() {
         for value in file["values"].as_array().unwrap() {
             // S/P do not depend on a profile; the unresolved expansions, the
-            // selected arms, the undefined names, the redefinitions and the
-            // unused definitions are the profile's own (one record per profile).
+            // selected arms, the undefined names, the redefinitions, the
+            // unused definitions and the include values are the profile's own
+            // (one record per profile).
             if [
                 "M_UNRESOLVED_EXPANSION_COUNT",
                 "PP_ACTIVE_BRANCH_COUNT",
                 "PP_UNDEFINED_MACRO_COUNT",
                 "M_REDEFINITION_COUNT",
                 "M_UNUSED_COUNT",
+                "INCLUDE_COUNT",
+                "INCLUDE_FAN_OUT",
+                "RECURSIVE_INCLUDE_COUNT",
+                "INCLUDE_FAN_IN",
+                "CIRCULAR_INCLUDE_COUNT",
             ]
             .contains(&value["metric_id"].as_str().unwrap())
             {

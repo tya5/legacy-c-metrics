@@ -5,6 +5,7 @@ mod completeness;
 mod config;
 mod failure;
 mod headers;
+mod includes;
 mod macros;
 mod ordered_output;
 mod parallel;

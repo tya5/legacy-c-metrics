@@ -17,6 +17,6 @@ pub use report::{
 pub use snapshot::{
     AnalysisStatus, Availability, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
-    UnavailableReason,
+    IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot,
+    Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };

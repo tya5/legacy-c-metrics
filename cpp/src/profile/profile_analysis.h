@@ -127,6 +127,21 @@ struct MacroUses {
   std::vector<unsigned> tested;
 };
 
+// ADR-035: one #include/#include_next directive written in an analyzed
+// file and processed by the unit: where its `#` is, and the file Clang
+// resolved, as an analyzed file of the unit (0: the main file, i + 1:
+// headers[i]) or, outside the root, as the name written with its delimiters.
+struct Include {
+  Position position;
+  std::variant<unsigned, std::string> target;
+  bool operator<(const Include &other) const {
+    return std::tie(position, target) < std::tie(other.position, other.target);
+  }
+  bool operator==(const Include &other) const {
+    return position == other.position && target == other.target;
+  }
+};
+
 // E of one S function in this profile.
 struct SourceEffect {
   EffectiveValue value;
@@ -189,6 +204,9 @@ struct FileEffects {
   // that Clang evaluated as 0 (the -Wundef set), sorted. Absent when an error
   // withheld E.
   std::optional<std::vector<std::string>> undefinedMacros;
+  // ADR-035: the include directives written in the file that the unit
+  // processed, sorted and distinct. Absent when an error withheld E.
+  std::optional<std::vector<Include>> includes;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

@@ -30,7 +30,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 11;
+    pub const SCHEMA_VERSION: u32 = 12;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -68,6 +68,32 @@ pub struct FileSnapshot {
     pub functions: Vec<FunctionSnapshot>,
     /// ファイルに書かれた`#define`ディレクティブ。全条件アームを含み、書かれた順（ADR-026）。
     pub macros: Vec<MacroSnapshot>,
+    /// ADR-035: 構成で処理された、ファイルに書かれた`#include`・`#include_next`の辺。
+    /// 構成ID・位置・解決先の順。
+    pub includes: Vec<IncludeRecord>,
+}
+
+/// ADR-035: includeグラフの辺一つ。同じ位置のディレクティブが翻訳単位で別のファイルに
+/// 解決されれば、位置ごとに複数の辺になる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct IncludeRecord {
+    pub build_profile_id: String,
+    /// ディレクティブの`#`の[行,列]。
+    pub position: [u32; 2],
+    /// 解決先のノードID。`file`ならルート相対パス、`external`ならディレクティブに
+    /// 書かれた名前を区切りごと（`<stdio.h>`、`"port.h"`）。
+    pub target: String,
+    pub target_kind: IncludeTargetKind,
+}
+
+/// ADR-035: 解決先がルートの中のファイルか、ルートの外か。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum IncludeTargetKind {
+    File,
+    External,
 }
 
 /// 1ファイルの1構成での解析記録（ADR-016）。

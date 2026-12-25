@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 22;
+constexpr int64_t kResultVersion = 23;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -284,7 +284,7 @@ void macroExpansions(OStream &j,
 // "macros" (effectRecordTail writes the rest). They interleave with the
 // record's own fields in key order: `before` writes the record's fields that
 // sort before "effective_only", `middle` those between "functions" and
-// "macros".
+// "includes".
 template <typename Before, typename Middle>
 void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
                   Middle middle) {
@@ -321,6 +321,24 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
       });
   });
   middle();
+  // ADR-035: [position, target] per processed include directive.
+  j.attributeBegin("includes");
+  if (const auto &includes = effects.includes)
+    j.array([&] {
+      for (const auto &include : *includes)
+        j.object([&] {
+          positionAttribute(j, "position", include.position);
+          j.attributeObject("target", [&] {
+            if (const auto *file = std::get_if<unsigned>(&include.target))
+              j.attribute("file", static_cast<int64_t>(*file));
+            else
+              j.attribute("external", std::get<std::string>(include.target));
+          });
+        });
+    });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
   j.attributeBegin("macros");
   if (const auto &uses = effects.macros)
     j.object([&] {

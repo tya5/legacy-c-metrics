@@ -159,16 +159,16 @@ P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関�
 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
 |---|---|---|---|---|---|
-| INCLUDE_COUNT | 直接include数 | I | count | P2 | 直接includeディレクティブ数 |
-| RECURSIVE_INCLUDE_COUNT | 再帰到達ヘッダー数 | I | count | P2 | 再帰的に到達するヘッダー数 |
-| INCLUDE_FAN_OUT | includeファンアウト | I | count | P2 | ファイルの直接・間接ヘッダー数 |
-| INCLUDE_FAN_IN | includeファンイン | I | count | P2 | 同一ヘッダーを参照するファイル数 |
+| INCLUDE_COUNT | 直接include数 | I | count | P2 | 構成で処理された、ファイルに書かれた#include・#include_nextディレクティブの異なる位置の数 |
+| RECURSIVE_INCLUDE_COUNT | 再帰到達ヘッダー数 | I | count | P2 | 構成のincludeグラフで、ファイルから辺をたどって到達する自分以外の異なるノードの数（解析対象ファイルの先だけたどる） |
+| INCLUDE_FAN_OUT | includeファンアウト | I | count | P2 | 構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数 |
+| INCLUDE_FAN_IN | includeファンイン | I | count | P2 | 構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数 |
 | EXTERNAL_SYMBOL_COUNT | 外部シンボル数 | I | count | P2 | 定義外シンボル参照数 |
 | HEADER_COUPLING | ヘッダー結合数 | I | count | P2 | 共通ヘッダー依存数 |
 | DATA_COUPLING | データ結合数 | I | count | P2 | 共通グローバル経由の依存数 |
 | CONTROL_COUPLING | 制御結合数 | I | count | P2 | 関数ポインタ等を介する依存数 |
 | MACRO_COUPLING | マクロ結合数 | I/M | count | P2 | 共通マクロ参照数 |
-| CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | P2 | include依存で検出した循環数 |
+| CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | P2 | 構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0 |
 | CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | P2 | モジュール依存で検出した循環数 |
 | PUBLIC_API_COUNT | 公開API数 | I | count | P2 | `static`でない関数・公開シンボル数 |
 | STATIC_FUNCTION_RATIO | static関数比率 | I | ratio | P2 | static関数数 / 関数総数 |

@@ -955,10 +955,10 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "直接includeディレクティブ数",
+      "definition": "構成で処理された、ファイルに書かれた#include・#include_nextディレクティブの異なる位置の数",
       "formula_version": "INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "RECURSIVE_INCLUDE_COUNT",
@@ -968,10 +968,10 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "再帰的に到達するヘッダー数",
+      "definition": "構成のincludeグラフで、ファイルから辺をたどって到達する自分以外の異なるノードの数（解析対象ファイルの先だけたどる）",
       "formula_version": "RECURSIVE_INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "INCLUDE_FAN_OUT",
@@ -981,10 +981,10 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ファイルの直接・間接ヘッダー数",
+      "definition": "構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数",
       "formula_version": "INCLUDE_FAN_OUT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "INCLUDE_FAN_IN",
@@ -994,10 +994,10 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "同一ヘッダーを参照するファイル数",
+      "definition": "構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数",
       "formula_version": "INCLUDE_FAN_IN/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "EXTERNAL_SYMBOL_COUNT",
@@ -1073,10 +1073,10 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "include依存で検出した循環数",
+      "definition": "構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0",
       "formula_version": "CIRCULAR_INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "CIRCULAR_DEPENDENCY_COUNT",
