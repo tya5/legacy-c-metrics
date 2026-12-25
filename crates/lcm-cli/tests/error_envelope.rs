@@ -246,6 +246,22 @@ fn every_failure_is_one_error_envelope_with_a_stable_code() {
         (
             [
                 &a[..],
+                &[
+                    "--compile-commands",
+                    "good/compile_commands.json",
+                    "--system-include",
+                    "other=good",
+                ],
+            ]
+            .concat(),
+            Some("analyze"),
+            10,
+            "unknown_build_profile",
+            vec!["name", "option"],
+        ),
+        (
+            [
+                &a[..],
                 &["--compile-commands", "empty/compile_commands.json"],
             ]
             .concat(),

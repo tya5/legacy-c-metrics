@@ -50,9 +50,9 @@ enum Command {
         /// ビルド構成を与えるcompile_commands.json（複数可）。NAMEの既定は親ディレクトリ名
         #[arg(long, value_name = "[NAME=]PATH", conflicts_with = "source_list")]
         compile_commands: Vec<String>,
-        /// システムヘッダーの場所（複数可、全構成に適用）
-        #[arg(long, value_name = "DIR", requires = "compile_commands")]
-        system_include: Vec<PathBuf>,
+        /// システムヘッダーの場所（複数可）。NAMEを付けるとその構成だけ、付けなければ全構成に適用
+        #[arg(long, value_name = "[NAME=]DIR", requires = "compile_commands")]
+        system_include: Vec<String>,
         /// 関数ごとにビルド構成をまたぐ統計（E_MAX、E_MIN、E_AVERAGE等）も出す
         #[arg(long, requires = "compile_commands")]
         profile_stats: bool,

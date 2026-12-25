@@ -87,3 +87,15 @@ ADR-019 (real-project validation V1):
   point of its own (ADR-004); its target expression is evaluated. `dispatch`
   is base + the `?:` in the target = 2; the label addresses add nothing.
   `source`.
+- `attributes.c` (ADR-020): attributes are properties of a declaration with
+  no point of their own, wherever they are written, and their arguments are
+  not counted. Compiled for `x86_64-unknown-linux-gnu`, because
+  `section("x")` is not a Mach-O section name. `handler` (`naked`, inherited
+  from the prototype; the `asm` adds nothing) is base = 1. `hook` (`weak`) is
+  base + `?:` = 2. `kept` (`used`) is base + `if` = 2. `placed`
+  (`section("x")`) is base = 1. `buffered` is base = 1; the `?:` in the
+  `aligned(...)` argument is not counted. `release` is base = 1. `scoped` is
+  base + `?:` = 2; `cleanup(release)` adds nothing. `pass` has a parameter
+  type with an attribute written through a macro (`ADDRESS_SPACE`) and a
+  `__attribute__((fallthrough))` statement; it is base + `case` + `default`
+  = 3. All `source`.

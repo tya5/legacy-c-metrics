@@ -311,6 +311,32 @@ fn profile_effective_complexity_golden() {
             functions: vec![counts([2, 2, 0, 0, 0, 0], None)],
             effective_only: vec![],
         },
+        // ADR-020: attributes on functions, variables, types and statements
+        // have no point, and their arguments are not counted. ELF target:
+        // section("x") is not a Mach-O section name.
+        Case {
+            file: "attributes.c",
+            argv: &[
+                "clang",
+                "--target=x86_64-unknown-linux-gnu",
+                "-c",
+                "attributes.c",
+            ],
+            system_include: false,
+            headers: &[],
+            error: None,
+            functions: vec![
+                counts([1, 1, 0, 0, 0, 0], None),
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([1, 1, 0, 0, 0, 0], None),
+                counts([1, 1, 0, 0, 0, 0], None),
+                counts([1, 1, 0, 0, 0, 0], None),
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([3, 3, 0, 0, 0, 0], None),
+            ],
+            effective_only: vec![],
+        },
         Case {
             file: "update.c",
             argv: &["clang", "-fno-such-flag", "-c", "update.c"],

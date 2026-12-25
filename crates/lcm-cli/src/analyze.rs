@@ -297,7 +297,7 @@ fn analyze_file(
                 path: entry.file.clone(),
                 directory: entry.directory.clone(),
                 arguments: entry.arguments.clone(),
-                system_include: input.system_includes.clone(),
+                system_include: profile.system_includes.clone(),
             })
             .map_err(|err| fail(&err))?;
         match &source {

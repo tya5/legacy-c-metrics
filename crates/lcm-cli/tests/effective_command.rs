@@ -127,6 +127,46 @@ fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
+/// 契約: ADR-020 `--system-include [NAME=]DIR`。NAME付きはその構成だけに効き、
+/// 別の構成ではそのヘッダーが見つからずmissing_headerになる。NAMEなしは全構成に効く。
+/// `host.c`は`<stdio.h>`を`profiles/system`から読む（S=1、E=1、D=0）。
+#[test]
+fn named_system_include_applies_to_its_profile_only() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let argv: &[&str] = &["clang", "-c", "host.c"];
+    let a = format!("a={}", database(&tree, "a", &dir, &[("host.c", argv)]));
+    let b = format!("b={}", database(&tree, "b", &dir, &[("host.c", argv)]));
+    let system = dir.join("system").to_str().unwrap().to_owned();
+    let run = |include: &str| {
+        ok(lcm(
+            &dir,
+            &[
+                "--compile-commands",
+                &a,
+                "--compile-commands",
+                &b,
+                "--system-include",
+                include,
+            ],
+        ))
+    };
+    let found = counts([1, 1, 0, 0, 0, 0, 0]);
+
+    let named = run(&format!("a={system}"));
+    let function = &file(&named, "host.c")["functions"][0];
+    assert_eq!(values(function, "a"), found);
+    assert_eq!(
+        values(function, "b"),
+        none("not_available", "missing_header")
+    );
+
+    let unnamed = run(&system);
+    let function = &file(&unnamed, "host.c")["functions"][0];
+    assert_eq!(values(function, "a"), found);
+    assert_eq!(values(function, "b"), found);
+}
+
 /// 契約: ADR-016 値・出力、ADR-002 検証例。2つの構成それぞれのE/Dを関数に付け、
 /// 除外アームはnot_applicable、missing_headerはその構成だけ利用不可でS/Pは残り、
 /// データベースにないファイルはmissing_build_profile。Dは両方がavailableのときだけ。

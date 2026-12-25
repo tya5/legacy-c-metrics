@@ -149,7 +149,7 @@ fn bad_compile_commands_input_exits_with_10() {
     );
     tree.write("list.txt", b"a.c\n");
     let one = "dbs/one/compile_commands.json";
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 7] = [
         (
             &["--compile-commands", "dbs/dup/compile_commands.json"],
             "entries 0 and 1",
@@ -167,6 +167,10 @@ fn bad_compile_commands_input_exits_with_10() {
         (
             &["--compile-commands", one, "--system-include", "no-such-dir"],
             "--system-include",
+        ),
+        (
+            &["--compile-commands", one, "--system-include", "other=dbs"],
+            "`other`",
         ),
         (
             &["--compile-commands", one, "--source-list", "list.txt"],

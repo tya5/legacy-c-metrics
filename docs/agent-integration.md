@@ -77,9 +77,10 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `compile_commands_io` | 10 | `path` | `--compile-commands`のファイルを読めない（存在しない、通常ファイルでない、UTF-8でない） |
 | `invalid_compile_commands` | 10 | `path`, `entry`, `entries` | データベースの内容が不正。`entry`は不正なエントリの番号、同じファイルを指す2エントリでは`entries`が`[先, 後]`、特定できなければ`null` |
 | `invalid_compile_commands_option` | 10 | `option` | `--compile-commands`の値の形が不正（PATHが空など） |
-| `invalid_build_profile_name` | 10 | `name`, `option` | NAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
+| `invalid_build_profile_name` | 10 | `name`, `option` | `--compile-commands`・`--system-include`のNAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
 | `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
-| `invalid_system_include` | 10 | `path` | `--system-include`が存在するディレクトリでない |
+| `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
+| `invalid_system_include` | 10 | `path` | `--system-include`のDIRが存在するディレクトリでない |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `storage_error` | 40 | `path` | `--db`のSQLiteへ保存できなかった（開けない、ツールより新しいスキーマ版など。ADR-017） |

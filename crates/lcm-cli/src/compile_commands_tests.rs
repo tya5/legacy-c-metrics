@@ -197,6 +197,8 @@ fn profile_name_is_explicit_or_the_parent_directory_name() {
 /// ADR-016 入力: NAMEは実行内で一意。データベースは構成ごとのエントリ数を持ち、
 /// 解析対象は全データベースのファイルの和集合（各ファイル一度、初出順）。
 /// `--system-include`は存在するディレクトリだけを受け付け絶対パスにする。
+/// NAME付きはその構成だけ、NAMEなしは全構成に、指定順で付く（ADR-020）。
+/// 存在しない構成のNAMEは誤り。
 #[test]
 fn input_names_profiles_selects_the_union_and_checks_system_includes() {
     let tree = Fixture::new();
@@ -232,9 +234,34 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
 
     let duplicate_name = [format!("n={first}"), format!("n={second}")];
     assert!(Input::load(&duplicate_name, &[]).is_err());
-    let missing = tree.0.join("missing");
+    let missing = tree.0.join("missing").display().to_string();
     assert!(Input::load(std::slice::from_ref(&first), &[missing]).is_err());
-    assert!(Input::load(std::slice::from_ref(&first), &[PathBuf::from(&first)]).is_err());
+    assert!(Input::load(std::slice::from_ref(&first), std::slice::from_ref(&first)).is_err());
+
+    let one = tree.0.join("one");
+    let two = tree.0.join("two");
+    let input = Input::load(
+        &[second.clone(), format!("x={first}")],
+        &[
+            format!("x={}", one.display()),
+            two.display().to_string(),
+            format!("two={}", one.display()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        input
+            .profiles
+            .iter()
+            .map(|p| (p.id.as_str(), p.system_includes.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("two", vec![two.clone(), one.clone()]),
+            ("x", vec![one.clone(), two.clone()]),
+        ]
+    );
+    let unknown = [format!("y={}", one.display())];
+    assert!(Input::load(std::slice::from_ref(&first), &unknown).is_err());
     assert!(Input::load(&[format!("{first}.absent")], &[]).is_err());
 
     assert!(

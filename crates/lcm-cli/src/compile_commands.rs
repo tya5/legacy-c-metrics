@@ -22,8 +22,6 @@ pub(crate) struct Input {
     pub(crate) profiles: Vec<Profile>,
     /// The union of all databases' files, once each, in first-seen order.
     pub(crate) files: Vec<PathBuf>,
-    /// Absolute, existing directories applying to every profile.
-    pub(crate) system_includes: Vec<PathBuf>,
     /// `--profile-stats`: also output the cross-profile statistics.
     pub(crate) profile_stats: bool,
 }
@@ -36,6 +34,9 @@ pub(crate) struct Profile {
     compile_commands: String,
     entry_count: u64,
     entries: BTreeMap<PathBuf, Entry>,
+    /// Absolute, existing `--system-include` directories for this profile:
+    /// the unnamed ones and the ones naming it, in command-line order.
+    pub(crate) system_includes: Vec<PathBuf>,
 }
 
 impl Profile {
@@ -68,9 +69,11 @@ fn file_key(file: &Path) -> PathBuf {
 }
 
 impl Input {
-    /// `specs` are the `[NAME=]PATH` values. Every failure is an input error
-    /// (exit 10) whose message names the offending option value or entry.
-    pub(crate) fn load(specs: &[String], system_includes: &[PathBuf]) -> Result<Self, Failure> {
+    /// `specs` are the `--compile-commands [NAME=]PATH` values and
+    /// `system_includes` the `--system-include [NAME=]DIR` values. Every
+    /// failure is an input error (exit 10) whose message names the offending
+    /// option value or entry.
+    pub(crate) fn load(specs: &[String], system_includes: &[String]) -> Result<Self, Failure> {
         let mut named = Vec::with_capacity(specs.len());
         let mut names = BTreeSet::new();
         for spec in specs {
@@ -86,7 +89,7 @@ impl Input {
         }
         let system_includes = system_includes
             .iter()
-            .map(|dir| resolve_system_include(dir))
+            .map(|spec| parse_system_include(spec, &names))
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut profiles = Vec::with_capacity(named.len());
@@ -106,17 +109,22 @@ impl Input {
                 // later entry.
                 entries.insert(key, entry);
             }
+            let system_includes = system_includes
+                .iter()
+                .filter(|(profile, _)| profile.as_ref().is_none_or(|profile| *profile == name))
+                .map(|(_, dir)| dir.clone())
+                .collect();
             profiles.push(Profile {
                 id: name,
                 compile_commands: posix_separators(path_of(spec)),
                 entry_count,
                 entries,
+                system_includes,
             });
         }
         Ok(Self {
             profiles,
             files,
-            system_includes,
             profile_stats: false,
         })
     }
@@ -199,6 +207,43 @@ fn parse_spec(spec: &str) -> Result<(String, PathBuf), Failure> {
         ));
     }
     Ok((name, path))
+}
+
+/// A `--system-include [NAME=]DIR` value, split like `--compile-commands`:
+/// with a NAME it applies to that profile only, which must be one of `names`;
+/// without one it applies to every profile.
+fn parse_system_include(
+    spec: &str,
+    names: &BTreeSet<String>,
+) -> Result<(Option<String>, PathBuf), Failure> {
+    let (name, dir) = match spec.split_once('=') {
+        Some((name, dir)) => (Some(name), dir),
+        None => (None, spec),
+    };
+    if let Some(name) = name {
+        if !valid_name(name) {
+            return Err(Failure::input(
+                "invalid_build_profile_name",
+                format!(
+                    "build profile NAME `{name}` must match [A-Za-z0-9._-]+ (--system-include `{spec}`)"
+                ),
+                json!({"name": name, "option": spec}),
+            ));
+        }
+        if !names.contains(name) {
+            return Err(Failure::input(
+                "unknown_build_profile",
+                format!(
+                    "--system-include `{spec}` names build profile `{name}`, which no --compile-commands gives"
+                ),
+                json!({"name": name, "option": spec}),
+            ));
+        }
+    }
+    Ok((
+        name.map(str::to_owned),
+        resolve_system_include(Path::new(dir))?,
+    ))
 }
 
 fn resolve_system_include(dir: &Path) -> Result<PathBuf, Failure> {

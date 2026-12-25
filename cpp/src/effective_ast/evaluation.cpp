@@ -82,7 +82,10 @@ bool ordinaryChildren(const Stmt &s) {
                    // ADR-019: no decision point of their own; the operand
                    // expressions are the children and are counted as usual.
                    // An asm goto label is an AddrLabelExpr child.
-                   GCCAsmStmt, MSAsmStmt, AddrLabelExpr>(&s);
+                   GCCAsmStmt, MSAsmStmt, AddrLabelExpr,
+                   // ADR-020: attributes have no point; the attributed
+                   // statement is the only child.
+                   AttributedStmt>(&s);
 }
 
 // A builtin call whose arguments Clang never evaluates (__builtin_constant_p,
@@ -115,9 +118,7 @@ public:
     const auto first = pending.size();
     inspectType(fn.getTypeSourceInfo(), fn.getLocation(),
                 TypeUse::DetectionOnly, pending);
-    checkAttrs(fn);
     for (const auto *param : fn.parameters()) {
-      checkAttrs(*param);
       inspectType(param->getTypeSourceInfo(), param->getLocation(),
                   TypeUse::Declaration, pending);
     }
@@ -139,13 +140,6 @@ private:
   void note(EvaluationUncertainty reason, SourceLocation at) {
     result.issues.push_back(
         {reason, sm.getExpansionLoc(at.isValid() ? at : fallback)});
-  }
-
-  void checkAttrs(const Decl &decl) {
-    // Attributes are not traversed as expressions here; their evaluation
-    // semantics are not part of the covered subset.
-    if (decl.hasAttrs())
-      note(EvaluationUncertainty::UnsupportedDeclaration, decl.getLocation());
   }
 
   void inspectType(const TypeSourceInfo *info, SourceLocation at, TypeUse use,
@@ -181,6 +175,10 @@ private:
         // A typedef use never evaluates the expression that defined it again.
         break;
       } else if (!(loc.getAs<AdjustedTypeLoc>() ||
+                   // ADR-020: an attribute (also one spelled by a macro)
+                   // wraps the written type it applies to.
+                   loc.getAs<AttributedTypeLoc>() ||
+                   loc.getAs<MacroQualifiedTypeLoc>() ||
                    loc.getAs<DecayedTypeLoc>() ||
                    loc.getAs<QualifiedTypeLoc>() || loc.getAs<ParenTypeLoc>() ||
                    loc.getAs<BuiltinTypeLoc>() ||
@@ -200,8 +198,6 @@ private:
   void appendDeclarationChildren(const DeclStmt &stmt, TypeUse use,
                                  Worklist &pending) {
     for (const auto *decl : stmt.decls()) {
-      if (use == TypeUse::Declaration)
-        checkAttrs(*decl);
       if (auto *var = llvm::dyn_cast<VarDecl>(decl)) {
         inspectType(var->getTypeSourceInfo(), var->getLocation(), use, pending);
         // A static-storage initializer does not run on function entry.
