@@ -74,6 +74,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `invalid_root` | 10 | `path` | `--root`（または既定のカレントディレクトリ）を解決できない。カレントディレクトリが読めない場合`path`は`null` |
 | `source_path_invalid` | 10 | `path`, `reason` | 位置引数・データベースのファイルが使えない。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io` |
 | `invalid_source_list` / `source_list_io` / `source_list_limit` / `duplicate_source_list_path` | 10 | `line`, `first_line` | §2.5。値は1始まりの行番号または`null` |
+| `duplicate_source_path` | 10 | `position`, `first_position` | 位置引数で同じファイル（`--root`相対に正規化した後のパス）を2回指定した。値は1始まりの引数位置。一つのスナップショットは同じパスを2回持てない（ADR-017）ので、`--db`の有無に関わらず入力エラーとする |
 | `compile_commands_io` | 10 | `path` | `--compile-commands`のファイルを読めない（存在しない、通常ファイルでない、UTF-8でない） |
 | `invalid_compile_commands` | 10 | `path`, `entry`, `entries` | データベースの内容が不正。`entry`は不正なエントリの番号、同じファイルを指す2エントリでは`entries`が`[先, 後]`、特定できなければ`null` |
 | `invalid_compile_commands_option` | 10 | `option` | `--compile-commands`の値の形が不正（PATHが空など） |
