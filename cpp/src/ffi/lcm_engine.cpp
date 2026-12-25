@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 18;
+constexpr int64_t kResultVersion = 19;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -228,6 +228,26 @@ macroReferences(const std::vector<lcm::MacroReference> &references) {
   return result;
 }
 
+// ADR-029: [definition, file, offset, produced, written, depth] per
+// expansion at a source call position.
+llvm::json::Array
+macroExpansions(const std::vector<lcm::MacroExpansion> &expansions) {
+  llvm::json::Array result;
+  result.reserve(expansions.size());
+  for (const auto &expansion : expansions) {
+    llvm::json::Array row;
+    row.reserve(6);
+    row.push_back(static_cast<int64_t>(expansion.definition));
+    row.push_back(static_cast<int64_t>(expansion.at.first));
+    row.push_back(static_cast<int64_t>(expansion.at.second));
+    row.push_back(static_cast<int64_t>(expansion.produced));
+    row.push_back(static_cast<int64_t>(expansion.written));
+    row.push_back(static_cast<int64_t>(expansion.depth));
+    result.push_back(std::move(row));
+  }
+  return result;
+}
+
 // The E of one analyzed file's functions, as fields of its record.
 template <typename Position, typename Range>
 void effectRecord(llvm::json::Object &record, const lcm::FileEffects &effects,
@@ -262,6 +282,7 @@ void effectRecord(llvm::json::Object &record, const lcm::FileEffects &effects,
     uses["references"] = macroReferences(effects.macros->references);
     uses["unresolved_expansions"] =
         macroReferences(effects.macros->unresolvedExpansions);
+    uses["expansions"] = macroExpansions(effects.macros->expansions);
     macros = std::move(uses);
   }
   record["macros"] = std::move(macros);

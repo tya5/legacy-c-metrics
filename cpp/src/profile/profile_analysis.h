@@ -81,6 +81,25 @@ struct MacroReference {
   }
 };
 
+// ADR-029: one expansion at a source call position: the final tokens it
+// produced, the tokens written for the call and its nesting depth.
+struct MacroExpansion {
+  unsigned definition;
+  MacroPosition at;
+  uint64_t produced;
+  unsigned written;
+  unsigned depth;
+  auto key() const {
+    return std::tie(definition, at, produced, written, depth);
+  }
+  bool operator<(const MacroExpansion &other) const {
+    return key() < other.key();
+  }
+  bool operator==(const MacroExpansion &other) const {
+    return key() == other.key();
+  }
+};
+
 // ADR-026: what the translation unit did with one file's macro definitions.
 struct MacroUses {
   // The definitions in an arm this unit skipped in every inclusion, ascending.
@@ -89,6 +108,9 @@ struct MacroUses {
   std::vector<MacroReference> references;
   // Those whose expansion range does not map back to one file.
   std::vector<MacroReference> unresolvedExpansions;
+  // ADR-029: the expansions at source call positions, sorted and distinct
+  // (one position appears more than once only when its expansions differ).
+  std::vector<MacroExpansion> expansions;
 };
 
 // E of one S function in this profile.

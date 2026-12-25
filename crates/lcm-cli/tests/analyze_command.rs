@@ -231,11 +231,15 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "PP_ACTIVE_BRANCH_COUNT",
         "PP_UNDEFINED_MACRO_COUNT",
     ];
-    // Per macro definition and profile (ADR-026), with the two above.
+    // Per macro definition and profile (ADR-026, ADR-029), with the two above.
     let macro_effective = [
         "M_REFERENCE_COUNT",
         "M_UNRESOLVED_EXPANSION_COUNT",
         "MACRO_TRACE_COVERAGE",
+        "M_EXPANSION_TOKENS",
+        "M_SOURCE_EXPANSION_RATIO",
+        "M_EXPANSION_DEPTH",
+        "M_CONTROL_CONTRIBUTION",
     ];
     // Cross-profile statistics are output only on request (--profile-stats).
     let statistics = [

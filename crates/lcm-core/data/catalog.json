@@ -795,7 +795,7 @@
       "definition": "展開後トークン数",
       "formula_version": "M_EXPANSION_TOKENS/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_EXPANSION_DEPTH",
@@ -809,7 +809,7 @@
       "definition": "最大マクロ展開ネスト",
       "formula_version": "M_EXPANSION_DEPTH/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_CONTROL_CONTRIBUTION",
@@ -823,7 +823,7 @@
       "definition": "展開後に生成された制御構造数",
       "formula_version": "M_CONTROL_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_EXPRESSION_CONTRIBUTION",
@@ -865,7 +865,7 @@
       "definition": "展開後トークン数 / 展開前トークン数",
       "formula_version": "M_SOURCE_EXPANSION_RATIO/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_UNRESOLVED_EXPANSION_COUNT",

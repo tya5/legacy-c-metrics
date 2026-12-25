@@ -119,7 +119,8 @@ fn cell(value: &Value) -> String {
 
 /// A definition's values: `M_PARAMETER_COUNT`, then per profile in input
 /// order `M_REFERENCE_COUNT`, `M_UNRESOLVED_EXPANSION_COUNT`,
-/// `MACRO_TRACE_COVERAGE`.
+/// `MACRO_TRACE_COVERAGE`. Its other values are the ADR-029 ones, once per
+/// profile (their values are the contract of `macro_expansion.rs`).
 fn cells(definition: &Value, profiles: &[&str]) -> Vec<String> {
     let values = definition["values"].as_array().unwrap();
     for value in values {
@@ -150,7 +151,22 @@ fn cells(definition: &Value, profiles: &[&str]) -> Vec<String> {
             cells.push(of(metric, Some(profile)));
         }
     }
-    assert_eq!(values.len(), cells.len(), "{}", definition["id"]);
+    for profile in profiles {
+        for metric in [
+            "M_EXPANSION_TOKENS",
+            "M_SOURCE_EXPANSION_RATIO",
+            "M_EXPANSION_DEPTH",
+            "M_CONTROL_CONTRIBUTION",
+        ] {
+            of(metric, Some(profile));
+        }
+    }
+    assert_eq!(
+        values.len(),
+        cells.len() + 4 * profiles.len(),
+        "{}",
+        definition["id"]
+    );
     cells
 }
 
@@ -384,9 +400,9 @@ fn references_written_in_excluded_files_are_not_counted() {
     assert_eq!(cells(local, &["wide"]), ["1", "1", "0", "2/2"]);
 }
 
-/// 契約: ADR-026（Issue #62）。`lcm report`はマクロ定義の値を集計しない。ファイルの値の
-/// 集計は定義の同名の値を含まず（定義ごとの`M_UNRESOLVED_EXPANSION_COUNT`は数えない）、
-/// 定義にだけ値がある指標は未対応の集計。
+/// 契約: ADR-026・ADR-029（Issue #62）。`lcm report`はマクロ定義の値を集計しない。
+/// ファイルの値の集計は定義の同名の値を含まず（定義ごとの`M_UNRESOLVED_EXPANSION_COUNT`は
+/// 数えない）、定義にだけ値がある指標（ADR-029の4指標を含む）は未対応の集計。
 #[test]
 fn report_does_not_aggregate_macro_definition_values() {
     let tree = Fixture::new();
@@ -437,7 +453,14 @@ fn report_does_not_aggregate_macro_definition_values() {
             ("narrow".to_owned(), 2, 3, json!(0)),
         ]
     );
-    for metric in ["M_REFERENCE_COUNT", "M_PARAMETER_COUNT"] {
+    for metric in [
+        "M_REFERENCE_COUNT",
+        "M_PARAMETER_COUNT",
+        "M_EXPANSION_TOKENS",
+        "M_SOURCE_EXPANSION_RATIO",
+        "M_EXPANSION_DEPTH",
+        "M_CONTROL_CONTRIBUTION",
+    ] {
         let out = lcm(&[
             "report",
             "--db",

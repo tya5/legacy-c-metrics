@@ -65,8 +65,15 @@ struct Plan {
     stats: Vec<Stat>,
 }
 
-/// The metrics whose values are only on macro definitions (ADR-026).
-const MACRO_ONLY: [&str; 2] = ["M_REFERENCE_COUNT", "M_PARAMETER_COUNT"];
+/// The metrics whose values are only on macro definitions (ADR-026, ADR-029).
+const MACRO_ONLY: [&str; 6] = [
+    "M_REFERENCE_COUNT",
+    "M_PARAMETER_COUNT",
+    "M_EXPANSION_TOKENS",
+    "M_SOURCE_EXPANSION_RATIO",
+    "M_EXPANSION_DEPTH",
+    "M_CONTROL_CONTRIBUTION",
+];
 
 fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
     let spec = catalog()

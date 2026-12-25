@@ -1,0 +1,99 @@
+# ADR-029: expansion tokens, nesting, ratio and control contribution
+
+The directory is the `--root`. The values below are derived by hand from
+ADR-029 and its supplement (2026-12-26), not taken from a run.
+
+## Build profiles
+
+| Profile | Entries |
+|---|---|
+| `p` | `a.c`, `b.c` (`clang -Iinclude -c FILE`) |
+| `q` | `b.c` |
+
+`a.c` defines `BASE` as `4`, `b.c` as `(1 + 3)`; both include
+`include/m.h`.
+
+## Rules used
+
+- A **source call** of a definition: an expansion whose name token is written
+  in an analyzed file, outside every `#define` replacement list and outside
+  `#if`/`#elif` expressions. Calls in a macro's arguments count. One value per
+  written position; two expansions of one position that differ make the three
+  expansion values `unknown/translation_unit_dependent`.
+- **Tokens** (`M_EXPANSION_TOKENS`): the final tokens (those the parser
+  receives) whose expansion chain contains the call. `#x` is 1 token, `a##b`
+  is 1 token. An argument used twice puts its tokens in the output twice.
+- **Written** (ratio denominator): 1 for an object-like call; for a
+  function-like call 1 (name) + 2 (parentheses) + the arguments' unexpanded
+  tokens + the commas written.
+- **Depth** (`M_EXPANSION_DEPTH`): the call is 1; an expansion during it
+  (rescan of its replacement, or pre-expansion of its arguments) is one level
+  deeper; the maximum over the source calls.
+- No source call: tokens 0, depth 0, ratio null (`not_applicable`).
+- `M_CONTROL_CONTRIBUTION`: the `MACRO_TRACE_COVERAGE` numerator, the E points
+  spelled in the definition's replacement list.
+
+## Source calls, profile `p`
+
+`a.c`:
+
+| Line | Text | Call | Tokens | Written | Depth |
+|---|---|---|---|---|---|
+| 4 | `#if LEVEL > 1 && ONE` | `LEVEL`, `ONE` | in `#if`: not source calls | | |
+| 5 | `int leveled = ONE;` | `ONE` | 1 (`1`) | 1 | 1 |
+| 8 | `EMPTY int a = ADD(ONE, 2);` | `EMPTY` | 0 | 1 | 1 |
+| | | `ADD` | 9 (`( ( 1 ) + ( 2 ) )`) | 6 (`ADD ( ONE , 2 )`) | 2 (`ONE` pre-expanded) |
+| | | `ONE` (argument) | 1 | 1 | 1 |
+| 9 | `STR(hello world)` | `STR` | 1 (`"hello world"`) | 5 | 1 |
+| 10 | `int CAT(var, 1) = 0;` | `CAT` | 1 (`var1`) | 6 | 1 |
+| 11 | `int CAT(ONE, 2) = 0;` | `CAT` | 1 (`ONE2`) | 6 | 1 |
+| | | `ONE` | pasted, never expanded: no call | | |
+| 12 | `STR(ONE)` | `STR` | 1 (`"ONE"`) | 4 | 1 |
+| | | `ONE` | stringized, never expanded: no call | | |
+| 13 | `{PAIR(ONE)}` | `PAIR` | 3 (`1 , 1`) | 4 | 2 |
+| | | `ONE` (argument) | 2 (`1` twice: `x, x`) | 1 | 1 |
+| 14 | `int c = B;` | `B` | 1 (`1`) | 1 | 2 (`ONE` in its replacement) |
+| 15 | `NEG(NEG(ONE))` | outer `NEG` | 11 (`( - ( ( - ( 1 ) ) ) )`) | 7 | 3 |
+| | | inner `NEG` (argument) | 6 (`( - ( 1 ) )`) | 4 | 2 |
+| | | `ONE` (argument) | 1 | 1 | 1 |
+| 16 | `APPLY(ID)` | `APPLY` | 5 (`1 + ( 2 )`) | 4 | 2 |
+| | | `ID` (argument, expanded twice by the rescan) | 1 (`ID(1)`), 3 (`ID((2))`) | 4, 6 | 1, 1 |
+| 19 | `CHECK(x)` in `f` | `CHECK` | 7 (`if ( x ) return 1 ;`) | 4 | 1 |
+| `m.h` 17 | `int size_of_base = SIZE;` (from `a.c`) | `SIZE` | 5 (`( 4 * 2 )`) | 1 | 2 |
+
+`ONE` in `B`'s replacement list (`m.h` line 10) and `BASE` in `SIZE`'s are
+not source calls (they count only for `M_REFERENCE_COUNT`).
+
+`b.c`:
+
+| Line | Text | Call | Tokens | Written | Depth |
+|---|---|---|---|---|---|
+| 5 | `CHECK(y)` | `CHECK` | 7 | 4 | 1 |
+| 6 | `CHECK(y + 1)` | `CHECK` | 9 (`if ( y + 1 ) return 1 ;`) | 6 | 1 |
+| 7 | `return ONE;` | `ONE` | 1 | 1 | 1 |
+| `m.h` 17 | `int size_of_base = SIZE;` (from `b.c`) | `SIZE` | 9 (`( ( 1 + 3 ) * 2 )`) | 1 | 2 |
+
+## Values
+
+| Definition | `p` tokens | `p` ratio | `p` depth | `q` tokens | `q` ratio | `q` depth |
+|---|---|---|---|---|---|---|
+| `ONE` | 1+1+2+1+1 = 6 | 6/5 | 1 | 1 | 1/1 | 1 |
+| `ADD` | 9 | 9/6 | 2 | 0 | null | 0 |
+| `EMPTY` | 0 | 0/1 | 1 | 0 | null | 0 |
+| `STR` | 1+1 = 2 | 2/(5+4) | 1 | 0 | null | 0 |
+| `CAT` | 1+1 = 2 | 2/(6+6) | 1 | 0 | null | 0 |
+| `PAIR` | 3 | 3/4 | 2 | 0 | null | 0 |
+| `NEG` | 11+6 = 17 | 17/(7+4) | 3 | 0 | null | 0 |
+| `B` | 1 | 1/1 | 2 | 0 | null | 0 |
+| `LEVEL` (only in `#if`) | 0 | null | 0 | 0 | null | 0 |
+| `UNUSED`, `M_H` | 0 | null | 0 | 0 | null | 0 |
+| `CHECK` | 7+7+9 = 23 | 23/(4+4+6) | 1 | 7+9 = 16 | 16/10 | 1 |
+| `SIZE` | 5 in `a.c`, 9 in `b.c` at one position: `translation_unit_dependent` | | | 9 | 9/1 | 2 |
+| `ID` | 1 and 3 at one position: `translation_unit_dependent` | | | 0 | null | 0 |
+| `APPLY` | 5 | 5/4 | 2 | 0 | null | 0 |
+| `BASE` (`a.c`, `b.c`) | 0 | null | 0 | `a.c`: `missing_build_profile`; `b.c`: 0 | null | 0 |
+
+`M_CONTROL_CONTRIBUTION`: the only E points spelled in a replacement list are
+the `if` of `CHECK`: one in `f`, two in `g` → `p` 3, `q` 2 (`g` only), equal
+to the `MACRO_TRACE_COVERAGE` numerators 3/3 and 2/2. Every other definition
+has 0 (coverage null). `a.c`'s `BASE` is `missing_build_profile` in `q`.

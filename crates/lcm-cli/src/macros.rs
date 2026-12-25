@@ -1,10 +1,11 @@
 //! ADR-026: the per-profile values of the macro definitions. A definition's
 //! references come from every translation unit that read its file, also units
 //! analyzed after the file was stored, so the values are written once every
-//! unit has been analyzed. Only the reference positions and counts are kept
-//! per definition, never output records (ADR-015).
+//! unit has been analyzed. Only the reference positions and counts, and per
+//! source call position one (produced, written, depth) (ADR-029), are kept per
+//! definition, never output records (ADR-015).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lcm_core::{Availability, EntityKind, MetricValue, Scope, UnavailableReason};
 use lcm_cpp_bridge::{EffectiveUnavailableReason, MacroPoints, MacroUses};
@@ -26,6 +27,19 @@ struct DefinitionUse {
     unresolved_points: i64,
     /// The units that compile one function attribute different points to it.
     dependent: bool,
+    /// ADR-029: per source call position, the final tokens produced, the
+    /// tokens written and the nesting depth.
+    calls: BTreeMap<Position, Call>,
+    /// Two expansions at one source call position differ (ADR-029).
+    calls_dependent: bool,
+}
+
+/// One source call position's expansion (ADR-029).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Call {
+    produced: u64,
+    written: u32,
+    depth: u32,
 }
 
 /// One file's definitions in one profile.
@@ -124,6 +138,22 @@ impl MacroLedger {
             for &definition in &uses.skipped {
                 read.definition(definition).skipped += 1;
             }
+            for &(definition, at, offset, produced, written, depth) in &uses.expansions {
+                let at = *files.get(at as usize).ok_or_else(|| {
+                    AnalyzeError::Analysis("a macro expansion names no analyzed file".into())
+                })?;
+                // A call written in an excluded file is not counted.
+                let Some(at) = at else { continue };
+                let used = self.files[file as usize].profiles[profile].definition(definition);
+                let call = Call {
+                    produced,
+                    written,
+                    depth,
+                };
+                if *used.calls.entry((at, offset)).or_insert(call) != call {
+                    used.calls_dependent = true;
+                }
+            }
             for (references, unresolved) in [
                 (&uses.references, false),
                 (&uses.unresolved_expansions, true),
@@ -201,18 +231,11 @@ fn definition_values(
     ids.iter()
         .enumerate()
         .map(|(index, id)| {
-            let mut values = Vec::with_capacity(profiles.len() * 3);
+            let mut values = Vec::with_capacity(profiles.len() * METRICS.len());
             for (profile, read) in profiles.iter().zip(uses) {
                 let used = read.definitions.get(index).unwrap_or(&unused);
                 let readings = readings(read, used);
-                for (metric, reading) in [
-                    "M_REFERENCE_COUNT",
-                    "M_UNRESOLVED_EXPANSION_COUNT",
-                    "MACRO_TRACE_COVERAGE",
-                ]
-                .into_iter()
-                .zip(readings)
-                {
+                for (metric, reading) in METRICS.into_iter().zip(readings) {
                     values.push(build_metric(
                         metric,
                         Scope::M,
@@ -228,10 +251,21 @@ fn definition_values(
         .collect()
 }
 
-/// ADR-026: no unit read the file, a unit that read it failed (the first
+/// The per-profile metrics of a definition, in the order of [`readings`].
+const METRICS: [&str; 7] = [
+    "M_REFERENCE_COUNT",
+    "M_UNRESOLVED_EXPANSION_COUNT",
+    "MACRO_TRACE_COVERAGE",
+    "M_EXPANSION_TOKENS",
+    "M_SOURCE_EXPANSION_RATIO",
+    "M_EXPANSION_DEPTH",
+    "M_CONTROL_CONTRIBUTION",
+];
+
+/// ADR-026/029: no unit read the file, a unit that read it failed (the first
 /// one's reason), every unit skipped the definition, or the counts.
-fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 3] {
-    let all = |availability, reason| [0, 1, 2].map(|_| Reading::unavailable(availability, reason));
+fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 7] {
+    let all = |availability, reason| [(); 7].map(|()| Reading::unavailable(availability, reason));
     if !read.read {
         return all(
             Availability::NotAvailable,
@@ -250,29 +284,60 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 3] {
         );
     }
     let count = |set: &BTreeSet<Position>| Reading::available((set.len() as i64).into());
-    let denominator = used.resolved_points + used.unresolved_points;
-    let coverage = if used.dependent {
+    let dependent = || {
         Reading::unavailable(
             Availability::Unknown,
             UnavailableReason::TranslationUnitDependent,
         )
-    } else if denominator == 0 {
-        Reading::empty()
+    };
+    let denominator = used.resolved_points + used.unresolved_points;
+    let (coverage, control) = if used.dependent {
+        (dependent(), dependent())
     } else {
-        Reading {
-            numerator: Some(used.resolved_points),
-            denominator: Some(denominator),
-            ..Reading::available(
-                serde_json::Number::from_f64(used.resolved_points as f64 / denominator as f64)
-                    .expect("a ratio of counts is finite"),
-            )
-        }
+        (
+            ratio(used.resolved_points, denominator),
+            Reading::available(used.resolved_points.into()),
+        )
+    };
+    let [tokens, expansion_ratio, depth] = if used.calls_dependent {
+        [dependent(), dependent(), dependent()]
+    } else {
+        let calls = used.calls.values();
+        let produced: u64 = calls.clone().map(|call| call.produced).sum();
+        let written: u64 = calls.clone().map(|call| u64::from(call.written)).sum();
+        let deepest = calls.map(|call| call.depth).max().unwrap_or(0);
+        let produced = i64::try_from(produced).expect("fewer than 2^63 tokens");
+        let written = i64::try_from(written).expect("fewer than 2^63 tokens");
+        [
+            Reading::available(produced.into()),
+            ratio(produced, written),
+            Reading::available(i64::from(deepest).into()),
+        ]
     };
     [
         count(&used.references),
         count(&used.unresolved_expansions),
         coverage,
+        tokens,
+        expansion_ratio,
+        depth,
+        control,
     ]
+}
+
+/// A ratio kept with its counts; null when the denominator is 0 (ADR-002).
+fn ratio(numerator: i64, denominator: i64) -> Reading {
+    if denominator == 0 {
+        return Reading::empty();
+    }
+    Reading {
+        numerator: Some(numerator),
+        denominator: Some(denominator),
+        ..Reading::available(
+            serde_json::Number::from_f64(numerator as f64 / denominator as f64)
+                .expect("a ratio of counts is finite"),
+        )
+    }
 }
 
 /// The points of one header function as the units that compile it give them

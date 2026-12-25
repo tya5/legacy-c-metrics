@@ -105,6 +105,13 @@ pub struct MacroUses {
     pub references: Vec<[u32; 3]>,
     /// Those whose expansion range does not map back to one file.
     pub unresolved_expansions: Vec<[u32; 3]>,
+    /// ADR-029: the expansions at source call positions (written outside
+    /// every replacement list and every `#if`/`#elif` expression), as
+    /// `(definition, file, byte offset, produced, written, depth)`: the final
+    /// tokens the call produced, the tokens written for it and its nesting
+    /// depth. Distinct; a position appears more than once only when its
+    /// expansions differ.
+    pub expansions: Vec<(u32, u32, u32, u64, u32, u32)>,
 }
 
 /// ADR-026: a function's points attributed to one macro definition, which is

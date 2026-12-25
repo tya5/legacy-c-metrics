@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 18;
+const RESULT_VERSION: u32 = 19;
 
 #[repr(C)]
 struct LcmStatus {
@@ -250,6 +250,7 @@ impl Engine {
                         .iter()
                         .map(|[definition, ..]| definition),
                 )
+                .chain(uses.expansions.iter().map(|(definition, ..)| definition))
                 .any(|&definition| definition as usize >= count)
         }) {
             return Err(BridgeError::InvalidResult(

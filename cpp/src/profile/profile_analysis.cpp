@@ -16,6 +16,8 @@
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/MacroArgs.h"
+#include "clang/Lex/MacroInfo.h"
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Parse/ParseAST.h"
@@ -140,25 +142,169 @@ bool fileLocation(const SourceManager &sm, SourceLocation loc) {
 // expansions included), independent of the range being checked.
 using Expansions = std::map<FileID, int64_t>;
 
-// ADR-026: one macro expansion: the invocation's name token (also where its
-// expansion starts), the definition's name token, and whether its range maps
-// back to one file.
+// ADR-026/029: one macro expansion of the unit. Kept for the unit only: a
+// definition keeps one (produced, written, depth) per source call position.
 struct ExpansionRecord {
+  // The invocation's name token, also where its expansion starts.
   SourceLocation name;
+  // The definition's name token.
   SourceLocation definition;
+  // Its range does not map back to one file.
   bool unresolved;
+  // In an #if/#elif expression: not a source call of ADR-029.
+  bool condition;
+  // The expansion during which it happened (index + 1), 0 at the top.
+  unsigned parent;
+  // 1 at the top, one more than its parent's.
+  unsigned level;
+  // The deepest level among it and the expansions during it.
+  unsigned deepest;
+  // The tokens written for the invocation: the name, and for a function-like
+  // macro the parentheses, the arguments' tokens and the commas written.
+  unsigned written;
+  // The final tokens (those the parser receives) it produced.
+  uint64_t produced;
+};
+
+// ADR-029: the expansions of the unit, their nesting and the final tokens
+// each produced, taken from Clang's own expansions and token stream.
+class ExpansionTree {
+public:
+  explicit ExpansionTree(const SourceManager &sm) : sm(sm) {}
+
+  const std::vector<ExpansionRecord> &records() const { return all; }
+
+  // The expansion whose name token is at `loc`.
+  const ExpansionRecord *named(SourceLocation loc) const {
+    const auto found = byName.find(loc);
+    return found == byName.end() ? nullptr : &all[found->second];
+  }
+
+  void expanded(const Token &name, const MacroInfo &info, const MacroArgs *args,
+                bool unresolved, bool condition) {
+    const auto loc = name.getLocation();
+    const auto parent = parentOf(loc);
+    const unsigned level = parent ? all[*parent].level + 1 : 1;
+    const auto index = static_cast<unsigned>(all.size());
+    all.push_back({loc, info.getDefinitionLoc(), unresolved, condition,
+                   parent ? *parent + 1 : 0, level, level, written(info, args),
+                   0});
+    byName.try_emplace(loc, index);
+    for (auto up = all[index].parent; up; up = all[up - 1].parent)
+      all[up - 1].deepest = std::max(all[up - 1].deepest, level);
+    if (args)
+      arguments(index, *args);
+  }
+
+  // A final token: every expansion its location chain passes through
+  // (bodies upwards, arguments both to where they were written and to the
+  // macro that took them) produced it once.
+  void token(SourceLocation loc) {
+    if (loc.isFileID())
+      return;
+    llvm::SmallVector<SourceLocation, 8> work{loc};
+    llvm::SmallVector<unsigned, 8> producers;
+    while (!work.empty()) {
+      auto at = work.pop_back_val();
+      while (at.isMacroID()) {
+        const auto &expansion =
+            sm.getSLocEntry(sm.getFileID(at)).getExpansion();
+        if (expansion.isMacroArgExpansion()) {
+          work.push_back(sm.getImmediateSpellingLoc(at));
+          at = expansion.getExpansionLocStart();
+          continue;
+        }
+        const auto start = expansion.getExpansionLocStart();
+        if (const auto found = byName.find(start);
+            found != byName.end() &&
+            !llvm::is_contained(producers, found->second))
+          producers.push_back(found->second);
+        at = start;
+      }
+    }
+    for (const auto index : producers)
+      ++all[index].produced;
+  }
+
+private:
+  // The arguments' tokens of one invocation, as a range per buffer.
+  struct Span {
+    unsigned begin, end, expansion;
+  };
+
+  static unsigned written(const MacroInfo &info, const MacroArgs *args) {
+    if (!info.isFunctionLike() || !args)
+      return 1;
+    const unsigned count = args->getNumMacroArguments();
+    unsigned tokens = 0;
+    for (unsigned arg = 0; arg < count; ++arg)
+      tokens += MacroArgs::getArgLength(args->getUnexpArgument(arg));
+    // No comma is written before the empty argument Clang adds for elided
+    // variadic arguments.
+    const unsigned commas =
+        count == 0 ? 0 : count - 1 - (args->isVarargsElidedUse() ? 1 : 0);
+    return 3 + tokens + commas;
+  }
+
+  void arguments(unsigned expansion, const MacroArgs &args) {
+    llvm::SmallDenseMap<FileID, std::pair<unsigned, unsigned>, 2> ranges;
+    for (unsigned arg = 0; arg < args.getNumMacroArguments(); ++arg)
+      for (const auto *token = args.getUnexpArgument(arg);
+           token->isNot(tok::eof); ++token) {
+        const auto [id, offset] = sm.getDecomposedLoc(token->getLocation());
+        const auto [range, inserted] =
+            ranges.try_emplace(id, std::make_pair(offset, offset));
+        if (!inserted) {
+          range->second.first = std::min(range->second.first, offset);
+          range->second.second = std::max(range->second.second, offset);
+        }
+      }
+    for (const auto &[id, range] : ranges) {
+      auto &stack = spans[id];
+      while (!stack.empty() && stack.back().end < range.first)
+        stack.pop_back();
+      stack.push_back({range.first, range.second, expansion});
+    }
+  }
+
+  // ADR-029 supplement: the invocation whose arguments hold `loc` (argument
+  // pre-expansion), else the expansion whose tokens hold it (rescan).
+  std::optional<unsigned> parentOf(SourceLocation loc) {
+    const auto [id, offset] = sm.getDecomposedLoc(loc);
+    if (const auto found = spans.find(id); found != spans.end()) {
+      auto &stack = found->second;
+      while (!stack.empty() && stack.back().end < offset)
+        stack.pop_back();
+      if (!stack.empty() && stack.back().begin <= offset)
+        return stack.back().expansion;
+    }
+    for (auto at = loc; at.isMacroID();) {
+      const auto &expansion = sm.getSLocEntry(sm.getFileID(at)).getExpansion();
+      at = expansion.getExpansionLocStart();
+      if (expansion.isMacroArgExpansion())
+        continue;
+      if (const auto found = byName.find(at); found != byName.end())
+        return found->second;
+    }
+    return std::nullopt;
+  }
+
+  const SourceManager &sm;
+  std::vector<ExpansionRecord> all;
+  llvm::DenseMap<SourceLocation, unsigned> byName;
+  llvm::DenseMap<FileID, llvm::SmallVector<Span, 2>> spans;
 };
 
 class ExpansionCallbacks final : public PPCallbacks {
 public:
   ExpansionCallbacks(const Preprocessor &pp, Expansions &unresolved,
-                     std::vector<ExpansionRecord> &records)
-      : pp(pp), unresolved(unresolved), records(records) {}
+                     ExpansionTree &tree)
+      : pp(pp), unresolved(unresolved), tree(tree) {}
 
   // Also called for expansions in #if/#elif expressions; `defined`, #ifdef,
   // #ifndef and #undef do not expand.
   void MacroExpands(const Token &name, const MacroDefinition &definition,
-                    clang::SourceRange range, const MacroArgs *) override {
+                    clang::SourceRange range, const MacroArgs *args) override {
     const auto *lexer = pp.getCurrentFileLexer();
     const auto &sm = pp.getSourceManager();
     const auto begin = range.getBegin();
@@ -169,14 +315,14 @@ public:
     if (lexer && unmapped)
       ++unresolved[lexer->getFileID()];
     if (const auto *info = definition.getMacroInfo())
-      records.push_back(
-          {name.getLocation(), info->getDefinitionLoc(), unmapped});
+      tree.expanded(name, *info, args, unmapped,
+                    pp.isParsingIfOrElifDirective());
   }
 
 private:
   const Preprocessor &pp;
   Expansions &unresolved;
-  std::vector<ExpansionRecord> &records;
+  ExpansionTree &tree;
 };
 
 // ADR-027 PP_UNDEFINED_MACRO_COUNT: the identifiers Clang evaluated as 0 in
@@ -428,8 +574,9 @@ class AnalyzedMacros {
 public:
   AnalyzedMacros(const SourceManager &sm,
                  const llvm::DenseMap<FileID, unsigned> &files,
-                 const std::vector<const IndexedMain *> &indexes)
-      : sm(sm), files(files), indexes(indexes) {}
+                 const std::vector<const IndexedMain *> &indexes,
+                 const ExpansionTree &tree)
+      : sm(sm), files(files), indexes(indexes), tree(tree) {}
 
   // The definition whose name token is at `loc` (Clang's definition location).
   std::optional<MacroKey> named(SourceLocation loc) const {
@@ -477,16 +624,15 @@ public:
     const auto start = sm.getSLocEntry(sm.getFileID(loc))
                            .getExpansion()
                            .getExpansionLocStart();
-    const auto found = expansionDefinitions.find(start);
-    if (found == expansionDefinitions.end())
+    const auto *expansion = tree.named(start);
+    if (!expansion)
       return std::nullopt;
-    return named(found->second);
+    return named(expansion->definition);
   }
 
   // Each analyzed file's definitions as this unit used them.
   std::vector<MacroUses>
-  uses(const std::vector<ExpansionRecord> &records,
-       const Conditionals &conditionals,
+  uses(const Conditionals &conditionals,
        const std::vector<const std::vector<FileID> *> &inclusions) const {
     std::vector<MacroUses> result(indexes.size());
     for (unsigned file = 0; file < indexes.size(); ++file) {
@@ -496,30 +642,36 @@ public:
                               macros[definition].nameOffset))
           result[file].skipped.push_back(definition);
     }
-    for (const auto &record : records) {
+    for (const auto &record : tree.records()) {
       const auto key = named(record.definition);
       // Counted where the invocation's name is written in an analyzed file.
-      const auto at = located(sm.getSpellingLoc(record.name));
+      const auto spelling = sm.getSpellingLoc(record.name);
+      const auto at = located(spelling);
       if (!key || !at)
         continue;
       auto &uses = result[key->first];
       uses.references.push_back({key->second, *at});
       if (record.unresolved)
         uses.unresolvedExpansions.push_back({key->second, *at});
+      // ADR-029: a source call is written outside every replacement list and
+      // outside #if/#elif expressions.
+      if (!record.condition && !body(spelling))
+        uses.expansions.push_back({key->second, *at, record.produced,
+                                   record.written,
+                                   record.deepest - record.level + 1});
     }
-    for (auto &uses : result)
+    for (auto &uses : result) {
       for (auto *references : {&uses.references, &uses.unresolvedExpansions}) {
         llvm::sort(*references);
         references->erase(std::unique(references->begin(), references->end()),
                           references->end());
       }
+      llvm::sort(uses.expansions);
+      uses.expansions.erase(
+          std::unique(uses.expansions.begin(), uses.expansions.end()),
+          uses.expansions.end());
+    }
     return result;
-  }
-
-  // Every expansion's start, before `innermost` is asked.
-  void record(const std::vector<ExpansionRecord> &records) {
-    for (const auto &record : records)
-      expansionDefinitions.try_emplace(record.name, record.definition);
   }
 
 private:
@@ -536,7 +688,7 @@ private:
   const SourceManager &sm;
   const llvm::DenseMap<FileID, unsigned> &files;
   const std::vector<const IndexedMain *> &indexes;
-  llvm::DenseMap<SourceLocation, SourceLocation> expansionDefinitions;
+  const ExpansionTree &tree;
 };
 
 // What one translation unit observed: the AST evidence of every analyzed
@@ -726,9 +878,10 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   Inclusions inclusions;
   pp.addPPCallbacks(std::make_unique<InclusionCallbacks>(sm, inclusions));
   Expansions expansions;
-  std::vector<ExpansionRecord> expansionRecords;
-  pp.addPPCallbacks(
-      std::make_unique<ExpansionCallbacks>(pp, expansions, expansionRecords));
+  ExpansionTree tree(sm);
+  pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(pp, expansions, tree));
+  pp.setTokenWatcher(
+      [&tree](const Token &token) { tree.token(token.getLocation()); });
   revealUndefined(compiler.getDiagnostics(), SourceLocation());
   pp.addPPCallbacks(
       std::make_unique<UndefinedPragmas>(compiler.getDiagnostics()));
@@ -765,8 +918,7 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     headerIndexes.push_back(std::make_unique<IndexedMain>(header.bytes.str()));
     indexes.push_back(headerIndexes.back().get());
   }
-  AnalyzedMacros macros(sm, analyzedIds, indexes);
-  macros.record(expansionRecords);
+  AnalyzedMacros macros(sm, analyzedIds, indexes, tree);
   FileConditions groups;
   for (auto &[id, ranges] : conditionals.groups)
     if (isAnalyzed(id))
@@ -787,7 +939,7 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     locate(sm, loc, diagnostic);
     result.diagnostics.push_back(std::move(diagnostic));
   }
-  auto uses = macros.uses(expansionRecords, conditionals, analyzed);
+  auto uses = macros.uses(conditionals, analyzed);
   const Observed observed{ctx, evidence, conditionals, expansions, undefined};
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions);

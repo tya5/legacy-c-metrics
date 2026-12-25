@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 18
+      "const": 19
     },
     "values": {
       "type": "array",
@@ -523,6 +523,47 @@
       "description": "ADR-026: one file's macro definitions in one translation unit. A\ndefinition is its index in the file's `macros`. A reference is\n`[definition, file, byte offset]`, where the invocation's name token is\nwritten; `file` is 0 for the main file and `i + 1` for `headers[i]`.",
       "type": "object",
       "properties": {
+        "expansions": {
+          "description": "ADR-029: the expansions at source call positions (written outside\nevery replacement list and every `#if`/`#elif` expression), as\n`(definition, file, byte offset, produced, written, depth)`: the final\ntokens the call produced, the tokens written for it and its nesting\ndepth. Distinct; a position appears more than once only when its\nexpansions differ.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 6,
+            "minItems": 6,
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            ]
+          }
+        },
         "references": {
           "description": "The distinct invocations Clang expanded with each definition, `#if`\nexpressions included.",
           "type": "array",
@@ -565,7 +606,8 @@
       "required": [
         "skipped",
         "references",
-        "unresolved_expansions"
+        "unresolved_expansions",
+        "expansions"
       ]
     },
     "Measurement": {
