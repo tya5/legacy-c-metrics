@@ -1,4 +1,5 @@
 mod analyze;
+mod compare;
 mod compile_commands;
 mod completeness;
 mod config;
@@ -72,6 +73,24 @@ enum Command {
         #[arg(long)]
         worst_profile: bool,
     },
+    /// 同じDBの二つのスナップショットを比べ、変わった値と追加・削除を出す（解析は再実行しない）
+    Compare {
+        /// `lcm analyze --db`で保存したSQLiteファイル
+        #[arg(long, value_name = "PATH")]
+        db: PathBuf,
+        /// 比較元（変更前）のスナップショットID
+        #[arg(long, value_name = "ID")]
+        base: i64,
+        /// 比較先（変更後）のスナップショットID
+        #[arg(long, value_name = "ID")]
+        head: i64,
+        /// 比べるmetric ID（省略時はすべて）
+        #[arg(long, value_delimiter = ',', value_name = "ID[,...]")]
+        metric: Vec<String>,
+        /// 式・スキーマの版が違っても、警告を付けて比べる
+        #[arg(long)]
+        allow_incompatible: bool,
+    },
     /// ソースファイルを解析し、スナップショットをJSONで出力する
     Analyze {
         /// パスの基準ディレクトリ（既定: カレントディレクトリ）
@@ -126,6 +145,7 @@ fn main() -> ExitCode {
         Command::Catalog => "catalog",
         Command::Analyze { .. } => "analyze",
         Command::Report { .. } => "report",
+        Command::Compare { .. } => "compare",
     };
     match run(cli.command) {
         Ok(code) => code,
@@ -162,6 +182,16 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
         } => {
             let report = report::prepare(&db, snapshot, &group_by, &metric, &stats, worst_profile)?;
             Ok(write_envelope(&report.envelope(), 0))
+        }
+        Command::Compare {
+            db,
+            base,
+            head,
+            metric,
+            allow_incompatible,
+        } => {
+            let compare = compare::prepare(&db, base, head, &metric, allow_incompatible)?;
+            Ok(write_envelope(&compare.envelope(), 0))
         }
         Command::Analyze {
             root,

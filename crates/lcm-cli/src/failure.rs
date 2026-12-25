@@ -12,6 +12,8 @@ pub(crate) const EXIT_USAGE: u8 = 10;
 pub(crate) const EXIT_ANALYSIS: u8 = 20;
 /// 品質ゲート違反（`--require-complete`の未完了）。
 pub(crate) const EXIT_GATE: u8 = 30;
+/// ベーススナップショット不一致（FR-024）。
+pub(crate) const EXIT_BASE_MISMATCH: u8 = 32;
 /// 保存・出力エラー。
 pub(crate) const EXIT_OUTPUT: u8 = 40;
 
@@ -74,6 +76,28 @@ impl Failure {
             message,
             json!({"path": path.to_string_lossy(), "key": key}),
         )
+    }
+
+    /// `lcm compare` of snapshots written with different versions, without
+    /// `--allow-incompatible` (FR-024).
+    pub(crate) fn base_mismatch(
+        base: i64,
+        head: i64,
+        incompatibilities: &[lcm_core::Incompatibility],
+    ) -> Self {
+        Self {
+            exit: EXIT_BASE_MISMATCH,
+            code: "base_snapshot_mismatch",
+            message: format!(
+                "snapshots {base} and {head} differ in {} versions; --allow-incompatible compares them anyway",
+                incompatibilities.len()
+            ),
+            details: json!({
+                "base_snapshot_id": base,
+                "head_snapshot_id": head,
+                "incompatibilities": incompatibilities,
+            }),
+        }
     }
 
     pub(crate) fn storage(message: impl Into<String>, details: Value) -> Self {

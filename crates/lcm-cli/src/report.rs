@@ -18,7 +18,7 @@ use crate::failure::Failure;
 pub(crate) struct Prepared {
     stored: StoredSnapshot,
     level: GroupLevel,
-    ordinals: Vec<usize>,
+    files: Vec<(String, usize)>,
     aggregators: RefCell<Vec<Aggregator>>,
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn prepare(
         Aggregator::for_request(&request, &profiles).map_err(|e| aggregation_failure(e, db))?;
     Ok(Prepared {
         level: request.level,
-        ordinals: stored.ordinals_by_path().map_err(unreadable)?,
+        files: stored.files_by_path().map_err(unreadable)?,
         aggregators: RefCell::new(aggregators),
         stored,
     })
@@ -113,7 +113,7 @@ impl Serialize for Rows<'_> {
         let Prepared {
             stored,
             level,
-            ordinals,
+            files,
             aggregators,
         } = self.0;
         let mut aggregators = aggregators.borrow_mut();
@@ -124,7 +124,7 @@ impl Serialize for Rows<'_> {
         };
         let mut seq = s.serialize_seq(None)?;
         for pass in aggregators.chunks_mut(pass_len) {
-            for &ordinal in ordinals {
+            for &(_, ordinal) in files {
                 let file = stored.read_file(ordinal).map_err(S::Error::custom)?;
                 for aggregator in pass.iter_mut() {
                     aggregator.add_file(&file).map_err(S::Error::custom)?;
@@ -163,7 +163,7 @@ fn aggregation_failure(err: lcm_aggregate::Error, db: &Path) -> Failure {
     }
 }
 
-fn invalid(option: &str, value: &str) -> Failure {
+pub(crate) fn invalid(option: &str, value: &str) -> Failure {
     Failure::input(
         "invalid_report_option",
         format!("--{option}: unknown value `{value}`"),

@@ -301,6 +301,7 @@ dependencies = [
  "lcm-aggregate",
  "lcm-core",
  "lcm-cpp-bridge",
+ "lcm-diff",
  "lcm-storage",
  "rusqlite",
  "serde",
@@ -330,6 +331,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "lcm-diff"
+version = "0.1.0"
+dependencies = [
+ "lcm-core",
+ "serde_json",
 ]
 
 [[package]]

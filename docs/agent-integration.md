@@ -66,7 +66,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 `--help`と`--version`はエラーではなく、プレーンテキストで終了コード0。
 `details`のキーは`error.code`ごとに固定し、該当する値がないキーは`null`とする。
 stdoutへの書き込み自体が失敗した場合は終了40とし、第二の封筒は出さない（ADR-015）。
-結果を書き出し始めた後に、保存したスナップショットの読み戻しで失敗した場合（`analyze`の読み戻し、`lcm report`の集計中のSQLite読み出しの失敗やスナップショット内部の不整合）も同じく、終了40、stderrに1行、第二の封筒なしとする。結果を読み終えてから書き出すと出力量に比例したメモリが要るため（ADR-015）。利用側は終了40の出力を破棄する。書き出し前に分かる失敗（スナップショットを開けない、未知のmetric、`snapshot_not_found`等）は従来どおりエラー封筒になる。
+結果を書き出し始めた後に、保存したスナップショットの読み戻しで失敗した場合（`analyze`の読み戻し、`lcm report`の集計中・`lcm compare`の比較中のSQLite読み出しの失敗やスナップショット内部の不整合）も同じく、終了40、stderrに1行、第二の封筒なしとする。結果を読み終えてから書き出すと出力量に比例したメモリが要るため（ADR-015）。利用側は終了40の出力を破棄する。書き出し前に分かる失敗（スナップショットを開けない、未知のmetric、`snapshot_not_found`等）は従来どおりエラー封筒になる。
 
 | `error.code` | 終了 | `details`のキー | 原因 |
 |---|---|---|---|
@@ -87,10 +87,11 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。スナップショットは保存も出力もしない（ADR-006） |
-| `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある） |
+| `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`、`lcm compare`の`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある） |
 | `unsupported_aggregation` | 10 | `option`, `value` | G1が扱わない要求（`--group-by module`、median/p90/p95/top-N、G1の3分類以外または未実装のmetric。ADR-021） |
-| `snapshot_not_found` | 10 | `snapshot` | `lcm report`で指定したスナップショットID（またはDBの最後のもの）がDBにない。`snapshot`は指定したIDまたは`null` |
-| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
+| `snapshot_not_found` | 10 | `snapshot` | `lcm report`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`がDBにない。`snapshot`は指定したIDまたは`null` |
+| `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`で、二つのスナップショットのスキーマ版か、比べるmetricの値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`）、`metric_id`（式の版のとき。それ以外は`null`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
+| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
 ### 2.4 結果サイズ制御
 
@@ -144,6 +145,17 @@ canonicalキーが重複すれば、両方の行番号を示して失敗する�
 上限は入力文書と入力計画に対するもので、**結果メモリは有界化していない**。
 確定までファイル結果・診断を全件保持し、従来どおりJSON全体を組み立てる。
 SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入口とは別の実装単位。
+
+### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible]`
+
+同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。
+
+- `result.rows`は、値または可用性が変わったものと、片側にしかない値（`added`・`removed`）だけ。変わらない値は出さない。entityはID（関数・マクロ定義のID、ファイルはルート相対パス）で、値は（entityの種類、ID、metric、scope、build profile）で対応させる。ある構成が片側にしかなければ、その構成の値は`added`か`removed`になる。
+- 行の順は、パス、entityの種類（`file`、`function`、`macro`）、ID、metric、scope、構成の昇順で、出力はバイト単位で決定的。行はファイルごとに二つのスナップショットを読み合わせて書き出し、全体をメモリに持たない。
+- `delta_type`: `modified`（両側が利用可能で値が違う。`delta`は head−base）、`availability_changed`（可用性か理由が違う。`delta`はnull）、`added`（headだけ。`base_*`はnull）、`removed`（baseだけ。`head_*`はnull）。`base_value`・`head_value`は利用不可ならnull。可用性と理由は`base_availability`・`base_unavailable_reason`・`head_availability`・`head_unavailable_reason`、式の版は`base_formula_version`・`head_formula_version`。
+- 同じファイルに同じ名前の`added`と`removed`の関数があれば（関数のIDは開始位置を含むので、動いた関数は別のentityになる）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。移動・改名は推測しない。それ以外の行にこの二つのキーはない。
+- `source_range`はheadの範囲（`removed`ならbase）で、ファイルの値ではnull。`cache_status`は常に`none`。
+- 二つのスナップショットのスキーマ版か、比べるmetric（`--metric`がなければ両方に値のあるすべてのmetric）の式の版が違えば、終了32の`base_snapshot_mismatch`。`--allow-incompatible`があれば実行し、違いを`result.incompatibilities`と、`diagnostics`の警告`incompatible_base`（`path`などの位置はnull）に残す。片側にしかないmetric（構成を与えない解析のE/Dなど）は版の違いではなく、`added`・`removed`になる。ソースのハッシュや構成の違いは比較の対象そのもので、エラーにしない。`--base`・`--head`が同じでもよい（行は空）。
 
 ## 3. Skill
 

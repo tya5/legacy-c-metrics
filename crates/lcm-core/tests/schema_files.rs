@@ -37,3 +37,8 @@ fn report_schema_file_matches_type() {
 fn snapshot_schema_file_matches_type() {
     assert_schema_file::<lcm_core::Snapshot>("snapshot.schema.json");
 }
+
+#[test]
+fn compare_schema_file_matches_type() {
+    assert_schema_file::<lcm_core::Compare>("compare.schema.json");
+}

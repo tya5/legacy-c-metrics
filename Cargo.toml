@@ -4,6 +4,7 @@ members = [
     "crates/lcm-core",
     "crates/lcm-cli",
     "crates/lcm-cpp-bridge",
+    "crates/lcm-diff",
     "crates/lcm-storage",
 ]
 resolver = "2"

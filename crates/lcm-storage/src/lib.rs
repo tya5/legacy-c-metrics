@@ -795,18 +795,40 @@ impl StoredSnapshot {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// ファイルの入力順の番号を、パスの昇順（バイト順）に並べて返す。`lcm report`はこの順に
-    /// ファイルを読み、グループの行をパス順に確定させる。
-    pub fn ordinals_by_path(&self) -> Result<Vec<usize>, Error> {
-        let mut select = self
-            .connection
-            .prepare("SELECT ordinal FROM source_file WHERE snapshot_id = ?1 ORDER BY path")?;
-        let rows = select.query_map([self.snapshot_id], |row| row.get::<_, i64>(0))?;
-        rows.map(|ordinal| {
-            let ordinal = ordinal?;
-            usize::try_from(ordinal).map_err(|_| Error::Corrupt(format!("ordinal {ordinal}")))
+    /// （パス、ファイルの入力順の番号）を、パスの昇順（バイト順）に並べて返す。`lcm report`と
+    /// `lcm compare`はこの順にファイルを読み、行をパス順に確定させる。
+    pub fn files_by_path(&self) -> Result<Vec<(String, usize)>, Error> {
+        let mut select = self.connection.prepare(
+            "SELECT path, ordinal FROM source_file WHERE snapshot_id = ?1 ORDER BY path",
+        )?;
+        let rows = select.query_map([self.snapshot_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        rows.map(|row| {
+            let (path, ordinal) = row?;
+            let ordinal = usize::try_from(ordinal)
+                .map_err(|_| Error::Corrupt(format!("ordinal {ordinal}")))?;
+            Ok((path, ordinal))
         })
         .collect()
+    }
+
+    /// metricごとの、保存された値の式の版（`formula_version`）の集合。値を読み戻さず、
+    /// 全体をメモリに置かない（`lcm compare`の互換性の確認）。
+    pub fn formula_versions(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>, Error> {
+        let mut select = self.connection.prepare(
+            "SELECT metric_id, formula_version FROM metric_value WHERE snapshot_id = ?1 \
+             GROUP BY metric_id, formula_version",
+        )?;
+        let mut versions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        let mut rows = select.query([self.snapshot_id])?;
+        while let Some(row) = rows.next()? {
+            versions.entry(row.get(0)?).or_default().insert(row.get(1)?);
+        }
+        Ok(versions)
     }
 
     /// 入力順で`ordinal`番目のファイルの診断を、書いた順に返す。

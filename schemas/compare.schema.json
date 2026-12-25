@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Compare",
+  "description": "二つのスナップショットの比較結果。封筒の`result`。",
+  "type": "object",
+  "properties": {
+    "base_snapshot_id": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "head_snapshot_id": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "incompatibilities": {
+      "description": "互換でない点。`--allow-incompatible`で実行したときだけ空でなくなる\n（なければ`base_snapshot_mismatch`で終了する）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Incompatibility"
+      }
+    },
+    "rows": {
+      "description": "値または可用性が変わったものと、追加・削除。entityの安定順（パス、entityの種類、ID、\nmetric、scope、ビルド構成）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CompareRow"
+      }
+    }
+  },
+  "required": [
+    "base_snapshot_id",
+    "head_snapshot_id",
+    "incompatibilities",
+    "rows"
+  ],
+  "$defs": {
+    "Availability": {
+      "description": "FR-035。",
+      "type": "string",
+      "enum": [
+        "available",
+        "not_available",
+        "unknown",
+        "not_applicable"
+      ]
+    },
+    "CacheStatus": {
+      "description": "この比較は何もキャッシュしないので、常に`none`（差分解析仕様 §7）。",
+      "type": "string",
+      "enum": [
+        "none"
+      ]
+    },
+    "CompareRow": {
+      "type": "object",
+      "properties": {
+        "ambiguous": {
+          "description": "同じファイルに同じ名前の`added`と`removed`の関数があるとき`true`（それ以外は出さない）。",
+          "type": "boolean"
+        },
+        "base_availability": {
+          "description": "その側に値がないとき（`added`の`base_*`、`removed`の`head_*`）はnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Availability"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base_formula_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base_value": {
+          "description": "値が利用不可、またはその側にないときはnull。",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "build_profile_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cache_status": {
+          "$ref": "#/$defs/CacheStatus"
+        },
+        "candidates": {
+          "description": "`ambiguous`のとき、相手側（addedなら removed、removedならadded）の候補の関数ID。",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "delta": {
+          "description": "両側が数値のときhead−base。それ以外はnull。",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "delta_type": {
+          "$ref": "#/$defs/DeltaType"
+        },
+        "entity": {
+          "description": "値のentityの種類（`file`、`function`、`macro`）。",
+          "$ref": "#/$defs/EntityKind"
+        },
+        "entity_id": {
+          "description": "関数ID、マクロID、ファイルのパス。",
+          "type": "string"
+        },
+        "head_availability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Availability"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_formula_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "metric_id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "source": {
+          "description": "entityのあるファイルのルート相対パス。",
+          "type": "string"
+        },
+        "source_range": {
+          "description": "headの範囲。`removed`ならbaseの範囲。ファイルではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "symbol": {
+          "description": "関数名・マクロ名。ファイルではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "metric_id",
+        "scope",
+        "entity",
+        "source",
+        "symbol",
+        "entity_id",
+        "build_profile_id",
+        "base_value",
+        "head_value",
+        "delta",
+        "delta_type",
+        "base_availability",
+        "base_unavailable_reason",
+        "head_availability",
+        "head_unavailable_reason",
+        "base_formula_version",
+        "head_formula_version",
+        "source_range",
+        "cache_status"
+      ]
+    },
+    "DeltaType": {
+      "type": "string",
+      "enum": [
+        "modified",
+        "added",
+        "removed",
+        "availability_changed"
+      ]
+    },
+    "EntityKind": {
+      "description": "値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "file",
+            "function"
+          ]
+        },
+        {
+          "description": "ADR-026: マクロ定義。",
+          "type": "string",
+          "const": "macro"
+        }
+      ]
+    },
+    "Incompatibility": {
+      "description": "二つのスナップショットで違った版（FR-024）。",
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/IncompatibilityKind"
+        },
+        "metric_id": {
+          "description": "`formula_version`のとき、その式のmetric。スキーマ版ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "metric_id",
+        "base",
+        "head"
+      ]
+    },
+    "IncompatibilityKind": {
+      "type": "string",
+      "enum": [
+        "snapshot_schema_version",
+        "formula_version"
+      ]
+    },
+    "Scope": {
+      "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
+      "type": "string",
+      "enum": [
+        "S",
+        "P",
+        "M",
+        "E",
+        "D",
+        "I",
+        "C",
+        "EMB",
+        "EXT"
+      ]
+    },
+    "SourceRange": {
+      "description": "1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。",
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "UnavailableReason": {
+      "description": "ADR-006「可用性理由のenum」。",
+      "type": "string",
+      "enum": [
+        "missing_build_profile",
+        "missing_header",
+        "missing_sysroot",
+        "unsupported_compiler_flag",
+        "unsupported_language_extension",
+        "ambiguous_source_range",
+        "unproven_source_structure",
+        "unresolved_effective_structure",
+        "unmatched_function",
+        "frontend_error",
+        "analysis_limit_exceeded",
+        "missing_external_evidence",
+        "tool_not_installed",
+        "not_applicable",
+        "translation_unit_dependent"
+      ]
+    }
+  }
+}
