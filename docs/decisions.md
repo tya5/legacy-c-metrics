@@ -604,6 +604,7 @@ lwIP 2.2.1とFreeRTOS-Kernel 11.3.0の検証で、関数の64%・82%のSが`unpr
   - `--stats`の既定はsum,min,max,mean。`--stats`が効くのはfunction distributionの指標だけで、additiveの指標は常にsum、defined max/meanの指標は定義どおりの統計を出す。
   - `worst_profile`は、グループの各profile行に統計ごとに付ける。
   - G1は推定値を扱わないので、`evidence`は`measured_count`、`unknown_count`、`not_available_count`、`excluded_count`（not_applicableとmissing_build_profileの件数）とする。
+- 補足（2026-12-26、C15で見つかった二重計上の修正）: 同じ指標の値が一つのファイルの中で複数の粗さのentityにある場合（例: `PP_BRANCH_COUNT`・`PP_ELIF_COUNT`・`P_COMPLEXITY`・`PP_ACTIVE_BRANCH_COUNT`・`M_UNRESOLVED_EXPANSION_COUNT`はファイルと関数の両方。関数の値はファイルの値の部分集合）、`file`・`directory`・`repository`のグループにはそのファイルで最も粗いentityの値だけを入れる。ファイルの値があればファイルの値、なければ関数の値。マクロ定義の値は、ファイル・関数の値がない指標（マクロ定義だけの指標）のときだけ入れる（ADR-031）。`function`グループは関数の値、`macro`グループはマクロ定義の値だけを使う。
 - `--worst-profile`: E/D由来の指標について、グループと統計ごとに、値が最大のprofileを`worst_profile: {metric_id, stat, value, build_profile_id}`として行に付ける。同じ値ならprofileの指定順で先のものとする。その統計値がunavailableなprofileがあるグループでは、worst_profileもunavailableとする。
 
 ## ADR-022: 関数の同一性は本体の波括弧の物理位置で決める
