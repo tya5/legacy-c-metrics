@@ -766,3 +766,16 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
   - ネストの親: 呼び出しZの名前が、展開中のfunction-like呼び出しの実引数の範囲にあればその呼び出し（事前展開）、それ以外はZの名前トークンを含む展開（再走査）。深さは各ソース呼び出しから見た子孫の最大の段（`F(G(A))`のFは3）。
 - この決定に含めないもの: `M_EXPRESSION_CONTRIBUTION`と`M_STATEMENT_CONTRIBUTION`（どのClangノードを式・文と数えるかを、Eの`STATEMENT_COUNT`と一緒に決める。Issue #64）。
 - 補足（2026-12-26、C12の実装で決めた細部）: Nは正の整数とし、0・負数・数でない値は`usage_error`（終了10）。`lcm.toml`にジョブ数のキーは設けない（出力に影響しない実行時の設定で、スナップショットに記録する設定ではないため。ADR-023の対象外）。入力の順に依存する処理（ヘッダーの一致判定、翻訳単位の順で最初の理由、警告を残す最初の翻訳単位、マクロの参照集計、構成間のS/P一致の検査）は、結果をジョブの順に受け取る側だけで行い、ワーカーはエンジンを呼ぶだけとする。配布はまだ受け取っていない結果から2N個先までに限る。
+
+## ADR-030: 文数（`STATEMENT_COUNT`）とマクロの式・文の寄与
+
+### 決定（2026-12-26、Issue #64、ロードマップP1の残り）
+
+- 文の集合（「基本行・関数カウント」の`STATEMENT_COUNT`の一文を明確化する）: Cの文法上の文。数えるのは、宣言文（一つの宣言で1。`int a, b;`も1）、式文、`if`、`switch`、`while`、`do`、`for`、`goto`、`continue`、`break`、`return`、`asm`文。数えないのは、複合文`{ }`そのもの（中の文は数える）、空文`;`、ラベル・`case`・`default`そのもの（後ろの文は数える）、`else`。Clangでは、`Expr`でない`Stmt`のうち`CompoundStmt`・`NullStmt`・`LabelStmt`・`CaseStmt`・`DefaultStmt`・`AttributedStmt`を除いたものと、文の位置（複合文の直下、制御文・ラベルの本体）に置かれた`Expr`（式文）にあたる。
+- 値は関数ごとに付け、関数本体の中の文を数える。ファイル等は`lcm report`の和（`unique_source_additive`）で求める。
+- E（構成ごと）: その構成の関数の展開後ASTから数える。マクロから来た文も数える。可否は関数のE（ADR-016、ADR-024の一致規則）と同じ。
+- S（構成なし）: 展開前のトークンから、全条件アームの記述を数える（Sの原則）。マクロ呼び出しは展開せず、識別子・関数呼び出しとして読む。`CHECK(x);`は式文1、`;`のないマクロ呼び出しの行は文にならない。構造体・共用体・列挙の本体と初期化子の波括弧の中は文ではない。文法をたどれない範囲では`unknown/unproven_source_structure`。
+- `M_STATEMENT_CONTRIBUTION`（M/E、マクロ定義ごと、構成ごと）: その構成の関数のEの`STATEMENT_COUNT`に数えた文のうち、最初のトークンのspelling locationがその定義の置換リストの中にあるものの数。
+- `M_EXPRESSION_CONTRIBUTION`（M/E、マクロ定義ごと、構成ごと）: その構成の関数本体にある演算子の式のうち、演算子のトークンのspelling locationがその定義の置換リストの中にあるものの数。演算子の式とトークンは次のとおり: 単項演算子（`UnaryOperator`、演算子の位置）、二項・複合代入演算子（`BinaryOperator`、演算子の位置）、条件演算子（`?`の位置）、関数呼び出し（`CallExpr`、閉じ括弧の位置）、添字（`]`の位置）、メンバー参照（`.`・`->`の位置）、明示的なキャスト（`CStyleCastExpr`、開き括弧の位置）、`sizeof`・`_Alignof`（演算子の位置）。暗黙のキャストなどimplicitなノードは数えない。
+- 寄与の2つは`M_CONTROL_CONTRIBUTION`（ADR-029）と同じ規則による。関数の同一性ごとに一度数え、関数のEが`available`の翻訳単位から数える。翻訳単位で違えば`unknown/translation_unit_dependent`。可否も同じで、`lcm report`では`unsupported_aggregation`とする（Issue #62まで）。
+- この決定に含めないもの: 関数外（大域の初期化子など）の式と文、Halstead等の演算子・被演算子の数（P2）。
