@@ -707,3 +707,14 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
   - `exclude`したファイルは解析対象ではないので、そこに書かれた参照は数えず、そこにある関数の点も数えない。可否の規則（`missing_build_profile`、`not_applicable`、最初の利用不可の理由）は構成ごとの3値すべてに同じく適用する。関数の点は、その関数のEを決める翻訳単位（ADR-024）から取る。
 - 補足（2026-12-26、E14の実装で決めた細部）: マクロ定義の値は`scope`を`M`、`entity_kind`を`macro`とする。名前のない`#define`はエンティティにしない（`M_DEFINITION_COUNT`と同じ集合）。仮引数リストが閉じていない定義の`M_PARAMETER_COUNT`は`unknown/unproven_source_structure`。関数の点は、その翻訳単位で関数のEが`available`のときだけ数える。`--require-complete`（ADR-006）はマクロ定義の値も判定に含める。`lcm report`でマクロ定義にだけ値があるmetric（`M_REFERENCE_COUNT`、`M_PARAMETER_COUNT`）を指定すると`unsupported_aggregation`とする（Issue #62まで）。
 - この決定に含めないもの: `M_EXPANSION_TOKENS`、`M_EXPANSION_DEPTH`、`M_*_CONTRIBUTION`、`M_SOURCE_EXPANSION_RATIO`（次の決定で、展開ごとの帰属と一緒に決める）、`PP_UNDEFINED_MACRO_COUNT`、`M_REDEFINITION_COUNT`・`M_UNUSED_COUNT`等のP2指標。
+
+## ADR-027: 構成ごとのプリプロセッサ指標（`PP_ACTIVE_BRANCH_COUNT`、`PP_UNDEFINED_MACRO_COUNT`）
+
+### 決定（2026-12-26、ロードマップP1）
+
+- `PP_ACTIVE_BRANCH_COUNT`（P/E、構成ごと、ファイルと関数）: 条件グループのアーム（`#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`が始める範囲）のうち、その構成のどれかの翻訳単位で選ばれたアームの、異なる数（アームの開始ディレクティブの物理位置で数える）。選ばれなかったアームの中にあるグループは評価されないので、そのアームは数えない。include guardも`PP_BRANCH_COUNT`と同じく数える（Pの計数はADR-002の明確化で変えていない）。関数の値は関数の物理範囲（ADR-004）の中で始まるアームだけを数える（`PP_BRANCH_COUNT`の関数値と同じ範囲規則）。
+  - 翻訳単位やインクルードごとに選ばれ方が違っても、構成の中で一度でも選ばれたアームを数える（その構成で生きているコードの範囲を表す指標のため。ADR-024の一致規則は使わない）。
+  - 可否: その構成のどの翻訳単位もファイルを読まなければ`not_available/missing_build_profile`。ファイルを読んだ翻訳単位のどれかでプリプロセスが完了しなければ、翻訳単位の順で最初の理由で利用不可とする。関数が全翻訳単位で除外されたアームにあれば、その関数の値は`not_applicable`。
+- `PP_UNDEFINED_MACRO_COUNT`（P/M、構成ごと、ファイル）: そのファイルの`#if`/`#elif`の式のうち、その構成で評価された式に現れ、評価の時点でマクロとして定義されていなかった識別子（Cの規則で0として評価されるもの）の、異なる名前の数。`defined`の被演算子と`__has_`で始まる組み込み演算子は含めない（`PP_DEPENDENCY_COUNT`と同じ除外）。翻訳単位をまたいで名前の和集合を取る。可否は`PP_ACTIVE_BRANCH_COUNT`と同じ。
+  - 展開の中で未定義の識別子（関数名かもしれない）は、マクロとして使われたかを決められないので数えない。
+- `lcm report`の集計は、各metricの集約区分（カタログ）に対する既存の扱い（ADR-021）に従う。
