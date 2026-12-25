@@ -112,7 +112,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
 fn snapshot() -> Snapshot {
     let function = FunctionSnapshot {
         id: "f-id".into(),
-        name: "f".into(),
+        name: Some("f".into()),
         effective_name: None,
         origin: FunctionOrigin::Source,
         source_range: SourceRange {
@@ -315,7 +315,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -336,7 +336,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 8,
+            supported: 9,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -351,6 +351,18 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
 }
 
 /// ADR-017/ADR-015: 書き込みの途中で失敗したら、何も残らない（原子的公開）。
+/// 契約: ADR-025 R3。アームごとに名前が違う関数は名前なしで保存され、そのまま読み戻される。
+#[test]
+fn a_function_without_a_name_reads_back_without_one() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    snapshot.files[0].functions[0].name = None;
+    let id = save_snapshot(&temp.0, &snapshot).unwrap();
+    let (_, loaded) = load_snapshot(&temp.0, Some(id)).unwrap();
+    assert_eq!(loaded.files[0].functions[0].name, None);
+    assert_eq!(loaded, snapshot);
+}
+
 #[test]
 fn a_failed_write_leaves_no_snapshot_behind() {
     let temp = TempDb::new();
@@ -398,7 +410,7 @@ fn profile_records_and_function_origin_are_stored() {
     ];
     a.functions.push(FunctionSnapshot {
         id: "only".into(),
-        name: "generated".into(),
+        name: Some("generated".into()),
         effective_name: None,
         origin: FunctionOrigin::EffectiveOnly,
         source_range: SourceRange {
@@ -526,7 +538,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -828,7 +840,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 8
+            supported: 9
         })
     ));
     let version: i64 = temp

@@ -21,7 +21,11 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   in each arm and a common `}`: two functions, [9,1]–[14,1] (LOC 6, no
   parameter) and [11,1]–[14,1] (LOC 4, one parameter), both with the path of
   the `}` (none). Lines 16–22 split one header over two arms of a group
-  inside the parameter list: still no unique range (ADR-025 R3). The final
+  inside the parameter list: one `{`, so one function `split`, [16,1]–[22,16]
+  (LOC 7), whose name is `split` in both arms and whose parameter count is
+  unknown (`ambiguous_source_range`: a group is inside the list, ADR-025 R3).
+  Its ID signature is `int split ( int x long x )`, the tokens of both arms.
+  The final
   no-else choice has an implicit empty alternate: where the arm opens the
   `if` block, the last `}` closes it and the function is open at the end of the
   file, which no translation unit allows. That combination is dropped, so
@@ -54,10 +58,15 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   adds a brace in both arms, with different roles (compound/initializer), and
   the same trailing opener context. At line 38 a 65th state is needed. `kept`
   on line 1 and the 73 physical lines remain; no later function is inferred.
-- `equivalent_headers.c`: seven choices change the spelling's physical
-  positions but never the `const` tokens. The split declaration at lines
-  1–37 remains ambiguous, without triggering the limit. Only `kept` on line
-  38 is certain: `alternate` starts in two places (lines 40 and 42).
+- `equivalent_headers.c` (ADR-025 R3): seven choices change the spelling's
+  physical positions but never the `const` tokens. Every arm's head is a
+  function head (`int const… f(void)`) with the same name and parameters, so
+  the declaration at lines 1–37 is one function from line 1, the first token
+  of any head, to the `}` (LOC 37); it triggers no state limit. Its ID
+  signature has the 14 `const` of the seven choices, both arms of each, in
+  order of appearance. `kept` is line 38 and `alternate` (the two arms of
+  lines 39–43 share one `{`) is [40,1]–[44,20] (LOC 5), the first token being
+  the one on line 40. No diagnostic.
 - `macro_recovery.c`: the unmatched `)` on line 2 needs expansion to pair;
   the explicit `{…}` balances independently. `ok` is [3,1]–[3,26] (one line).
   An unclosed recovery block on lines 4–5 cannot prove another definition.
@@ -93,22 +102,55 @@ order: `analysis_limit_exceeded` (state limit), `ambiguous_source_range`
 enum has no declarator reason and ADR-006 forbids calling standard C an
 extension). `state_limit.c` stops at the state limit (the recorded `kept` stays
 certain); `macro_boundary.c` loses `macro_header` (line 5) first;
-`ambiguous.c` loses `split` (line 16) first; `unsupported.c` loses
+`ambiguous.c` loses `implicit_alternative`'s arm (line 26) first; `unsupported.c` loses
 the candidate on line 5 first; `first_loss.c` has an unsupported declarator on
 line 1 before an ambiguous arm on line 3 (the `)` of `int bad(void));` closes
 nothing, as in `stray_paren.c`), so the reason is
 `unproven_source_structure`. Directives: 11/29, 0/8, 2/5 respectively; the
 recorded functions without an unproven S are all certain (S 1, R 1).
 
-- `leading_word.c` (ADR-001, leading identifiers): `WORD_A` on line 2 is only
-  in the `#ifndef SKIP` group that closes on line 3, and both paths reach the
-  same `{` with the same rest of the head, so `found` starts at line 4 (the
-  common head, one line: LOC 1), as does `common` (lines 18–20, LOC 3; the
-  `WORD_B` of lines 15–17 is not part of it). The word is not counted in
-  FUNCTION_LOC. Counter-examples stay `ambiguous_source_range` with no record:
-  `not_word` (the arm adds `static`, a specifier, lines 5–8) and `type_arms`
-  (the arms differ in the return type, lines 9–14). Directives: 9 over 20
-  SLOC.
+- `leading_word.c` (ADR-001 leading words, kept by ADR-025 R3; derived by
+  hand): where the heads of the arms differ only by plain identifiers (no
+  specifier, no parenthesis) that sit in a group closed before the rest of the
+  head, and the rest is the same, the function starts at the common rest and
+  the signature is that range. `found`: `WORD_A` (line 2) is in the group of
+  lines 1–3, so the function is [4,1]–[4,29] (LOC 1), signature `int found (
+  void )`. `common`: `WORD_B` (line 16) likewise, [18,1]–[20,1] (LOC 3, one
+  parameter), `int common ( int a )`. `packed_after` is the form of lwIP
+  `lwip_init`: `PACK_END` (line 23) follows a `;` inside the group of lines
+  21–24, and lines 25–27 are a group with only a directive; the function is
+  [28,1]–[28,35] (LOC 1), `void packed_after ( void )`, not the range from line
+  23. The other forms use R3's first token of any head: `not_word`: `static`
+  (line 6) is a specifier, so it is a head by itself, [6,1]–[8,32] (LOC 3),
+  `static int not_word ( void )`; `type_arms`: the arms differ in the return
+  type, `long` and `int`, [10,1]–[14,29] (LOC 5), `long int type_arms ( void
+  )`. All five names agree across the arms, so there is no warning and no
+  ambiguous range. Directives: 14 over 28 SLOC. The file's aggregates: 5
+  functions, S 5 (total), maximum 1, mean 1; maximum LOC 5, mean 2.6.
+
+- `heads.c` (ADR-025 R3 and R4, by hand): `before` (line 1) and `after` (line
+  41) are independent one-line functions. Lines 2–10: `static void *` is common;
+  the arms give `first_name(int a)` and `second_name(long a, int b)` before the
+  same `{`. It is one function from line 2 to the `}` of line 10 (LOC 9) with no
+  name (the names differ) and the warning `function_name_varies` over
+  [2,1]–[10,1] naming both; the lists differ, so PARAMETER_COUNT is unknown
+  (`ambiguous_source_range`); the signature is `static void * first_name ( int
+  a ) second_name ( long a , int b )`; S is 1 (`return`). The warning does not
+  make the file partial. `kept_name`, lines 11–17: the `static` of line 12 is in
+  one arm only (`static int kept_name(void)` or `int kept_name(void)`): the
+  name is kept, the parameter count is 0 (both lists are `void`), the function
+  starts at the `static` (line 12, LOC 6), signature `static int kept_name (
+  void )`. `list_fork`, lines 18–27: a group is inside the parameter list (`int
+  a, int b` or `int a`), so the name is kept and the parameter count is
+  unknown; LOC 10; the signature is the tokens of both arms, `int list_fork (
+  int a , int b int a )`. `whole`, lines 28–35: both arms are whole heads of the
+  same name with different lists: it starts at the first head (line 29), LOC 7,
+  parameter count unknown, signature `int whole ( int a ) int whole ( int a ,
+  int b )`. `after_macro`, lines 36–40: the call `MEMPOOL_DECLARE(pool, 4)`,
+  which is not separated from the head by `;` or `}`, is part of the
+  declaration: the function starts on line 36 (LOC 5), has no parameter, and
+  its signature is `MEMPOOL_DECLARE ( pool , 4 ) int after_macro ( void )`. Every
+  function's S is 1 and the file is complete.
 
 - `pairs_do_while.c` (ADR-025 R2, pattern A): the `do {` of line 4 and the
   `} while` of line 8 are in two groups of the same condition. Of the four

@@ -63,7 +63,7 @@ fn explicit_list_uses_root_not_document_parent_and_keeps_existing_projection_byt
         assert!(listed.stdout.ends_with(b"}\n"), "{listed:?}");
         assert_eq!(listed.stdout, legacy.stdout, "{legacy:?}");
         assert_eq!(result["status"], expected_status);
-        assert_eq!(result["result"]["snapshot_schema_version"], 12);
+        assert_eq!(result["result"]["snapshot_schema_version"], 13);
         assert_eq!(result["result"]["files"][0]["path"], "z 日本.h");
         assert_eq!(result["result"]["files"][1]["path"], "a.c");
         tree.write("root/a.c", b"int second(void) { return 0; }");

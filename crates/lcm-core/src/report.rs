@@ -62,7 +62,8 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct GroupFunction {
     pub id: String,
-    pub name: String,
+    /// null: the function's heads name it differently (ADR-025 R3).
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]

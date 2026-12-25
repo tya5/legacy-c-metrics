@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -366,6 +366,15 @@ fn upgrade(connection: &Connection, create: bool) -> Result<(), Error> {
     if found == SCHEMA_VERSION {
         return Ok(());
     }
+    // Rebuilding a table that others refer to (版8) needs the foreign keys off
+    // for the transaction; they are checked before it commits.
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let migrated = migrate(connection, found);
+    connection.pragma_update(None, "foreign_keys", true)?;
+    migrated
+}
+
+fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     connection.execute_batch("BEGIN IMMEDIATE")?;
     if found < 1 {
         migrate_to_1(connection)?;
@@ -391,6 +400,14 @@ fn upgrade(connection: &Connection, create: bool) -> Result<(), Error> {
     if found < 8 {
         migrate_to_8(connection)?;
     }
+    if found < 9 {
+        migrate_to_9(connection)?;
+    }
+    let mut check = connection.prepare("PRAGMA foreign_key_check")?;
+    if check.query([])?.next()?.is_some() {
+        return Err(Error::Corrupt("a migration broke a foreign key".into()));
+    }
+    drop(check);
     connection.execute_batch("COMMIT")?;
     Ok(())
 }
@@ -625,6 +642,39 @@ fn migrate_to_8(connection: &Connection) -> Result<(), Error> {
             UNIQUE (source_file_id, build_profile_id, line, column, target, target_kind)
         );
         PRAGMA user_version = 8;
+        ",
+    )?;
+    Ok(())
+}
+
+/// ADR-025 R3 版9: 関数の`name`がnull可になる（アームごとに名前が違う関数）。SQLiteは列の
+/// NOT NULLを外せないので、表を作り直す。`id`は保ち、`metric_value`からの参照は
+/// コミットの前に確かめる（`upgrade`）。
+fn migrate_to_9(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE function_record_v9 (
+            id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            ordinal INTEGER NOT NULL,
+            function_id TEXT NOT NULL,
+            name TEXT,
+            start_line INTEGER NOT NULL,
+            start_column INTEGER NOT NULL,
+            end_line INTEGER NOT NULL,
+            end_column INTEGER NOT NULL,
+            origin TEXT NOT NULL DEFAULT 'source',
+            effective_name TEXT,
+            UNIQUE (source_file_id, ordinal)
+        );
+        INSERT INTO function_record_v9 (id, source_file_id, ordinal, function_id, name, start_line,
+            start_column, end_line, end_column, origin, effective_name)
+        SELECT id, source_file_id, ordinal, function_id, name, start_line, start_column,
+            end_line, end_column, origin, effective_name
+        FROM function_record;
+        DROP TABLE function_record;
+        ALTER TABLE function_record_v9 RENAME TO function_record;
+        PRAGMA user_version = 9;
         ",
     )?;
     Ok(())

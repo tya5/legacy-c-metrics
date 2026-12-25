@@ -415,7 +415,7 @@ fn different_versions_are_a_mismatch_unless_allowed() {
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         envelope["error"]["details"]["incompatibilities"],
-        json!([{"kind": "snapshot_schema_version", "metric_id": null, "base": "10", "head": "12"}])
+        json!([{"kind": "snapshot_schema_version", "metric_id": null, "base": "10", "head": "13"}])
     );
 }
 

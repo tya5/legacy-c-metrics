@@ -129,7 +129,11 @@
           "type": "string"
         },
         "name": {
-          "type": "string"
+          "description": "null: the function's heads name it differently (ADR-025 R3).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

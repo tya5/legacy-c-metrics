@@ -175,7 +175,7 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
 struct Feed<'a> {
     value: &'a MetricValue,
     /// The function (ordinal in the file, id, name) of a function value.
-    function: Option<(usize, &'a str, &'a str)>,
+    function: Option<(usize, &'a str, Option<&'a str>)>,
     /// The macro definition (ordinal in the file, id, name) of a macro value.
     definition: Option<(usize, &'a str, &'a str)>,
 }
@@ -404,7 +404,7 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
                 if value.metric_id == plan.source && value.entity_kind == EntityKind::Function {
                     feeds.push(Feed {
                         value,
-                        function: Some((ordinal, function.id.as_str(), function.name.as_str())),
+                        function: Some((ordinal, function.id.as_str(), function.name.as_deref())),
                         definition: None,
                     });
                 }
@@ -470,7 +470,7 @@ fn keys(level: GroupLevel, file: &FileSnapshot, feed: &Feed) -> Vec<KeyedGroup> 
                     Key::Function(path.clone(), ordinal),
                     Some(GroupFunction {
                         id: id.to_owned(),
-                        name: name.to_owned(),
+                        name: name.map(str::to_owned),
                     }),
                     None,
                 )]

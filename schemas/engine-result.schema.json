@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 23
+      "const": 24
     },
     "values": {
       "type": "array",
@@ -77,6 +77,7 @@
       "type": "string",
       "enum": [
         "ambiguous_source_range",
+        "function_name_varies",
         "unsupported_source_function_declarator",
         "source_structure_state_limit",
         "source_complexity_unproven_syntax",
@@ -285,7 +286,11 @@
           "minItems": 2
         },
         "name": {
-          "type": "string"
+          "description": "ADR-025 R3: `None` when the heads that meet at the body's `{` name the\nfunction differently.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "nesting_depth": {
           "$ref": "#/$defs/Measurement"
@@ -294,9 +299,8 @@
           "$ref": "#/$defs/Measurement"
         },
         "parameter_count": {
-          "description": "PARAMETER_COUNT is proven by the declarator, not by the body scan.",
-          "type": "integer",
-          "format": "int64"
+          "description": "PARAMETER_COUNT is proven by the declarator, not by the body scan; it is\nunknown when the heads give different lists (ADR-025 R3).",
+          "$ref": "#/$defs/Measurement"
         },
         "pp_branch_count": {
           "description": "The conditional directives physically inside the function's range\n(ADR-004); the same scan as the file's P metrics.",
@@ -336,7 +340,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "name",
         "signature",
         "condition_path",
         "source_range",

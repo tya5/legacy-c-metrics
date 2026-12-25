@@ -36,7 +36,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 12
+      "const": 13
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -236,7 +236,11 @@
           "type": "string"
         },
         "name": {
-          "type": "string"
+          "description": "ファイル上の名前。アームごとに頭が違い名前も違う関数ではnull（ADR-025 R3）。",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "origin": {
           "$ref": "#/$defs/FunctionOrigin"

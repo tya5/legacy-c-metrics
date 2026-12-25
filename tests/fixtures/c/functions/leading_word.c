@@ -18,3 +18,11 @@ WORD_B
 int common(int a) {
   return a;
 }
+#ifndef SKIP_PACK
+struct packed { int a; };
+PACK_END
+#endif
+#if CHECK
+#error "bad"
+#endif
+void packed_after(void) { return; }

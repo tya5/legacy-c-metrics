@@ -152,7 +152,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             values: vec![metric(EntityKind::File, path, Availability::Available)],
             functions: vec![FunctionSnapshot {
                 id: format!("{path}#f"),
-                name: "f".into(),
+                name: Some("f".into()),
                 effective_name: None,
                 origin: FunctionOrigin::Source,
                 source_range: SourceRange {

@@ -541,7 +541,7 @@ fn profile_effective_complexity_golden() {
                 .effective_names
                 .iter()
                 .find(|(i, _)| *i == index)
-                .map_or(source.name.as_str(), |(_, name)| name);
+                .map_or(source.name.as_deref().unwrap(), |(_, name)| name);
             assert_eq!(
                 function.name.as_deref(),
                 corresponds.then_some(expected),

@@ -463,7 +463,7 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
                         value("E_COMPLEXITY", Scope::E, &id, Some("b"), k as i64 + 2),
                     ],
                     id,
-                    name: format!("f{k}"),
+                    name: Some(format!("f{k}")),
                     effective_name: None,
                     origin: FunctionOrigin::Source,
                     source_range: SourceRange {

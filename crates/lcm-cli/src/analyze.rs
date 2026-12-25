@@ -12,10 +12,10 @@ use lcm_core::{
     UnavailableReason,
 };
 use lcm_cpp_bridge::{
-    ABI_VERSION, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
-    EngineFunction, EngineMacro, MacroPoints, Measurement, ProfileAnalysis, ProfileDiagnostic,
-    ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus, Severity,
-    SourceOnlyResult, WrittenBraces,
+    ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
+    EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro, MacroPoints, Measurement,
+    ProfileAnalysis, ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult,
+    ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
 };
 use lcm_storage::SnapshotWriter;
 
@@ -1268,13 +1268,7 @@ fn project_source_with(
                 (Scope::S, "S_CONDITION_COUNT", function.s_condition_count),
                 (Scope::S, "NESTING_DEPTH", function.nesting_depth),
                 (Scope::S, "RETURN_COUNT", function.return_count),
-                (
-                    Scope::S,
-                    "PARAMETER_COUNT",
-                    Measurement::Available {
-                        value: function.parameter_count,
-                    },
-                ),
+                (Scope::S, "PARAMETER_COUNT", function.parameter_count),
                 (Scope::S, "STATEMENT_COUNT", function.statement_count),
                 (Scope::P, "PP_BRANCH_COUNT", function.pp_branch_count),
                 (Scope::P, "PP_ELIF_COUNT", function.pp_elif_count),
@@ -1352,7 +1346,7 @@ fn project_source_with(
                 push_profile_statistics(&mut values, &id)?;
             }
             let effective_name = match effective_name(&names) {
-                Ok(name) => name.filter(|&name| name != function.name),
+                Ok(name) => name.filter(|&name| Some(name) != function.name.as_deref()),
                 Err(()) => {
                     name_diagnostics.push(inconsistent_names(&relative, range, &names));
                     None
@@ -1465,6 +1459,12 @@ fn project_source_with(
         &mut dependent_diagnostics,
     )?);
 
+    // A function that several names are given to (ADR-025 R3) is measured as
+    // any other: the warning does not make the file partial.
+    let partial = result
+        .diagnostics
+        .iter()
+        .any(|d| d.code != DiagnosticCode::FunctionNameVaries);
     let mut diagnostics: Vec<Diagnostic> = result
         .diagnostics
         .into_iter()
@@ -1478,10 +1478,10 @@ fn project_source_with(
             location: None,
         })
         .collect();
-    let mut analysis_status = if diagnostics.is_empty() {
-        AnalysisStatus::Complete
-    } else {
+    let mut analysis_status = if partial {
         AnalysisStatus::Partial
+    } else {
+        AnalysisStatus::Complete
     };
     let mut file_profiles = Vec::with_capacity(runs.len());
     for run in runs {
@@ -1996,7 +1996,7 @@ fn effective_only_functions(
                         None,
                     )?,
                     id,
-                    name: function.name.clone(),
+                    name: Some(function.name.clone()),
                     effective_name: None,
                     origin: FunctionOrigin::EffectiveOnly,
                     source_range: function.source_range,
@@ -2025,7 +2025,7 @@ fn effective_only_functions(
                 Ok(FunctionSnapshot {
                     values: effective_values(&id, profile_id, effect, None)?,
                     id,
-                    name: record.name.clone(),
+                    name: Some(record.name.clone()),
                     effective_name: None,
                     origin: FunctionOrigin::EffectiveOnly,
                     source_range: record.source_range,
@@ -2097,7 +2097,7 @@ fn effective_only_functions(
                 Ok(FunctionSnapshot {
                     values,
                     id,
-                    name: name.to_owned(),
+                    name: Some(name.to_owned()),
                     effective_name: None,
                     origin: FunctionOrigin::EffectiveOnly,
                     // As written in the first profile it appears in.
@@ -2368,7 +2368,10 @@ fn check_complexity_terms(function: &EngineFunction) -> Result<(), AnalyzeError>
     {
         return Err(AnalyzeError::Analysis(format!(
             "engine S_COMPLEXITY {total} is not 1 + {branches} + {loops} + {conditions} for {}",
-            function.name
+            function
+                .name
+                .as_deref()
+                .unwrap_or("a function with several names")
         )));
     }
     Ok(())

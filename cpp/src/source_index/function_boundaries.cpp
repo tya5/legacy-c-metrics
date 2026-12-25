@@ -111,6 +111,11 @@ public:
           return std::nullopt;
         i += 2;
       } else if (!isSpecifier(token.spelling) && next(i, tok::l_paren)) {
+        const size_t close = parenEnd(i + 1);
+        if (leadingCall(close)) {
+          i = close + 1; // ADR-025 R4: a macro call before the head
+          continue;
+        }
         name = i;
       } else {
         ++i;
@@ -168,6 +173,17 @@ public:
         ++count;
     }
     return count - (at(end - 1).kind == tok::ellipsis ? 1 : 0);
+  }
+
+  // The tokens between the parentheses of the parameters of `name`.
+  std::string parameterList(size_t name) const {
+    std::string list;
+    for (size_t i = name + 2; i < parenEnd(name + 1); ++i) {
+      if (!list.empty())
+        list += ' ';
+      list += at(i).spelling.str();
+    }
+    return list;
   }
 
   // `extern "C"`: a linkage specification, not a function head (ADR-025 R1).
@@ -253,6 +269,25 @@ public:
   const SourceToken &at(size_t i) const { return tokens[header[i]]; }
 
 private:
+  // ADR-025 R4: `NAME(...)` closed at `close` is a macro call that precedes
+  // the head, not the head's name, when what follows it is a declaration
+  // word and a function name with its parameters comes later (`F(x) int g()`,
+  // not `f(a, b) int a;` or `f(void) ATTRIBUTE(x)`).
+  bool leadingCall(size_t close) const {
+    if (close + 1 >= header.size())
+      return false;
+    const auto &after = at(close + 1);
+    if (after.kind != tok::raw_identifier || isControlWord(after.spelling))
+      return false;
+    if (!isSpecifier(after.spelling) &&
+        !(isName(after) && !next(close + 1, tok::l_paren)))
+      return false;
+    for (size_t i = close + 2; i + 1 < header.size(); ++i)
+      if (isName(at(i)) && at(i + 1).kind == tok::l_paren)
+        return true;
+    return false;
+  }
+
   bool next(size_t i, tok::TokenKind kind) const {
     return i + 1 < header.size() && at(i + 1).kind == kind;
   }
@@ -404,7 +439,15 @@ struct State {
   OpenerContext context = OpenerContext::Plain;
   Header header;
   Path headerPath;
+  // The head began before a conditional group that closed inside it, or in
+  // another arm than the one that now holds the rest of it (ADR-025 R3).
   bool splitHeader = false;
+  // A conditional group was inside the parameter list: the rest of the list is
+  // kept, not the arms' own lists (ADR-025 R3).
+  bool parameterFork = false;
+  // The head cannot be proven: an aggregate that is not at the top level, or a
+  // delimiter that does not match.
+  bool brokenHeader = false;
   bool initializer = false;
   std::optional<size_t> body;
   std::optional<size_t> recoveryStart;
@@ -415,6 +458,8 @@ struct State {
     header.clear();
     headerPath.clear();
     splitHeader = false;
+    parameterFork = false;
+    brokenHeader = false;
     initializer = false;
     context = OpenerContext::Plain;
   }
@@ -432,22 +477,30 @@ struct Choice {
 
 // A body `{` that follows a function-shaped head. Each `}` that closes it in
 // a state that stays makes one source function: the (`{`, `}`) pair (ADR-025).
+// Every state that reaches the `{` brings its own head (ADR-025 R3).
 struct Candidate {
   size_t start;
   size_t open;
-  std::string name;
-  std::optional<size_t> nameToken;
-  std::string signature;
   bool ambiguous = false;
   bool omitted = false;
   // The scan already reported it as open at the end of the file.
   bool reported = false;
-  int64_t parameters = 0;
-  // The declaration head the name, parameters and start come from, and
-  // whether its first token lies in an earlier, closed conditional group (the
-  // start is then unknown until every head meeting this `{` is compared).
-  Header header;
-  bool splitStart = false;
+  // The heads that meet at the `{`, and whether a conditional group was inside
+  // a parameter list.
+  std::vector<Header> heads;
+  // Per head: it began in another arm than the one that holds its end, or
+  // before a conditional group that closed inside it. Only `describe` reads it.
+  std::vector<bool> headSpread;
+  bool parameterFork = false;
+  // Some head is spread over conditional arms: it began in another arm than
+  // the one that holds its end.
+  bool spread = false;
+  // Set by `describe`, once all the heads are known.
+  std::vector<std::string> names; // distinct, in order of appearance
+  std::optional<size_t> nameToken;
+  std::string signature;
+  std::optional<int64_t> parameters;
+  bool described = false;
 };
 
 // A bound on distinct structural states, not on source arms or configurations.
@@ -513,6 +566,8 @@ private:
       prior.splitHeader |= incoming.splitHeader ||
                            prior.header != incoming.header ||
                            prior.headerPath != incoming.headerPath;
+      prior.parameterFork |= incoming.parameterFork;
+      prior.brokenHeader |= incoming.brokenHeader;
       if (!incoming.header.empty() &&
           incoming.header.front() < prior.header.front()) {
         prior.header = std::move(incoming.header);
@@ -601,8 +656,10 @@ private:
           const auto fork = std::lower_bound(exit.header.begin(),
                                              exit.header.end(), choice.start);
           Header prefix(exit.header.begin(), fork);
-          if (Declaration(tokens, prefix).definitionCandidate())
+          if (Declaration(tokens, prefix).definitionCandidate()) {
             exit.header = std::move(prefix);
+            exit.parameterFork = true;
+          }
         }
       }
       addState(merged, std::move(exit));
@@ -781,7 +838,7 @@ private:
         if (state.header.empty())
           state.headerPath = path;
         state.header.push_back(i);
-        state.splitHeader |= !atTopLevel;
+        state.brokenHeader |= !atTopLevel;
       }
     } else {
       brace = innerBrace(state);
@@ -807,7 +864,7 @@ private:
         if (state.body)
           candidates[*state.body].ambiguous = true;
         else if (!state.header.empty())
-          state.splitHeader = true;
+          state.brokenHeader = true;
         return;
       }
       state.frames.pop_back();
@@ -843,28 +900,9 @@ private:
     return true;
   }
 
-  // The name, parameters and signature of an unambiguous head.
-  void describe(Candidate &body, const Header &header) const {
-    body.name.clear();
-    body.nameToken.reset();
-    body.signature.clear();
-    body.parameters = 0;
-    const Declaration declaration(tokens, header);
-    if (auto name = declaration.supportedName()) {
-      body.nameToken = header[*name];
-      body.name = tokens[*body.nameToken].spelling.str();
-      body.parameters = declaration.parameterCount(*name);
-      for (size_t token : header) {
-        if (!body.signature.empty())
-          body.signature += ' ';
-        body.signature += tokens[token].spelling.str();
-      }
-    }
-  }
-
-  // ADR-001: `longer` is `shorter` preceded only by plain identifiers (no
-  // parentheses or symbols, not specifiers), e.g. a macro word that closes a
-  // preceding construct. The rest of the head is identical.
+  // ADR-001 (kept by ADR-025 R3): `longer` is `shorter` preceded only by plain
+  // identifiers (no parentheses or symbols, not specifiers), e.g. a macro word
+  // that closes a preceding construct. The rest of the head is identical.
   bool leadingWords(const Header &longer, const Header &shorter) const {
     if (longer.size() <= shorter.size())
       return false;
@@ -881,44 +919,123 @@ private:
     return true;
   }
 
-  // Another state reaches the same `{` with a different head. The start is
-  // still unique when the heads differ only by leading words that sit in a
-  // conditional group closed before the rest of the head: the declaration
-  // then starts at the common head.
-  bool reconcile(Candidate &body, const State &state, bool split) {
-    if (body.ambiguous)
-      return false;
-    if (state.splitHeader && !body.splitStart &&
-        leadingWords(state.header, body.header))
-      return true;
-    if (body.splitStart && !split && leadingWords(body.header, state.header)) {
-      body.start = state.header.front();
-      body.header = state.header;
-      body.splitStart = false;
-      describe(body, body.header);
-      return true;
+  // The heads differ only by leading words that sit in a conditional group
+  // closed before the rest of the head, and the rest is the same in every
+  // arm: the function starts at the common head (ADR-001, ADR-025 R3).
+  std::optional<size_t> commonHead(const Candidate &body) const {
+    if (body.heads.size() < 2 || body.parameterFork)
+      return std::nullopt;
+    for (size_t base = 0; base < body.heads.size(); ++base) {
+      if (body.headSpread[base])
+        continue;
+      bool all = true;
+      for (size_t other = 0; other < body.heads.size() && all; ++other)
+        all = other == base ||
+              (body.headSpread[other] &&
+               leadingWords(body.heads[other], body.heads[base]));
+      if (all)
+        return base;
     }
-    return false;
+    return std::nullopt;
+  }
+
+  // ADR-025 R3: the heads that meet at one `{` are one function. It starts at
+  // the first token of any head; its name is the heads' name when they agree;
+  // its parameters are known when every head has the same list and no
+  // conditional group is inside it; its signature is the tokens of all the
+  // heads, without directives, in order of appearance.
+  // The exception of ADR-001 comes first: see `commonHead`.
+  void describe(Candidate &body) {
+    if (body.described)
+      return;
+    body.described = true;
+    if (const auto common = commonHead(body)) {
+      const Header head = body.heads[*common];
+      body.heads = {head};
+      body.start = head.front();
+      body.spread = false;
+    }
+    std::sort(body.heads.begin(), body.heads.end());
+    struct Found {
+      size_t nameToken;
+      int64_t parameters;
+      std::string list;
+    };
+    std::vector<Found> found;
+    for (const auto &header : body.heads) {
+      const Declaration declaration(tokens, header);
+      const auto name = declaration.supportedName();
+      if (!name) {
+        // One head that is not a supported definition head stays an
+        // unsupported declarator; among several, no head can be preferred.
+        if (body.heads.size() > 1)
+          body.ambiguous = true;
+        return;
+      }
+      found.push_back({header[*name], declaration.parameterCount(*name),
+                       declaration.parameterList(*name)});
+    }
+    body.nameToken = found.front().nameToken;
+    for (const auto &each : found) {
+      const auto name = tokens[each.nameToken].spelling.str();
+      if (std::find(body.names.begin(), body.names.end(), name) ==
+          body.names.end())
+        body.names.push_back(name);
+    }
+    const bool sameList = std::all_of(
+        found.begin(), found.end(),
+        [&](const Found &each) { return each.list == found.front().list; });
+    if (sameList && !body.parameterFork)
+      body.parameters = found.front().parameters;
+    std::vector<size_t> signature;
+    for (const auto &header : body.heads)
+      signature.insert(signature.end(), header.begin(), header.end());
+    if (body.parameterFork || body.spread || body.heads.size() > 1) {
+      // A head over several arms is kept as one state (and one header) per
+      // spelling, so the tokens of every arm are those of the range.
+      for (size_t i = body.start; i < body.open;) {
+        if (const auto pp = directiveAt(tokens.drop_front(i)))
+          i += pp->tokens.size();
+        else
+          signature.push_back(i++);
+      }
+    }
+    std::sort(signature.begin(), signature.end());
+    signature.erase(std::unique(signature.begin(), signature.end()),
+                    signature.end());
+    for (const auto token : signature) {
+      if (!body.signature.empty())
+        body.signature += ' ';
+      body.signature += tokens[token].spelling.str();
+    }
   }
 
   void beginBody(State &state, size_t open, bool unambiguousShape,
                  std::optional<size_t> &opened) {
     const auto start = state.header.front();
+    // A head that begins in another arm than the one that holds its end is
+    // only proven when it is a supported definition head by itself.
     const bool split = state.splitHeader || state.headerPath != path;
+    const bool unsure =
+        !unambiguousShape || state.brokenHeader ||
+        (split && !Declaration(tokens, state.header).supportedName());
     if (!opened) {
-      Candidate body{start, open, {}, std::nullopt, {}, !unambiguousShape};
-      body.header = state.header;
-      body.splitStart = split;
-      if (unambiguousShape)
-        describe(body, state.header);
       opened = candidates.size();
-      candidates.push_back(std::move(body));
+      candidates.push_back({start, open});
+    }
+    auto &body = candidates[*opened];
+    body.start = std::min(body.start, start);
+    body.ambiguous |= unsure;
+    body.parameterFork |= state.parameterFork;
+    body.spread |= split;
+    const auto known =
+        std::find(body.heads.begin(), body.heads.end(), state.header);
+    if (known == body.heads.end()) {
+      body.heads.push_back(state.header);
+      body.headSpread.push_back(split);
     } else {
-      auto &body = candidates[*opened];
-      if (!unambiguousShape || !reconcile(body, state, split)) {
-        body.start = std::min(body.start, start);
-        body.ambiguous = true; // incompatible heads met the same opening brace
-      }
+      const auto at = known - body.heads.begin();
+      body.headSpread[at] = body.headSpread[at] || split;
     }
     state.body = opened;
     state.resetHeader();
@@ -1149,10 +1266,11 @@ private:
       auto &body = candidates[index];
       if (body.omitted)
         continue;
+      describe(body);
       for (const size_t close : closes[index]) {
-        if (body.ambiguous || body.splitStart) {
+        if (body.ambiguous) {
           ambiguous(body.start, close);
-        } else if (body.name.empty()) {
+        } else if (!body.nameToken) {
           noteLoss(body.start, BoundaryLoss::Unsupported);
           result.diagnostics.push_back(
               {"unsupported_source_function_declarator",
@@ -1162,8 +1280,18 @@ private:
           std::vector<Position> conditionPath;
           for (size_t arm : closePaths.at(close))
             conditionPath.push_back(tokens[arm].range.start);
+          if (body.names.size() > 1) {
+            std::string names;
+            for (const auto &name : body.names)
+              names += (names.empty() ? "" : ", ") + name;
+            result.diagnostics.push_back(
+                {"function_name_varies",
+                 "The heads of this function name it differently: " + names,
+                 range(body.start, close)});
+          }
           result.functions.push_back(
-              {body.name,
+              {body.names.size() == 1 ? std::optional(body.names.front())
+                                      : std::nullopt,
                body.signature,
                std::move(conditionPath),
                range(body.start, close),

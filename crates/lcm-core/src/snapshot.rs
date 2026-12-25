@@ -30,7 +30,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 12;
+    pub const SCHEMA_VERSION: u32 = 13;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -115,7 +115,8 @@ pub struct FileProfile {
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct FunctionSnapshot {
     pub id: String,
-    pub name: String,
+    /// ファイル上の名前。アームごとに頭が違い名前も違う関数ではnull（ADR-025 R3）。
+    pub name: Option<String>,
     /// 対応したE関数のClangの名前が`name`と異なり、関数をコンパイルする全構成で
     /// 同じときのその名前。構成によって異なるとき（警告の診断が付く）と、
     /// `effective_only`レコードではnull（ADR-022）。

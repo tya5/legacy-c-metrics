@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 23;
+constexpr int64_t kResultVersion = 24;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -455,10 +455,20 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
       j.value(static_cast<int64_t>(function.armsBegin));
       j.value(static_cast<int64_t>(function.armsEnd));
     });
-    j.attribute("name", function.name);
+    j.attributeBegin("name");
+    if (function.name)
+      j.value(*function.name);
+    else
+      j.value(nullptr);
+    j.attributeEnd();
     measurementAttribute(j, "nesting_depth", metric.nesting, structure);
     measurementAttribute(j, "p_complexity", fp.complexity, fp.complexityReason);
-    j.attribute("parameter_count", function.parameters);
+    j.attributeBegin("parameter_count");
+    if (function.parameters)
+      measurement(j, *function.parameters);
+    else
+      measurement(j, 0, "ambiguous_source_range");
+    j.attributeEnd();
     measurementAttribute(j, "pp_branch_count", fp.branches);
     measurementAttribute(j, "pp_depth", fp.depth, fp.depthReason);
     measurementAttribute(j, "pp_elif_count", fp.elifs);

@@ -302,7 +302,7 @@ fn items<'a>(
                     value,
                     id: id_of(value).0,
                     reused_id: id_of(value).1,
-                    symbol: Some(function.name.as_str()),
+                    symbol: function.name.as_deref(),
                     range: Some(function.source_range),
                 }),
         );
@@ -344,9 +344,13 @@ fn ambiguous_candidates(
         |file: Option<&FileSnapshot>, other: &BTreeSet<String>, moved: &dyn Fn(&str) -> bool| {
             let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             for function in file.map(|f| f.functions.as_slice()).unwrap_or_default() {
-                if !other.contains(&function.id) && !moved(&function.id) {
+                // A function without a name (ADR-025 R3) has no same-named other.
+                if let Some(name) = &function.name
+                    && !other.contains(&function.id)
+                    && !moved(&function.id)
+                {
                     by_name
-                        .entry(function.name.clone())
+                        .entry(name.clone())
                         .or_default()
                         .insert(function.id.clone());
                 }

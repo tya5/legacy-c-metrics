@@ -19,7 +19,7 @@ fn analyze(paths: &[String]) -> Value {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(envelope["result"]["snapshot_schema_version"], 12);
+    assert_eq!(envelope["result"]["snapshot_schema_version"], 13);
     envelope
 }
 
@@ -377,21 +377,25 @@ fn cases() -> Vec<Case> {
             file: [Unknown("ambiguous_source_range"); 6],
             density: (Real(3.0 / 8.0), 3, 8),
         },
-        // functions README: leading_word (its ambiguous arms lose two functions)
+        // functions README: leading_word (ADR-001 leading words keep the common
+        // head as the start; ADR-025 R3 starts the other heads at the first
+        // token of any arm)
         Case {
             path: "functions/leading_word.c",
             functions: vec![
                 ("found", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("not_word", known([3, 1, 0, 0, 0, 0, 1, 0])),
+                ("type_arms", known([5, 1, 0, 0, 0, 0, 1, 0])),
                 ("common", known([3, 1, 0, 0, 0, 0, 1, 1])),
+                ("packed_after", known([1, 1, 0, 0, 0, 0, 1, 0])),
             ],
-            file: [Unknown("ambiguous_source_range"); 6],
-            density: (Real(9.0 / 20.0), 9, 20),
+            file: [Int(5), Int(5), Int(1), Real(1.0), Int(5), Real(13.0 / 5.0)],
+            density: (Real(14.0 / 28.0), 14, 28),
         },
         // ADR-019: any function without a record makes the file's function
         // aggregates unknown, for the first loss in the file. ADR-025 R2: the
         // (`{`, `}`) pairs of `different_end` and `different_start` are four
-        // functions; the split parameter list and the arm that only a block
-        // left open can enter are not.
+        // functions; the arm that only a block left open can enter is not.
         Case {
             path: "functions/ambiguous.c",
             functions: vec![
@@ -401,6 +405,20 @@ fn cases() -> Vec<Case> {
                 ("different_start", unknown_function(6, 0)),
                 ("different_start", unknown_function(4, 1)),
                 ("second", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                // ADR-025 R3: one `{`, a group inside the parameter list.
+                (
+                    "split",
+                    [
+                        Int(7),
+                        Int(1),
+                        Int(0),
+                        Int(0),
+                        Int(0),
+                        Int(0),
+                        Int(1),
+                        Unknown("ambiguous_source_range"),
+                    ],
+                ),
                 ("third", known([1, 1, 0, 0, 0, 0, 1, 0])),
                 ("implicit_alternative", unknown_function(6, 0)),
             ],

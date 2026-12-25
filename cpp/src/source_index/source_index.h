@@ -91,13 +91,17 @@ struct PairCondition {
 };
 
 struct SourceFunction {
-  std::string name;
+  // ADR-025 R3: null when the heads that meet at the body's `{` name the
+  // function differently.
+  std::optional<std::string> name;
   std::string signature;
   std::vector<Position> conditionPath;
   SourceRange range;
   BranchComplexity complexity;
-  // PARAMETER_COUNT: `(void)` and `()` are 0 and `...` is not counted.
-  int64_t parameters;
+  // PARAMETER_COUNT: `(void)` and `()` are 0 and `...` is not counted. Unknown
+  // when the heads that meet at the `{` give different lists, or a conditional
+  // group is inside the list (ADR-025 R3).
+  std::optional<int64_t> parameters;
   DefinitionAnchors anchors;
   // Conditional directives inside the range; `directives` is not used here.
   PreprocessorMetrics pp;

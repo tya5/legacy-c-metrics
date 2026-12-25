@@ -27,7 +27,7 @@ SourceIndex fixture(const std::filesystem::path &path) {
 
 void known(const SourceFunction &function, int64_t expected) {
   if (function.complexity.value != expected || function.complexity.failure) {
-    std::cerr << function.name << ": expected S=" << expected;
+    std::cerr << function.name.value_or("") << ": expected S=" << expected;
     if (function.complexity.value)
       std::cerr << ", got S=" << *function.complexity.value;
     if (function.complexity.failure) {
@@ -45,7 +45,7 @@ void unknown(const SourceFunction &function, ComplexityFailureKind kind,
   const auto &metric = function.complexity;
   require(!metric.value && metric.failure && metric.failure->kind == kind &&
               metric.failure->range.start == position,
-          function.name + ": wrong S failure or physical location");
+          function.name.value_or("") + ": wrong S failure or physical location");
 }
 
 // Contracts here are the S scanner's own (testing.md §5, C++ unit layer)

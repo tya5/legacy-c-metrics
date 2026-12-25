@@ -120,6 +120,7 @@ fn partial_results_preserve_independent_functions_and_files() {
                 "different_start",
                 "different_start",
                 "second",
+                "split",
                 "third",
                 "implicit_alternative",
             ][..],
@@ -166,18 +167,17 @@ fn partial_results_preserve_independent_functions_and_files() {
         ]
     );
     let diagnostics = envelope["diagnostics"].as_array().unwrap();
-    // ADR-025 R2: only the split parameter list (16-22) and the arm that a
-    // block left open (26) stay ambiguous in ambiguous.c.
+    // ADR-025 R2/R3: only the arm that a block left open (26) stays ambiguous
+    // in ambiguous.c; the split parameter list (16-22) is one function.
     assert_eq!(
         diagnostics
             .iter()
             .filter(|d| d["path"] == "ambiguous.c" && d["code"] == "ambiguous_source_range")
             .count(),
-        2,
+        1,
         "{diagnostics:?}"
     );
     for (path, code, start_line, end_line) in [
-        ("ambiguous.c", "ambiguous_source_range", 16, 22),
         ("ambiguous.c", "ambiguous_source_range", 26, 26),
         (
             "unsupported.c",
@@ -280,6 +280,7 @@ fn braces_pair_across_arms_and_only_unentered_arms_are_ambiguous() {
                 ("different_start", 9, 14, json!([])),
                 ("different_start", 11, 14, json!([])),
                 ("second", 15, 15, json!([])),
+                ("split", 16, 22, json!([])),
                 ("third", 23, 23, json!([])),
                 ("implicit_alternative", 24, 29, json!([])),
             ],
@@ -378,30 +379,56 @@ fn choice_limit_counts_only_distinct_structure_states() {
     assert_eq!(analyze(&paths), envelope);
 }
 
-/// Issue #12 review: equivalent spelling is one state, but not proof of a
-/// unique written signature; a balanced recovery block cannot prefix a new declaration.
+/// Issue #12 review and ADR-025 R3: heads that are spelled the same in every
+/// arm are one function, from the first token of any arm to its `}`; a balanced
+/// recovery block cannot prefix a new declaration.
 #[test]
 fn equivalent_headers_and_balanced_recovery_preserve_later_definitions() {
     let paths = ["equivalent_headers.c", "macro_recovery.c"];
     let envelope = analyze(&paths);
     assert_eq!(envelope["status"], "partial");
     let files = envelope["result"]["files"].as_array().unwrap();
-    for (file, name, line, end) in [(&files[0], "kept", 38, 28), (&files[1], "ok", 3, 26)] {
-        assert_eq!(file["analysis_status"], "partial");
-        let functions = functions(file);
-        assert_eq!(functions.len(), 1);
-        assert_eq!(functions[0]["name"], name);
-        assert_eq!(
-            functions[0]["source_range"],
-            json!({"start": [line, 1], "end": [line, end]})
-        );
-        assert_eq!(function_metric(&functions[0], "FUNCTION_LOC")["value"], 1);
-    }
+    assert_eq!(files[0]["analysis_status"], "complete");
+    let ranges: Vec<_> = functions(&files[0])
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap(),
+                f["source_range"].clone(),
+                function_metric(f, "FUNCTION_LOC")["value"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ranges,
+        [
+            ("f", json!({"start": [1, 1], "end": [37, 21]}), json!(37)),
+            ("kept", json!({"start": [38, 1], "end": [38, 28]}), json!(1)),
+            (
+                "alternate",
+                json!({"start": [40, 1], "end": [44, 20]}),
+                json!(5)
+            ),
+        ]
+    );
+    // The ID's signature is the tokens of every arm's head, in order.
+    assert_eq!(
+        functions(&files[0])[0]["id"],
+        json!(
+            r#"["equivalent_headers.c",[1,1],"int const const const const const const const const const const const const const const f ( void )",[]]"#
+        )
+    );
+    assert_eq!(files[1]["analysis_status"], "partial");
+    let recovered = functions(&files[1]);
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0]["name"], "ok");
+    assert_eq!(
+        recovered[0]["source_range"],
+        json!({"start": [3, 1], "end": [3, 26]})
+    );
     let warnings = envelope["diagnostics"].as_array().unwrap();
-    assert_eq!(warnings.len(), 5);
+    assert_eq!(warnings.len(), 3);
     for (warning, (file, start, end)) in warnings.iter().zip([
-        ("equivalent_headers.c", [1, 1], [37, 21]),
-        ("equivalent_headers.c", [40, 1], [44, 20]),
         ("macro_recovery.c", [2, 1], [2, 16]),
         ("macro_recovery.c", [4, 1], [4, 27]),
         ("macro_recovery.c", [4, 29], [5, 36]),
@@ -443,12 +470,17 @@ fn differing_inner_brace_roles_can_have_a_common_outer_range() {
     }
 }
 
-/// ADR-001: leading identifiers inside a closed conditional group are not part
-/// of the declaration; other differences between arms keep the range unknown.
+/// ADR-001 and ADR-025 R3: heads that differ only by leading identifiers of a
+/// closed group start at the common head (`found`, `common`, `packed_after`);
+/// the other heads that the arms give one `{` are one function from the first
+/// token of any head, keeping the name they share.
 #[test]
-fn leading_words_of_a_closed_group_do_not_split_the_start() {
+fn heads_that_differ_by_arm_start_per_the_adr() {
     let envelope = analyze(&["leading_word.c"]);
+    assert_eq!(envelope["status"], "complete");
+    assert_eq!(envelope["diagnostics"], json!([]));
     let file = &envelope["result"]["files"][0];
+    assert_eq!(file["analysis_status"], "complete");
     let ranges: Vec<_> = functions(file)
         .iter()
         .map(|f| (f["name"].as_str().unwrap(), f["source_range"].clone()))
@@ -457,20 +489,117 @@ fn leading_words_of_a_closed_group_do_not_split_the_start() {
         ranges,
         [
             ("found", json!({"start": [4, 1], "end": [4, 29]})),
+            ("not_word", json!({"start": [6, 1], "end": [8, 32]})),
+            ("type_arms", json!({"start": [10, 1], "end": [14, 29]})),
             ("common", json!({"start": [18, 1], "end": [20, 1]})),
+            ("packed_after", json!({"start": [28, 1], "end": [28, 35]})),
         ]
     );
-    let ambiguous: Vec<_> = envelope["diagnostics"]
-        .as_array()
-        .unwrap()
+    let signatures: Vec<_> = functions(file)
         .iter()
-        .filter(|d| d["code"] == "ambiguous_source_range")
-        .map(|d| {
+        .map(|f| {
+            let id: Vec<Value> = serde_json::from_str(f["id"].as_str().unwrap()).unwrap();
+            id[2].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        signatures,
+        [
+            "int found ( void )",
+            "static int not_word ( void )",
+            "long int type_arms ( void )",
+            "int common ( int a )",
+            "void packed_after ( void )",
+        ]
+    );
+}
+
+/// ADR-025 R3 and R4, derived by hand in `functions/README.md`: one function per
+/// `{`, whatever the heads of its arms; a macro call before the head is part of
+/// its declaration.
+#[test]
+fn heads_name_parameters_and_leading_calls_follow_the_adr() {
+    let envelope = analyze(&["heads.c"]);
+    let file = &envelope["result"]["files"][0];
+    assert_eq!(file["analysis_status"], "complete");
+    // A name that differs by arm is a warning, not a lost function.
+    assert_eq!(
+        envelope["diagnostics"],
+        json!([{
+            "build_profile_id": null,
+            "code": "function_name_varies",
+            "location": null,
+            "message": "The heads of this function name it differently: first_name, second_name",
+            "path": "heads.c",
+            "severity": "warning",
+            "source_range": {"start": [2, 1], "end": [10, 1]},
+        }])
+    );
+    let rows: Vec<_> = functions(file)
+        .iter()
+        .map(|f| {
+            let id: Vec<Value> = serde_json::from_str(f["id"].as_str().unwrap()).unwrap();
             (
-                d["source_range"]["start"][0].clone(),
-                d["source_range"]["end"][0].clone(),
+                f["name"].clone(),
+                f["source_range"]["start"][0].clone(),
+                f["source_range"]["end"][0].clone(),
+                function_metric(f, "PARAMETER_COUNT")["value"].clone(),
+                function_metric(f, "PARAMETER_COUNT")["unavailable_reason"].clone(),
+                id[2].as_str().unwrap().to_owned(),
             )
         })
         .collect();
-    assert_eq!(ambiguous, [(json!(6), json!(8)), (json!(10), json!(14))]);
+    let known = |name: &str, start, end, parameters: i64, signature: &str| {
+        (
+            json!(name),
+            json!(start),
+            json!(end),
+            json!(parameters),
+            Value::Null,
+            signature.to_owned(),
+        )
+    };
+    let unknown = |name: Value, start, end, signature: &str| {
+        (
+            name,
+            json!(start),
+            json!(end),
+            Value::Null,
+            json!("ambiguous_source_range"),
+            signature.to_owned(),
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            known("before", 1, 1, 0, "int before ( void )"),
+            unknown(
+                Value::Null,
+                2,
+                10,
+                "static void * first_name ( int a ) second_name ( long a , int b )"
+            ),
+            known("kept_name", 12, 17, 0, "static int kept_name ( void )"),
+            unknown(
+                json!("list_fork"),
+                18,
+                27,
+                "int list_fork ( int a , int b int a )"
+            ),
+            unknown(
+                json!("whole"),
+                29,
+                35,
+                "int whole ( int a ) int whole ( int a , int b )"
+            ),
+            known(
+                "after_macro",
+                36,
+                40,
+                0,
+                "MEMPOOL_DECLARE ( pool , 4 ) int after_macro ( void )"
+            ),
+            known("after", 41, 41, 0, "int after ( void )"),
+        ]
+    );
 }

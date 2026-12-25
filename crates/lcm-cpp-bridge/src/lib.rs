@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 23;
+const RESULT_VERSION: u32 = 24;
 
 #[repr(C)]
 struct LcmStatus {
@@ -133,12 +133,15 @@ pub struct EngineMacro {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EngineFunction {
-    pub name: String,
+    /// ADR-025 R3: `None` when the heads that meet at the body's `{` name the
+    /// function differently.
+    pub name: Option<String>,
     pub signature: String,
     pub condition_path: Vec<[u32; 2]>,
     pub source_range: SourceRange,
-    /// PARAMETER_COUNT is proven by the declarator, not by the body scan.
-    pub parameter_count: i64,
+    /// PARAMETER_COUNT is proven by the declarator, not by the body scan; it is
+    /// unknown when the heads give different lists (ADR-025 R3).
+    pub parameter_count: Measurement,
     /// The body scan yields all six measurements, or all unknown for one reason.
     pub s_complexity: Measurement,
     pub s_branch_count: Measurement,
@@ -170,6 +173,7 @@ pub struct EngineDiagnostic {
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticCode {
     AmbiguousSourceRange,
+    FunctionNameVaries,
     UnsupportedSourceFunctionDeclarator,
     SourceStructureStateLimit,
     SourceComplexityUnprovenSyntax,
