@@ -102,6 +102,8 @@ MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric 
 基準式は要件仕様書で固定し、プロファイル名と式バージョンをスナップショットへ保存する。
 基本式は`LCM-BC-v1`であり、標準McCabe式との数値互換性を主張しない。
 
+E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGATIVE_COUNTは`lcm analyze --profile-stats`指定時だけ、関数ごとに構成をまたいで計算する（FR-030）。その関数のEがnot_applicableの構成と、コンパイルDBにそのファイルのエントリがない構成（その構成ではビルドしない）は対象から外す。残る構成のどれかでEがavailableでなければ、7つとも最初のその構成の状態・理由とし、一部の構成だけで計算しない。残る構成がなければnot_applicable。
+
 ## 5. 認知・保守性
 
 | ID | 指標 | スコープ | 単位 | フェーズ | 定義 |
