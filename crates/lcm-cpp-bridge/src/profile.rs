@@ -148,5 +148,18 @@ pub struct EffectiveOnlyFunction {
     pub name: String,
     /// Main-file range of the definition (its macro invocation if generated).
     pub source_range: SourceRange,
+    /// Where the name token and the body braces are written in the main file;
+    /// `None` when any of them comes from a macro expansion (ADR-020).
+    pub written: Option<WrittenDefinition>,
     pub effective: EffectiveMeasurement,
+}
+
+/// ADR-020: the written positions (line, byte column) that identify an
+/// `effective_only` definition across build profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WrittenDefinition {
+    pub name: [u32; 2],
+    pub body_open: [u32; 2],
+    pub body_close: [u32; 2],
 }

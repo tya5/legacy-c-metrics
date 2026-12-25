@@ -1,4 +1,4 @@
-//! Cross-profile statistics of one source function (`--profile-stats`,
+//! Cross-profile statistics of one function (`--profile-stats`,
 //! catalog §11 "profile statistic", FR-030). They are computed only on explicit
 //! request and only over the profiles in which the function is compiled; they
 //! never cover a subset of those profiles, and never an estimate.
@@ -19,10 +19,14 @@ use crate::source_metrics::{self, Reading};
 ///   is not left out.
 /// - If E is unavailable in any remaining profile, all seven take the
 ///   availability and reason of the first such profile.
-/// - `D_POSITIVE_COUNT` and `D_NEGATIVE_COUNT` follow the same rule for D.
+/// - `D_POSITIVE_COUNT` and `D_NEGATIVE_COUNT` follow the same rule for D. A
+///   function without D (an `effective_only` function, ADR-020) has neither.
 pub(crate) fn statistics(values: &[MetricValue]) -> Vec<(&'static str, Scope, Reading)> {
-    let set: Vec<(&MetricValue, &MetricValue)> = of(values, "E_COMPLEXITY")
-        .zip(of(values, "D_COMPLEXITY"))
+    let d: Vec<&MetricValue> = of(values, "D_COMPLEXITY").collect();
+    // Each profile's E with its D, when the function has D.
+    let set: Vec<(&MetricValue, Option<&MetricValue>)> = of(values, "E_COMPLEXITY")
+        .enumerate()
+        .map(|(profile, e)| (e, d.get(profile).copied()))
         .filter(|(e, _)| {
             e.availability != Availability::NotApplicable
                 && e.unavailable_reason != Some(UnavailableReason::MissingBuildProfile)
@@ -67,27 +71,31 @@ pub(crate) fn statistics(values: &[MetricValue]) -> Vec<(&'static str, Scope, Re
         {
             return unavailable(e.availability, e.unavailable_reason);
         }
-        if let Some((_, d)) = set
+        if let Some(d) = set
             .iter()
-            .find(|(_, d)| d.availability != Availability::Available)
+            .map(|(_, d)| d_of(*d))
+            .find(|d| d.availability != Availability::Available)
         {
             return unavailable(d.availability, d.unavailable_reason);
         }
-        let count = set.iter().filter(|(_, d)| keep(number(d))).count();
+        let count = set.iter().filter(|(_, d)| keep(number(d_of(*d)))).count();
         Reading::available((count as i64).into())
     };
 
     let mut readings = e_readings.into_iter();
     let mut next = || readings.next().expect("five E statistics");
-    vec![
+    let mut statistics = vec![
         ("E_MAX", Scope::E, next()),
         ("E_MIN", Scope::E, next()),
         ("E_AVERAGE", Scope::E, next()),
         ("E_RANGE", Scope::D, next()),
         ("E_CONFIG_COUNT", Scope::D, next()),
-        ("D_POSITIVE_COUNT", Scope::D, d_counts(|d| d > 0)),
-        ("D_NEGATIVE_COUNT", Scope::D, d_counts(|d| d < 0)),
-    ]
+    ];
+    if !d.is_empty() {
+        statistics.push(("D_POSITIVE_COUNT", Scope::D, d_counts(|d| d > 0)));
+        statistics.push(("D_NEGATIVE_COUNT", Scope::D, d_counts(|d| d < 0)));
+    }
+    statistics
 }
 
 /// The values of one metric, in profile order.
@@ -103,6 +111,11 @@ fn unavailable(availability: Availability, reason: Option<UnavailableReason>) ->
         availability,
         reason.unwrap_or(UnavailableReason::NotApplicable),
     )
+}
+
+/// The D value of a profile of a function that has D.
+fn d_of(d: Option<&MetricValue>) -> &MetricValue {
+    d.expect("a function with D has it in every profile")
 }
 
 /// The value of an available whole-number metric.

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -10,9 +11,9 @@ use lcm_core::{
     ToolInfo, UnavailableReason,
 };
 use lcm_cpp_bridge::{
-    ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveUnavailableReason, Engine,
-    EngineFunction, Measurement, ProfileDiagnosticCode, ProfileRequest, ProfileResult,
-    ProfileStatus, Severity, SourceOnlyResult,
+    ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
+    EffectiveUnavailableReason, Engine, EngineFunction, Measurement, ProfileDiagnosticCode,
+    ProfileRequest, ProfileResult, ProfileStatus, Severity, SourceOnlyResult, WrittenDefinition,
 };
 
 use crate::compile_commands::{Entry, Input};
@@ -451,16 +452,7 @@ fn project_source_with(
                 )?);
             }
             if profile_stats {
-                for (metric_id, scope, reading) in profile_stats::statistics(&values) {
-                    values.push(build_metric(
-                        metric_id,
-                        scope,
-                        EntityKind::Function,
-                        &id,
-                        None,
-                        reading,
-                    )?);
-                }
+                push_profile_statistics(&mut values, &id)?;
             }
             Ok(FunctionSnapshot {
                 values,
@@ -523,29 +515,7 @@ fn project_source_with(
         values.push(unresolved_expansion_count(run, &file_entity)?);
     }
     let mut functions = functions;
-    for run in &runs {
-        let Some((_, profile)) = &run.analyzed else {
-            continue;
-        };
-        for (index, function) in profile.effective_only.iter().enumerate() {
-            let id = serde_json::to_string(&(
-                "effective_only",
-                run.id,
-                &relative,
-                function.source_range.start,
-                &function.name,
-                index,
-            ))
-            .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-            functions.push(FunctionSnapshot {
-                values: effective_values(&id, run.id, Some(&function.effective), None)?,
-                id,
-                name: function.name.clone(),
-                origin: FunctionOrigin::EffectiveOnly,
-                source_range: function.source_range,
-            });
-        }
-    }
+    functions.extend(effective_only_functions(&relative, &runs, profile_stats)?);
 
     let mut diagnostics: Vec<Diagnostic> = result
         .diagnostics
@@ -802,6 +772,163 @@ fn effective_values(
     Ok(values)
 }
 
+/// The cross-profile statistics of one function (`--profile-stats`, FR-030),
+/// appended to its per-profile values.
+fn push_profile_statistics(values: &mut Vec<MetricValue>, id: &str) -> Result<(), AnalyzeError> {
+    for (metric_id, scope, reading) in profile_stats::statistics(values) {
+        values.push(build_metric(
+            metric_id,
+            scope,
+            EntityKind::Function,
+            id,
+            None,
+            reading,
+        )?);
+    }
+    Ok(())
+}
+
+/// One `effective_only` record: identified across the profiles by where its
+/// name and body braces are written, or of one profile only (ADR-020).
+enum EffectiveOnlyRecord<'a> {
+    Written {
+        first: &'a EffectiveOnlyFunction,
+        written: WrittenDefinition,
+    },
+    Profile {
+        profile_id: &'a str,
+        index: usize,
+        function: &'a EffectiveOnlyFunction,
+    },
+}
+
+/// E functions with no source function, in profile order. A definition whose
+/// name token and body braces are written in the file is one record across the
+/// profiles (ADR-020); in a profile where the file was analyzed without it, it
+/// is not compiled (`not_applicable`); where an error withheld the file's E, it
+/// has that reason; without a database entry, `missing_build_profile`. A
+/// definition whose name or braces come from a macro expansion is a record of
+/// its profile only (ADR-016).
+fn effective_only_functions(
+    relative: &str,
+    runs: &[ProfileRun],
+    profile_stats: bool,
+) -> Result<Vec<FunctionSnapshot>, AnalyzeError> {
+    let mut records = Vec::new();
+    let mut seen = BTreeSet::new();
+    for run in runs {
+        let Some((_, profile)) = &run.analyzed else {
+            continue;
+        };
+        for (index, function) in profile.effective_only.iter().enumerate() {
+            match function.written {
+                Some(written) => {
+                    if seen.insert((function.name.as_str(), written)) {
+                        records.push(EffectiveOnlyRecord::Written {
+                            first: function,
+                            written,
+                        });
+                    }
+                }
+                None => records.push(EffectiveOnlyRecord::Profile {
+                    profile_id: run.id,
+                    index,
+                    function,
+                }),
+            }
+        }
+    }
+    records
+        .into_iter()
+        .map(|record| match record {
+            EffectiveOnlyRecord::Profile {
+                profile_id,
+                index,
+                function,
+            } => {
+                let id = serde_json::to_string(&(
+                    "effective_only",
+                    profile_id,
+                    relative,
+                    function.source_range.start,
+                    &function.name,
+                    index,
+                ))
+                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+                Ok(FunctionSnapshot {
+                    values: effective_values(&id, profile_id, Some(&function.effective), None)?,
+                    id,
+                    name: function.name.clone(),
+                    origin: FunctionOrigin::EffectiveOnly,
+                    source_range: function.source_range,
+                })
+            }
+            EffectiveOnlyRecord::Written { first, written } => {
+                let id = serde_json::to_string(&(
+                    "effective_only",
+                    relative,
+                    &first.name,
+                    [written.name, written.body_open, written.body_close],
+                ))
+                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+                let mut values = Vec::new();
+                for run in runs {
+                    let effective = match &run.analyzed {
+                        None => None,
+                        Some((_, profile)) => Some(
+                            match profile
+                                .effective_only
+                                .iter()
+                                .find(|f| f.written == Some(written) && f.name == first.name)
+                            {
+                                Some(function) => function.effective.clone(),
+                                None => EffectiveMeasurement::Unavailable {
+                                    reason: withheld(profile)?
+                                        .unwrap_or(EffectiveUnavailableReason::NotApplicable),
+                                },
+                            },
+                        ),
+                    };
+                    values.extend(effective_values(&id, run.id, effective.as_ref(), None)?);
+                }
+                if profile_stats {
+                    push_profile_statistics(&mut values, &id)?;
+                }
+                Ok(FunctionSnapshot {
+                    values,
+                    id,
+                    name: first.name.clone(),
+                    origin: FunctionOrigin::EffectiveOnly,
+                    // As written in the first profile it appears in.
+                    source_range: first.source_range,
+                })
+            }
+        })
+        .collect()
+}
+
+/// Why an error withheld E for the whole translation unit in this profile, or
+/// `None` when E was computed: the first error diagnostic.
+fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason>, AnalyzeError> {
+    if profile.unresolved_expansion_count.is_some() {
+        return Ok(None);
+    }
+    profile
+        .diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error)
+        .and_then(|d| match d.code {
+            ProfileDiagnosticCode::MissingHeader => Some(EffectiveUnavailableReason::MissingHeader),
+            ProfileDiagnosticCode::UnsupportedCompilerFlag => {
+                Some(EffectiveUnavailableReason::UnsupportedCompilerFlag)
+            }
+            ProfileDiagnosticCode::FrontendError => Some(EffectiveUnavailableReason::FrontendError),
+            ProfileDiagnosticCode::UnresolvedOrigin => None,
+        })
+        .map(Some)
+        .ok_or_else(|| AnalyzeError::Analysis("engine withheld E without an error".into()))
+}
+
 /// `M_UNRESOLVED_EXPANSION_COUNT` of one file in one profile. Where an error
 /// withheld E the engine has no count: the profile's error is the reason.
 fn unresolved_expansion_count(
@@ -813,32 +940,13 @@ fn unresolved_expansion_count(
             Availability::NotAvailable,
             UnavailableReason::MissingBuildProfile,
         ),
-        Some((_, profile)) => match profile.unresolved_expansion_count {
-            Some(count) => reading_of(Outcome::Value(count)),
-            None => {
-                let reason = profile
-                    .diagnostics
-                    .iter()
-                    .find(|d| d.severity == Severity::Error)
-                    .and_then(|d| match d.code {
-                        ProfileDiagnosticCode::MissingHeader => {
-                            Some(UnavailableReason::MissingHeader)
-                        }
-                        ProfileDiagnosticCode::UnsupportedCompilerFlag => {
-                            Some(UnavailableReason::UnsupportedCompilerFlag)
-                        }
-                        ProfileDiagnosticCode::FrontendError => {
-                            Some(UnavailableReason::FrontendError)
-                        }
-                        ProfileDiagnosticCode::UnresolvedOrigin => None,
-                    })
-                    .ok_or_else(|| {
-                        AnalyzeError::Analysis(
-                            "engine returned no unresolved expansion count without an error".into(),
-                        )
-                    })?;
-                Reading::unavailable(Availability::NotAvailable, reason)
+        Some((_, profile)) => match (profile.unresolved_expansion_count, withheld(profile)?) {
+            (Some(count), _) => reading_of(Outcome::Value(count)),
+            (None, Some(reason)) => {
+                let (availability, reason) = unavailable(reason);
+                Reading::unavailable(availability, reason)
             }
+            (None, None) => unreachable!("withheld when there is no count"),
         },
     };
     build_metric(

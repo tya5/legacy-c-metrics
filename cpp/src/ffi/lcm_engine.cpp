@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 5;
-constexpr int64_t kResultVersion = 13;
+constexpr int64_t kResultVersion = 14;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -194,9 +194,9 @@ std::optional<lcm::ProfileInput> profileInput(const llvm::json::Object &request,
                            std::move(*systemIncludes)};
 }
 
-template <typename Range>
+template <typename Position, typename Range>
 llvm::json::Object profileRecord(const lcm::ProfileAnalysis &analysis,
-                                 const Range &range) {
+                                 const Position &position, const Range &range) {
   llvm::json::Array diagnostics;
   for (const auto &diagnostic : analysis.diagnostics) {
     llvm::json::Object record{{"code", diagnosticName(diagnostic.code)},
@@ -219,11 +219,18 @@ llvm::json::Object profileRecord(const lcm::ProfileAnalysis &analysis,
   for (const auto &value : analysis.source)
     functions.push_back(effective(value));
   llvm::json::Array effectiveOnly;
-  for (const auto &function : analysis.effectiveOnly)
+  for (const auto &function : analysis.effectiveOnly) {
+    llvm::json::Value written = nullptr;
+    if (const auto &w = function.written)
+      written = llvm::json::Object{{"name", position(w->name)},
+                                   {"body_open", position(w->bodyOpen)},
+                                   {"body_close", position(w->bodyClose)}};
     effectiveOnly.push_back(
         llvm::json::Object{{"name", function.name},
                            {"source_range", range(function.range)},
+                           {"written", std::move(written)},
                            {"effective", effective(function.value)}});
+  }
   return llvm::json::Object{
       {"status", analysis.complete() ? "complete" : "partial"},
       {"diagnostics", std::move(diagnostics)},
@@ -373,7 +380,7 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   result["profile"] = profileRequest
                           ? llvm::json::Value(profileRecord(
                                 lcm::analyzeProfile(*profileRequest, *indexed),
-                                range))
+                                position, range))
                           : llvm::json::Value(nullptr);
 
   std::string serialized =

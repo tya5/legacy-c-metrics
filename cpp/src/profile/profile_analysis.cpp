@@ -328,11 +328,14 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   for (std::size_t i = 0; i < evidence.functions.size(); ++i)
     observed.try_emplace(evidence.functions[i].definition, i);
   llvm::DenseMap<std::size_t, std::size_t> candidates;
+  llvm::DenseMap<std::size_t, std::size_t> definitionOf;
   const auto matching = matchDefinitions(
       ctx, main, [&](const FunctionDecl &fn, std::size_t candidate) {
         const auto found = observed.find(&fn);
-        if (found != observed.end())
+        if (found != observed.end()) {
           candidates.try_emplace(candidate, found->second);
+          definitionOf.try_emplace(found->second, candidate);
+        }
       });
   if (!matching.astObserved)
     throw std::logic_error("definition evidence missing after a clean parse");
@@ -360,9 +363,21 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     if (paired[i])
       continue;
     const auto &fn = *evidence.functions[i].definition;
+    const auto definition = definitionOf.find(i);
+    if (definition == definitionOf.end())
+      throw std::logic_error("E definition without correspondence evidence");
+    std::optional<WrittenDefinition> written;
+    if (const auto &anchors =
+            matching.definitions[definition->second].directAnchors) {
+      const auto at = [&](std::size_t offset) {
+        return position(main.bytes(), static_cast<unsigned>(offset));
+      };
+      written = WrittenDefinition{at(anchors->name), at(anchors->bodyOpen),
+                                  at(anchors->bodyClose)};
+    }
     result.effectiveOnly.push_back(
         {fn.getNameAsString(),
-         mainRange(sm, ctx.getLangOpts(), main.bytes(), fn),
+         mainRange(sm, ctx.getLangOpts(), main.bytes(), fn), written,
          effectiveValue(evidence.functions[i].complexity)});
   }
   return result;

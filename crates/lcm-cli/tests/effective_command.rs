@@ -76,7 +76,16 @@ fn file<'a>(json: &'a Value, path: &str) -> &'a Value {
 type Cell = (Option<i64>, &'static str, Option<&'static str>);
 
 fn values(function: &Value, profile: &str) -> Vec<Cell> {
-    METRICS
+    cells(function, profile, &METRICS)
+}
+
+/// E only: an `effective_only` function has no S and no D.
+fn e_values(function: &Value, profile: &str) -> Vec<Cell> {
+    cells(function, profile, &METRICS[..6])
+}
+
+fn cells(function: &Value, profile: &str, metrics: &[&str]) -> Vec<Cell> {
+    metrics
         .iter()
         .map(|metric| {
             let value = function["values"]
@@ -125,6 +134,184 @@ fn s_complexity(function: &Value) -> i64 {
 
 fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+/// The profile-independent value of `metric` (`--profile-stats`), if any.
+fn statistic(function: &Value, metric: &str) -> Option<Value> {
+    function["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["metric_id"] == metric && v["build_profile_id"].is_null())
+        .map(|v| v["value"].clone())
+}
+
+/// 契約: ADR-020。名前のtokenと本体の`{` `}`がファイルに書かれたeffective_only関数は、
+/// 構成をまたいで1つのレコード（同じID）になる。ファイルを解析した構成に現れなければ
+/// not_applicable、エラーでファイルのEが得られない構成はその理由、DBにエントリが無い構成は
+/// missing_build_profile。マクロで生じる関数は構成ごとのレコードのまま。--profile-statsは
+/// source関数と同じ集合規則（Dが無いのでD統計も無い）。値は`profiles/README.md`で手で導いた。
+#[test]
+fn written_effective_only_functions_are_one_record_across_profiles() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let file_name = "effective_only.c";
+    let profile = |name: &str, argv: &[&str]| {
+        format!(
+            "{name}={}",
+            database(&tree, name, &dir, &[(file_name, argv)])
+        )
+    };
+    let a = profile("a", &["clang", "-DWIDE=1", "-c", file_name]);
+    let b = profile("b", &["clang", "-c", file_name]);
+    let json = ok(lcm(
+        &dir,
+        &[
+            "--compile-commands",
+            &a,
+            "--compile-commands",
+            &b,
+            "--profile-stats",
+        ],
+    ));
+    let functions = file(&json, file_name)["functions"].as_array().unwrap();
+    let records: Vec<(&str, &str)> = functions
+        .iter()
+        .map(|f| {
+            assert_eq!(f["origin"], "effective_only");
+            (f["name"].as_str().unwrap(), f["id"].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        records,
+        [
+            (
+                "both",
+                r#"["effective_only","effective_only.c","both",[[7,6],[7,19],[13,1]]]"#
+            ),
+            (
+                "wide",
+                r#"["effective_only","effective_only.c","wide",[[16,6],[16,19],[18,1]]]"#
+            ),
+            (
+                "generated",
+                r#"["effective_only","a","effective_only.c",[21,1],"generated",2]"#
+            ),
+            (
+                "generated",
+                r#"["effective_only","b","effective_only.c",[21,1],"generated",1]"#
+            ),
+        ]
+    );
+    let not_applicable = vec![(None, "not_applicable", Some("not_applicable")); 6];
+    assert_eq!(
+        e_values(&functions[0], "a"),
+        counts([3, 3, 0, 0, 0, 1, 0])[..6]
+    );
+    assert_eq!(
+        e_values(&functions[0], "b"),
+        counts([2, 2, 0, 0, 0, 0, 0])[..6]
+    );
+    assert_eq!(
+        e_values(&functions[1], "a"),
+        counts([1, 1, 0, 0, 0, 1, 0])[..6]
+    );
+    assert_eq!(e_values(&functions[1], "b"), not_applicable);
+    assert_eq!(
+        e_values(&functions[2], "a"),
+        counts([2, 0, 2, 0, 0, 0, 0])[..6]
+    );
+    assert_eq!(
+        e_values(&functions[3], "b"),
+        counts([2, 0, 2, 0, 0, 0, 0])[..6]
+    );
+    // A per-profile record has values of its own profile only.
+    for (function, other) in [(&functions[2], "b"), (&functions[3], "a")] {
+        assert!(
+            function["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v["build_profile_id"] != other)
+        );
+    }
+    let stats = |function: &Value| {
+        [
+            "E_MAX",
+            "E_MIN",
+            "E_AVERAGE",
+            "E_RANGE",
+            "E_CONFIG_COUNT",
+            "D_POSITIVE_COUNT",
+            "D_NEGATIVE_COUNT",
+        ]
+        .map(|metric| statistic(function, metric))
+    };
+    assert_eq!(
+        stats(&functions[0]),
+        [
+            Some(json!(3)),
+            Some(json!(2)),
+            Some(json!(2.5)),
+            Some(json!(1)),
+            Some(json!(2)),
+            None,
+            None
+        ]
+    );
+    assert_eq!(
+        stats(&functions[1]),
+        [
+            Some(json!(1)),
+            Some(json!(1)),
+            Some(json!(1.0)),
+            Some(json!(0)),
+            Some(json!(1)),
+            None,
+            None
+        ]
+    );
+    assert_eq!(
+        stats(&functions[2]),
+        [None, None, None, None, None, None, None]
+    );
+
+    // An error withholds the file's E in profile c; profile d has no entry.
+    let c = profile(
+        "c",
+        &["clang", "-DWIDE=1", "-include", "absent.h", "-c", file_name],
+    );
+    let d = format!(
+        "d={}",
+        database(
+            &tree,
+            "d",
+            &dir,
+            &[("update.c", &["clang", "-c", "update.c"])]
+        )
+    );
+    let json = ok(lcm(
+        &dir,
+        &[
+            "--compile-commands",
+            &a,
+            "--compile-commands",
+            &c,
+            "--compile-commands",
+            &d,
+        ],
+    ));
+    let both = &file(&json, file_name)["functions"][0];
+    assert_eq!(both["name"], "both");
+    assert_eq!(e_values(both, "a"), counts([3, 3, 0, 0, 0, 1, 0])[..6]);
+    assert_eq!(
+        e_values(both, "c"),
+        vec![(None, "not_available", Some("missing_header")); 6]
+    );
+    assert_eq!(
+        e_values(both, "d"),
+        vec![(None, "not_available", Some("missing_build_profile")); 6]
+    );
 }
 
 /// 契約: ADR-020 `--system-include [NAME=]DIR`。NAME付きはその構成だけに効き、
@@ -206,7 +393,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 6);
+    assert_eq!(json["result"]["snapshot_schema_version"], 7);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()

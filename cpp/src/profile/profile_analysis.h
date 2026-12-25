@@ -50,9 +50,19 @@ enum class EffectiveUnavailable {
 
 using EffectiveValue = std::variant<EffectiveCounts, EffectiveUnavailable>;
 
+// ADR-020: where the definition's name token and body braces are written in
+// the main file, positions as in the S index. Absent when any of them comes
+// from a macro expansion; such a definition is not identified across profiles.
+struct WrittenDefinition {
+  Position name;
+  Position bodyOpen;
+  Position bodyClose;
+};
+
 struct EffectiveOnlyFunction {
   std::string name;
   SourceRange range; // In the main file, positions as in the S index.
+  std::optional<WrittenDefinition> written;
   EffectiveValue value;
 };
 

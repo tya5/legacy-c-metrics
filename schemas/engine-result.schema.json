@@ -44,7 +44,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 13
+      "const": 14
     },
     "values": {
       "type": "array",
@@ -168,6 +168,17 @@
         "source_range": {
           "description": "Main-file range of the definition (its macro invocation if generated).",
           "$ref": "#/$defs/SourceRange"
+        },
+        "written": {
+          "description": "Where the name token and the body braces are written in the main file;\n`None` when any of them comes from a macro expansion (ADR-020).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WrittenDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -589,6 +600,48 @@
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable"
+      ]
+    },
+    "WrittenDefinition": {
+      "description": "ADR-020: the written positions (line, byte column) that identify an\n`effective_only` definition across build profiles.",
+      "type": "object",
+      "properties": {
+        "body_close": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "body_open": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "name": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "body_open",
+        "body_close"
       ]
     }
   }

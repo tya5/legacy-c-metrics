@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 5;
-const RESULT_VERSION: u32 = 13;
+const RESULT_VERSION: u32 = 14;
 
 #[repr(C)]
 struct LcmStatus {

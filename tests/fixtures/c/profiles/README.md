@@ -99,3 +99,16 @@ ADR-019 (real-project validation V1):
   type with an attribute written through a macro (`ADDRESS_SPACE`) and a
   `__attribute__((fallthrough))` statement; it is base + `case` + `default`
   = 3. All `source`.
+- `effective_only.c` (ADR-020): S does not take a parenthesized declarator
+  name, so no definition here has a source function. `both` and `wide` have
+  their name token and braces written in the file (`both`: name 7:6, `{`
+  7:19, `}` 13:1; `wide`: 16:6, 16:19, 18:1), so each is one record across
+  profiles; `generated` comes from `DEFINE(...)` and stays a record per
+  profile. With `-DWIDE=1`: `both` is base + `if` + `?:` = 3, the `if` in the
+  selected `#if WIDE` arm (conditional active 1); `wide` is base = 1, its `{`
+  in that arm (conditional active 1). Without `WIDE`: `both` is base + `?:` =
+  2; `wide` is not compiled (`not_applicable`). `generated` is the base point
+  (`{` in the replacement) + the `?:` in the replacement = 2, both
+  `macro_body`, in every profile. With `--profile-stats`, `both` has E_MAX 3,
+  E_MIN 2, E_AVERAGE 2.5, E_RANGE 1, E_CONFIG_COUNT 2; `wide` has 1, 1, 1, 0,
+  1 (the profile without it is left out); no D statistics (no D).
