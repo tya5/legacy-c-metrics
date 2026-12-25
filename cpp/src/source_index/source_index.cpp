@@ -147,9 +147,23 @@ SourceIndex indexSource(llvm::StringRef text) {
   // P scans every directive even if the function scanner reaches its limit.
   countPreprocessorStructure(tokens, result);
   result.macros = collectMacroDefinitions(tokens);
+  result.arms = collectConditionalArms(tokens, text.size());
   findFunctions(tokens, result);
-  for (auto &function : result.functions)
+  for (auto &function : result.functions) {
     function.pp = measureFunctionPreprocessor(tokens, function.anchors);
+    // The same range as the function's P: arms whose `#` lies in it.
+    const auto at = [&](std::size_t offset) {
+      return static_cast<std::size_t>(
+          std::lower_bound(result.arms.begin(), result.arms.end(), offset,
+                           [](const ConditionalArm &arm, std::size_t start) {
+                             return arm.hash < start;
+                           }) -
+          result.arms.begin());
+    };
+    function.armsBegin = at(function.anchors.declaration);
+    function.armsEnd =
+        std::max(function.armsBegin, at(function.anchors.bodyClose));
+  }
   std::stable_sort(result.diagnostics.begin(), result.diagnostics.end(),
                    [](const auto &a, const auto &b) {
                      return a.range.start < b.range.start;

@@ -980,6 +980,10 @@ fn project_source_with(
     let mut s_complexity = Vec::new();
     let mut name_diagnostics = Vec::new();
     let mut dependent_diagnostics = Vec::new();
+    let preprocessed = runs
+        .iter()
+        .map(preprocessed)
+        .collect::<Result<Vec<_>, _>>()?;
     let functions = result
         .functions
         .into_iter()
@@ -1042,7 +1046,7 @@ fn project_source_with(
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let mut names = Vec::new();
-            for run in &runs {
+            for (run, preprocessed) in runs.iter().zip(&preprocessed) {
                 let effect = match &run.built {
                     Built::Missing => Effect::Missing,
                     Built::Unit { profile, .. } => {
@@ -1068,6 +1072,32 @@ fn project_source_with(
                     }
                 };
                 values.extend(effective_values(&id, run.id, effect, Some(&s_measurement))?);
+                // ADR-027: the selected arms that start in the function's range.
+                let skipped = match &run.built {
+                    Built::Missing => false,
+                    Built::Unit { profile, .. } => {
+                        headers::skipped(&profile.functions[index].effective)
+                    }
+                    Built::Header(header) => !header.functions[index].compiled,
+                };
+                let reading = match preprocessed {
+                    Err((availability, reason)) => Reading::unavailable(*availability, *reason),
+                    Ok(_) if skipped => Reading::empty(),
+                    Ok(Preprocessed { arms, .. }) => {
+                        let [begin, end] = function.conditional_arms;
+                        let count = arms.partition_point(|&arm| arm < end)
+                            - arms.partition_point(|&arm| arm < begin);
+                        reading_of(Outcome::Value(count as i64))
+                    }
+                };
+                values.push(build_metric(
+                    "PP_ACTIVE_BRANCH_COUNT",
+                    Scope::E,
+                    EntityKind::Function,
+                    &id,
+                    Some(run.id),
+                    reading,
+                )?);
             }
             if profile_stats {
                 push_profile_statistics(&mut values, &id)?;
@@ -1137,12 +1167,38 @@ fn project_source_with(
             reading,
         )?);
     }
-    for run in &runs {
+    for (run, preprocessed) in runs.iter().zip(&preprocessed) {
         values.push(unresolved_expansion_count(
             run,
             &file_entity,
             &mut dependent_diagnostics,
         )?);
+        // ADR-027: the file's selected arms and undefined names in the profile.
+        for (metric_id, scope, count) in [
+            (
+                "PP_ACTIVE_BRANCH_COUNT",
+                Scope::E,
+                preprocessed.as_ref().map(|found| found.arms.len()),
+            ),
+            (
+                "PP_UNDEFINED_MACRO_COUNT",
+                Scope::M,
+                preprocessed.as_ref().map(|found| found.undefined),
+            ),
+        ] {
+            let reading = match count {
+                Ok(count) => reading_of(Outcome::Value(count as i64)),
+                Err((availability, reason)) => Reading::unavailable(*availability, *reason),
+            };
+            values.push(build_metric(
+                metric_id,
+                scope,
+                EntityKind::File,
+                &file_entity,
+                Some(run.id),
+                reading,
+            )?);
+        }
     }
     let mut functions = functions;
     functions.extend(effective_only_functions(
@@ -1864,6 +1920,49 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
         })
         .map(Some)
         .ok_or_else(|| AnalyzeError::Analysis("engine withheld E without an error".into()))
+}
+
+/// ADR-027: what the units of one profile selected and named in a file's
+/// conditionals.
+struct Preprocessed {
+    /// The conditional arms selected by any unit, sorted.
+    arms: Vec<u32>,
+    /// The number of distinct undefined names in evaluated conditions.
+    undefined: usize,
+}
+
+/// The file's [`Preprocessed`] in one profile, or why the profile has none: no
+/// unit read the file, or the first unit whose error withheld E.
+fn preprocessed(
+    run: &ProfileRun,
+) -> Result<Result<Preprocessed, (Availability, UnavailableReason)>, AnalyzeError> {
+    Ok(match &run.built {
+        Built::Missing => Err((
+            Availability::NotAvailable,
+            UnavailableReason::MissingBuildProfile,
+        )),
+        Built::Unit { profile, .. } => match withheld(profile)? {
+            Some(reason) => Err(unavailable(reason)),
+            None => match (&profile.selected_arms, &profile.undefined_macros) {
+                (Some(arms), Some(names)) => Ok(Preprocessed {
+                    arms: arms.clone(),
+                    undefined: names.len(),
+                }),
+                _ => {
+                    return Err(AnalyzeError::Analysis(
+                        "the engine withheld the preprocessing without an error".into(),
+                    ));
+                }
+            },
+        },
+        Built::Header(header) => match header.withheld {
+            Some((_, reason)) => Err(unavailable(reason)),
+            None => Ok(Preprocessed {
+                arms: header.selected_arms.iter().copied().collect(),
+                undefined: header.undefined_macros.len(),
+            }),
+        },
+    })
 }
 
 /// `M_UNRESOLVED_EXPANSION_COUNT` of one file in one profile. Where an error

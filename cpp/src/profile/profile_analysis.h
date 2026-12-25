@@ -146,6 +146,13 @@ struct FileEffects {
   std::optional<int64_t> unresolvedExpansions;
   // Absent when an error withheld E.
   std::optional<MacroUses> macros;
+  // ADR-027: the file's conditional arms (indexes into its S index `arms`)
+  // this unit selected in some inclusion. Absent when an error withheld E.
+  std::optional<std::vector<unsigned>> selectedArms;
+  // ADR-027: the identifiers written in the file's evaluated #if/#elif
+  // expressions that were no macro when evaluated, sorted. Absent when an
+  // error withheld E.
+  std::optional<std::vector<std::string>> undefinedMacros;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

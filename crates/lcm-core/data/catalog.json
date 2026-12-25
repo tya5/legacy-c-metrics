@@ -688,7 +688,7 @@
       "definition": "特定構成で選択された分岐数",
       "formula_version": "PP_ACTIVE_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_VARIANT_COUNT",
@@ -716,7 +716,7 @@
       "definition": "展開または条件式で未解決となるマクロ数",
       "formula_version": "PP_UNDEFINED_MACRO_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_DIRECTIVE_DENSITY",

@@ -184,6 +184,33 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
   result.pp = scanConditionals(tokens, &result.diagnostics);
 }
 
+std::vector<ConditionalArm>
+collectConditionalArms(llvm::ArrayRef<SourceToken> tokens, std::size_t end) {
+  std::vector<ConditionalArm> result;
+  for (size_t i = 0; i < tokens.size();) {
+    const auto directive = directiveAt(tokens.drop_front(i));
+    if (!directive) {
+      ++i;
+      continue;
+    }
+    const auto hash = tokens[i].physicalStart;
+    i += directive->tokens.size();
+    switch (directive->kind) {
+    case DirectiveKind::If:
+    case DirectiveKind::Ifdef:
+    case DirectiveKind::Ifndef:
+    case DirectiveKind::Elif:
+    case DirectiveKind::Else:
+      result.push_back(
+          {hash, i < tokens.size() ? tokens[i].physicalStart : end});
+      break;
+    default:
+      break;
+    }
+  }
+  return result;
+}
+
 std::vector<SourceMacro>
 collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens) {
   std::vector<SourceMacro> result;

@@ -84,6 +84,10 @@ struct SourceFunction {
   DefinitionAnchors anchors;
   // Conditional directives inside the range; `directives` is not used here.
   PreprocessorMetrics pp;
+  // ADR-027: the conditional arms that start inside the range, as indexes
+  // [begin, end) into the file's `arms`.
+  std::size_t armsBegin = 0;
+  std::size_t armsEnd = 0;
 };
 struct SourceDiagnostic {
   const char *code;
@@ -98,6 +102,14 @@ enum class BoundaryLoss {
   StateLimit,  // too many distinct structural states; the rest is not scanned
   Ambiguous,   // no unique range for a function-shaped body
   Unsupported  // a body whose declarator is not a supported function head
+};
+// ADR-027: a conditional arm, the range an #if/#ifdef/#ifndef/#elif/#else
+// starts. `hash` is the directive's `#` (physical start); `body` is where the
+// arm's lines begin: the next token after the directive, or the end of the
+// file.
+struct ConditionalArm {
+  std::size_t hash;
+  std::size_t body;
 };
 // A `#define` directive (ADR-026): one per directive in every arm,
 // redefinitions included (the M_DEFINITION_COUNT set, with a name).
@@ -122,6 +134,7 @@ struct SourceIndex {
   LineMetrics lines;
   PreprocessorMetrics pp;
   std::vector<SourceMacro> macros;
+  std::vector<ConditionalArm> arms; // in source order
   std::vector<SourceFunction> functions;
   BoundaryLoss boundaries = BoundaryLoss::None;
   std::vector<SourceDiagnostic> diagnostics;

@@ -223,9 +223,14 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "E_CONDITIONAL_ACTIVE_COUNT",
         "D_COMPLEXITY",
         "MACRO_TRACE_COVERAGE",
+        "PP_ACTIVE_BRANCH_COUNT",
     ];
-    // Per file and profile, beside the file's S/P values.
-    let file_effective = ["M_UNRESOLVED_EXPANSION_COUNT"];
+    // Per file and profile, beside the file's S/P values, with their scope.
+    let file_effective = [
+        "M_UNRESOLVED_EXPANSION_COUNT",
+        "PP_ACTIVE_BRANCH_COUNT",
+        "PP_UNDEFINED_MACRO_COUNT",
+    ];
     // Per macro definition and profile (ADR-026), with the two above.
     let macro_effective = [
         "M_REFERENCE_COUNT",
@@ -277,7 +282,12 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     for value in file["values"].as_array().unwrap() {
         let id = value["metric_id"].as_str().unwrap();
         if file_effective.contains(&id) {
-            assert_eq!(value["scope"], "E");
+            let scope = if id == "PP_UNDEFINED_MACRO_COUNT" {
+                "M"
+            } else {
+                "E"
+            };
+            assert_eq!(value["scope"], scope, "{id}");
             assert_eq!(value["build_profile_id"], "p");
             all.insert(id.to_owned());
         }

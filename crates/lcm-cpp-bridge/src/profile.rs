@@ -51,6 +51,13 @@ pub struct ProfileResult {
     /// expansion range Clang cannot map back to a file location. `None` when
     /// an error withheld E.
     pub unresolved_expansion_count: Option<i64>,
+    /// ADR-027: the conditional arms of the file (in source order) the unit
+    /// selected in some inclusion; `None` when an error withheld E.
+    pub selected_arms: Option<Vec<u32>>,
+    /// ADR-027: the identifiers written in the file's evaluated `#if`/`#elif`
+    /// expressions that were no macro when evaluated; `None` when an error
+    /// withheld E.
+    pub undefined_macros: Option<Vec<String>>,
     /// ADR-026: the main file's macro definitions (the result's `macros`) as
     /// this unit used them; `None` when an error withheld E.
     pub macros: Option<MacroUses>,
@@ -72,6 +79,13 @@ pub struct HeaderEffects {
     /// M_UNRESOLVED_EXPANSION_COUNT of the expansions while the header was
     /// lexed; `None` when an error withheld E.
     pub unresolved_expansion_count: Option<i64>,
+    /// ADR-027: the conditional arms of the file (in source order) the unit
+    /// selected in some inclusion; `None` when an error withheld E.
+    pub selected_arms: Option<Vec<u32>>,
+    /// ADR-027: the identifiers written in the file's evaluated `#if`/`#elif`
+    /// expressions that were no macro when evaluated; `None` when an error
+    /// withheld E.
+    pub undefined_macros: Option<Vec<String>>,
     /// ADR-026: the header's macro definitions (its S index's, in order) as
     /// this unit used them; `None` when an error withheld E.
     pub macros: Option<MacroUses>,

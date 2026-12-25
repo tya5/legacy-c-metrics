@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 17
+      "const": 18
     },
     "values": {
       "type": "array",
@@ -268,6 +268,17 @@
             "minItems": 2
           }
         },
+        "conditional_arms": {
+          "description": "ADR-027: the file's conditional arms that start in the function's\nrange, as `[begin, end)` in source order.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
         "name": {
           "type": "string"
         },
@@ -331,7 +342,8 @@
         "pp_branch_count",
         "pp_elif_count",
         "pp_depth",
-        "p_complexity"
+        "p_complexity",
+        "conditional_arms"
       ]
     },
     "EngineMacro": {
@@ -431,9 +443,31 @@
           "description": "Absolute real path (symlinks resolved), native separators.",
           "type": "string"
         },
+        "selected_arms": {
+          "description": "ADR-027: the conditional arms of the file (in source order) the unit\nselected in some inclusion; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
         "sha256": {
           "description": "`sha256:<hex>` of the bytes Clang read.",
           "type": "string"
+        },
+        "undefined_macros": {
+          "description": "ADR-027: the identifiers written in the file's evaluated `#if`/`#elif`\nexpressions that were no macro when evaluated; `None` when an error\nwithheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         },
         "unresolved_expansion_count": {
           "description": "M_UNRESOLVED_EXPANSION_COUNT of the expansions while the header was\nlexed; `None` when an error withheld E.",
@@ -695,9 +729,31 @@
             }
           ]
         },
+        "selected_arms": {
+          "description": "ADR-027: the conditional arms of the file (in source order) the unit\nselected in some inclusion; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
         "status": {
           "description": "`partial` when any error diagnostic withheld E for this translation unit.",
           "$ref": "#/$defs/ProfileStatus"
+        },
+        "undefined_macros": {
+          "description": "ADR-027: the identifiers written in the file's evaluated `#if`/`#elif`\nexpressions that were no macro when evaluated; `None` when an error\nwithheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         },
         "unresolved_expansion_count": {
           "description": "M_UNRESOLVED_EXPANSION_COUNT: macro expansions in the main file whose\nexpansion range Clang cannot map back to a file location. `None` when\nan error withheld E.",

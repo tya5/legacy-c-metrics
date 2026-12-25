@@ -52,6 +52,10 @@ std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining);
 void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
                                 SourceIndex &result);
 
+// The conditional arms, in source order (ADR-027). `end` is the file's size.
+std::vector<ConditionalArm>
+collectConditionalArms(llvm::ArrayRef<SourceToken> tokens, std::size_t end);
+
 // The `#define` directives with a name, in source order (ADR-026).
 std::vector<SourceMacro>
 collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens);

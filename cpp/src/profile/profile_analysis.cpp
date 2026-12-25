@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 
 namespace lcm {
@@ -176,6 +177,93 @@ private:
   const Preprocessor &pp;
   Expansions &unresolved;
   std::vector<ExpansionRecord> &records;
+};
+
+// ADR-027 PP_UNDEFINED_MACRO_COUNT: per file inclusion, the identifiers
+// written in an evaluated #if/#elif expression that were no macro when it was
+// evaluated (C17 6.10.1p4 evaluates them as 0).
+using UndefinedMacros = std::map<FileID, std::set<std::string>>;
+
+class UndefinedCallbacks final : public PPCallbacks {
+public:
+  UndefinedCallbacks(const Preprocessor &pp, UndefinedMacros &out)
+      : pp(pp), out(out) {}
+
+  void If(SourceLocation, clang::SourceRange condition,
+          ConditionValueKind value) override {
+    if (value != CVK_NotEvaluated)
+      collect(condition.getBegin());
+  }
+
+  void Elif(SourceLocation, clang::SourceRange condition,
+            ConditionValueKind value, SourceLocation) override {
+    if (value != CVK_NotEvaluated)
+      collect(condition.getBegin());
+  }
+
+private:
+  // The expression's written tokens up to the end of the directive. Not
+  // counted: `defined` and its operand, the `__has_*` operators and their
+  // operands, and the arguments of a macro invocation (what a macro produces
+  // cannot be told apart from a function name, ADR-027).
+  void collect(SourceLocation begin) {
+    const auto &sm = pp.getSourceManager();
+    // The range starts at the first token after expansion: a macro's
+    // expansion starts where its name is written.
+    begin = sm.getExpansionLoc(begin);
+    if (begin.isInvalid() || !begin.isFileID())
+      return;
+    const auto [id, offset] = sm.getDecomposedLoc(begin);
+    bool invalid = false;
+    const auto buffer = sm.getBufferData(id, &invalid);
+    if (invalid)
+      return;
+    Lexer lexer(sm.getLocForStartOfFile(id), pp.getLangOpts(), buffer.begin(),
+                buffer.begin() + offset, buffer.end());
+    lexer.setParsingPreprocessorDirective(true);
+    std::vector<Token> tokens;
+    for (Token token; lexer.LexFromRawLexer(token),
+                      !token.is(tok::eod) && !token.is(tok::eof);)
+      tokens.push_back(token);
+    auto &names = out[id];
+    const auto skipParenthesized = [&](std::size_t &i) {
+      if (i + 1 >= tokens.size() || !tokens[i + 1].is(tok::l_paren))
+        return;
+      int depth = 0;
+      for (++i; i < tokens.size(); ++i) {
+        depth += tokens[i].is(tok::l_paren);
+        depth -= tokens[i].is(tok::r_paren);
+        if (depth == 0)
+          return;
+      }
+    };
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+      if (!tokens[i].is(tok::raw_identifier))
+        continue;
+      const auto name = tokens[i].getRawIdentifier();
+      if (name == "defined") {
+        if (i + 1 < tokens.size() && tokens[i + 1].is(tok::l_paren))
+          skipParenthesized(i);
+        else
+          ++i;
+        continue;
+      }
+      if (name.starts_with("__has_")) {
+        skipParenthesized(i);
+        continue;
+      }
+      const auto *info = pp.getMacroInfo(pp.getIdentifierInfo(name));
+      if (!info) {
+        names.insert(name.str());
+        continue;
+      }
+      if (info->isFunctionLike() || info->isBuiltinMacro())
+        skipParenthesized(i);
+    }
+  }
+
+  const Preprocessor &pp;
+  UndefinedMacros &out;
 };
 
 void locate(const SourceManager &sm, SourceLocation loc,
@@ -501,6 +589,7 @@ struct Observed {
   const AstEvidence &evidence;
   const Conditionals &conditionals;
   const Expansions &expansions;
+  const UndefinedMacros &undefined;
 };
 
 // The E of the functions written in one analyzed file, whose inclusions in
@@ -518,6 +607,21 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
         found != observed.expansions.end())
       unresolved += found->second;
   result.unresolvedExpansions = unresolved;
+  // ADR-027: an arm is selected in an inclusion when its lines are not in a
+  // range the preprocessor skipped there; arms in a skipped arm are skipped.
+  std::vector<unsigned> selected;
+  const auto &arms = file.index().arms;
+  for (unsigned arm = 0; arm < arms.size(); ++arm)
+    if (!inclusions.empty() &&
+        !skippedEverywhere(observed.conditionals, inclusions, arms[arm].body))
+      selected.push_back(arm);
+  result.selectedArms = std::move(selected);
+  std::set<std::string> undefined;
+  for (const auto id : inclusions)
+    if (const auto found = observed.undefined.find(id);
+        found != observed.undefined.end())
+      undefined.insert(found->second.begin(), found->second.end());
+  result.undefinedMacros.emplace(undefined.begin(), undefined.end());
 
   llvm::DenseMap<const FunctionDecl *, std::size_t> evidenceIndex;
   std::vector<std::size_t> own;
@@ -667,6 +771,8 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   std::vector<ExpansionRecord> expansionRecords;
   pp.addPPCallbacks(
       std::make_unique<ExpansionCallbacks>(pp, expansions, expansionRecords));
+  UndefinedMacros undefined;
+  pp.addPPCallbacks(std::make_unique<UndefinedCallbacks>(pp, undefined));
   compiler.createASTContext();
   compiler.setASTConsumer(std::make_unique<ASTConsumer>());
   compiler.createSema(TU_Complete, nullptr);
@@ -723,7 +829,7 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     result.diagnostics.push_back(std::move(diagnostic));
   }
   auto uses = macros.uses(expansionRecords, conditionals, analyzed);
-  const Observed observed{ctx, evidence, conditionals, expansions};
+  const Observed observed{ctx, evidence, conditionals, expansions, undefined};
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions);
   result.macros = std::move(uses[0]);

@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 17;
+const RESULT_VERSION: u32 = 18;
 
 #[repr(C)]
 struct LcmStatus {
@@ -148,6 +148,9 @@ pub struct EngineFunction {
     pub pp_elif_count: Measurement,
     pub pp_depth: Measurement,
     pub p_complexity: Measurement,
+    /// ADR-027: the file's conditional arms that start in the function's
+    /// range, as `[begin, end)` in source order.
+    pub conditional_arms: [u32; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

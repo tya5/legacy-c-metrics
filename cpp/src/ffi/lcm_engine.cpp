@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 17;
+constexpr int64_t kResultVersion = 18;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -271,6 +271,22 @@ void effectRecord(llvm::json::Object &record, const lcm::FileEffects &effects,
       effects.unresolvedExpansions
           ? llvm::json::Value(*effects.unresolvedExpansions)
           : llvm::json::Value(nullptr);
+  llvm::json::Value selectedArms = nullptr;
+  if (effects.selectedArms) {
+    llvm::json::Array arms;
+    for (const auto arm : *effects.selectedArms)
+      arms.push_back(static_cast<int64_t>(arm));
+    selectedArms = std::move(arms);
+  }
+  record["selected_arms"] = std::move(selectedArms);
+  llvm::json::Value undefinedMacros = nullptr;
+  if (effects.undefinedMacros) {
+    llvm::json::Array names;
+    for (const auto &name : *effects.undefinedMacros)
+      names.push_back(name);
+    undefinedMacros = std::move(names);
+  }
+  record["undefined_macros"] = std::move(undefinedMacros);
 }
 
 template <typename Position, typename Range>
@@ -418,6 +434,10 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     record["pp_elif_count"] = preprocessor(fp.elifs, nullptr);
     record["pp_depth"] = preprocessor(fp.depth, fp.depthReason);
     record["p_complexity"] = preprocessor(fp.complexity, fp.complexityReason);
+    // ADR-027: the arms that start in the function's range.
+    record["conditional_arms"] =
+        llvm::json::Array{static_cast<int64_t>(function.armsBegin),
+                          static_cast<int64_t>(function.armsEnd)};
     functions.push_back(std::move(record));
   }
   // These are common source-only diagnostics, independent of a profile's

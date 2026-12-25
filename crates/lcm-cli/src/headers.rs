@@ -3,7 +3,7 @@
 //! it is analyzed, so only one merged record per header and profile is kept,
 //! not the units' results.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use lcm_core::SourceRange;
@@ -97,6 +97,8 @@ pub(crate) struct FunctionUse {
     pub(crate) effective: Agreement<EffectiveMeasurement>,
     /// ADR-022: the distinct Clang names the units gave it.
     pub(crate) names: Vec<String>,
+    /// ADR-027: a unit had it in an arm it did not skip.
+    pub(crate) compiled: bool,
     /// ADR-026: the distinct points per macro definition that the units with
     /// an E gave it.
     pub(crate) points: Vec<Vec<MacroPoints>>,
@@ -148,6 +150,10 @@ pub(crate) struct HeaderProfile {
     pub(crate) functions: Vec<FunctionUse>,
     pub(crate) effective_only: Vec<OnlyUse>,
     pub(crate) unresolved_expansions: Agreement<i64>,
+    /// ADR-027: the arms any unit selected (a union, not an agreement).
+    pub(crate) selected_arms: BTreeSet<u32>,
+    /// ADR-027: the undefined names of any unit's evaluated expressions.
+    pub(crate) undefined_macros: BTreeSet<String>,
 }
 
 /// One header: the bytes every unit read, and each profile's observations
@@ -218,6 +224,8 @@ impl Headers {
                     .collect(),
                 effective_only: Vec::new(),
                 unresolved_expansions: Agreement::default(),
+                selected_arms: BTreeSet::new(),
+                undefined_macros: BTreeSet::new(),
             });
             if merged.functions.len() != header.functions.len() {
                 return Err(changed(&relative));
@@ -236,6 +244,7 @@ impl Headers {
                 if let Some(name) = &effect.name {
                     remember(&mut function.names, name);
                 }
+                function.compiled |= !skipped(&effect.effective);
                 observe_points(
                     &mut function.points,
                     &effect.effective,
@@ -245,6 +254,12 @@ impl Headers {
             for function in &header.effective_only {
                 observe_only(&mut merged.effective_only, unit, function);
             }
+            merged
+                .selected_arms
+                .extend(header.selected_arms.iter().flatten());
+            merged
+                .undefined_macros
+                .extend(header.undefined_macros.into_iter().flatten());
             match (header.unresolved_expansion_count, unit.withheld) {
                 (Some(count), _) => merged.unresolved_expansions.value(unit.path, count),
                 (None, Some(reason)) => merged
@@ -303,6 +318,16 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
         &function.effective,
         &function.macro_points,
     );
+}
+
+/// The unit had the function in an arm it skipped (ADR-016).
+pub(crate) fn skipped(effective: &EffectiveMeasurement) -> bool {
+    matches!(
+        effective,
+        EffectiveMeasurement::Unavailable {
+            reason: EffectiveUnavailableReason::NotApplicable
+        }
+    )
 }
 
 fn remember(names: &mut Vec<String>, name: &str) {
