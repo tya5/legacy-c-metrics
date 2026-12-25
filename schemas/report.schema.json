@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Report",
+  "description": "保存済みスナップショットの集計結果。封筒の`result`。",
+  "type": "object",
+  "properties": {
+    "group_by": {
+      "$ref": "#/$defs/GroupLevel"
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ReportRow"
+      }
+    },
+    "snapshot_id": {
+      "description": "集計したスナップショットのID。",
+      "type": "integer",
+      "format": "int64"
+    }
+  },
+  "required": [
+    "snapshot_id",
+    "group_by",
+    "rows"
+  ],
+  "$defs": {
+    "Availability": {
+      "description": "FR-035。",
+      "type": "string",
+      "enum": [
+        "available",
+        "not_available",
+        "unknown",
+        "not_applicable"
+      ]
+    },
+    "Evidence": {
+      "description": "対象集合の内訳。対象集合は、`not_applicable`の値と、profileのデータベースに\nエントリのないファイルの`missing_build_profile`を除いたもの（ADR-021）。",
+      "type": "object",
+      "properties": {
+        "excluded_count": {
+          "description": "対象集合から外した値の件数。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "measured_count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_available_count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unknown_count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "measured_count",
+        "unknown_count",
+        "not_available_count",
+        "excluded_count"
+      ]
+    },
+    "Group": {
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "description": "E/D由来など構成ごとの値の行ではそのID。構成に依らない値ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entity": {
+          "$ref": "#/$defs/GroupLevel"
+        },
+        "function": {
+          "description": "関数グループの関数（スナップショットの関数IDと名前）。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupFunction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "ファイル・ディレクトリのルート相対パス（POSIX）。ルートのディレクトリは`.`。\n関数ではその関数のあるファイル。repositoryではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "entity",
+        "path",
+        "function",
+        "scope",
+        "build_profile_id"
+      ]
+    },
+    "GroupFunction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "GroupLevel": {
+      "description": "集計単位（ADR-021。`module`はG2）。",
+      "type": "string",
+      "enum": [
+        "function",
+        "file",
+        "directory",
+        "repository"
+      ]
+    },
+    "ReportRow": {
+      "description": "1つのグループ・metric・scope・ビルド構成の集計値。",
+      "type": "object",
+      "properties": {
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence"
+        },
+        "group": {
+          "$ref": "#/$defs/Group"
+        },
+        "metric_id": {
+          "type": "string"
+        },
+        "stats": {
+          "description": "統計名 -> 値。値が確定できないとき（`availability`が`available`でないとき）は\nすべてnull。`entity_count`は集計した値の件数。",
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worst_profile": {
+          "description": "`--worst-profile`で、ビルド構成ごとの値を持つ指標に付く（統計ごとに1件）。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/WorstProfile"
+          }
+        }
+      },
+      "required": [
+        "group",
+        "metric_id",
+        "stats",
+        "availability",
+        "unavailable_reason",
+        "evidence",
+        "worst_profile"
+      ]
+    },
+    "Scope": {
+      "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
+      "type": "string",
+      "enum": [
+        "S",
+        "P",
+        "M",
+        "E",
+        "D",
+        "I",
+        "C",
+        "EMB",
+        "EXT"
+      ]
+    },
+    "UnavailableReason": {
+      "description": "ADR-006「可用性理由のenum」。",
+      "type": "string",
+      "enum": [
+        "missing_build_profile",
+        "missing_header",
+        "missing_sysroot",
+        "unsupported_compiler_flag",
+        "unsupported_language_extension",
+        "ambiguous_source_range",
+        "unproven_source_structure",
+        "unresolved_effective_structure",
+        "unmatched_function",
+        "frontend_error",
+        "analysis_limit_exceeded",
+        "missing_external_evidence",
+        "tool_not_installed",
+        "not_applicable"
+      ]
+    },
+    "WorstProfile": {
+      "description": "統計ごとに、構成をまたいで値が最大のビルド構成（ADR-021）。",
+      "type": "object",
+      "properties": {
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        },
+        "build_profile_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metric_id": {
+          "type": "string"
+        },
+        "stat": {
+          "type": "string"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "description": "構成のどれかでその統計がunavailableなら、nullで`availability`にその状態を示す。",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "metric_id",
+        "stat",
+        "value",
+        "availability",
+        "unavailable_reason",
+        "build_profile_id"
+      ]
+    }
+  }
+}

@@ -29,6 +29,11 @@ fn catalog_schema_file_matches_type() {
 }
 
 #[test]
+fn report_schema_file_matches_type() {
+    assert_schema_file::<lcm_core::Report>("report.schema.json");
+}
+
+#[test]
 fn snapshot_schema_file_matches_type() {
     assert_schema_file::<lcm_core::Snapshot>("snapshot.schema.json");
 }

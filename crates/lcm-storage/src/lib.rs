@@ -2,9 +2,14 @@
 
 use std::path::Path;
 
-use lcm_core::{FileSnapshot, MetricValue, Snapshot};
-use rusqlite::{Connection, Transaction, params};
-use serde::Serialize;
+use std::collections::HashMap;
+
+use lcm_core::{
+    FileProfile, FileSnapshot, FunctionSnapshot, MetricValue, ProfileSnapshot, Snapshot,
+    SourceRange, ToolInfo,
+};
+use rusqlite::{Connection, OpenFlags, Transaction, params};
+use serde::{Serialize, de::DeserializeOwned};
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
 const SCHEMA_VERSION: u32 = 2;
@@ -14,6 +19,15 @@ pub enum Error {
     /// ファイルのスキーマ版がこのツールより新しい。ファイルは変更しない。
     #[error("the database schema version {found} is newer than the supported version {supported}")]
     NewerSchema { found: u32, supported: u32 },
+    /// 読み出すスナップショットがない（IDの指定がなければ、公開済みのものがない）。
+    #[error("no such snapshot: {}", .0.map_or_else(|| "the database has none".to_owned(), |id| id.to_string()))]
+    SnapshotNotFound(Option<i64>),
+    /// `PRAGMA user_version`が0: このツールが作ったファイルではない。
+    #[error("the file is not a database written by this tool")]
+    NotOurDatabase,
+    /// 保存された値がこのツールの型として読めない。
+    #[error("stored value cannot be read back: {0}")]
+    Corrupt(String),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -265,4 +279,192 @@ fn int<T: TryInto<i64>>(value: T) -> Result<i64, Error> {
             "integer does not fit in an SQLite INTEGER".into(),
         ))
     })
+}
+
+/// 保存済みのスナップショットを読み戻す。`id`がなければ最後に公開したもの。
+/// ファイルは読み取り専用で開き、作成も変更もしない。ツールより新しい版は拒否する。
+pub fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(Error::NewerSchema {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    if version == 0 {
+        return Err(Error::NotOurDatabase);
+    }
+    let id = match id {
+        Some(id) => db
+            .query_row("SELECT id FROM snapshot WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .map_err(|err| match err {
+                rusqlite::Error::QueryReturnedNoRows => Error::SnapshotNotFound(Some(id)),
+                other => other.into(),
+            })?,
+        None => db
+            .query_row("SELECT max(id) FROM snapshot", [], |row| {
+                row.get::<_, Option<i64>>(0)
+            })?
+            .ok_or(Error::SnapshotNotFound(None))?,
+    };
+
+    let (schema_version, tool) = db.query_row(
+        "SELECT snapshot_schema_version, lcm_version, engine_abi_version, clang_version \
+         FROM snapshot WHERE id = ?1",
+        [id],
+        |row| {
+            Ok((
+                row.get(0)?,
+                ToolInfo {
+                    lcm_version: row.get(1)?,
+                    engine_abi_version: row.get(2)?,
+                    clang_version: row.get(3)?,
+                },
+            ))
+        },
+    )?;
+    let profiles = db
+        .prepare(
+            "SELECT build_profile_id, compile_commands, entry_count FROM build_profile \
+             WHERE snapshot_id = ?1 ORDER BY rowid",
+        )?
+        .query_map([id], |row| {
+            Ok(ProfileSnapshot {
+                build_profile_id: row.get(0)?,
+                compile_commands: row.get(1)?,
+                entry_count: u64::try_from(row.get::<_, i64>(2)?)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(2, -1))?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Values by entity, each in stored order.
+    let mut values: HashMap<(String, String), Vec<MetricValue>> = HashMap::new();
+    let mut statement = db.prepare(
+        "SELECT entity_kind, entity_id, build_profile_id, metric_id, scope, value, numerator, \
+         denominator, formula_version, availability, unavailable_reason \
+         FROM metric_value WHERE snapshot_id = ?1 ORDER BY rowid",
+    )?;
+    let mut rows = statement.query([id])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let entity_id: String = row.get(1)?;
+        let value = MetricValue {
+            metric_id: row.get(3)?,
+            scope: parse(&row.get::<_, String>(4)?)?,
+            entity_kind: parse(&kind)?,
+            entity_id: entity_id.clone(),
+            build_profile_id: row.get(2)?,
+            value: stored_number(row.get::<_, rusqlite::types::Value>(5)?)?,
+            numerator: row.get(6)?,
+            denominator: row.get(7)?,
+            formula_version: row.get(8)?,
+            availability: parse(&row.get::<_, String>(9)?)?,
+            unavailable_reason: row
+                .get::<_, Option<String>>(10)?
+                .map(|reason| parse(&reason))
+                .transpose()?,
+        };
+        values.entry((kind, entity_id)).or_default().push(value);
+    }
+    drop(rows);
+    drop(statement);
+
+    let mut files = Vec::new();
+    let mut file_ids = Vec::new();
+    let mut statement = db.prepare(
+        "SELECT id, path, input_hash, analysis_status FROM source_file \
+         WHERE snapshot_id = ?1 ORDER BY id",
+    )?;
+    let mut rows = statement.query([id])?;
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(1)?;
+        file_ids.push(row.get::<_, i64>(0)?);
+        files.push(FileSnapshot {
+            values: values
+                .remove(&("file".to_owned(), path.clone()))
+                .unwrap_or_default(),
+            path,
+            input_hash: row.get(2)?,
+            analysis_status: parse(&row.get::<_, String>(3)?)?,
+            profiles: Vec::new(),
+            functions: Vec::new(),
+        });
+    }
+    drop(rows);
+    drop(statement);
+    let position: HashMap<i64, usize> = file_ids.iter().copied().zip(0..).collect();
+
+    if version >= 2 {
+        let mut statement = db.prepare(
+            "SELECT p.source_file_id, p.build_profile_id, p.analysis_status, p.command_hash, \
+             p.dependency_hash FROM file_profile p JOIN source_file f ON f.id = p.source_file_id \
+             WHERE f.snapshot_id = ?1 ORDER BY p.rowid",
+        )?;
+        let mut rows = statement.query([id])?;
+        while let Some(row) = rows.next()? {
+            let file = &mut files[position[&row.get::<_, i64>(0)?]];
+            file.profiles.push(FileProfile {
+                build_profile_id: row.get(1)?,
+                analysis_status: parse(&row.get::<_, String>(2)?)?,
+                command_hash: row.get(3)?,
+                dependency_hash: row.get(4)?,
+            });
+        }
+    }
+    let origin = if version >= 2 { "r.origin" } else { "'source'" };
+    let mut statement = db.prepare(&format!(
+        "SELECT r.source_file_id, r.function_id, r.name, {origin}, r.start_line, r.start_column, \
+         r.end_line, r.end_column FROM function_record r JOIN source_file f \
+         ON f.id = r.source_file_id WHERE f.snapshot_id = ?1 ORDER BY r.id"
+    ))?;
+    let mut rows = statement.query([id])?;
+    while let Some(row) = rows.next()? {
+        let function_id: String = row.get(1)?;
+        let function = FunctionSnapshot {
+            values: values
+                .remove(&("function".to_owned(), function_id.clone()))
+                .unwrap_or_default(),
+            id: function_id,
+            name: row.get(2)?,
+            origin: parse(&row.get::<_, String>(3)?)?,
+            source_range: SourceRange {
+                start: [row.get(4)?, row.get(5)?],
+                end: [row.get(6)?, row.get(7)?],
+            },
+        };
+        files[position[&row.get::<_, i64>(0)?]]
+            .functions
+            .push(function);
+    }
+    Ok((
+        id,
+        Snapshot {
+            snapshot_schema_version: schema_version,
+            tool,
+            profiles,
+            files,
+        },
+    ))
+}
+
+/// 保存した列挙値の文字列（JSONと同じ表記）を型へ戻す。
+fn parse<T: DeserializeOwned>(text: &str) -> Result<T, Error> {
+    serde_json::from_value(serde_json::Value::String(text.to_owned()))
+        .map_err(|err| Error::Corrupt(format!("{text}: {err}")))
+}
+
+fn stored_number(value: rusqlite::types::Value) -> Result<Option<serde_json::Number>, Error> {
+    use rusqlite::types::Value;
+    match value {
+        Value::Null => Ok(None),
+        Value::Integer(integer) => Ok(Some(integer.into())),
+        Value::Real(real) => serde_json::Number::from_f64(real)
+            .map(Some)
+            .ok_or_else(|| Error::Corrupt(format!("{real} is not a JSON number"))),
+        other => Err(Error::Corrupt(format!("a metric value of {other:?}"))),
+    }
 }

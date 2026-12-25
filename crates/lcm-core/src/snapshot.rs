@@ -77,7 +77,7 @@ pub struct FunctionSnapshot {
 }
 
 /// 関数レコードの由来（ADR-016）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FunctionOrigin {
     /// 入力ソースの関数定義。S値と、構成ごとのE/D値を持つ。
@@ -94,7 +94,7 @@ pub struct SourceRange {
     pub end: [u32; 2],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AnalysisStatus {
     Complete,
@@ -124,7 +124,7 @@ pub struct MetricValue {
 }
 
 /// 値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EntityKind {
     File,
@@ -132,7 +132,7 @@ pub enum EntityKind {
 }
 
 /// FR-035。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Availability {
     Available,

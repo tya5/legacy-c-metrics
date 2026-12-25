@@ -84,7 +84,10 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。スナップショットは保存も出力もしない（ADR-006） |
-| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存できなかった（開けない、ツールより新しいスキーマ版など。ADR-017） |
+| `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある） |
+| `unsupported_aggregation` | 10 | `option`, `value` | G1が扱わない要求（`--group-by module`、median/p90/p95/top-N、G1の3分類以外または未実装のmetric。ADR-021） |
+| `snapshot_not_found` | 10 | `snapshot` | `lcm report`で指定したスナップショットID（またはDBの最後のもの）がDBにない。`snapshot`は指定したIDまたは`null` |
+| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存できなかった、または`lcm report`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017） |
 
 ### 2.4 結果サイズ制御
 

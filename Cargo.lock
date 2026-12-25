@@ -269,10 +269,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lcm-aggregate"
+version = "0.1.0"
+dependencies = [
+ "lcm-core",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "lcm-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "lcm-aggregate",
  "lcm-core",
  "lcm-cpp-bridge",
  "lcm-storage",

@@ -1,0 +1,464 @@
+//! `lcm report` (ADR-021, docs/aggregation.md): aggregation of a stored snapshot.
+//! Every expected value is derived by hand from the sources written here and
+//! from `tests/fixtures/c/profiles/README.md`.
+
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use capture_fixture::Fixture;
+use serde_json::{Value, json};
+
+fn lcm(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn ok(out: Output) -> Value {
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn fixture_dir(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c")
+        .join(name)
+}
+
+fn analyze(root: &Path, db: &Path, args: &[&str]) {
+    let mut all = vec![
+        "analyze",
+        "--root",
+        root.to_str().unwrap(),
+        "--db",
+        db.to_str().unwrap(),
+    ];
+    all.extend(args);
+    // FILE arguments are relative to the current directory: the root.
+    let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .args(&all)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(out.status.code() == Some(0), "{out:?}");
+}
+
+fn report(db: &Path, args: &[&str]) -> Value {
+    let mut all = vec!["report", "--db", db.to_str().unwrap()];
+    all.extend(args);
+    ok(lcm(&all))
+}
+
+/// The rows of one metric: (path or "-", stats, availability).
+fn rows<'a>(result: &'a Value, metric: &str) -> Vec<&'a Value> {
+    result["result"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["metric_id"] == metric)
+        .collect()
+}
+
+fn row<'a>(result: &'a Value, metric: &str, path: &str) -> &'a Value {
+    rows(result, metric)
+        .into_iter()
+        .find(|row| row["group"]["path"] == path)
+        .unwrap_or_else(|| panic!("{metric} {path}: no row"))
+}
+
+fn stats(row: &Value) -> Vec<(String, Option<f64>)> {
+    row["stats"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_f64()))
+        .collect()
+}
+
+/// A C function with `n` branch points: S_COMPLEXITY = 1 + n (ADR-004).
+fn function(name: &str, n: usize) -> String {
+    let body: String = (0..n)
+        .map(|i| format!(" if (a > {i}) return {i};"))
+        .collect();
+    format!("int {name}(int a) {{{body} return 0; }}\n")
+}
+
+/// 契約: docs/aggregation.md §12・§3。関数の値[1, 4, 9]はsum 14、min 1、max 9、
+/// mean 14/3。ディレクトリは親子関係で積み上がる（深い階層では祖先すべてと`.`に入る）。
+/// repositoryは全体。加算指標（S_TOTAL）と、関数から再計算する指標（S_MAX、S_AVERAGE）も同じ値になる。
+#[test]
+fn directories_and_the_repository_aggregate_function_values() {
+    let tree = Fixture::new();
+    tree.write("root/lib/one.c", function("one", 0).as_bytes()); // S = 1
+    tree.write("root/lib/four.c", function("four", 3).as_bytes()); // S = 4
+    tree.write("root/lib/nine.c", function("nine", 8).as_bytes()); // S = 9
+    tree.write("root/a/b/c/deep.c", function("deep", 1).as_bytes()); // S = 2
+    let root = tree.0.join("root");
+    let db = tree.0.join("r.sqlite");
+    analyze(
+        &root,
+        &db,
+        &["lib/one.c", "lib/four.c", "lib/nine.c", "a/b/c/deep.c"],
+    );
+
+    let by_directory = report(
+        &db,
+        &[
+            "--group-by",
+            "directory",
+            "--metric",
+            "S_COMPLEXITY,S_TOTAL,S_MAX,S_AVERAGE",
+        ],
+    );
+    assert_eq!(by_directory["command"], "report");
+    assert_eq!(by_directory["status"], "complete");
+    assert_eq!(by_directory["result"]["snapshot_id"], 1);
+    let paths: Vec<_> = rows(&by_directory, "S_COMPLEXITY")
+        .iter()
+        .map(|r| r["group"]["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, [".", "a", "a/b", "a/b/c", "lib"]);
+    // lib = [1, 4, 9]
+    let lib = row(&by_directory, "S_COMPLEXITY", "lib");
+    assert_eq!(
+        stats(lib),
+        [
+            ("entity_count".to_owned(), Some(3.0)),
+            ("max".to_owned(), Some(9.0)),
+            ("mean".to_owned(), Some(14.0 / 3.0)),
+            ("min".to_owned(), Some(1.0)),
+            ("sum".to_owned(), Some(14.0)),
+        ]
+    );
+    assert_eq!(lib["group"]["entity"], "directory");
+    assert_eq!(lib["group"]["scope"], "S");
+    assert_eq!(lib["group"]["build_profile_id"], Value::Null);
+    assert_eq!(
+        lib["evidence"],
+        json!({"measured_count": 3, "unknown_count": 0, "not_available_count": 0, "excluded_count": 0})
+    );
+    // The deep directory chain each holds deep.c's [2]; the root holds everything.
+    for path in ["a", "a/b", "a/b/c"] {
+        let r = row(&by_directory, "S_COMPLEXITY", path);
+        assert_eq!(r["stats"]["sum"], 2, "{path}");
+        assert_eq!(r["stats"]["entity_count"], 1, "{path}");
+    }
+    let root_row = row(&by_directory, "S_COMPLEXITY", ".");
+    assert_eq!(root_row["stats"]["sum"], 16);
+    assert_eq!(root_row["stats"]["min"], 1);
+    assert_eq!(root_row["stats"]["max"], 9);
+    assert_eq!(root_row["stats"]["mean"].as_f64(), Some(4.0));
+    // Additive: the files' S_TOTAL add up; defined max/mean: recomputed from the functions.
+    assert_eq!(row(&by_directory, "S_TOTAL", "lib")["stats"]["sum"], 14);
+    assert_eq!(row(&by_directory, "S_MAX", "lib")["stats"]["max"], 9);
+    assert_eq!(
+        row(&by_directory, "S_AVERAGE", "lib")["stats"]["mean"].as_f64(),
+        Some(14.0 / 3.0)
+    );
+
+    // The repository is one group with no path.
+    let repository = report(
+        &db,
+        &[
+            "--group-by",
+            "repository",
+            "--metric",
+            "S_COMPLEXITY",
+            "--stats",
+            "sum,max",
+        ],
+    );
+    let all = &repository["result"]["rows"][0];
+    assert_eq!(all["group"]["entity"], "repository");
+    assert_eq!(all["group"]["path"], Value::Null);
+    assert_eq!(
+        all["stats"],
+        json!({"entity_count": 4, "max": 9, "sum": 16})
+    );
+}
+
+fn database(tree: &Fixture, name: &str, dir: &Path, entries: &[(&str, &[&str])]) -> String {
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|(file, argv)| json!({"directory": dir.to_str().unwrap(), "file": file, "arguments": argv}))
+        .collect();
+    tree.write(
+        &format!("{name}/compile_commands.json"),
+        serde_json::to_string(&entries).unwrap().as_bytes(),
+    )
+    .to_str()
+    .unwrap()
+    .to_owned()
+}
+
+/// 契約: aggregation.md §5、ADR-021。E/Dは構成ごとの行に分かれ、S/Pは構成の数だけ
+/// 重複して加算しない。`--worst-profile`は統計ごとに値が最大の構成で、同値なら指定順で先。
+/// 値（fixtures/c/profiles/README.md）: update E 3と3（S 4）、check E 3と2（S 2）。
+#[test]
+fn e_and_d_split_by_profile_and_s_is_not_duplicated() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[
+            ("update.c", &["clang", "-DTARGET_A=1", "-c", "update.c"]),
+            ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
+        ],
+    );
+    let b = database(
+        &tree,
+        "b",
+        &dir,
+        &[
+            ("update.c", &["clang", "-c", "update.c"]),
+            ("check.c", &["clang", "-c", "check.c"]),
+        ],
+    );
+    let (a_first, b_first) = (tree.0.join("ab.sqlite"), tree.0.join("ba.sqlite"));
+    analyze(
+        &dir,
+        &a_first,
+        &[
+            "--compile-commands",
+            &format!("a={a}"),
+            "--compile-commands",
+            &format!("b={b}"),
+        ],
+    );
+    analyze(
+        &dir,
+        &b_first,
+        &[
+            "--compile-commands",
+            &format!("b={b}"),
+            "--compile-commands",
+            &format!("a={a}"),
+        ],
+    );
+    let args = [
+        "--group-by",
+        "repository",
+        "--metric",
+        "S_COMPLEXITY,E_COMPLEXITY,D_COMPLEXITY",
+        "--stats",
+        "sum,min,max,mean",
+        "--worst-profile",
+    ];
+    let result = report(&a_first, &args);
+
+    // S is one row, from the two functions once: [4, 2].
+    let s = rows(&result, "S_COMPLEXITY");
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0]["group"]["build_profile_id"], Value::Null);
+    assert_eq!(s[0]["stats"]["sum"], 6);
+    assert_eq!(s[0]["stats"]["entity_count"], 2);
+    assert_eq!(s[0]["worst_profile"], Value::Null);
+
+    // E: a = [3, 3], b = [3, 2]; rows in profile order.
+    let e = rows(&result, "E_COMPLEXITY");
+    let profiles: Vec<_> = e
+        .iter()
+        .map(|r| r["group"]["build_profile_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(profiles, ["a", "b"]);
+    assert_eq!(
+        stats(e[0]),
+        [
+            ("entity_count".to_owned(), Some(2.0)),
+            ("max".to_owned(), Some(3.0)),
+            ("mean".to_owned(), Some(3.0)),
+            ("min".to_owned(), Some(3.0)),
+            ("sum".to_owned(), Some(6.0)),
+        ]
+    );
+    assert_eq!(
+        stats(e[1]),
+        [
+            ("entity_count".to_owned(), Some(2.0)),
+            ("max".to_owned(), Some(3.0)),
+            ("mean".to_owned(), Some(2.5)),
+            ("min".to_owned(), Some(2.0)),
+            ("sum".to_owned(), Some(5.0)),
+        ]
+    );
+    // Worst: a for sum, min, mean; max ties at 3, so the profile given first.
+    let worst = |result: &Value, metric: &str| -> Vec<(String, f64, String)> {
+        rows(result, metric)[0]["worst_profile"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| {
+                assert_eq!(w["metric_id"], metric);
+                (
+                    w["stat"].as_str().unwrap().to_owned(),
+                    w["value"].as_f64().unwrap(),
+                    w["build_profile_id"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let expected = |max_profile: &str| {
+        vec![
+            ("sum".to_owned(), 6.0, "a".to_owned()),
+            ("min".to_owned(), 3.0, "a".to_owned()),
+            ("max".to_owned(), 3.0, max_profile.to_owned()),
+            ("mean".to_owned(), 3.0, "a".to_owned()),
+        ]
+    };
+    assert_eq!(worst(&result, "E_COMPLEXITY"), expected("a"));
+    // Both rows of the group carry the same worst profiles.
+    assert_eq!(e[0]["worst_profile"], e[1]["worst_profile"]);
+    // D = E - S: a = [-1, +1], b = [-1, 0]. Max is 1 (a) vs 0 (b).
+    let d = rows(&result, "D_COMPLEXITY");
+    assert_eq!(d[0]["stats"]["sum"], 0);
+    assert_eq!(d[1]["stats"]["sum"], -1);
+    let d_worst = worst(&result, "D_COMPLEXITY");
+    assert_eq!(d_worst[2], ("max".to_owned(), 1.0, "a".to_owned()));
+
+    // With the profiles given the other way round the tie goes to the profile given first.
+    let swapped = report(&b_first, &args);
+    let e = worst(&swapped, "E_COMPLEXITY");
+    assert_eq!(e[2], ("max".to_owned(), 3.0, "b".to_owned()));
+    assert_eq!(e[0], ("sum".to_owned(), 6.0, "a".to_owned()));
+}
+
+/// 契約: ADR-021 対象集合と欠損。unknownを含むグループの統計はすべてunavailableで、
+/// 理由は最初のunknownのもの、evidenceに件数が出る。`not_applicable`だけのグループは
+/// 0ではなくnull（not_applicable）。
+#[test]
+fn unknown_makes_a_group_unavailable_and_an_empty_set_is_null() {
+    // tests/fixtures/c/source_complexity/README.md: unknown.c has nine functions, six
+    // of which cannot be proven (S unknown); choices.c's `update` is S = 4.
+    let tree = Fixture::new();
+    let root = fixture_dir("source_complexity");
+    let db = tree.0.join("u.sqlite");
+    analyze(&root, &db, &["unknown.c", "choices.c"]);
+    let result = report(
+        &db,
+        &["--group-by", "directory", "--metric", "S_COMPLEXITY"],
+    );
+    let dot = row(&result, "S_COMPLEXITY", ".");
+    assert_eq!(dot["availability"], "unknown");
+    assert_eq!(dot["unavailable_reason"], "unproven_source_structure");
+    for (stat, value) in dot["stats"].as_object().unwrap() {
+        assert_eq!(*value, Value::Null, "{stat}");
+    }
+    assert_eq!(
+        dot["evidence"],
+        json!({"measured_count": 4, "unknown_count": 6, "not_available_count": 0, "excluded_count": 0})
+    );
+
+    // arms.c with TARGET_A: the second `pick` is in the skipped arm (not_applicable).
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[("arms.c", &["clang", "-DTARGET_A=1", "-c", "arms.c"])],
+    );
+    let db = tree.0.join("n.sqlite");
+    analyze(&dir, &db, &["--compile-commands", &format!("a={a}")]);
+    let result = report(&db, &["--group-by", "function", "--metric", "E_COMPLEXITY"]);
+    let functions = rows(&result, "E_COMPLEXITY");
+    assert_eq!(functions.len(), 2);
+    // The first is compiled: E = 2 (base + `if`); the second is not: nothing to aggregate.
+    assert_eq!(functions[0]["stats"]["sum"], 2);
+    assert_eq!(functions[0]["availability"], "available");
+    let skipped = functions[1];
+    assert_eq!(skipped["availability"], "not_applicable");
+    assert_eq!(skipped["unavailable_reason"], "not_applicable");
+    assert_eq!(skipped["stats"]["sum"], Value::Null);
+    assert_eq!(skipped["evidence"]["measured_count"], 0);
+    assert_eq!(skipped["evidence"]["excluded_count"], 1);
+    assert_eq!(skipped["group"]["function"]["name"], "pick");
+    assert_eq!(skipped["group"]["path"], "arms.c");
+}
+
+/// 契約: ADR-021 / agent-integration §2.3。G1が扱わない要求は未対応エラー、不正な値は
+/// 不正オプション、存在しないスナップショットは`snapshot_not_found`（すべて終了10）。
+#[test]
+fn unsupported_and_invalid_requests_are_error_envelopes() {
+    let tree = Fixture::new();
+    tree.write("root/a.c", function("a", 0).as_bytes());
+    let root = tree.0.join("root");
+    let db = tree.0.join("e.sqlite");
+    analyze(&root, &db, &["a.c"]);
+    let db = db.to_str().unwrap();
+    // (args after `report --db`, error code, details)
+    let cases: [(&[&str], &str, Value); 9] = [
+        (
+            &["--group-by", "module", "--metric", "S_COMPLEXITY"],
+            "unsupported_aggregation",
+            json!({"option": "group-by", "value": "module"}),
+        ),
+        (
+            &[
+                "--group-by",
+                "file",
+                "--metric",
+                "S_COMPLEXITY",
+                "--stats",
+                "p95",
+            ],
+            "unsupported_aggregation",
+            json!({"option": "stats", "value": "p95"}),
+        ),
+        (
+            &["--group-by", "file", "--metric", "PP_DIRECTIVE_DENSITY"],
+            "unsupported_aggregation",
+            json!({"option": "metric", "value": "PP_DIRECTIVE_DENSITY"}),
+        ),
+        (
+            &["--group-by", "file", "--metric", "NO_SUCH_METRIC"],
+            "invalid_report_option",
+            json!({"option": "metric", "value": "NO_SUCH_METRIC"}),
+        ),
+        (
+            &["--group-by", "galaxy", "--metric", "LOC"],
+            "invalid_report_option",
+            json!({"option": "group-by", "value": "galaxy"}),
+        ),
+        // Only a level goes in --group-by: every row is split by scope and profile anyway.
+        (
+            &["--group-by", "build-profile", "--metric", "LOC"],
+            "invalid_report_option",
+            json!({"option": "group-by", "value": "build-profile"}),
+        ),
+        (
+            &["--group-by", "directory,build-profile", "--metric", "LOC"],
+            "invalid_report_option",
+            json!({"option": "group-by", "value": "directory,build-profile"}),
+        ),
+        (
+            &["--group-by", "scope", "--metric", "LOC"],
+            "invalid_report_option",
+            json!({"option": "group-by", "value": "scope"}),
+        ),
+        (
+            &["--group-by", "file", "--metric", "LOC", "--snapshot", "9"],
+            "snapshot_not_found",
+            json!({"snapshot": 9}),
+        ),
+    ];
+    for (args, code, details) in cases {
+        let mut all = vec!["report", "--db", db];
+        all.extend(args);
+        let out = lcm(&all);
+        assert_eq!(out.status.code(), Some(10), "{args:?}: {out:?}");
+        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(envelope["status"], "error", "{args:?}");
+        assert_eq!(envelope["command"], "report", "{args:?}");
+        assert_eq!(envelope["error"]["code"], code, "{args:?}");
+        assert_eq!(envelope["error"]["details"], details, "{args:?}");
+        assert!(!out.stderr.is_empty());
+    }
+}

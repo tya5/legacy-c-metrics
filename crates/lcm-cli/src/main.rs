@@ -4,6 +4,7 @@ mod completeness;
 mod failure;
 mod ordered_output;
 mod profile_stats;
+mod report;
 mod source_list;
 mod source_metrics;
 
@@ -38,6 +39,28 @@ struct Cli {
 enum Command {
     /// メトリクスカタログ（実装状態を含む）をJSONで出力する
     Catalog,
+    /// 保存済みスナップショットを集計する（解析は再実行しない）
+    Report {
+        /// `lcm analyze --db`で保存したSQLiteファイル
+        #[arg(long, value_name = "PATH")]
+        db: PathBuf,
+        /// 集計するスナップショットID（省略時はDBで最後に公開したもの）
+        #[arg(long, value_name = "ID")]
+        snapshot: Option<i64>,
+        /// 集計単位（function、file、directory、repositoryのどれか1つ）。
+        /// 各行は常にscopeとビルド構成で分かれる
+        #[arg(long, required = true, value_name = "LEVEL")]
+        group_by: String,
+        /// 集計するmetric ID
+        #[arg(long, value_delimiter = ',', required = true, value_name = "ID[,...]")]
+        metric: Vec<String>,
+        /// 統計（sum、min、max、mean）
+        #[arg(long, value_delimiter = ',', default_value = "sum,min,max,mean")]
+        stats: Vec<String>,
+        /// ビルド構成ごとの値を持つ指標に、統計ごとの最大の構成を付ける
+        #[arg(long)]
+        worst_profile: bool,
+    },
     /// ソースファイルを解析し、スナップショットをJSONで出力する
     Analyze {
         /// パスの基準ディレクトリ（既定: カレントディレクトリ）
@@ -86,6 +109,7 @@ fn main() -> ExitCode {
     let command = match cli.command {
         Command::Catalog => "catalog",
         Command::Analyze { .. } => "analyze",
+        Command::Report { .. } => "report",
     };
     match run(cli.command) {
         Ok(code) => code,
@@ -112,6 +136,17 @@ fn report(command: Option<&str>, failure: Failure) -> ExitCode {
 fn run(command: Command) -> Result<ExitCode, Failure> {
     match command {
         Command::Catalog => Ok(print_envelope("catalog", lcm_core::catalog(), &[], true)),
+        Command::Report {
+            db,
+            snapshot,
+            group_by,
+            metric,
+            stats,
+            worst_profile,
+        } => {
+            let report = report::run(&db, snapshot, &group_by, &metric, &stats, worst_profile)?;
+            Ok(print_envelope("report", &report, &[], true))
+        }
         Command::Analyze {
             root,
             source_list: Some(list),

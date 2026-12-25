@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/lcm-core", "crates/lcm-cli", "crates/lcm-cpp-bridge", "crates/lcm-storage"]
+members = [
+    "crates/lcm-aggregate",
+    "crates/lcm-core",
+    "crates/lcm-cli",
+    "crates/lcm-cpp-bridge",
+    "crates/lcm-storage",
+]
 resolver = "2"
 
 [workspace.package]

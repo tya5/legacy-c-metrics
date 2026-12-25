@@ -1,0 +1,11 @@
+[package]
+name = "lcm-aggregate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lcm-core = { path = "../lcm-core" }
+serde_json.workspace = true
+thiserror.workspace = true
