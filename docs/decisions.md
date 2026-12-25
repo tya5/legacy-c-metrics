@@ -701,4 +701,8 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
   - `MACRO_TRACE_COVERAGE`: 分子は、その構成の関数のE点（ADR-002）のうち、起源が`macro_replacement`で、spelling locationがこの定義の置換リストの中にある点の数。分母は分子に、起源が`unresolved`で、Clangが最も内側の展開をこの定義の展開と示す点の数を足したもの。展開元の定義を示せない未解決点は、どの定義にも帰属させず、関数・ファイルのビュー（従来の値）にだけ残す。点は関数の同一性（ADR-022/024）ごとに一度だけ数える。分母0はnull（ADR-002）。
 - 保存: スナップショットのスキーマ版とSQLiteの版を上げ、マクロ定義の表を加え、`metric_value`からマクロ定義を参照できるようにする。
 - `lcm report`（ADR-021）は、この決定の時点ではマクロ定義の値を集計しない（マクロ単位の集計は別Issue）。
+- 補足（2026-12-26、E14の質問への回答）:
+  - 保存: 定義の構成に依存しない部分（id、name、kind、source_range、`M_PARAMETER_COUNT`）はファイルと一緒に書く。構成ごとの3値（`M_REFERENCE_COUNT`、定義ごとの`M_UNRESOLVED_EXPANSION_COUNT`・`MACRO_TRACE_COVERAGE`）は、あとの翻訳単位がそのファイルを読んで参照を足すことがあるので、全翻訳単位の解析後、公開前の同じトランザクションでまとめて書く。持つのは定義ごとの参照位置の集合と件数だけとし、出力レコードは持たない（ADR-015）。
+  - 同じ関数の定義Dへの寄与（分子の点・帰属した未解決点）が、その関数をコンパイルした翻訳単位によって違う場合は、ADR-024のEと同じ規則で、Dの`MACRO_TRACE_COVERAGE`をその構成で`unknown/translation_unit_dependent`とする。翻訳単位をまたいだ和集合や代表値は使わない。
+  - `exclude`したファイルは解析対象ではないので、そこに書かれた参照は数えず、そこにある関数の点も数えない。可否の規則（`missing_build_profile`、`not_applicable`、最初の利用不可の理由）は構成ごとの3値すべてに同じく適用する。関数の点は、その関数のEを決める翻訳単位（ADR-024）から取る。
 - この決定に含めないもの: `M_EXPANSION_TOKENS`、`M_EXPANSION_DEPTH`、`M_*_CONTRIBUTION`、`M_SOURCE_EXPANSION_RATIO`（次の決定で、展開ごとの帰属と一緒に決める）、`PP_UNDEFINED_MACRO_COUNT`、`M_REDEFINITION_COUNT`・`M_UNUSED_COUNT`等のP2指標。
