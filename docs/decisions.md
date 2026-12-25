@@ -606,3 +606,27 @@ lwIP 2.2.1とFreeRTOS-Kernel 11.3.0の検証で、関数の64%・82%のSが`unpr
 - 背景: S5以降、展開前の走査は`static portTASK_FUNCTION( prvIdleTask, pvParameters ) {`を、名前`portTASK_FUNCTION`のsource関数として見つける。Clangはその同じ定義を`prvIdleTask`と呼ぶ。名前のトークン位置が違うので、ADR-019の規則では対応せず、同じ関数が二つのレコードになっていた（source側のEはunmatched_function、effective_only側にE）。
 - 一つのファイルの中で、本体の`{`と`}`の物理位置が同じ関数定義は一つしかない。そこで、S関数とE関数の対応（ADR-016/019）と、構成をまたぐ`effective_only`関数の束ね（ADR-020）は、どちらも「本体の`{`と`}`がどちらもファイル上に書かれていて、その物理位置が一致する」ことだけで成立するものとし、名前のトークン位置は条件にしない（ADR-019の第3項とADR-020の第2項をこれで置き換える）。本体の波括弧のどちらかがマクロ展開で生じる関数は、従来どおり構成ごとの`effective_only`とする。
 - 関数レコードの`name`は従来どおりsource関数の名前（ファイル上の語）とする。対応したE関数の名前（Clangの名前）がそれと異なる場合は、レコードに`effective_name`として出す。関数をコンパイルする全構成で名前が同じときはその名前、構成によって異なるときはnullとし、警告の診断を出す。`effective_only`レコードの`name`は従来どおりClangの名前とする。構成をまたいで束ねた`effective_only`レコードで構成によってClangの名前が異なる場合は、構成の指定順で最初に現れた構成の名前とし、同じ警告の診断を出す（IDは波括弧の位置だけから作るので、名前によって変わらない）。
+
+## ADR-023: 設定ファイル`lcm.toml`（M2の範囲）
+
+### 決定（2026-12-25）
+
+- `lcm analyze`は、`--config PATH`で指定したファイル、または指定が無ければ`--root`直下の`lcm.toml`（あれば）を読む。どちらも無ければ従来どおりCLIの指定だけで動く。
+- M2で受け付けるキーは次だけとする。未知のキー、型の違う値、廃止したキーは、エラー封筒（`invalid_config`、終了10、details: path・key）で拒否する（推測して読み飛ばさない）。
+
+```toml
+[analysis]
+exclude = ["third_party/**", "build/**"]  # --root相対のPOSIX形式のglob。対象ファイルから除く
+require_complete = false                   # --require-completeと同じ
+
+[[profiles]]
+name = "host"                              # --compile-commandsのNAMEと同じ規則
+compile_commands = "build/compile_commands.json"   # 設定ファイルの場所からの相対パス
+system_include = ["/opt/sdk/include"]      # その構成だけの--system-include
+```
+
+- CLIで同じ項目を指定した場合はCLIが優先し、項目ごとに丸ごと置き換える（`--compile-commands`を一つでも指定したら`[[profiles]]`は使わない。マージしない）。
+- `exclude`で外したファイルは、どの入力モード（位置引数、`--source-list`、`--compile-commands`）でも対象から外し、スナップショットに含めない。外したファイルの数は封筒の`result`に出す。
+- スナップショットには、使った設定ファイルの`--root`相対パスとSHA-256を記録する（再現性のため。ファイルを使わなかったときはnull）。
+- 品質プロファイル・閾値・計数プロファイル（M3）と、モジュール規則（G2、集計仕様 §8）はM2では受け付けない。使う機能を作るときに、その機能と一緒にキーを加える。
+- リポジトリに`lcm.toml.example`を置き、M2で受け付ける全キーを説明する。
