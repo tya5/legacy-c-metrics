@@ -434,6 +434,8 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
     ];
     let input = Input::load(&specs, &[]).unwrap();
     let engine = Engine::load().unwrap();
+    // As `lcm analyze` does: the root is canonical, the files are named as given.
+    let root = project.canonicalize().unwrap();
     let jobs = || {
         ["main.c", "one.c", "two.c"]
             .map(|file| (project.join(file), file.to_owned()))
@@ -444,7 +446,7 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
             jobs: workers,
             ..TEMPORARY
         };
-        let analyzer = Analyzer::new(&engine, &input, Some(&project), Excluder::new(&[]));
+        let analyzer = Analyzer::new(&engine, &input, Some(&root), Excluder::new(&[]));
         let analyzer = match finished {
             Some(finished) => analyzer.with_finished(finished),
             None => analyzer,
