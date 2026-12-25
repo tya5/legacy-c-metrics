@@ -50,13 +50,21 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   Both ranges converge and are complete. `opaque_brace` spans lines 22–25:
   the possible compound literal does not make its outer boundary ambiguous.
 
-ADR-019 (file aggregates): when the scan cannot establish which functions a
-file defines, FUNCTION_COUNT, S_TOTAL, S_MAX, S_AVERAGE, MAX_FUNCTION_LOC and
-AVG_FUNCTION_LOC are unknown, not 0 (table: `source_metrics.rs`).
-`state_limit.c` stops at the state limit (`analysis_limit_exceeded`; the
-recorded `kept` stays certain); `macro_boundary.c` ends inside `hidden`, a body
-open to the end of the file (`ambiguous_source_range`). A file whose ambiguous
-ranges are all closed (`ambiguous.c`) keeps its counts.
+ADR-019 (file aggregates): when a function-shaped body of a file gets no
+record, the file's function set is not known, so FUNCTION_COUNT, S_TOTAL,
+S_MAX, S_AVERAGE, MAX_FUNCTION_LOC and AVG_FUNCTION_LOC are unknown, not 0
+(table: `source_metrics.rs`). The reason is that of the first loss in source
+order: `analysis_limit_exceeded` (state limit), `ambiguous_source_range`
+(ambiguous range, closed or open to the end of the file) or
+`unproven_source_structure` (`unsupported_source_function_declarator`; the
+enum has no declarator reason and ADR-006 forbids calling standard C an
+extension). `state_limit.c` stops at the state limit (the recorded `kept` stays
+certain); `macro_boundary.c` loses `macro_header` (line 5) first;
+`ambiguous.c` loses `different_end` (line 1) first; `unsupported.c` loses
+the candidate on line 5 first; `first_loss.c` has an unsupported declarator on
+line 1 before an ambiguous range on lines 2–7, so the reason is
+`unproven_source_structure`. Directives: 11/29, 0/8, 3/8 respectively; the
+recorded functions are all certain (S 1, R 1).
 
 - `leading_word.c` (ADR-001, leading identifiers): `WORD_A` on line 2 is only
   in the `#ifndef SKIP` group that closes on line 3, and both paths reach the

@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 5;
-constexpr int64_t kResultVersion = 12;
+constexpr int64_t kResultVersion = 13;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -360,8 +360,12 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   case lcm::BoundaryLoss::StateLimit:
     result["function_count"] = unknownMeasurement("analysis_limit_exceeded");
     break;
-  case lcm::BoundaryLoss::OpenRange:
+  case lcm::BoundaryLoss::Ambiguous:
     result["function_count"] = unknownMeasurement("ambiguous_source_range");
+    break;
+  case lcm::BoundaryLoss::Unsupported:
+    result["function_count"] =
+        unknownMeasurement("unproven_source_structure");
     break;
   }
   result["functions"] = std::move(functions);

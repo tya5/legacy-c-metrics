@@ -19,7 +19,7 @@
       "format": "int64"
     },
     "function_count": {
-      "description": "The number of functions, or unknown when the scan could not establish\nthe file's function set (state limit, a range open to the end of the\nfile); the file's function aggregates are then unknown for that reason.",
+      "description": "The number of functions, or unknown for the first boundary loss of the\nfile (state limit, ambiguous range, unsupported declarator): a function\nthere has no record, so the file's function aggregates are unknown for\nthat reason (ADR-019).",
       "$ref": "#/$defs/Measurement"
     },
     "functions": {
@@ -44,7 +44,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 12
+      "const": 13
     },
     "values": {
       "type": "array",

@@ -348,15 +348,46 @@ fn cases() -> Vec<Case> {
             file: [Unknown("ambiguous_source_range"); 6],
             density: (Real(3.0 / 8.0), 3, 8),
         },
-        // functions README: leading_word
+        // functions README: leading_word (its ambiguous arms lose two functions)
         Case {
             path: "functions/leading_word.c",
             functions: vec![
                 ("found", known([1, 1, 0, 0, 0, 0, 1, 0])),
                 ("common", known([3, 1, 0, 0, 0, 0, 1, 1])),
             ],
-            file: [Int(2), Int(2), Int(1), Real(1.0), Int(3), Real(2.0)],
+            file: [Unknown("ambiguous_source_range"); 6],
             density: (Real(9.0 / 20.0), 9, 20),
+        },
+        // ADR-019: any function without a record makes the file's function
+        // aggregates unknown, for the first loss in the file.
+        Case {
+            path: "functions/ambiguous.c",
+            functions: vec![
+                ("independent", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("second", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("third", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Unknown("ambiguous_source_range"); 6],
+            density: (Real(11.0 / 29.0), 11, 29),
+        },
+        Case {
+            path: "functions/unsupported.c",
+            functions: vec![
+                ("attributed", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("old", known([3, 1, 0, 0, 0, 0, 1, 1])),
+                ("unknown", known([1, 1, 0, 0, 0, 0, 1, 1])),
+                ("independent", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Unknown("unproven_source_structure"); 6],
+            density: (Real(0.0), 0, 8),
+        },
+        // The unsupported declarator on line 1 comes before the ambiguous
+        // range of lines 2-7: its reason is the file's reason.
+        Case {
+            path: "functions/first_loss.c",
+            functions: vec![("kept", known([1, 1, 0, 0, 0, 0, 1, 1]))],
+            file: [Unknown("unproven_source_structure"); 6],
+            density: (Real(3.0 / 8.0), 3, 8),
         },
         // function_shapes README: check_framework
         Case {

@@ -431,13 +431,10 @@ public:
           auto &body = candidates[*state.body];
           body.ambiguous = true;
           body.end = tokens.size() - 1;
-          result.boundaries = BoundaryLoss::OpenRange;
         } else if (state.recoveryStart) {
           ambiguous(*state.recoveryStart, tokens.size() - 1);
-          result.boundaries = BoundaryLoss::OpenRange;
         } else if (Declaration(tokens, state.header).definitionCandidate()) {
           ambiguous(state.header.front(), tokens.size() - 1);
-          result.boundaries = BoundaryLoss::OpenRange;
         }
       }
     }
@@ -787,7 +784,6 @@ private:
     // Do not keep an arbitrary subset. The remaining text has no proven
     // restart state. Retain earlier completed definitions and lexical counts.
     limited = true;
-    result.boundaries = BoundaryLoss::StateLimit;
     auto abandon = [&](const std::vector<State> &pending) {
       for (const auto &state : pending) {
         if (!state.header.empty())
@@ -806,6 +802,7 @@ private:
       abandon(choice.entry);
       abandon(choice.exits);
     }
+    noteLoss(start, BoundaryLoss::StateLimit);
     const auto position = tokens[reached].range.start;
     result.diagnostics.push_back(
         {"source_structure_state_limit",
@@ -819,7 +816,16 @@ private:
     return {tokens[start].range.start, tokens[end].range.end};
   }
 
+  // Keep the reason of the first loss in source order.
+  void noteLoss(size_t start, BoundaryLoss kind) {
+    if (result.boundaries == BoundaryLoss::None || start < lossStart) {
+      result.boundaries = kind;
+      lossStart = start;
+    }
+  }
+
   void ambiguous(size_t start, size_t end) {
+    noteLoss(start, BoundaryLoss::Ambiguous);
     result.diagnostics.push_back(
         {"ambiguous_source_range",
          "Cannot establish a unique source function boundary",
@@ -833,6 +839,7 @@ private:
       if (body.ambiguous || body.splitStart || !body.end) {
         ambiguous(body.start, body.end.value_or(tokens.size() - 1));
       } else if (body.name.empty()) {
+        noteLoss(body.start, BoundaryLoss::Unsupported);
         result.diagnostics.push_back({"unsupported_source_function_declarator",
                                       "Unsupported source function declarator",
                                       range(body.start, *body.end)});
@@ -866,6 +873,7 @@ private:
   std::vector<Candidate> candidates;
   Path path;
   bool limited = false;
+  size_t lossStart = 0;
 };
 
 } // namespace

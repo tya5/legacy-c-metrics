@@ -90,12 +90,14 @@ struct SourceDiagnostic {
   std::string message;
   SourceRange range;
 };
-// Why the scan could not establish which functions the file defines (ADR-019).
-// The recorded functions are then a prefix, not the file's function set.
+// The first place where the scan could not establish a function boundary
+// (ADR-019). A function there has no record, so the file's function set is
+// not known and its function aggregates are unknown for this reason.
 enum class BoundaryLoss {
   None,
-  StateLimit, // too many distinct structural states; the rest is not scanned
-  OpenRange   // a range stays open to the end of the file
+  StateLimit,  // too many distinct structural states; the rest is not scanned
+  Ambiguous,   // no unique range for a function-shaped body
+  Unsupported  // a body whose declarator is not a supported function head
 };
 struct SourceIndex {
   LineMetrics lines;

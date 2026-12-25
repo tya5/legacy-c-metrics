@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 5;
-const RESULT_VERSION: u32 = 12;
+const RESULT_VERSION: u32 = 13;
 
 #[repr(C)]
 struct LcmStatus {
@@ -92,9 +92,10 @@ pub struct SourceOnlyResult {
     pub values: Vec<EngineValue>,
     /// Logical preprocessing directives (numerator of PP_DIRECTIVE_DENSITY).
     pub directive_count: i64,
-    /// The number of functions, or unknown when the scan could not establish
-    /// the file's function set (state limit, a range open to the end of the
-    /// file); the file's function aggregates are then unknown for that reason.
+    /// The number of functions, or unknown for the first boundary loss of the
+    /// file (state limit, ambiguous range, unsupported declarator): a function
+    /// there has no record, so the file's function aggregates are unknown for
+    /// that reason (ADR-019).
     pub function_count: Measurement,
     pub functions: Vec<EngineFunction>,
     pub diagnostics: Vec<EngineDiagnostic>,
