@@ -836,3 +836,12 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - 行: 値または可用性が変わったものと、`added`・`removed`だけを出す（変わらない値は出さない）。各行は`metric_id`、`scope`、`entity`、`source`（パス）、`symbol`（関数名・マクロ名。なければnull）、`entity_id`、`build_profile_id`、`base_value`、`head_value`、`delta`（両方が数値のときhead−base。比率は値の差）、`delta_type`（`modified`・`added`・`removed`・`availability_changed`）、`base_formula_version`、`head_formula_version`、`source_range`（headの範囲、`removed`ならbaseの範囲）、`cache_status`（この比較では常に`none`）。どちらかの値が利用不可なら`delta`はnullとし、両側の可用性と理由を付ける。
 - 出力: FR-036の封筒。行の順はentityの安定順（パス、entityの種類、ID、metric、profile）で、出力はバイト単位で決定的とする（NFR-004）。行は二つのスナップショットを順に読み合わせて流し出し、全体をメモリに持たない（ADR-015。`lcm report`と同じ考え方）。
 - この決定に含めないもの: 差分の集計（ファイル・ディレクトリ等への集約）、品質ゲート、SARIF/CSV（M3の別の決定）、別DB同士の比較。
+
+## ADR-034: C23の`#elifdef`・`#elifndef`（展開前の走査、Issue #69）
+
+### 決定（2026-12-26）
+
+- 展開前の走査（S/P）は、`#elifdef X`を`#elif defined(X)`、`#elifndef X`を`#elif !defined(X)`と同じ条件アームとして読む。`unsupported_pp_conditional`にはしない。Clang 18（Eの側）はC23のディレクティブとして処理しており、ADR-032の補足もこれらを`#ifdef`・`#ifndef`と同じ種類の検査としている。
+- 指標への当てはめ: `PP_ELIF_COUNT`に1件ずつ数える。`P_COMPLEXITY`（LCM-PC-v1）では`#elif`として1点、式の`&&`/`||`はないので0（`#ifdef`/`#ifndef`と同じ）。`PP_BRANCH_COUNT`（グループの開始ディレクティブ）には数えない。`PP_DEPENDENCY_COUNT`ではXを`#ifdef`/`#ifndef`の対象名と同じく数える。`PP_DEPTH`、条件アーム（ADR-025・ADR-027）、`PP_ACTIVE_BRANCH_COUNT`のアームは`#elif`と同じ。
+- 名前のない`#elifdef`・`#elifndef`、名前の後に余分なトークンがあるものは、`#ifdef`・`#ifndef`の同じ誤りと同じ扱いとする。
+- この決定に含めないもの: C23のほかのディレクティブ（`#embed`、`#warning`の扱いの変更など）。
