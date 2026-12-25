@@ -314,6 +314,7 @@ MI = clamp(0, 100,
 - ソースのみから有効ビルド構成やE値を推測しない。
 - source-only解析の字句規則はGNU C17（`gnu17`）に固定する。profileがないため言語モードを推測せず、常にこの規則で字句解析する。profile解析ではprofileの言語モードを使う。（2026-12-19追加）
 - 任意の`--require-complete`は指定profile/metric全体がcompleteでない場合に非0終了する。通常モードはpartial結果を保存し、warning付きで終了する。
+- `--require-complete`は引数を取らない。必須範囲はそのコマンドが解析対象としたもの全体（選択されたファイル、指定されたprofile、出力するmetric）とする。その中に`not_available`または`unknown`の値が一つでもあれば未完了とし、スナップショットの`status`が`partial`になる条件と同じ判定を使う。`not_applicable`（選択されなかった条件アーム等）は正しい結果であり未完了に含めない。未完了ならSQLiteへ公開せず、`status=error`の封筒で終了30とする（2026-12-25追加）。
 - JSON/SQLiteにmetricごとのavailabilityを保存する。レポートはunknown/not_availableを明示し、ゼロ表示へ変換しない。
 
 ### 可用性理由のenum
