@@ -19,8 +19,9 @@ pub(crate) struct Agreement<T> {
     /// The first unavailability, in translation-unit order: the unit's position
     /// in the input and the reason.
     unavailable: Option<(usize, EffectiveUnavailableReason)>,
-    /// Each distinct value with the units that gave it, in first-seen order.
-    values: Vec<(T, Vec<String>)>,
+    /// Each distinct value with the units that gave it (their input ordinals),
+    /// in first-seen order.
+    values: Vec<(T, Vec<u32>)>,
 }
 
 impl<T> Default for Agreement<T> {
@@ -38,8 +39,9 @@ pub(crate) enum Verdict<'a, T> {
     Agreed(&'a T),
     /// A unit could not give it; the first such unit's reason.
     Unavailable(EffectiveUnavailableReason),
-    /// The units gave these different values (each with its units).
-    Dependent(&'a [(T, Vec<String>)]),
+    /// The units gave these different values (each with its units, as input
+    /// ordinals).
+    Dependent(&'a [(T, Vec<u32>)]),
     /// No unit compiled it: every unit skipped its arm.
     NotApplicable,
 }
@@ -51,10 +53,11 @@ impl<T: PartialEq> Agreement<T> {
         }
     }
 
-    fn value(&mut self, unit: &str, value: T) {
+    fn value(&mut self, ordinal: usize, value: T) {
+        let unit = unit_number(ordinal);
         match self.values.iter_mut().find(|(seen, _)| *seen == value) {
-            Some((_, units)) => units.push(unit.to_owned()),
-            None => self.values.push((value, vec![unit.to_owned()])),
+            Some((_, units)) => units.push(unit),
+            None => self.values.push((value, vec![unit])),
         }
     }
 
@@ -80,13 +83,13 @@ impl<T: PartialEq> Agreement<T> {
 
 impl Agreement<EffectiveMeasurement> {
     /// A unit's E of one function: a skipped arm is no observation.
-    fn observe(&mut self, ordinal: usize, unit: &str, effective: &EffectiveMeasurement) {
+    fn observe(&mut self, ordinal: usize, effective: &EffectiveMeasurement) {
         match effective {
             EffectiveMeasurement::Unavailable {
                 reason: EffectiveUnavailableReason::NotApplicable,
             } => {}
             EffectiveMeasurement::Unavailable { reason } => self.unavailable(ordinal, *reason),
-            available => self.value(unit, available.clone()),
+            available => self.value(ordinal, available.clone()),
         }
     }
 }
@@ -102,6 +105,12 @@ pub(crate) struct FunctionUse {
     /// ADR-026: the distinct points per macro definition that the units with
     /// an E gave it.
     pub(crate) points: Vec<Vec<MacroPoints>>,
+}
+
+/// A unit as the agreements and the unit lists name it: the position of its
+/// file in the input.
+fn unit_number(ordinal: usize) -> u32 {
+    u32::try_from(ordinal).expect("fewer than 2^32 input files")
 }
 
 /// A unit's points of one function, kept when the unit gave it an E.
@@ -140,8 +149,8 @@ pub(crate) struct OnlyUse {
 
 /// What the translation units of one profile observed in one header.
 pub(crate) struct HeaderProfile {
-    /// Root-relative, in analysis order.
-    pub(crate) translation_units: Vec<String>,
+    /// The input ordinals of the units that read the header, in analysis order.
+    pub(crate) translation_units: Vec<u32>,
     /// A unit that read the header is `partial`: an error withheld its E.
     pub(crate) partial: bool,
     /// The first unit whose error withheld its E, and why.
@@ -230,7 +239,7 @@ impl Headers {
             if merged.functions.len() != header.functions.len() {
                 return Err(changed(&relative));
             }
-            merged.translation_units.push(unit.path.to_owned());
+            merged.translation_units.push(unit_number(unit.ordinal));
             merged.partial |= unit.status == ProfileStatus::Partial;
             if let Some(reason) = unit.withheld
                 && merged.withheld.is_none()
@@ -238,9 +247,7 @@ impl Headers {
                 merged.withheld = Some((unit.ordinal, reason));
             }
             for (function, effect) in merged.functions.iter_mut().zip(&header.functions) {
-                function
-                    .effective
-                    .observe(unit.ordinal, unit.path, &effect.effective);
+                function.effective.observe(unit.ordinal, &effect.effective);
                 if let Some(name) = &effect.name {
                     remember(&mut function.names, name);
                 }
@@ -261,7 +268,7 @@ impl Headers {
                 .undefined_macros
                 .extend(header.undefined_macros.into_iter().flatten());
             match (header.unresolved_expansion_count, unit.withheld) {
-                (Some(count), _) => merged.unresolved_expansions.value(unit.path, count),
+                (Some(count), _) => merged.unresolved_expansions.value(unit.ordinal, count),
                 (None, Some(reason)) => merged
                     .unresolved_expansions
                     .unavailable(unit.ordinal, reason),
@@ -309,9 +316,7 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
             records.last_mut().expect("pushed above")
         }
     };
-    record
-        .effective
-        .observe(unit.ordinal, unit.path, &function.effective);
+    record.effective.observe(unit.ordinal, &function.effective);
     remember(&mut record.names, &function.name);
     observe_points(
         &mut record.points,

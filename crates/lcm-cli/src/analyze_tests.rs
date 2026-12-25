@@ -33,6 +33,7 @@ fn source_projection_of_bom_crlf_arms() {
         DISPLAY.into(),
         engine.analyze_source_only(&file).unwrap(),
         Vec::new(),
+        &[],
         None,
         false,
     )

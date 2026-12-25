@@ -34,7 +34,10 @@ use failure::{EXIT_OUTPUT, Failure};
 const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
 
 /// How many jobs `lcm analyze` runs at once without `--jobs`.
-const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::MIN;
+///
+/// The largest number whose peak RSS stays within the 256 MiB threshold on the
+/// 1M LOC benchmark (ADR-028).
+const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 #[derive(Parser)]
 #[command(name = "lcm", version, about = "legacy-c-metrics")]
@@ -96,8 +99,8 @@ enum Command {
         /// not_availableまたはunknownの値が一つでもあれば、公開・出力せず終了30にする
         #[arg(long)]
         require_complete: bool,
-        /// 同時に走らせるジョブ（翻訳単位×ビルド構成、構成なしならファイル）の数。
-        /// 結果はこの値に依らない
+        /// 同時に走らせるジョブ（翻訳単位×ビルド構成、構成なしならファイル）の数
+        /// （既定: 2）。結果はこの値に依らない
         #[arg(long, value_name = "N", default_value_t = DEFAULT_JOBS)]
         jobs: NonZeroUsize,
         /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル

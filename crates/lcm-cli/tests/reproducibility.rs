@@ -51,7 +51,8 @@ fn analyze(root: &Path, args: &[&str], db: Option<&Path>) -> Output {
     command.output().unwrap()
 }
 
-/// Runs without `--db` (twice), with a fresh database each, and with 1, 2 and 8
+/// Runs without `--db` (twice, at the default number of jobs), with a fresh
+/// database each, and with 1, 3 and 8
 /// jobs at once: all the stdout envelopes (and exit codes) are the same bytes.
 /// This also shows `--db` does not change the envelope (ADR-017).
 fn assert_reproducible(tree: &Fixture, root: &Path, args: &[&str]) -> Value {
@@ -62,7 +63,7 @@ fn assert_reproducible(tree: &Fixture, root: &Path, args: &[&str]) -> Value {
         analyze(root, args, Some(&tree.0.join("first.db"))),
         analyze(root, args, Some(&tree.0.join("second.db"))),
         analyze(root, &with_jobs("1"), None),
-        analyze(root, &with_jobs("2"), None),
+        analyze(root, &with_jobs("3"), None),
         analyze(root, &with_jobs("8"), Some(&tree.0.join("third.db"))),
     ];
     let first = &runs[0];

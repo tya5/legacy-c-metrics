@@ -684,8 +684,9 @@ pub(crate) struct Analyzer<'a> {
     /// The configuration's `exclude`, holding the input files it left out.
     excluder: Excluder<'a>,
     warnings: RepeatedWarnings,
-    /// The root-relative paths of the jobs.
-    jobs: BTreeSet<String>,
+    /// The root-relative paths of the merged input files, by input ordinal: how
+    /// a header's units are named (ADR-024).
+    paths: Vec<String>,
     waiting: Vec<Waiting<'a>>,
     /// ADR-026: what the units did with the analyzed files' macro definitions.
     ledger: MacroLedger,
@@ -720,7 +721,7 @@ impl<'a> Analyzer<'a> {
             headers: Headers::new(input.profiles.len()),
             excluder,
             warnings: RepeatedWarnings::default(),
-            jobs: BTreeSet::new(),
+            paths: Vec::new(),
             waiting: Vec::new(),
             ledger: MacroLedger::new(
                 input
@@ -750,6 +751,10 @@ impl<'a> Analyzer<'a> {
             step,
             last,
         } = job;
+        if last {
+            assert_eq!(self.paths.len(), ordinal, "files are merged in input order");
+            self.paths.push(relative.clone());
+        }
         match (step, done) {
             (Step::Source, Done::Source(result)) => return Ok(Some(result)),
             (Step::Unit { index, entry }, Done::Unit(analysis)) => {
@@ -761,7 +766,6 @@ impl<'a> Analyzer<'a> {
         if !last {
             return Ok(None);
         }
-        self.jobs.insert(relative.clone());
         let Assembling { source, mut units } = std::mem::take(&mut self.assembling);
         units.resize_with(self.input.profiles.len(), || None);
         let analyzed = source.map(|source| (source, units));
@@ -944,8 +948,14 @@ impl<'a> Analyzer<'a> {
     ) -> Result<FileResult, AnalyzeError> {
         self.record_points(&runs);
         let clang_version = source.clang_version.clone();
-        let (file, diagnostics) =
-            project_source_with(relative, source, runs, self.root, self.input.profile_stats)?;
+        let (file, diagnostics) = project_source_with(
+            relative,
+            source,
+            runs,
+            &self.paths,
+            self.root,
+            self.input.profile_stats,
+        )?;
         self.ledger.stored(
             &file.path,
             ordinal,
@@ -1073,8 +1083,8 @@ impl<'a> Analyzer<'a> {
             return Ok(stopped);
         }
         // A job that is a unit in every profile keeps its own E.
-        for job in &self.jobs {
-            headers.take(job);
+        for path in &self.paths {
+            headers.take(path);
         }
         let Some(root) = self.root else {
             return self.store_macros(0, store);
@@ -1141,7 +1151,7 @@ pub(crate) fn analyze_source(
         .analyze_source_only(absolute)
         .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics) = project_source_with(relative, source, Vec::new(), None, false)?;
+    let (file, diagnostics) = project_source_with(relative, source, Vec::new(), &[], None, false)?;
     Ok(FileResult {
         file,
         diagnostics,
@@ -1164,6 +1174,7 @@ fn project_source_with(
     relative: String,
     result: SourceOnlyResult,
     runs: Vec<ProfileRun>,
+    units: &[String],
     root: Option<&Path>,
     profile_stats: bool,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
@@ -1280,6 +1291,7 @@ fn project_source_with(
                             &mut dependent_diagnostics,
                             || Dependent {
                                 path: &relative,
+                                units,
                                 profile_id: run.id,
                                 source_range: Some(range),
                             },
@@ -1386,6 +1398,7 @@ fn project_source_with(
         values.push(unresolved_expansion_count(
             run,
             &file_entity,
+            units,
             &mut dependent_diagnostics,
         )?);
         // ADR-027: the file's selected arms and undefined names in the profile.
@@ -1419,6 +1432,7 @@ fn project_source_with(
     functions.extend(effective_only_functions(
         &relative,
         &runs,
+        units,
         profile_stats,
         &mut name_diagnostics,
         &mut dependent_diagnostics,
@@ -1465,7 +1479,13 @@ fn project_source_with(
                     analysis_status: status,
                     command_hash: None,
                     dependency_hash: None,
-                    translation_units: Some(header.translation_units),
+                    translation_units: Some(
+                        header
+                            .translation_units
+                            .iter()
+                            .map(|&unit| units[unit as usize].clone())
+                            .collect(),
+                    ),
                 }
             }
             Built::Unit { entry, profile } => {
@@ -1606,6 +1626,8 @@ enum Effect {
 /// Where a value whose units disagree is written (ADR-024).
 struct Dependent<'a> {
     path: &'a str,
+    /// The root-relative paths of the input files, by input ordinal.
+    units: &'a [String],
     profile_id: &'a str,
     /// The function's range; `None` for a value of the file.
     source_range: Option<SourceRange>,
@@ -1662,10 +1684,16 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
 
 /// The warning for a value that the units of one profile give differently,
 /// naming the units of each value.
-fn dependent<T>(at: Dependent, values: &[(T, Vec<String>)], text: fn(&T) -> String) -> Diagnostic {
+fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String) -> Diagnostic {
     let values: Vec<String> = values
         .iter()
-        .map(|(value, units)| format!("{} in {}", text(value), units.join(", ")))
+        .map(|(value, given)| {
+            let named: Vec<&str> = given
+                .iter()
+                .map(|&unit| at.units[unit as usize].as_str())
+                .collect();
+            format!("{} in {}", text(value), named.join(", "))
+        })
         .collect();
     Diagnostic {
         severity: DiagnosticSeverity::Warning,
@@ -1859,6 +1887,7 @@ enum EffectiveOnlyRecord<'a> {
 fn effective_only_functions(
     relative: &str,
     runs: &[ProfileRun],
+    units: &[String],
     profile_stats: bool,
     diagnostics: &mut Vec<Diagnostic>,
     dependent_diagnostics: &mut Vec<Diagnostic>,
@@ -1954,6 +1983,7 @@ fn effective_only_functions(
                 let effect = agreed(&record.effective, withheld, dependent_diagnostics, || {
                     Dependent {
                         path: relative,
+                        units,
                         profile_id,
                         source_range: Some(record.source_range),
                     }
@@ -2009,6 +2039,7 @@ fn effective_only_functions(
                                     dependent_diagnostics,
                                     || Dependent {
                                         path: relative,
+                                        units,
                                         profile_id: run.id,
                                         source_range: Some(record.source_range),
                                     },
@@ -2186,6 +2217,7 @@ fn preprocessed(
 fn unresolved_expansion_count(
     run: &ProfileRun,
     file_entity: &str,
+    units: &[String],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<MetricValue, AnalyzeError> {
     let reading = match &run.built {
@@ -2214,6 +2246,7 @@ fn unresolved_expansion_count(
                 diagnostics.push(dependent(
                     Dependent {
                         path: file_entity,
+                        units,
                         profile_id: run.id,
                         source_range: None,
                     },
