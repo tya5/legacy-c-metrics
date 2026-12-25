@@ -738,3 +738,19 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 
 - 1ジョブ増えるごとに約35〜50 MiB（Clangの翻訳単位1つ分）増える。並列の効果は高性能コア数（M1では4）までほぼ線形。
 - 1ジョブのときの基準のメモリが122 MiB（S7）から184 MiBに増えた原因はIssue #63で調べる。減らしたあと、同じ規則で既定値を引き上げる（閾値は動かさない）。
+
+## ADR-029: マクロ定義ごとの展開サイズ・ネスト・展開比率・制御寄与
+
+### 決定（2026-12-26、ロードマップP1「マクロ定義・参照・展開追跡」、ADR-026の続き）
+
+- 値はマクロ定義エンティティ（ADR-026）に構成ごとに付ける（`scope`は`M`、`entity_kind`は`macro`）。関数・ファイルには付けない（ファイル等への集計はIssue #62）。
+- ソース呼び出し: 定義Dの展開のうち、マクロ名トークンが解析対象ファイルの通常のテキストに書かれているもの。別のマクロの実引数の中に書かれた呼び出しと、`#if`/`#elif`の式の中の呼び出しを含む。`#define`の置換リストに書かれた呼び出しは含めない（その展開は外側のマクロの引数で変わり、外側のマクロの展開結果に含まれる）。位置はマクロ名トークンの物理位置で、`M_REFERENCE_COUNT`と同じく位置ごとに1回と数える。
+- `M_EXPANSION_TOKENS`（count）: Dのソース呼び出しの位置ごとに、その呼び出しが最終的に生成したトークン数（再走査と、入れ子のマクロ・実引数の展開をすべて終えた後、呼び出しを置き換えたトークンの数）を足したもの。空に展開されれば0。`#`は1トークン、`##`で連結した結果は1トークン。トークンはClangのトークン列から数え、展開を作り直さない。
+- `M_SOURCE_EXPANSION_RATIO`（ratio）: 分子は`M_EXPANSION_TOKENS`、分母は同じソース呼び出しの書かれたトークン数（object-likeは名前の1、function-likeは名前から閉じ括弧までの前処理トークン数）の和。ソース呼び出しがなければ分母0でnull（ADR-002）。
+- `M_EXPANSION_DEPTH`（depth）: Dのソース呼び出しの展開ネストの最大。Dの展開を1とし、ある展開の結果を作るあいだに行われた展開（置換リストの再走査と実引数の展開）をその1つ深い段とする。例: `#define A 1`のAは1、`#define B A`のBは2、`#define F(x) x`で`F(A)`と書けばFは2。空に展開されるマクロも1段と数える。ソース呼び出しがなければ0。
+- `M_CONTROL_CONTRIBUTION`（count）: ADR-026の`MACRO_TRACE_COVERAGE`の分子と同じ点の数（その構成の関数のE点のうち、起源が`macro_replacement`でspelling locationがDの置換リストの中にある点。関数の同一性ごとに一度、関数のEが`available`の翻訳単位から、翻訳単位で違えば`unknown/translation_unit_dependent`）。展開位置ではなくspellingで帰属させるので、どの定義にも二重に数えない。
+- 一致規則: 同じソース呼び出し位置の展開が、その構成の中で（翻訳単位をまたいで、または同じ翻訳単位の別のインクルードで）違うトークン数またはネストになれば、Dの`M_EXPANSION_TOKENS`・`M_SOURCE_EXPANSION_RATIO`・`M_EXPANSION_DEPTH`をその構成で`unknown/translation_unit_dependent`とする。和集合や代表値は使わない（ADR-024と同じ）。
+- 可否: `M_REFERENCE_COUNT`の規則（ADR-026: `missing_build_profile`、`not_applicable`、翻訳単位の順で最初の利用不可の理由、`exclude`したファイルの呼び出しは数えない）をトークン数・比率・ネストに、`MACRO_TRACE_COVERAGE`の規則を`M_CONTROL_CONTRIBUTION`に適用する。`--require-complete`はこれらも判定に含める。
+- メモリ（ADR-015、Issue #63）: 定義ごとに持つのは、ソース呼び出し位置ごとの（トークン数、書かれたトークン数、ネスト）だけとし、トークンや展開の記録は持たない。保存は`M_REFERENCE_COUNT`と同じく全翻訳単位の後、公開前に書く。
+- 集計: 実引数の中の呼び出しは外側の定義の`M_EXPANSION_TOKENS`にも含まれるので、定義をまたいだ和は展開トークンの総数ではない。`lcm report`での扱い（カタログの集約区分の見直しを含む）はIssue #62で決め、それまでは`unsupported_aggregation`とする。
+- この決定に含めないもの: `M_EXPRESSION_CONTRIBUTION`と`M_STATEMENT_CONTRIBUTION`（どのClangノードを式・文と数えるかを、Eの`STATEMENT_COUNT`と一緒に決める。Issue #64）。
