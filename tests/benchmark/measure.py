@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Run the three benchmark measurements of testing.md section 8 on the input
+made by generate.py (macOS `/usr/bin/time -l`; one run at a time).
+
+    python3 tests/benchmark/measure.py --lcm PATH/lcm --data /tmp/lcm-bench-1m \
+        --out /tmp/lcm-bench-1m-run [--runs 1]
+
+(a) source-only        lcm analyze --root DATA --source-list DATA/sources.list
+(b) two configurations lcm analyze --root DATA --compile-commands alpha=...
+                                                   --compile-commands beta=...
+(c) (b) plus --db      the same with --db OUT/bench.db
+
+No stage cache exists in the tool, so every run is a first run. TMPDIR is set
+to a fresh directory so temporary files can be sized. Writes OUT/report.json
+and prints it. The data files, outputs and database are not committed.
+"""
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+
+def sh(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+
+
+def du(path):
+    total = 0
+    for root, _, names in os.walk(path):
+        for n in names:
+            try:
+                total += os.path.getsize(os.path.join(root, n))
+            except OSError:
+                pass
+    return total
+
+
+def machine():
+    sysctl = "/usr/sbin/sysctl"
+    return {
+        "cpu": sh(sysctl, "-n", "machdep.cpu.brand_string") or platform.processor(),
+        "cores_physical": sh(sysctl, "-n", "hw.physicalcpu"),
+        "cores_logical": sh(sysctl, "-n", "hw.logicalcpu"),
+        "ram_bytes": sh(sysctl, "-n", "hw.memsize"),
+        "os": "macOS %s (%s)" % (sh("sw_vers", "-productVersion"), platform.platform()),
+    }
+
+
+def run(name, argv, out, tmp_dir, tracked):
+    stdout_path = os.path.join(out, name + ".json")
+    time_path = os.path.join(out, name + ".time")
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    os.makedirs(tmp_dir)
+    peak = {"tmp": 0}
+    stop = threading.Event()
+
+    def sample():
+        while not stop.is_set():
+            peak["tmp"] = max(peak["tmp"], du(tmp_dir) + sum(
+                os.path.getsize(p) for p in tracked if os.path.exists(p)))
+            time.sleep(0.2)
+
+    t = threading.Thread(target=sample)
+    t.start()
+    env = dict(os.environ, TMPDIR=tmp_dir)
+    start = time.monotonic()
+    with open(stdout_path, "wb") as so, open(time_path, "wb") as se:
+        proc = subprocess.run(["/usr/bin/time", "-l"] + argv, stdout=so, stderr=se, env=env)
+    wall = time.monotonic() - start
+    stop.set()
+    t.join()
+    err = open(time_path, errors="replace").read()
+    rss = re.search(r"(\d+)\s+maximum resident set size", err)
+    cpu = re.search(r"([\d.]+)\s+real\s+([\d.]+)\s+user\s+([\d.]+)\s+sys", err)
+    return {
+        "name": name,
+        "argv": argv,
+        "exit_code": proc.returncode,
+        "wall_seconds": wall,
+        "time_real_user_sys": [float(x) for x in cpu.groups()] if cpu else None,
+        "peak_rss_bytes": int(rss.group(1)) if rss else None,
+        "stdout_bytes": os.path.getsize(stdout_path),
+        "temp_bytes_peak_sampled": peak["tmp"],
+        "stdout_path": stdout_path,
+    }
+
+
+def records(path):
+    with open(path, "rb") as f:
+        env = json.load(f)
+    res = env.get("result") or {}
+    files = res.get("files", [])
+    functions = sum(len(f.get("functions", [])) for f in files)
+    values = sum(len(f.get("values", [])) for f in files) + sum(
+        len(fn.get("values", [])) for f in files for fn in f.get("functions", []))
+    diag = {}
+    for d in env.get("diagnostics", []):
+        diag[d["code"]] = diag.get(d["code"], 0) + 1
+    status = {}
+    for f in files:
+        status[f["analysis_status"]] = status.get(f["analysis_status"], 0) + 1
+    return {"envelope_status": env.get("status"), "files": len(files),
+            "functions": functions, "metric_values": values,
+            "file_status": status, "diagnostics": diag,
+            "profiles": [p.get("id") or p.get("build_profile_id") for p in res.get("profiles", [])]}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--lcm", required=True)
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--runs", type=int, default=1)
+    a = ap.parse_args()
+    data, out = os.path.abspath(a.data), os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    manifest = json.load(open(os.path.join(data, "manifest.json")))
+    cc = ["--compile-commands", "alpha=" + os.path.join(data, "alpha", "compile_commands.json"),
+          "--compile-commands", "beta=" + os.path.join(data, "beta", "compile_commands.json")]
+    base = [a.lcm, "analyze", "--root", data]
+    db = os.path.join(out, "bench.db")
+    plan = [
+        ("a_source_only", base + ["--source-list", os.path.join(data, "sources.list")], []),
+        ("b_two_profiles", base + cc, []),
+        ("c_two_profiles_db", base + cc + ["--db", db], [db, db + "-wal", db + "-shm",
+                                                          db + "-journal"]),
+    ]
+    report = {"machine": machine(), "tool_version": sh(a.lcm, "--version"),
+              "input": manifest, "jobs": "1 (the CLI analyses sequentially; no job option)",
+              "runs": []}
+    for n in range(a.runs):
+        for name, argv, tracked in plan:
+            for p in tracked:
+                if os.path.exists(p):
+                    os.remove(p)
+            r = run(name, argv, out, os.path.join(out, "tmp"), tracked)
+            r["run"] = n + 1
+            r["records"] = records(r["stdout_path"]) if r["exit_code"] == 0 else None
+            if tracked:
+                r["db_bytes"] = sum(os.path.getsize(p) for p in tracked if os.path.exists(p))
+            report["runs"].append(r)
+            print(name, n + 1, r["exit_code"], "%.1fs" % r["wall_seconds"], flush=True)
+    with open(os.path.join(out, "report.json"), "w") as f:
+        json.dump(report, f, indent=1)
+        f.write("\n")
+    print(json.dumps(report, indent=1))
+
+
+if __name__ == "__main__":
+    main()
