@@ -848,6 +848,9 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - 対応付け: entityはIDで対応させる（関数はADR-022/025の同一性、ファイルはルート相対パス、マクロ定義はADR-026のID）。値はmetric・scope・build profile IDが同じもの同士を比べる。対応しないものは`added`（headだけ）・`removed`（baseだけ）とし、値をnullにする。関数の移動や名前の変更は推測しない。同じファイルに同じ名前の`added`と`removed`の関数があれば、両方に`ambiguous: true`と、相手の候補のIDの一覧を付ける（差分解析仕様 §6）。
 - 行: 値または可用性が変わったものと、`added`・`removed`だけを出す（変わらない値は出さない）。各行は`metric_id`、`scope`、`entity`、`source`（パス）、`symbol`（関数名・マクロ名。なければnull）、`entity_id`、`build_profile_id`、`base_value`、`head_value`、`delta`（両方が数値のときhead−base。比率は値の差）、`delta_type`（`modified`・`added`・`removed`・`availability_changed`）、`base_formula_version`、`head_formula_version`、`source_range`（headの範囲、`removed`ならbaseの範囲）、`cache_status`（この比較では常に`none`）。どちらかの値が利用不可なら`delta`はnullとし、両側の可用性と理由を付ける。
 - 出力: FR-036の封筒。行の順はentityの安定順（パス、entityの種類、ID、metric、profile）で、出力はバイト単位で決定的とする（NFR-004）。行は二つのスナップショットを順に読み合わせて流し出し、全体をメモリに持たない（ADR-015。`lcm report`と同じ考え方）。
+- 補足（2026-12-26、C16のレビューによる）:
+  - 照合: カタログの版はスナップショットに記録しておらず、指標の定義の変更は値の式の版（`formula_version`）で表すので、比べるのはスナップショットのスキーマ版と、比べるmetricの式の版だけとする。片側にしかないmetricは版の違いではなく`added`・`removed`とする。
+  - 位置だけが違うエンティティの対応（ロードマップP2の完了条件「位置だけではなくスコープを比較できる」）: IDで対応しなかった関数・マクロ定義のうち、同じファイルで、関数はIDの署名（トークン列）が、マクロ定義は名前が同じものが、baseとheadにそれぞれちょうど一つずつあれば、同じエンティティとして対応させる。IDの残り（開始位置、条件の経路の位置）は行の挿入・削除で動くだけなので、対応の根拠にしない。値は通常どおり比べ、変わらなければ行を出さない。対応させた行は`entity_id`・`source_range`をheadのものとし、`moved: true`とbaseの`base_entity_id`・`base_source_range`を付ける。一意でなければ従来どおり`added`・`removed`と`ambiguous`・`candidates`とする。名前・署名が変わったものの対応（改名の推測）はしない。
 - この決定に含めないもの: 差分の集計（ファイル・ディレクトリ等への集約）、品質ゲート、SARIF/CSV（M3の別の決定）、別DB同士の比較。
 
 ## ADR-034: C23の`#elifdef`・`#elifndef`（展開前の走査、Issue #69）
