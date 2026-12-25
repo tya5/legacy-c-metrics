@@ -36,7 +36,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 10
+      "const": 11
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -89,10 +89,19 @@
     },
     "EntityKind": {
       "description": "値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。",
-      "type": "string",
-      "enum": [
-        "file",
-        "function"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "file",
+            "function"
+          ]
+        },
+        {
+          "description": "ADR-026: マクロ定義。",
+          "type": "string",
+          "const": "macro"
+        }
       ]
     },
     "FileProfile": {
@@ -155,6 +164,13 @@
           "description": "入力ファイル内容のSHA-256（`sha256:<hex>`）。",
           "type": "string"
         },
+        "macros": {
+          "description": "ファイルに書かれた`#define`ディレクティブ。全条件アームを含み、書かれた順（ADR-026）。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MacroSnapshot"
+          }
+        },
         "path": {
           "description": "ルートからの相対パス（POSIX区切り）。",
           "type": "string"
@@ -179,7 +195,8 @@
         "analysis_status",
         "profiles",
         "values",
-        "functions"
+        "functions",
+        "macros"
       ]
     },
     "FunctionOrigin": {
@@ -231,6 +248,46 @@
         "name",
         "effective_name",
         "origin",
+        "source_range",
+        "values"
+      ]
+    },
+    "MacroKind": {
+      "type": "string",
+      "enum": [
+        "object_like",
+        "function_like"
+      ]
+    },
+    "MacroSnapshot": {
+      "description": "マクロ定義（`#define`ディレクティブ一つ、ADR-026）。構成をまたいで同じ位置の定義は同じ\nエンティティ。",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "（ルート相対パス、マクロ名トークンの[行,列]）の圧縮JSON配列。",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MacroKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_range": {
+          "description": "`#`からディレクティブの最後のトークンまで（行継続を含む）。",
+          "$ref": "#/$defs/SourceRange"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricValue"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
         "source_range",
         "values"
       ]

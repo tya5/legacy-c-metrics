@@ -91,7 +91,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 10);
+    assert_eq!(json["result"]["snapshot_schema_version"], 11);
     assert_eq!(
         json["result"]["profiles"],
         json!([

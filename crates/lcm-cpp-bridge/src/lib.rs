@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 16;
+const RESULT_VERSION: u32 = 17;
 
 #[repr(C)]
 struct LcmStatus {
@@ -100,6 +100,8 @@ pub struct SourceOnlyResult {
     /// that reason (ADR-019).
     pub function_count: Measurement,
     pub functions: Vec<EngineFunction>,
+    /// ADR-026: every `#define` with a name, in source order (all arms).
+    pub macros: Vec<EngineMacro>,
     pub diagnostics: Vec<EngineDiagnostic>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub profile: Option<ProfileResult>,
@@ -107,6 +109,21 @@ pub struct SourceOnlyResult {
 
 fn result_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": "integer", "const": RESULT_VERSION})
+}
+
+/// ADR-026: one `#define` directive of the file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EngineMacro {
+    pub name: String,
+    /// The name token's position (its ID with the file's path).
+    pub name_position: [u32; 2],
+    /// `#` to the directive's last token, continued lines included.
+    pub source_range: SourceRange,
+    pub function_like: bool,
+    /// M_PARAMETER_COUNT of a function-like macro (unknown when its
+    /// parameter list is not closed); `None` for an object-like macro.
+    pub parameter_count: Option<Measurement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -218,6 +235,22 @@ impl Engine {
         if profile.functions.len() != source.functions.len() {
             return Err(BridgeError::InvalidResult(
                 "profile entries do not align with the source functions".into(),
+            ));
+        }
+        let count = source.macros.len();
+        if profile.macros.as_ref().is_some_and(|uses| {
+            uses.skipped
+                .iter()
+                .chain(uses.references.iter().map(|[definition, ..]| definition))
+                .chain(
+                    uses.unresolved_expansions
+                        .iter()
+                        .map(|[definition, ..]| definition),
+                )
+                .any(|&definition| definition as usize >= count)
+        }) {
+            return Err(BridgeError::InvalidResult(
+                "profile macro uses name no source macro".into(),
             ));
         }
         if !profile.headers.is_sorted_by(|a, b| a.path < b.path) {

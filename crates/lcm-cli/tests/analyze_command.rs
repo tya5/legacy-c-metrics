@@ -88,7 +88,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 10);
+    assert_eq!(snapshot["snapshot_schema_version"], 11);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -189,6 +189,25 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     }
     let empty = analyze_ok(&["empty.c"]);
     assert_eq!(empty["result"]["files"][0]["functions"], json!([]));
+    assert_eq!(empty["result"]["files"][0]["macros"], json!([]));
+    // ADR-026: each macro definition carries its S value without a profile.
+    let macros_root = fixtures().join("../macros/project");
+    let macros_file = macros_root.join("main.c");
+    let macros = analyze_ok(&[
+        "--root",
+        macros_root.to_str().unwrap(),
+        macros_file.to_str().unwrap(),
+    ]);
+    let definitions = macros["result"]["files"][0]["macros"].as_array().unwrap();
+    assert!(!definitions.is_empty());
+    for definition in definitions {
+        emitted.extend(assert_values(
+            definition,
+            "macro",
+            &definition["id"],
+            &[("M_PARAMETER_COUNT", "M")],
+        ));
+    }
     let implemented: BTreeSet<String> = lcm_core::catalog()
         .metrics
         .iter()
@@ -207,6 +226,12 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     ];
     // Per file and profile, beside the file's S/P values.
     let file_effective = ["M_UNRESOLVED_EXPANSION_COUNT"];
+    // Per macro definition and profile (ADR-026), with the two above.
+    let macro_effective = [
+        "M_REFERENCE_COUNT",
+        "M_UNRESOLVED_EXPANSION_COUNT",
+        "MACRO_TRACE_COVERAGE",
+    ];
     // Cross-profile statistics are output only on request (--profile-stats).
     let statistics = [
         "E_MAX",
@@ -219,12 +244,14 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     ];
     assert!(effective.iter().all(|id| implemented.contains(*id)));
     assert!(file_effective.iter().all(|id| implemented.contains(*id)));
+    assert!(macro_effective.iter().all(|id| implemented.contains(*id)));
     assert!(statistics.iter().all(|id| implemented.contains(*id)));
     let source_only: BTreeSet<String> = implemented
         .iter()
         .filter(|id| {
             !effective.contains(&id.as_str())
                 && !file_effective.contains(&id.as_str())
+                && !macro_effective.contains(&id.as_str())
                 && !statistics.contains(&id.as_str())
         })
         .cloned()
@@ -261,6 +288,36 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             if effective.contains(&id) {
                 assert_eq!(value["scope"], if id == "D_COMPLEXITY" { "D" } else { "E" });
                 assert_eq!(value["build_profile_id"], "p");
+                all.insert(id.to_owned());
+            }
+        }
+    }
+    let macro_entry = json!([{
+        "directory": macros_root.canonicalize().unwrap().to_str().unwrap(),
+        "file": "main.c",
+        "arguments": ["clang", "-DCMD=1", "-Iinclude", "-I../outside", "-c", "main.c"],
+    }]);
+    let macro_database = tree.write(
+        "m/compile_commands.json",
+        macro_entry.to_string().as_bytes(),
+    );
+    let profiled_macros = analyze_ok(&[
+        "--root",
+        macros_root.to_str().unwrap(),
+        "--compile-commands",
+        macro_database.to_str().unwrap(),
+        macros_file.to_str().unwrap(),
+    ]);
+    for definition in profiled_macros["result"]["files"][0]["macros"]
+        .as_array()
+        .unwrap()
+    {
+        for value in definition["values"].as_array().unwrap() {
+            let id = value["metric_id"].as_str().unwrap();
+            assert_eq!(value["scope"], "M", "{id}");
+            assert_eq!(value["entity_kind"], "macro", "{id}");
+            if macro_effective.contains(&id) {
+                assert_eq!(value["build_profile_id"], "m");
                 all.insert(id.to_owned());
             }
         }

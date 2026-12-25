@@ -80,6 +80,7 @@ SourceIndex indexSource(llvm::StringRef text) {
             static_cast<uint32_t>(offset - lineStarts[line] + 1)};
   };
   bool commentAtLineStart = false;
+  bool afterComment = false;
   clang::Token token;
   while (true) {
     lexer.LexFromRawLexer(token);
@@ -98,6 +99,7 @@ SourceIndex indexSource(llvm::StringRef text) {
     // the next non-comment token (without counting newlines inside a comment).
     if (token.is(clang::tok::comment)) {
       commentAtLineStart |= token.isAtStartOfLine();
+      afterComment = true;
     } else {
       llvm::StringRef spelling(buffer.data() + start, token.getLength());
       if (token.needsCleaning()) {
@@ -119,8 +121,12 @@ SourceIndex indexSource(llvm::StringRef text) {
            {position(first, first == start ? firstLine : lineOf(first)),
             position(last, lastLine)},
            commentAtLineStart || token.isAtStartOfLine(),
-           first});
+           first,
+           start,
+           last + 1,
+           afterComment || token.hasLeadingSpace()});
       commentAtLineStart = false;
+      afterComment = false;
     }
   }
 
@@ -140,6 +146,7 @@ SourceIndex indexSource(llvm::StringRef text) {
   }
   // P scans every directive even if the function scanner reaches its limit.
   countPreprocessorStructure(tokens, result);
+  result.macros = collectMacroDefinitions(tokens);
   findFunctions(tokens, result);
   for (auto &function : result.functions)
     function.pp = measureFunctionPreprocessor(tokens, function.anchors);

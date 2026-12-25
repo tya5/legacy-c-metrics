@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <stdexcept>
 
 namespace lcm {
@@ -138,27 +139,43 @@ bool fileLocation(const SourceManager &sm, SourceLocation loc) {
 // expansions included), independent of the range being checked.
 using Expansions = std::map<FileID, int64_t>;
 
+// ADR-026: one macro expansion: the invocation's name token (also where its
+// expansion starts), the definition's name token, and whether its range maps
+// back to one file.
+struct ExpansionRecord {
+  SourceLocation name;
+  SourceLocation definition;
+  bool unresolved;
+};
+
 class ExpansionCallbacks final : public PPCallbacks {
 public:
-  ExpansionCallbacks(const Preprocessor &pp, Expansions &unresolved)
-      : pp(pp), unresolved(unresolved) {}
+  ExpansionCallbacks(const Preprocessor &pp, Expansions &unresolved,
+                     std::vector<ExpansionRecord> &records)
+      : pp(pp), unresolved(unresolved), records(records) {}
 
-  void MacroExpands(const Token &, const MacroDefinition &,
+  // Also called for expansions in #if/#elif expressions; `defined`, #ifdef,
+  // #ifndef and #undef do not expand.
+  void MacroExpands(const Token &name, const MacroDefinition &definition,
                     clang::SourceRange range, const MacroArgs *) override {
     const auto *lexer = pp.getCurrentFileLexer();
     const auto &sm = pp.getSourceManager();
-    if (!lexer)
-      return;
     const auto begin = range.getBegin();
     const auto end = range.getEnd();
-    if (!fileLocation(sm, begin) || !fileLocation(sm, end) ||
-        sm.getFileID(sm.getFileLoc(begin)) != sm.getFileID(sm.getFileLoc(end)))
+    const bool unmapped =
+        !fileLocation(sm, begin) || !fileLocation(sm, end) ||
+        sm.getFileID(sm.getFileLoc(begin)) != sm.getFileID(sm.getFileLoc(end));
+    if (lexer && unmapped)
       ++unresolved[lexer->getFileID()];
+    if (const auto *info = definition.getMacroInfo())
+      records.push_back(
+          {name.getLocation(), info->getDefinitionLoc(), unmapped});
   }
 
 private:
   const Preprocessor &pp;
   Expansions &unresolved;
+  std::vector<ExpansionRecord> &records;
 };
 
 void locate(const SourceManager &sm, SourceLocation loc,
@@ -353,6 +370,130 @@ bool skippedEverywhere(const Conditionals &conditionals,
   });
 }
 
+std::vector<MacroContribution> contributions(const FunctionEvidence &fn) {
+  std::vector<MacroContribution> result;
+  for (const auto &[key, points] : fn.macros)
+    result.push_back(
+        {key.first, key.second, points.resolved, points.unresolved});
+  return result;
+}
+
+// ADR-026: the macro definitions of the analyzed files, by their S indexes.
+class AnalyzedMacros {
+public:
+  AnalyzedMacros(const SourceManager &sm,
+                 const llvm::DenseMap<FileID, unsigned> &files,
+                 const std::vector<const IndexedMain *> &indexes)
+      : sm(sm), files(files), indexes(indexes) {}
+
+  // The definition whose name token is at `loc` (Clang's definition location).
+  std::optional<MacroKey> named(SourceLocation loc) const {
+    const auto at = located(loc);
+    if (!at)
+      return std::nullopt;
+    const auto &macros = indexes[at->first]->index().macros;
+    const auto found =
+        std::lower_bound(macros.begin(), macros.end(), at->second,
+                         [](const SourceMacro &m, unsigned offset) {
+                           return m.nameOffset < offset;
+                         });
+    if (found == macros.end() || found->nameOffset != at->second)
+      return std::nullopt;
+    return MacroKey{at->first, static_cast<unsigned>(found - macros.begin())};
+  }
+
+  // The definition whose replacement list holds the spelling location `loc`.
+  std::optional<MacroKey> body(SourceLocation loc) const {
+    const auto at = located(loc);
+    if (!at)
+      return std::nullopt;
+    const auto &macros = indexes[at->first]->index().macros;
+    const auto next =
+        std::upper_bound(macros.begin(), macros.end(), at->second,
+                         [](unsigned offset, const SourceMacro &m) {
+                           return offset < m.bodyBegin;
+                         });
+    if (next == macros.begin())
+      return std::nullopt;
+    const auto &candidate = *std::prev(next);
+    if (at->second >= candidate.bodyEnd)
+      return std::nullopt;
+    return MacroKey{at->first,
+                    static_cast<unsigned>(std::prev(next) - macros.begin())};
+  }
+
+  // The definition of the innermost macro expansion that produced `loc`: an
+  // argument's expansion belongs to the macro whose body took the argument.
+  std::optional<MacroKey> innermost(SourceLocation loc) const {
+    while (loc.isMacroID() && sm.isMacroArgExpansion(loc))
+      loc = sm.getImmediateExpansionRange(loc).getBegin();
+    if (!loc.isMacroID())
+      return std::nullopt;
+    const auto start = sm.getSLocEntry(sm.getFileID(loc))
+                           .getExpansion()
+                           .getExpansionLocStart();
+    const auto found = expansionDefinitions.find(start);
+    if (found == expansionDefinitions.end())
+      return std::nullopt;
+    return named(found->second);
+  }
+
+  // Each analyzed file's definitions as this unit used them.
+  std::vector<MacroUses>
+  uses(const std::vector<ExpansionRecord> &records,
+       const Conditionals &conditionals,
+       const std::vector<const std::vector<FileID> *> &inclusions) const {
+    std::vector<MacroUses> result(indexes.size());
+    for (unsigned file = 0; file < indexes.size(); ++file) {
+      const auto &macros = indexes[file]->index().macros;
+      for (unsigned definition = 0; definition < macros.size(); ++definition)
+        if (skippedEverywhere(conditionals, *inclusions[file],
+                              macros[definition].nameOffset))
+          result[file].skipped.push_back(definition);
+    }
+    for (const auto &record : records) {
+      const auto key = named(record.definition);
+      // Counted where the invocation's name is written in an analyzed file.
+      const auto at = located(sm.getSpellingLoc(record.name));
+      if (!key || !at)
+        continue;
+      auto &uses = result[key->first];
+      uses.references.push_back({key->second, *at});
+      if (record.unresolved)
+        uses.unresolvedExpansions.push_back({key->second, *at});
+    }
+    for (auto &uses : result)
+      for (auto *references : {&uses.references, &uses.unresolvedExpansions}) {
+        llvm::sort(*references);
+        references->erase(std::unique(references->begin(), references->end()),
+                          references->end());
+      }
+    return result;
+  }
+
+  // Every expansion's start, before `innermost` is asked.
+  void record(const std::vector<ExpansionRecord> &records) {
+    for (const auto &record : records)
+      expansionDefinitions.try_emplace(record.name, record.definition);
+  }
+
+private:
+  std::optional<MacroPosition> located(SourceLocation loc) const {
+    if (loc.isInvalid() || !loc.isFileID())
+      return std::nullopt;
+    const auto [id, offset] = sm.getDecomposedLoc(loc);
+    const auto file = files.find(id);
+    if (file == files.end())
+      return std::nullopt;
+    return MacroPosition{file->second, offset};
+  }
+
+  const SourceManager &sm;
+  const llvm::DenseMap<FileID, unsigned> &files;
+  const std::vector<const IndexedMain *> &indexes;
+  llvm::DenseMap<SourceLocation, SourceLocation> expansionDefinitions;
+};
+
 // What one translation unit observed: the AST evidence of every analyzed
 // file and the preprocessing of each inclusion.
 struct Observed {
@@ -411,7 +552,8 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
       throw std::logic_error("paired definition without E evidence");
     const auto &fn = evidence.functions[found->second];
     result.source[pair.sourceIndex] = {effectiveValue(fn.complexity),
-                                       fn.definition->getNameAsString()};
+                                       fn.definition->getNameAsString(),
+                                       contributions(fn)};
     paired.insert(found->second);
   }
   // ADR-016: an unmatched S function in an arm this profile skipped (in every
@@ -441,7 +583,8 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
         {fn.getNameAsString(),
          fileRange(sm, observed.ctx.getLangOpts(), file.bytes(), inclusions,
                    fn),
-         written, effectiveValue(evidence.functions[i].complexity)});
+         written, effectiveValue(evidence.functions[i].complexity),
+         contributions(evidence.functions[i])});
   }
   return result;
 }
@@ -521,7 +664,9 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   Inclusions inclusions;
   pp.addPPCallbacks(std::make_unique<InclusionCallbacks>(sm, inclusions));
   Expansions expansions;
-  pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(pp, expansions));
+  std::vector<ExpansionRecord> expansionRecords;
+  pp.addPPCallbacks(
+      std::make_unique<ExpansionCallbacks>(pp, expansions, expansionRecords));
   compiler.createASTContext();
   compiler.setASTConsumer(std::make_unique<ASTConsumer>());
   compiler.createSema(TU_Complete, nullptr);
@@ -543,17 +688,32 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     analyzed.push_back(found == inclusions.end() ? &notEntered
                                                  : &found->second);
   }
-  llvm::DenseSet<FileID> analyzedIds;
-  for (const auto *ids : analyzed)
-    analyzedIds.insert(ids->begin(), ids->end());
+  // Each inclusion's analyzed file: 0 the main file, i + 1 the i-th header.
+  llvm::DenseMap<FileID, unsigned> analyzedIds;
+  for (unsigned file = 0; file < analyzed.size(); ++file)
+    for (const auto id : *analyzed[file])
+      analyzedIds.try_emplace(id, file);
   const auto isAnalyzed = [&](FileID id) { return analyzedIds.contains(id); };
+  std::vector<const IndexedMain *> indexes{&main};
+  std::vector<std::unique_ptr<IndexedMain>> headerIndexes;
+  for (const auto &[path, header] : headers) {
+    headerIndexes.push_back(std::make_unique<IndexedMain>(header.bytes.str()));
+    indexes.push_back(headerIndexes.back().get());
+  }
+  AnalyzedMacros macros(sm, analyzedIds, indexes);
+  macros.record(expansionRecords);
   FileConditions groups;
   for (auto &[id, ranges] : conditionals.groups)
     if (isAnalyzed(id))
       groups.emplace(id, withoutIncludeGuard(sm, pp.getHeaderSearchInfo(), id,
                                              std::move(ranges)));
   auto &ctx = compiler.getASTContext();
-  const auto evidence = collectAstEvidence(ctx, isAnalyzed, std::move(groups));
+  const auto atBody = [&](SourceLocation loc) { return macros.body(loc); };
+  const auto atInnermost = [&](SourceLocation loc) {
+    return macros.innermost(loc);
+  };
+  const auto evidence = collectAstEvidence(ctx, isAnalyzed, std::move(groups),
+                                           {atBody, atInnermost});
   for (const auto loc : evidence.unresolved) {
     ProfileDiagnostic diagnostic{
         ProfileDiagnosticCode::UnresolvedOrigin, false,
@@ -562,14 +722,18 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     locate(sm, loc, diagnostic);
     result.diagnostics.push_back(std::move(diagnostic));
   }
+  auto uses = macros.uses(expansionRecords, conditionals, analyzed);
   const Observed observed{ctx, evidence, conditionals, expansions};
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions);
+  result.macros = std::move(uses[0]);
   std::size_t next = 1;
   for (const auto &[path, header] : headers) {
-    const IndexedMain indexed(header.bytes.str());
     result.headers.push_back(
-        {path, header.sha256, fileEffects(observed, indexed, *analyzed[next++])});
+        {path, header.sha256,
+         fileEffects(observed, *indexes[next], *analyzed[next])});
+    result.headers.back().effects.macros = std::move(uses[next]);
+    ++next;
   }
   return result;
 }

@@ -122,7 +122,7 @@ fn the_configuration_alone_defines_two_profiles() {
         json!({"path": "lcm.toml", "sha256": format!("sha256:{:x}", Sha256::digest(&bytes))})
     );
     assert_eq!(json["result"]["excluded_file_count"], 0);
-    assert_eq!(json["result"]["snapshot_schema_version"], 10);
+    assert_eq!(json["result"]["snapshot_schema_version"], 11);
 }
 
 /// 契約: ADR-023。CLIで同じ項目を指定したらCLIが優先し、項目ごとに丸ごと置き換える

@@ -3,7 +3,7 @@
 
 use lcm_core::{
     ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot, FunctionSnapshot,
-    MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+    MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -39,9 +39,10 @@ macro_rules! ordered {
 }
 ordered!(ConfigSnapshot,2,x=>{"path":x.path,"sha256":x.sha256});
 ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.engine_abi_version,"lcm_version":x.lcm_version});
-ordered!(FileSnapshot,6,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"path":x.path,"profiles":Array(&x.profiles),"values":Array(&x.values)});
+ordered!(FileSnapshot,7,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"input_hash":x.input_hash,"macros":Array(&x.macros),"path":x.path,"profiles":Array(&x.profiles),"values":Array(&x.values)});
 ordered!(FileProfile,5,x=>{"analysis_status":x.analysis_status,"build_profile_id":x.build_profile_id,"command_hash":x.command_hash,"dependency_hash":x.dependency_hash,"translation_units":x.translation_units});
 ordered!(FunctionSnapshot,6,x=>{"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
+ordered!(MacroSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
 impl Serialize for Ordered<'_, MetricValue> {

@@ -8,12 +8,14 @@ use sha2::{Digest, Sha256};
 use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MetricValue, ProfileSnapshot, Scope, SourceRange, ToolInfo, UnavailableReason,
+    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, Scope, SourceRange, ToolInfo,
+    UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
-    EngineFunction, Measurement, ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest,
-    ProfileResult, ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
+    EngineFunction, EngineMacro, MacroPoints, Measurement, ProfileDiagnostic,
+    ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus, Severity,
+    SourceOnlyResult, WrittenBraces,
 };
 use lcm_storage::SnapshotWriter;
 
@@ -22,6 +24,7 @@ use crate::completeness::Completeness;
 use crate::config::Excluder;
 use crate::failure::Failure;
 use crate::headers::{self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, Verdict};
+use crate::macros::{FileMacroValues, MacroLedger, agreed_points};
 use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
@@ -312,10 +315,13 @@ pub(crate) struct FileResult {
     pub(crate) clang_version: String,
 }
 
-/// A result on its way to storage, with the file's position in the input.
-pub(crate) struct Arrived {
-    pub(crate) ordinal: usize,
-    pub(crate) result: FileResult,
+/// A result on its way to storage.
+pub(crate) enum Arrived {
+    /// The result of the file that is `ordinal`th in the input.
+    File { ordinal: usize, result: FileResult },
+    /// The per-profile values of a stored file's macro definitions, known
+    /// once every unit has been analyzed (ADR-026).
+    Macros(FileMacroValues),
 }
 
 /// The storage side of the pipeline: writes each result as it arrives, in any
@@ -346,7 +352,21 @@ impl<'a> Storing<'a> {
     }
 
     pub(crate) fn store(&mut self, arrived: Arrived) -> Result<(), lcm_storage::Error> {
-        let Arrived { ordinal, result } = arrived;
+        let (ordinal, result) = match arrived {
+            Arrived::File { ordinal, result } => (ordinal, result),
+            Arrived::Macros(file) => {
+                for (definition, values) in &file.definitions {
+                    self.writer
+                        .write_macro_values(file.ordinal, *definition, values)?;
+                }
+                self.completeness.observe_values(
+                    file.ordinal,
+                    &file.path,
+                    file.definitions.iter().flat_map(|(_, values)| values),
+                );
+                return Ok(());
+            }
+        };
         if !self.started {
             self.writer.start(
                 &tool_info(result.clang_version),
@@ -389,13 +409,13 @@ pub(crate) trait Analysis {
         relative: String,
     ) -> Result<Option<FileResult>, AnalyzeError>;
 
-    /// After the `jobs` jobs: hand the results that waited, and those of files
-    /// the jobs added, to `store` with their positions (`false`: stop). Gives
-    /// how many files the jobs added that `exclude` left out.
+    /// After the `jobs` jobs: hand the results that waited, those of files the
+    /// jobs added, and the macro values to `store` (`false`: stop). Gives how
+    /// many files the jobs added that `exclude` left out.
     fn finish(
         self,
         jobs: usize,
-        store: &mut dyn FnMut(usize, FileResult) -> bool,
+        store: &mut dyn FnMut(Arrived) -> bool,
     ) -> Result<u64, AnalyzeError>;
 }
 
@@ -414,11 +434,7 @@ impl<F: FnMut(&Path, String) -> Result<FileResult, AnalyzeError>> Analysis for E
         (self.0)(absolute, relative).map(Some)
     }
 
-    fn finish(
-        self,
-        _: usize,
-        _: &mut dyn FnMut(usize, FileResult) -> bool,
-    ) -> Result<u64, AnalyzeError> {
+    fn finish(self, _: usize, _: &mut dyn FnMut(Arrived) -> bool) -> Result<u64, AnalyzeError> {
         Ok(0)
     }
 }
@@ -444,15 +460,13 @@ pub(crate) fn run_jobs_with(
             for (ordinal, (absolute, relative)) in jobs.enumerate() {
                 count = ordinal + 1;
                 if let Some(result) = analysis.analyze(ordinal, &absolute, relative)?
-                    && pending.push(Arrived { ordinal, result }).is_err()
+                    && pending.push(Arrived::File { ordinal, result }).is_err()
                 {
                     // The storage thread failed; its error is reported.
                     return Ok(0);
                 }
             }
-            analysis.finish(count, &mut |ordinal, result| {
-                pending.push(Arrived { ordinal, result }).is_ok()
-            })
+            analysis.finish(count, &mut |arrived| pending.push(arrived).is_ok())
         },
     );
     // A storage failure came from a result before any analysis failure.
@@ -524,6 +538,8 @@ pub(crate) struct Analyzer<'a> {
     /// The root-relative paths of the jobs.
     jobs: BTreeSet<String>,
     waiting: Vec<Waiting<'a>>,
+    /// ADR-026: what the units did with the analyzed files' macro definitions.
+    ledger: MacroLedger,
 }
 
 impl<'a> Analyzer<'a> {
@@ -542,6 +558,13 @@ impl<'a> Analyzer<'a> {
             warnings: RepeatedWarnings::default(),
             jobs: BTreeSet::new(),
             waiting: Vec::new(),
+            ledger: MacroLedger::new(
+                input
+                    .profiles
+                    .iter()
+                    .map(|profile| profile.id.clone())
+                    .collect(),
+            ),
         }
     }
 
@@ -591,12 +614,15 @@ impl<'a> Analyzer<'a> {
                     ));
                 }
             }
+            let unit_withheld = withheld(&analysis.profile)?;
+            self.observe_macros(root, index, relative, &mut analysis.profile, unit_withheld)
+                .map_err(|err| fail(&err))?;
             let headers = std::mem::take(&mut analysis.profile.headers);
             let unit = headers::Unit {
                 ordinal,
                 path: relative,
                 status: analysis.profile.status,
-                withheld: withheld(&analysis.profile)?,
+                withheld: unit_withheld,
             };
             self.headers.observe(root, index, &unit, headers)?;
             units.push(Some((entry, analysis.profile)));
@@ -624,15 +650,131 @@ impl<'a> Analyzer<'a> {
         Ok(source)
     }
 
+    /// ADR-026: number the unit's analyzed files (the unit's own file, then
+    /// the headers it read; an excluded one has none), renumber its points by
+    /// them, and record its macro uses.
+    fn observe_macros(
+        &mut self,
+        root: &Path,
+        profile: usize,
+        relative: &str,
+        result: &mut ProfileResult,
+        withheld: Option<EffectiveUnavailableReason>,
+    ) -> Result<(), AnalyzeError> {
+        let mut files = Vec::with_capacity(result.headers.len() + 1);
+        files.push(Some(self.ledger.file(relative)));
+        for header in &result.headers {
+            let path = headers::root_relative(root, Path::new(&header.path)).ok_or_else(|| {
+                AnalyzeError::Analysis(format!(
+                    "the engine reported {} as a header under the root",
+                    header.path
+                ))
+            })?;
+            files.push((!self.excluder.matches(&path)).then(|| self.ledger.file(&path)));
+        }
+        let renumber = |points: &mut Vec<MacroPoints>| -> Result<(), AnalyzeError> {
+            let mut renumbered = Vec::with_capacity(points.len());
+            for point in points.iter() {
+                let file = files.get(point.file as usize).ok_or_else(|| {
+                    AnalyzeError::Analysis("a macro point names no analyzed file".into())
+                })?;
+                if let Some(file) = *file {
+                    renumbered.push(MacroPoints { file, ..*point });
+                }
+            }
+            renumbered.sort_unstable();
+            *points = renumbered;
+            Ok(())
+        };
+        for function in &mut result.functions {
+            renumber(&mut function.macro_points)?;
+        }
+        for function in &mut result.effective_only {
+            renumber(&mut function.macro_points)?;
+        }
+        for header in &mut result.headers {
+            for function in &mut header.functions {
+                renumber(&mut function.macro_points)?;
+            }
+            for function in &mut header.effective_only {
+                renumber(&mut function.macro_points)?;
+            }
+        }
+        let uses: Vec<_> = std::iter::once(result.macros.as_ref())
+            .chain(result.headers.iter().map(|header| header.macros.as_ref()))
+            .collect();
+        self.ledger.observe_unit(profile, &files, &uses, withheld)
+    }
+
+    /// ADR-026: the points of the file's functions, from the units that
+    /// decide their E; once per function.
+    fn record_points(&mut self, runs: &[ProfileRun]) {
+        let available = |effective: &EffectiveMeasurement| {
+            matches!(effective, EffectiveMeasurement::Available { .. })
+        };
+        for (profile, run) in runs.iter().enumerate() {
+            match &run.built {
+                Built::Missing => {}
+                Built::Unit { profile: unit, .. } => {
+                    let points = unit
+                        .functions
+                        .iter()
+                        .filter(|function| available(&function.effective))
+                        .map(|function| &function.macro_points)
+                        .chain(
+                            unit.effective_only
+                                .iter()
+                                .filter(|function| available(&function.effective))
+                                .map(|function| &function.macro_points),
+                        );
+                    for points in points {
+                        self.ledger.add_points(profile, points);
+                    }
+                }
+                Built::Header(header) => {
+                    let distinct = header
+                        .functions
+                        .iter()
+                        .map(|function| &function.points)
+                        .chain(
+                            header
+                                .effective_only
+                                .iter()
+                                .map(|function| &function.points),
+                        );
+                    for distinct in distinct.filter(|distinct| !distinct.is_empty()) {
+                        let (agreed, dependent) = agreed_points(distinct);
+                        self.ledger.add_points(profile, &agreed);
+                        for (file, definition) in dependent {
+                            self.ledger.dependent(profile, file, definition);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The `ordinal`th file's result; its macro definitions wait for their
+    /// per-profile values.
     fn project(
-        &self,
+        &mut self,
+        ordinal: usize,
         relative: String,
         source: SourceOnlyResult,
         runs: Vec<ProfileRun>,
     ) -> Result<FileResult, AnalyzeError> {
+        self.record_points(&runs);
         let clang_version = source.clang_version.clone();
         let (file, diagnostics) =
             project_source_with(relative, source, runs, self.root, self.input.profile_stats)?;
+        self.ledger.stored(
+            &file.path,
+            ordinal,
+            file.macros
+                .iter()
+                .map(|definition| definition.id.clone())
+                .collect(),
+        );
         Ok(FileResult {
             file,
             diagnostics,
@@ -688,7 +830,7 @@ impl Analysis for Analyzer<'_> {
         match analyzed {
             Some((source, units)) => {
                 let runs = self.runs(units, None);
-                self.project(relative, source, runs).map(Some)
+                self.project(ordinal, relative, source, runs).map(Some)
             }
             None => analyze_source(self.engine, absolute, relative).map(Some),
         }
@@ -699,7 +841,7 @@ impl Analysis for Analyzer<'_> {
     fn finish(
         mut self,
         jobs: usize,
-        store: &mut dyn FnMut(usize, FileResult) -> bool,
+        store: &mut dyn FnMut(Arrived) -> bool,
     ) -> Result<u64, AnalyzeError> {
         let mut headers = std::mem::replace(&mut self.headers, Headers::new(0));
         for waiting in std::mem::take(&mut self.waiting) {
@@ -724,8 +866,9 @@ impl Analysis for Analyzer<'_> {
                 )));
             }
             let runs = self.runs(units, read);
-            let result = self.project(waiting.relative, source, runs)?;
-            if !store(waiting.ordinal, result) {
+            let ordinal = waiting.ordinal;
+            let result = self.project(ordinal, waiting.relative, source, runs)?;
+            if !store(Arrived::File { ordinal, result }) {
                 return Ok(0);
             }
         }
@@ -733,9 +876,8 @@ impl Analysis for Analyzer<'_> {
         for job in &self.jobs {
             headers.take(job);
         }
-        let root = match self.root {
-            Some(root) => root,
-            None => return Ok(0),
+        let Some(root) = self.root else {
+            return self.store_macros(0, store);
         };
         let input_excluded = self.excluder.count();
         let added = headers
@@ -748,9 +890,26 @@ impl Analysis for Analyzer<'_> {
                 self.source_only(&root.join(&relative), &relative, Some(&header.sha256))?;
             let units = (0..self.input.profiles.len()).map(|_| None).collect();
             let runs = self.runs(units, Some(header));
-            let result = self.project(relative, source, runs)?;
-            if !store(ordinal, result) {
+            let result = self.project(ordinal, relative, source, runs)?;
+            if !store(Arrived::File { ordinal, result }) {
                 return Ok(added_excluded);
+            }
+        }
+        self.store_macros(added_excluded, store)
+    }
+}
+
+impl Analyzer<'_> {
+    /// Hand every stored file's macro values to `store`, once every unit has
+    /// been analyzed (ADR-026); gives `added_excluded` back.
+    fn store_macros(
+        self,
+        added_excluded: u64,
+        store: &mut dyn FnMut(Arrived) -> bool,
+    ) -> Result<u64, AnalyzeError> {
+        for values in self.ledger.into_values() {
+            if !store(Arrived::Macros(values?)) {
+                break;
             }
         }
         Ok(added_excluded)
@@ -1088,6 +1247,11 @@ fn project_source_with(
     }
     diagnostics.extend(name_diagnostics);
     diagnostics.extend(dependent_diagnostics);
+    let macros = result
+        .macros
+        .into_iter()
+        .map(|definition| macro_snapshot(&relative, definition))
+        .collect::<Result<Vec<_>, _>>()?;
     let snapshot = FileSnapshot {
         path: relative,
         input_hash: result.input_hash,
@@ -1095,6 +1259,7 @@ fn project_source_with(
         profiles: file_profiles,
         values,
         functions,
+        macros,
     };
     Ok((snapshot, diagnostics))
 }
@@ -1607,6 +1772,43 @@ fn effective_only_functions(
         .collect()
 }
 
+/// ADR-026: a definition with its S value; the per-profile values follow
+/// once every unit has been analyzed.
+fn macro_snapshot(relative: &str, definition: EngineMacro) -> Result<MacroSnapshot, AnalyzeError> {
+    let id = json_id(&(relative, definition.name_position))?;
+    let (kind, parameters) = match (definition.function_like, definition.parameter_count) {
+        (true, Some(count)) => (MacroKind::FunctionLike, count.into()),
+        (false, None) => (
+            MacroKind::ObjectLike,
+            Reading::unavailable(
+                Availability::NotApplicable,
+                UnavailableReason::NotApplicable,
+            ),
+        ),
+        _ => {
+            return Err(AnalyzeError::Analysis(format!(
+                "{relative}: macro {} has a parameter count only if function-like",
+                definition.name
+            )));
+        }
+    };
+    let values = vec![build_metric(
+        "M_PARAMETER_COUNT",
+        Scope::M,
+        EntityKind::Macro,
+        &id,
+        None,
+        parameters,
+    )?];
+    Ok(MacroSnapshot {
+        id,
+        name: definition.name,
+        kind,
+        source_range: definition.source_range,
+        values,
+    })
+}
+
 fn json_id(value: &impl Serialize) -> Result<String, AnalyzeError> {
     serde_json::to_string(value).map_err(|err| AnalyzeError::Analysis(err.to_string()))
 }
@@ -1724,7 +1926,7 @@ fn unresolved_expansion_count(
 /// ADR-016 値: a skipped arm is `not_applicable`; an unmatched or unresolved
 /// function is `unknown`; a profile that cannot be analyzed (missing header,
 /// unsupported flag, frontend error) is `not_available`.
-fn unavailable(reason: EffectiveUnavailableReason) -> (Availability, UnavailableReason) {
+pub(crate) fn unavailable(reason: EffectiveUnavailableReason) -> (Availability, UnavailableReason) {
     match reason {
         EffectiveUnavailableReason::NotApplicable => (
             Availability::NotApplicable,
@@ -1783,7 +1985,7 @@ fn metric(
     build_metric(&metric_id, scope, entity_kind, &entity_id, None, reading)
 }
 
-fn build_metric(
+pub(crate) fn build_metric(
     metric_id: &str,
     scope: Scope,
     entity_kind: EntityKind,

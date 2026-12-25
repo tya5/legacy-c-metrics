@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::{
     ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot, FunctionSnapshot,
-    MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+    MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 6;
+const SCHEMA_VERSION: u32 = 7;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -142,7 +142,7 @@ impl SnapshotWriter {
                 tag(&file.analysis_status)
             ])?;
         let file_id = connection.last_insert_rowid();
-        insert_values(connection, snapshot_id, file_id, None, &file.values)?;
+        insert_values(connection, snapshot_id, file_id, Owner::File, &file.values)?;
         insert_diagnostics(connection, snapshot_id, file_id, diagnostics)?;
         for profile in &file.profiles {
             connection
@@ -187,11 +187,67 @@ impl SnapshotWriter {
                 connection,
                 snapshot_id,
                 file_id,
-                Some(function_id),
+                Owner::Function(function_id),
                 &function.values,
             )?;
         }
+        for (position, definition) in file.macros.iter().enumerate() {
+            let range = definition.source_range;
+            connection
+                .prepare_cached(
+                    "INSERT INTO macro_definition (source_file_id, ordinal, macro_id, name, kind, \
+                 start_line, start_column, end_line, end_column) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                )?
+                .execute(params![
+                    file_id,
+                    int(position)?,
+                    definition.id,
+                    definition.name,
+                    tag(&definition.kind),
+                    range.start[0],
+                    range.start[1],
+                    range.end[0],
+                    range.end[1],
+                ])?;
+            let macro_id = connection.last_insert_rowid();
+            insert_values(
+                connection,
+                snapshot_id,
+                file_id,
+                Owner::Macro(macro_id),
+                &definition.values,
+            )?;
+        }
         Ok(())
+    }
+
+    /// 入力順で`ordinal`番目のファイルの`definition`番目のマクロ定義に、値を足す。構成ごとの
+    /// マクロの値は全翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-026）。
+    pub fn write_macro_values(
+        &mut self,
+        ordinal: usize,
+        definition: usize,
+        values: &[MetricValue],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let (file_id, macro_id): (i64, i64) = connection
+            .prepare_cached(
+                "SELECT f.id, m.id FROM macro_definition AS m \
+                 JOIN source_file AS f ON f.id = m.source_file_id \
+                 WHERE f.snapshot_id = ?1 AND f.ordinal = ?2 AND m.ordinal = ?3",
+            )?
+            .query_row(
+                params![self.snapshot_id, int(ordinal)?, int(definition)?],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        insert_values(
+            connection,
+            self.snapshot_id,
+            file_id,
+            Owner::Macro(macro_id),
+            values,
+        )
     }
 
     /// 設定の`exclude`で対象から外したファイルの数を記録して、スナップショットを公開
@@ -300,6 +356,9 @@ fn upgrade(connection: &Connection, create: bool) -> Result<(), Error> {
     }
     if found < 6 {
         migrate_to_6(connection)?;
+    }
+    if found < 7 {
+        migrate_to_7(connection)?;
     }
     connection.execute_batch("COMMIT")?;
     Ok(())
@@ -495,27 +554,66 @@ fn migrate_to_6(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-026 版7: マクロ定義（ファイルごとに書かれた順）と、その値の所有関係。
+fn migrate_to_7(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE macro_definition (
+            id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            ordinal INTEGER NOT NULL,
+            macro_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            start_line INTEGER NOT NULL,
+            start_column INTEGER NOT NULL,
+            end_line INTEGER NOT NULL,
+            end_column INTEGER NOT NULL,
+            UNIQUE (source_file_id, ordinal)
+        );
+        ALTER TABLE metric_value ADD COLUMN macro_definition_id INTEGER
+            REFERENCES macro_definition(id);
+        PRAGMA user_version = 7;
+        ",
+    )?;
+    Ok(())
+}
+
+/// The record a value belongs to, within its file.
+#[derive(Clone, Copy)]
+enum Owner {
+    File,
+    Function(i64),
+    Macro(i64),
+}
+
 fn insert_values(
     connection: &Connection,
     snapshot_id: i64,
     file_id: i64,
-    function_id: Option<i64>,
+    owner: Owner,
     values: &[MetricValue],
 ) -> Result<(), Error> {
     if values.is_empty() {
         return Ok(());
     }
+    let (function_id, macro_id) = match owner {
+        Owner::File => (None, None),
+        Owner::Function(id) => (Some(id), None),
+        Owner::Macro(id) => (None, Some(id)),
+    };
     let mut insert = connection.prepare_cached(
-        "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, entity_kind, \
-         entity_id, build_profile_id, metric_id, scope, value, numerator, denominator, \
-         formula_version, availability, unavailable_reason) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, \
+         macro_definition_id, entity_kind, entity_id, build_profile_id, metric_id, scope, value, \
+         numerator, denominator, formula_version, availability, unavailable_reason) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
     )?;
     for value in values {
         insert.execute(params![
             snapshot_id,
             file_id,
             function_id,
+            macro_id,
             tag(&value.entity_kind),
             value.entity_id,
             value.build_profile_id,
@@ -761,22 +859,57 @@ impl StoredSnapshot {
                 values: Vec::new(),
             });
         }
+        let mut macros = Vec::new();
+        let mut macro_rows = HashMap::new();
+        let mut select = connection.prepare_cached(
+            "SELECT id, macro_id, name, kind, start_line, start_column, end_line, end_column \
+             FROM macro_definition WHERE source_file_id = ?1 ORDER BY ordinal",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            macro_rows.insert(row.get::<_, i64>(0)?, macros.len());
+            macros.push(MacroSnapshot {
+                id: row.get(1)?,
+                name: row.get(2)?,
+                kind: parse(&row.get::<_, String>(3)?)?,
+                source_range: SourceRange {
+                    start: [row.get(4)?, row.get(5)?],
+                    end: [row.get(6)?, row.get(7)?],
+                },
+                values: Vec::new(),
+            });
+        }
         let mut values = Vec::new();
         let mut select = connection.prepare_cached(
             "SELECT function_record_id, entity_kind, entity_id, build_profile_id, metric_id, \
              scope, value, numerator, denominator, formula_version, availability, \
-             unavailable_reason FROM metric_value WHERE source_file_id = ?1 ORDER BY rowid",
+             unavailable_reason, macro_definition_id FROM metric_value WHERE source_file_id = ?1 \
+             ORDER BY rowid",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
             let value = metric_value_of(row)?;
-            match row.get::<_, Option<i64>>(0)? {
-                None => values.push(value),
-                Some(function) => {
+            match (
+                row.get::<_, Option<i64>>(0)?,
+                row.get::<_, Option<i64>>(12)?,
+            ) {
+                (None, None) => values.push(value),
+                (Some(function), None) => {
                     let index = function_rows.get(&function).ok_or_else(|| {
                         Error::Corrupt(format!("a value of {path} names an unknown function"))
                     })?;
                     functions[*index].values.push(value);
+                }
+                (None, Some(definition)) => {
+                    let index = macro_rows.get(&definition).ok_or_else(|| {
+                        Error::Corrupt(format!("a value of {path} names an unknown macro"))
+                    })?;
+                    macros[*index].values.push(value);
+                }
+                (Some(_), Some(_)) => {
+                    return Err(Error::Corrupt(format!(
+                        "a value of {path} belongs to a function and a macro"
+                    )));
                 }
             }
         }
@@ -787,6 +920,7 @@ impl StoredSnapshot {
             profiles,
             values,
             functions,
+            macros,
         })
     }
 }

@@ -30,7 +30,8 @@ impl Completeness {
         let values = file
             .values
             .iter()
-            .chain(file.functions.iter().flat_map(|f| &f.values));
+            .chain(file.functions.iter().flat_map(|f| &f.values))
+            .chain(file.macros.iter().flat_map(|m| &m.values));
         for value in values {
             self.count(value);
         }
@@ -42,6 +43,26 @@ impl Completeness {
             self.files.insert(at, file.path.clone());
         }
     }
+
+    /// Judge values of the `ordinal`th file that arrive after the file itself
+    /// (ADR-026 macro values).
+    pub(crate) fn observe_values<'a>(
+        &mut self,
+        ordinal: usize,
+        path: &str,
+        values: impl IntoIterator<Item = &'a MetricValue>,
+    ) {
+        let before = self.not_available + self.unknown;
+        for value in values {
+            self.count(value);
+        }
+        let at = self.ordinals.partition_point(|&seen| seen < ordinal);
+        if self.not_available + self.unknown > before && self.ordinals.get(at) != Some(&ordinal) {
+            self.ordinals.insert(at, ordinal);
+            self.files.insert(at, path.to_owned());
+        }
+    }
+
     fn count(&mut self, value: &MetricValue) {
         if value.unavailable_reason == Some(UnavailableReason::MissingBuildProfile) {
             return;

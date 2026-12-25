@@ -164,6 +164,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
                     availability,
                 )],
             }],
+            macros: vec![],
         },
     }
 }
@@ -188,7 +189,7 @@ fn envelope_of_arrival(results: &[FileResult], order: &[usize]) -> (Vec<u8>, Vec
     let mut storing = Storing::new(TEMPORARY, Vec::new(), SnapshotWriter::open(None).unwrap());
     for &ordinal in order {
         let result = results[ordinal].clone();
-        storing.store(Arrived { ordinal, result }).unwrap();
+        storing.store(Arrived::File { ordinal, result }).unwrap();
     }
     let stored = storing.publish(0).unwrap();
     let header = ordered_output::Header::read(&stored.snapshot).unwrap();

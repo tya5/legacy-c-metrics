@@ -51,6 +51,9 @@ pub struct ProfileResult {
     /// expansion range Clang cannot map back to a file location. `None` when
     /// an error withheld E.
     pub unresolved_expansion_count: Option<i64>,
+    /// ADR-026: the main file's macro definitions (the result's `macros`) as
+    /// this unit used them; `None` when an error withheld E.
+    pub macros: Option<MacroUses>,
 }
 
 /// ADR-024: the E of the functions written in one header the unit read, as
@@ -69,6 +72,38 @@ pub struct HeaderEffects {
     /// M_UNRESOLVED_EXPANSION_COUNT of the expansions while the header was
     /// lexed; `None` when an error withheld E.
     pub unresolved_expansion_count: Option<i64>,
+    /// ADR-026: the header's macro definitions (its S index's, in order) as
+    /// this unit used them; `None` when an error withheld E.
+    pub macros: Option<MacroUses>,
+}
+
+/// ADR-026: one file's macro definitions in one translation unit. A
+/// definition is its index in the file's `macros`. A reference is
+/// `[definition, file, byte offset]`, where the invocation's name token is
+/// written; `file` is 0 for the main file and `i + 1` for `headers[i]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacroUses {
+    /// The definitions in an arm the unit skipped in every inclusion.
+    pub skipped: Vec<u32>,
+    /// The distinct invocations Clang expanded with each definition, `#if`
+    /// expressions included.
+    pub references: Vec<[u32; 3]>,
+    /// Those whose expansion range does not map back to one file.
+    pub unresolved_expansions: Vec<[u32; 3]>,
+}
+
+/// ADR-026: a function's points attributed to one macro definition, which is
+/// the `definition`th of the file `file` (as in [`MacroUses`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacroPoints {
+    pub file: u32,
+    pub definition: u32,
+    /// `macro_replacement` points spelled in its replacement list.
+    pub resolved: i64,
+    /// `unresolved` points whose innermost expansion is one of its expansions.
+    pub unresolved: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -128,6 +163,8 @@ pub struct SourceEffect {
     /// no E function corresponds.
     pub name: Option<String>,
     pub effective: EffectiveMeasurement,
+    /// ADR-026: its points per macro definition, by definition.
+    pub macro_points: Vec<MacroPoints>,
 }
 
 /// ADR-002 E counts of one function, or why it has none in this profile.
@@ -187,6 +224,8 @@ pub struct EffectiveOnlyFunction {
     /// comes from a macro expansion (ADR-022).
     pub braces: Option<WrittenBraces>,
     pub effective: EffectiveMeasurement,
+    /// ADR-026: its points per macro definition, by definition.
+    pub macro_points: Vec<MacroPoints>,
 }
 
 /// ADR-022: the written positions (line, byte column) of the body braces,

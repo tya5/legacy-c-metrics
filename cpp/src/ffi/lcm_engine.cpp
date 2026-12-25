@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 16;
+constexpr int64_t kResultVersion = 17;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -197,6 +197,37 @@ std::optional<lcm::ProfileInput> profileInput(const llvm::json::Object &request,
                            std::move(*systemIncludes), root->str()};
 }
 
+// ADR-026: a function's points per macro definition.
+llvm::json::Array
+macroPoints(const std::vector<lcm::MacroContribution> &contributions) {
+  llvm::json::Array result;
+  for (const auto &c : contributions) {
+    llvm::json::Object point;
+    point["file"] = static_cast<int64_t>(c.file);
+    point["definition"] = static_cast<int64_t>(c.definition);
+    point["resolved"] = c.resolved;
+    point["unresolved"] = c.unresolved;
+    result.push_back(std::move(point));
+  }
+  return result;
+}
+
+// ADR-026: [definition, file, offset] per reference.
+llvm::json::Array
+macroReferences(const std::vector<lcm::MacroReference> &references) {
+  llvm::json::Array result;
+  result.reserve(references.size());
+  for (const auto &reference : references) {
+    llvm::json::Array triple;
+    triple.reserve(3);
+    triple.push_back(static_cast<int64_t>(reference.definition));
+    triple.push_back(static_cast<int64_t>(reference.at.first));
+    triple.push_back(static_cast<int64_t>(reference.at.second));
+    result.push_back(std::move(triple));
+  }
+  return result;
+}
+
 // The E of one analyzed file's functions, as fields of its record.
 template <typename Position, typename Range>
 void effectRecord(llvm::json::Object &record, const lcm::FileEffects &effects,
@@ -206,7 +237,8 @@ void effectRecord(llvm::json::Object &record, const lcm::FileEffects &effects,
     functions.push_back(llvm::json::Object{
         {"name", function.name ? llvm::json::Value(*function.name)
                                : llvm::json::Value(nullptr)},
-        {"effective", effective(function.value)}});
+        {"effective", effective(function.value)},
+        {"macro_points", macroPoints(function.macros)}});
   llvm::json::Array effectiveOnly;
   for (const auto &function : effects.effectiveOnly) {
     llvm::json::Value braces = nullptr;
@@ -217,8 +249,22 @@ void effectRecord(llvm::json::Object &record, const lcm::FileEffects &effects,
         llvm::json::Object{{"name", function.name},
                            {"source_range", range(function.range)},
                            {"braces", std::move(braces)},
-                           {"effective", effective(function.value)}});
+                           {"effective", effective(function.value)},
+                           {"macro_points", macroPoints(function.macros)}});
   }
+  llvm::json::Value macros = nullptr;
+  if (effects.macros) {
+    llvm::json::Array skipped;
+    for (const auto definition : effects.macros->skipped)
+      skipped.push_back(static_cast<int64_t>(definition));
+    llvm::json::Object uses;
+    uses["skipped"] = std::move(skipped);
+    uses["references"] = macroReferences(effects.macros->references);
+    uses["unresolved_expansions"] =
+        macroReferences(effects.macros->unresolvedExpansions);
+    macros = std::move(uses);
+  }
+  record["macros"] = std::move(macros);
   record["functions"] = std::move(functions);
   record["effective_only"] = std::move(effectiveOnly);
   record["unresolved_expansion_count"] =
@@ -337,6 +383,21 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     return llvm::json::Object{{"start", position(r.start)},
                               {"end", position(r.end)}};
   };
+  // ADR-026: every #define with a name, in source order.
+  llvm::json::Array macros;
+  for (const auto &macro : source.macros) {
+    llvm::json::Value parameters = nullptr;
+    if (macro.functionLike)
+      parameters = macro.parameters
+                       ? availableMeasurement(*macro.parameters)
+                       : unknownMeasurement("unproven_source_structure");
+    macros.push_back(
+        llvm::json::Object{{"name", macro.name},
+                           {"name_position", position(macro.namePosition)},
+                           {"source_range", range(macro.range)},
+                           {"function_like", macro.functionLike},
+                           {"parameter_count", std::move(parameters)}});
+  }
   llvm::json::Array functions;
   for (const auto &function : source.functions) {
     llvm::json::Array path;
@@ -397,6 +458,7 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     break;
   }
   result["functions"] = std::move(functions);
+  result["macros"] = std::move(macros);
   result["diagnostics"] = std::move(diagnostics);
   result["profile"] = profileRequest
                           ? llvm::json::Value(profileRecord(

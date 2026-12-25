@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -52,12 +53,51 @@ enum class EffectiveUnavailable {
 
 using EffectiveValue = std::variant<EffectiveCounts, EffectiveUnavailable>;
 
+// ADR-026: a function's points attributed to one macro definition of an
+// analyzed file. `file` is that file in this translation unit (0: the main
+// file, i + 1: headers[i]); `definition` indexes its S index's macros.
+struct MacroContribution {
+  unsigned file;
+  unsigned definition;
+  // macro_replacement points spelled in its replacement list.
+  int64_t resolved;
+  // Unresolved points whose innermost expansion is one of its expansions.
+  int64_t unresolved;
+};
+
+// Where a macro name token is written: (analyzed file as above, byte offset).
+using MacroPosition = std::pair<unsigned, unsigned>;
+
+// ADR-026: a definition (its index in the file's S index macros) and where an
+// invocation's name token is written.
+struct MacroReference {
+  unsigned definition;
+  MacroPosition at;
+  bool operator<(const MacroReference &other) const {
+    return std::tie(definition, at) < std::tie(other.definition, other.at);
+  }
+  bool operator==(const MacroReference &other) const {
+    return definition == other.definition && at == other.at;
+  }
+};
+
+// ADR-026: what the translation unit did with one file's macro definitions.
+struct MacroUses {
+  // The definitions in an arm this unit skipped in every inclusion, ascending.
+  std::vector<unsigned> skipped;
+  // The distinct invocations Clang expanded with each definition, sorted.
+  std::vector<MacroReference> references;
+  // Those whose expansion range does not map back to one file.
+  std::vector<MacroReference> unresolvedExpansions;
+};
+
 // E of one S function in this profile.
 struct SourceEffect {
   EffectiveValue value;
   // ADR-022: the Clang name of the corresponding E function; absent when no
   // E function corresponds.
   std::optional<std::string> name;
+  std::vector<MacroContribution> macros;
 };
 
 // ADR-022: where the body braces are written in the analyzed file (the main
@@ -73,6 +113,7 @@ struct EffectiveOnlyFunction {
   SourceRange range; // In the analyzed file, positions as in its S index.
   std::optional<WrittenBraces> braces;
   EffectiveValue value;
+  std::vector<MacroContribution> macros;
 };
 
 enum class ProfileDiagnosticCode {
@@ -103,6 +144,8 @@ struct FileEffects {
   // whose expansion range the SourceManager cannot map back to a file
   // location. Absent when an error withheld E.
   std::optional<int64_t> unresolvedExpansions;
+  // Absent when an error withheld E.
+  std::optional<MacroUses> macros;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

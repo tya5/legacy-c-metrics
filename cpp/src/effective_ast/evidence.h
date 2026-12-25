@@ -8,6 +8,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -25,9 +26,32 @@ using FileConditions = std::map<clang::FileID, ConditionalRanges>;
 // Is this inclusion one of an analyzed file?
 using AnalyzedFile = llvm::function_ref<bool(clang::FileID)>;
 
+// ADR-026: a macro definition of an analyzed file, as (the file's index
+// among the translation unit's analyzed files, the definition's index in
+// that file's S index).
+using MacroKey = std::pair<unsigned, unsigned>;
+
+// A function's points attributed to one macro definition (ADR-026
+// MACRO_TRACE_COVERAGE): macro_replacement points spelled in its
+// replacement list, and unresolved points whose innermost expansion is one
+// of its expansions.
+struct MacroPoints {
+  int64_t resolved = 0;
+  int64_t unresolved = 0;
+};
+
+// How points are attributed to the macro definitions of the analyzed files.
+struct MacroAttribution {
+  // The definition whose replacement list holds this spelling location.
+  llvm::function_ref<std::optional<MacroKey>(clang::SourceLocation)> body;
+  // The definition of the innermost expansion that produced this location.
+  llvm::function_ref<std::optional<MacroKey>(clang::SourceLocation)> innermost;
+};
+
 struct FunctionEvidence {
   const clang::FunctionDecl *definition;
   EffectiveComplexity complexity;
+  std::map<MacroKey, MacroPoints> macros;
 };
 
 struct AstEvidence {
@@ -38,7 +62,8 @@ struct AstEvidence {
 };
 
 AstEvidence collectAstEvidence(clang::ASTContext &ctx, AnalyzedFile analyzed,
-                               FileConditions conditions);
+                               FileConditions conditions,
+                               const MacroAttribution &attribution);
 
 } // namespace lcm
 #endif

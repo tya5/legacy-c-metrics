@@ -32,6 +32,13 @@
       "description": "`sha256:<hex>` of the file content.",
       "type": "string"
     },
+    "macros": {
+      "description": "ADR-026: every `#define` with a name, in source order (all arms).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EngineMacro"
+      }
+    },
     "profile": {
       "anyOf": [
         {
@@ -44,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 16
+      "const": 17
     },
     "values": {
       "type": "array",
@@ -62,6 +69,7 @@
     "directive_count",
     "function_count",
     "functions",
+    "macros",
     "diagnostics"
   ],
   "$defs": {
@@ -173,6 +181,13 @@
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
+        "macro_points": {
+          "description": "ADR-026: its points per macro definition, by definition.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MacroPoints"
+          }
+        },
         "name": {
           "type": "string"
         },
@@ -185,7 +200,8 @@
       "required": [
         "name",
         "source_range",
-        "effective"
+        "effective",
+        "macro_points"
       ]
     },
     "EffectiveUnavailableReason": {
@@ -318,6 +334,51 @@
         "p_complexity"
       ]
     },
+    "EngineMacro": {
+      "description": "ADR-026: one `#define` directive of the file.",
+      "type": "object",
+      "properties": {
+        "function_like": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "name_position": {
+          "description": "The name token's position (its ID with the file's path).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "parameter_count": {
+          "description": "M_PARAMETER_COUNT of a function-like macro (unknown when its\nparameter list is not closed); `None` for an object-like macro.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Measurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_range": {
+          "description": "`#` to the directive's last token, continued lines included.",
+          "$ref": "#/$defs/SourceRange"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "name_position",
+        "source_range",
+        "function_like"
+      ]
+    },
     "EngineValue": {
       "type": "object",
       "properties": {
@@ -355,6 +416,17 @@
             "$ref": "#/$defs/SourceEffect"
           }
         },
+        "macros": {
+          "description": "ADR-026: the header's macro definitions (its S index's, in order) as\nthis unit used them; `None` when an error withheld E.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MacroUses"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "path": {
           "description": "Absolute real path (symlinks resolved), native separators.",
           "type": "string"
@@ -378,6 +450,88 @@
         "sha256",
         "functions",
         "effective_only"
+      ]
+    },
+    "MacroPoints": {
+      "description": "ADR-026: a function's points attributed to one macro definition, which is\nthe `definition`th of the file `file` (as in [`MacroUses`]).",
+      "type": "object",
+      "properties": {
+        "definition": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "file": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "resolved": {
+          "description": "`macro_replacement` points spelled in its replacement list.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "unresolved": {
+          "description": "`unresolved` points whose innermost expansion is one of its expansions.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "definition",
+        "resolved",
+        "unresolved"
+      ]
+    },
+    "MacroUses": {
+      "description": "ADR-026: one file's macro definitions in one translation unit. A\ndefinition is its index in the file's `macros`. A reference is\n`[definition, file, byte offset]`, where the invocation's name token is\nwritten; `file` is 0 for the main file and `i + 1` for `headers[i]`.",
+      "type": "object",
+      "properties": {
+        "references": {
+          "description": "The distinct invocations Clang expanded with each definition, `#if`\nexpressions included.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        },
+        "skipped": {
+          "description": "The definitions in an arm the unit skipped in every inclusion.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "unresolved_expansions": {
+          "description": "Those whose expansion range does not map back to one file.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "skipped",
+        "references",
+        "unresolved_expansions"
       ]
     },
     "Measurement": {
@@ -530,6 +684,17 @@
             "$ref": "#/$defs/HeaderEffects"
           }
         },
+        "macros": {
+          "description": "ADR-026: the main file's macro definitions (the result's `macros`) as\nthis unit used them; `None` when an error withheld E.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MacroUses"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "description": "`partial` when any error diagnostic withheld E for this translation unit.",
           "$ref": "#/$defs/ProfileStatus"
@@ -608,6 +773,13 @@
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
+        "macro_points": {
+          "description": "ADR-026: its points per macro definition, by definition.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MacroPoints"
+          }
+        },
         "name": {
           "description": "ADR-022: the Clang name of the corresponding E function; `None` when\nno E function corresponds.",
           "type": [
@@ -618,7 +790,8 @@
       },
       "additionalProperties": false,
       "required": [
-        "effective"
+        "effective",
+        "macro_points"
       ]
     },
     "SourceRange": {

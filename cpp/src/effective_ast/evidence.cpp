@@ -103,7 +103,8 @@ SourceLocation originLocation(const FunctionDecl &fn,
 } // namespace
 
 AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
-                               FileConditions conditions) {
+                               FileConditions conditions,
+                               const MacroAttribution &attribution) {
   const auto &sm = ctx.getSourceManager();
   for (auto &[id, ranges] : conditions)
     ranges = outerRanges(std::move(ranges));
@@ -120,10 +121,18 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
     OriginCounts counts;
     int64_t conditionalActive = 0;
     int64_t unresolvedMacro = 0;
+    std::map<MacroKey, MacroPoints> macros;
     for (const auto &point : evaluation.points) {
       const auto spelled = originLocation(*fn, point);
       const auto origin = points.origin(spelled);
       counts.add(origin);
+      if (origin == PointOrigin::MacroBody) {
+        if (const auto key = attribution.body(sm.getSpellingLoc(spelled)))
+          ++macros[*key].resolved;
+      } else if (origin == PointOrigin::Unresolved) {
+        if (const auto key = attribution.innermost(spelled))
+          ++macros[*key].unresolved;
+      }
       const auto expansion = sm.getExpansionLoc(point.location);
       if (origin == PointOrigin::Unresolved) {
         result.unresolved.push_back(expansion);
@@ -134,8 +143,10 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
         ++conditionalActive;
     }
     result.functions.push_back(
-        {fn, summarizeEffective(counts, conditionalActive, unresolvedMacro,
-                                physicalIssues(sm, evaluation.issues))});
+        {fn,
+         summarizeEffective(counts, conditionalActive, unresolvedMacro,
+                            physicalIssues(sm, evaluation.issues)),
+         std::move(macros)});
   }
   return result;
 }

@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use lcm_core::{
     AnalysisStatus, Availability, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
+    UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -103,6 +104,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         profiles: vec![],
         values,
         functions,
+        macros: vec![],
     }
 }
 
@@ -312,7 +314,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -333,7 +335,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 6,
+            supported: 7,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -523,7 +525,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -636,6 +638,56 @@ fn files_written_in_any_order_read_back_in_input_order() {
     assert_eq!(&reopened.read_file(0).unwrap(), &written[0].0);
 }
 
+/// ADR-026 版7: マクロ定義はファイルと一緒に書かれ（構成なしの値も）、構成ごとの値は
+/// あとから同じ定義に足され、読み戻しは書かれた順の定義ごとに値が戻る。
+#[test]
+fn macro_definitions_and_their_later_values_read_back_with_the_file() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    let definition = |id: &str, name: &str, kind, line| MacroSnapshot {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        source_range: SourceRange {
+            start: [line, 1],
+            end: [line, 20],
+        },
+        values: vec![value(
+            EntityKind::Macro,
+            id,
+            "M_PARAMETER_COUNT",
+            Some(1.into()),
+            None,
+        )],
+    };
+    snapshot.files[0].macros = vec![
+        definition("a-1", "A", MacroKind::FunctionLike, 1),
+        definition("a-2", "B", MacroKind::ObjectLike, 2),
+    ];
+    let later = |id: &str, count: i64| MetricValue {
+        build_profile_id: Some("debug".into()),
+        ..value(
+            EntityKind::Macro,
+            id,
+            "M_REFERENCE_COUNT",
+            Some(count.into()),
+            None,
+        )
+    };
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    for (ordinal, file) in snapshot.files.iter().enumerate() {
+        writer.write_file(ordinal, file, &[]).unwrap();
+    }
+    writer.write_macro_values(0, 1, &[later("a-2", 4)]).unwrap();
+    writer.write_macro_values(0, 0, &[later("a-1", 2)]).unwrap();
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
+    let mut expected = snapshot.files[0].clone();
+    expected.macros[0].values.push(later("a-1", 2));
+    expected.macros[1].values.push(later("a-2", 4));
+    assert_eq!(stored.read_file(0).unwrap(), expected);
+    assert_eq!(stored.read_file(1).unwrap().macros, []);
+}
+
 /// ADR-015: 公開しなかったスナップショットは何も残さない。作ったファイルも消える。
 #[test]
 fn an_unpublished_snapshot_leaves_nothing_and_a_created_file_is_removed() {
@@ -735,7 +787,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 6
+            supported: 7
         })
     ));
     let version: i64 = temp

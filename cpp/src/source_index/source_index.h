@@ -99,9 +99,29 @@ enum class BoundaryLoss {
   Ambiguous,   // no unique range for a function-shaped body
   Unsupported  // a body whose declarator is not a supported function head
 };
+// A `#define` directive (ADR-026): one per directive in every arm,
+// redefinitions included (the M_DEFINITION_COUNT set, with a name).
+struct SourceMacro {
+  std::string name;
+  // The name token: its position, and the byte offset where Clang locates it
+  // (the start of its raw extent, leading line splices included).
+  Position namePosition;
+  std::size_t nameOffset;
+  // `#` .. the directive's last token, continued lines included.
+  SourceRange range;
+  bool functionLike;
+  // M_PARAMETER_COUNT of a function-like macro (`...` and `name...` count
+  // one); none when its parameter list is not closed.
+  std::optional<int64_t> parameters;
+  // The replacement list as physical bytes [begin, end); empty without one.
+  std::size_t bodyBegin;
+  std::size_t bodyEnd;
+};
+
 struct SourceIndex {
   LineMetrics lines;
   PreprocessorMetrics pp;
+  std::vector<SourceMacro> macros;
   std::vector<SourceFunction> functions;
   BoundaryLoss boundaries = BoundaryLoss::None;
   std::vector<SourceDiagnostic> diagnostics;

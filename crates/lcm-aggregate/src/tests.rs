@@ -82,6 +82,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
                 },
                 values,
             }],
+            macros: vec![],
         }],
     }
 }

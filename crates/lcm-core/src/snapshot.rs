@@ -30,7 +30,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 10;
+    pub const SCHEMA_VERSION: u32 = 11;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -66,6 +66,8 @@ pub struct FileSnapshot {
     pub profiles: Vec<FileProfile>,
     pub values: Vec<MetricValue>,
     pub functions: Vec<FunctionSnapshot>,
+    /// ファイルに書かれた`#define`ディレクティブ。全条件アームを含み、書かれた順（ADR-026）。
+    pub macros: Vec<MacroSnapshot>,
 }
 
 /// 1ファイルの1構成での解析記録（ADR-016）。
@@ -95,6 +97,26 @@ pub struct FunctionSnapshot {
     pub origin: FunctionOrigin,
     pub source_range: SourceRange,
     pub values: Vec<MetricValue>,
+}
+
+/// マクロ定義（`#define`ディレクティブ一つ、ADR-026）。構成をまたいで同じ位置の定義は同じ
+/// エンティティ。
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct MacroSnapshot {
+    /// （ルート相対パス、マクロ名トークンの[行,列]）の圧縮JSON配列。
+    pub id: String,
+    pub name: String,
+    pub kind: MacroKind,
+    /// `#`からディレクティブの最後のトークンまで（行継続を含む）。
+    pub source_range: SourceRange,
+    pub values: Vec<MetricValue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MacroKind {
+    ObjectLike,
+    FunctionLike,
 }
 
 /// 関数レコードの由来（ADR-016）。
@@ -150,6 +172,8 @@ pub struct MetricValue {
 pub enum EntityKind {
     File,
     Function,
+    /// ADR-026: マクロ定義。
+    Macro,
 }
 
 /// FR-035。

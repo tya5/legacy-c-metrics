@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
-    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
+    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, MacroPoints,
     ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio, WrittenBraces,
 };
 
@@ -45,12 +45,25 @@ fn effective_only(
     end: [u32; 2],
     braces: Option<[[u32; 2]; 2]>,
     effective: EffectiveMeasurement,
+    macro_points: &[MacroPoints],
 ) -> EffectiveOnlyFunction {
     EffectiveOnlyFunction {
         name: name.to_string(),
         source_range: SourceRange { start, end },
         braces: braces.map(|[open, close]| WrittenBraces { open, close }),
         effective,
+        macro_points: macro_points.to_vec(),
+    }
+}
+
+/// ADR-026: `resolved` points spelled in the replacement list of the main
+/// file's `definition`th macro definition.
+fn in_main_body(definition: u32, resolved: i64) -> MacroPoints {
+    MacroPoints {
+        file: 0,
+        definition,
+        resolved,
+        unresolved: 0,
     }
 }
 
@@ -255,6 +268,7 @@ fn profile_effective_complexity_golden() {
                     [6, 9],
                     None,
                     counts([2, 0, 2, 0, 0, 0], Some([2, 2])),
+                    &[in_main_body(0, 2)],
                 ),
                 effective_only(
                     "get_b",
@@ -262,6 +276,7 @@ fn profile_effective_complexity_golden() {
                     [7, 9],
                     None,
                     counts([2, 0, 2, 0, 0, 0], Some([2, 2])),
+                    &[in_main_body(0, 2)],
                 ),
             ],
         },
@@ -283,6 +298,7 @@ fn profile_effective_complexity_golden() {
                     [13, 1],
                     Some([[7, 19], [13, 1]]),
                     counts([3, 3, 0, 0, 0, 1], None),
+                    &[],
                 ),
                 effective_only(
                     "wide",
@@ -290,6 +306,7 @@ fn profile_effective_complexity_golden() {
                     [18, 1],
                     Some([[16, 19], [18, 1]]),
                     counts([1, 1, 0, 0, 0, 1], None),
+                    &[],
                 ),
                 effective_only(
                     "generated",
@@ -297,6 +314,7 @@ fn profile_effective_complexity_golden() {
                     [21, 17],
                     None,
                     counts([2, 0, 2, 0, 0, 0], Some([2, 2])),
+                    &[in_main_body(1, 2)],
                 ),
             ],
         },
@@ -322,6 +340,7 @@ fn profile_effective_complexity_golden() {
                 [27, 1],
                 Some([[25, 19], [27, 1]]),
                 counts([1, 1, 0, 0, 0, 0], None),
+                &[],
             )],
         },
         // ADR-019: Clang's builtins are registered; a builtin's arguments

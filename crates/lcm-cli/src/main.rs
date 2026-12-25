@@ -4,6 +4,7 @@ mod completeness;
 mod config;
 mod failure;
 mod headers;
+mod macros;
 mod ordered_output;
 mod pending;
 mod profile_stats;

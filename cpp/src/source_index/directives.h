@@ -15,6 +15,11 @@ struct SourceToken {
   SourceRange range;
   bool startOfLine;
   std::size_t physicalStart;
+  // The raw extent [rawStart, physicalEnd), leading line splices included.
+  std::size_t rawStart;
+  std::size_t physicalEnd;
+  // Whitespace or a comment separates it from the previous token.
+  bool leadingSpace;
 };
 
 enum class DirectiveKind {
@@ -46,6 +51,10 @@ std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining);
 
 void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
                                 SourceIndex &result);
+
+// The `#define` directives with a name, in source order (ADR-026).
+std::vector<SourceMacro>
+collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens);
 
 // P metrics of the conditional directives physically inside one function
 // (declaration start .. closing brace, ADR-004). `tokens` is the whole file.

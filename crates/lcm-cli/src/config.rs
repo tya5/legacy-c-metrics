@@ -90,9 +90,14 @@ impl<'a> Excluder<'a> {
         }
     }
 
+    /// Whether `relative` (a root-relative POSIX path) is excluded, not counted.
+    pub(crate) fn matches(&self, relative: &str) -> bool {
+        self.globs.iter().any(|glob| glob.matches(relative))
+    }
+
     /// Whether `relative` (a root-relative POSIX path) is excluded; counted.
     pub(crate) fn excludes(&mut self, relative: &str) -> bool {
-        let excluded = self.globs.iter().any(|glob| glob.matches(relative));
+        let excluded = self.matches(relative);
         if excluded {
             self.excluded.insert(relative.to_owned());
         }

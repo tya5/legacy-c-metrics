@@ -65,6 +65,9 @@ struct Plan {
     stats: Vec<Stat>,
 }
 
+/// The metrics whose values are only on macro definitions (ADR-026).
+const MACRO_ONLY: [&str; 2] = ["M_REFERENCE_COUNT", "M_PARAMETER_COUNT"];
+
 fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
     let spec = catalog()
         .metrics
@@ -77,6 +80,13 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
     };
     if spec.catalog_status != CatalogStatus::Implemented {
         return Err(unsupported("it is not implemented".into()));
+    }
+    // ADR-026: these have values only on macro definitions, which no group
+    // takes in yet (Issue #62).
+    if MACRO_ONLY.contains(&metric_id) {
+        return Err(unsupported(
+            "macro definition values are not aggregated".into(),
+        ));
     }
     match spec.aggregation_class {
         AggregationClass::UniqueSourceAdditive => Ok(Plan {

@@ -742,7 +742,7 @@
       "definition": "展開前呼び出し回数",
       "formula_version": "M_REFERENCE_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_DEFINITION_COUNT",
@@ -781,7 +781,7 @@
       "definition": "function-likeマクロ引数数",
       "formula_version": "M_PARAMETER_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_EXPANSION_TOKENS",

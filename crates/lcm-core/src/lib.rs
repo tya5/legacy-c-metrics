@@ -11,5 +11,6 @@ pub use report::{Evidence, Group, GroupFunction, GroupLevel, Report, ReportRow, 
 pub use snapshot::{
     AnalysisStatus, Availability, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+    UnavailableReason,
 };

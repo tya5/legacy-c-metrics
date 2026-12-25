@@ -184,6 +184,56 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
   result.pp = scanConditionals(tokens, &result.diagnostics);
 }
 
+std::vector<SourceMacro>
+collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens) {
+  std::vector<SourceMacro> result;
+  for (size_t i = 0; i < tokens.size();) {
+    const auto directive = directiveAt(tokens.drop_front(i));
+    if (!directive) {
+      ++i;
+      continue;
+    }
+    i += directive->tokens.size();
+    const auto operands = directive->operands();
+    if (directive->kind != DirectiveKind::Define || operands.empty() ||
+        operands.front().kind != tok::raw_identifier)
+      continue;
+    const auto &name = operands.front();
+    SourceMacro definition{name.spelling.str(),
+                           name.range.start,
+                           name.rawStart,
+                           directive->range(),
+                           false,
+                           std::nullopt,
+                           0,
+                           0};
+    // C17 6.10.3: function-like when `(` follows the name without whitespace.
+    size_t body = 1;
+    if (operands.size() > 1 && operands[1].kind == tok::l_paren &&
+        !operands[1].leadingSpace) {
+      definition.functionLike = true;
+      int64_t parameters = 0;
+      for (body = 2; body < operands.size(); ++body) {
+        const auto kind = operands[body].kind;
+        if (kind == tok::r_paren) {
+          definition.parameters = parameters;
+          ++body;
+          break;
+        }
+        // A parameter starts at an identifier or `...` (`name...` is one).
+        if (parameters == 0 || operands[body - 1].kind == tok::comma)
+          parameters += kind != tok::comma;
+      }
+    }
+    if (body < operands.size()) {
+      definition.bodyBegin = operands[body].physicalStart;
+      definition.bodyEnd = operands.back().physicalEnd;
+    }
+    result.push_back(std::move(definition));
+  }
+  return result;
+}
+
 PreprocessorMetrics
 measureFunctionPreprocessor(llvm::ArrayRef<SourceToken> tokens,
                             const DefinitionAnchors &anchors) {

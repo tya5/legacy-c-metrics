@@ -9,7 +9,7 @@ use std::path::Path;
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, HeaderEffects,
-    ProfileStatus, WrittenBraces,
+    MacroPoints, ProfileStatus, WrittenBraces,
 };
 
 use crate::analyze::AnalyzeError;
@@ -97,6 +97,22 @@ pub(crate) struct FunctionUse {
     pub(crate) effective: Agreement<EffectiveMeasurement>,
     /// ADR-022: the distinct Clang names the units gave it.
     pub(crate) names: Vec<String>,
+    /// ADR-026: the distinct points per macro definition that the units with
+    /// an E gave it.
+    pub(crate) points: Vec<Vec<MacroPoints>>,
+}
+
+/// A unit's points of one function, kept when the unit gave it an E.
+fn observe_points(
+    distinct: &mut Vec<Vec<MacroPoints>>,
+    effective: &EffectiveMeasurement,
+    points: &[MacroPoints],
+) {
+    if matches!(effective, EffectiveMeasurement::Available { .. })
+        && !distinct.iter().any(|seen| seen == points)
+    {
+        distinct.push(points.to_vec());
+    }
 }
 
 /// How an `effective_only` definition of a header is identified (ADR-022,
@@ -117,6 +133,7 @@ pub(crate) struct OnlyUse {
     pub(crate) source_range: SourceRange,
     pub(crate) effective: Agreement<EffectiveMeasurement>,
     pub(crate) names: Vec<String>,
+    pub(crate) points: Vec<Vec<MacroPoints>>,
 }
 
 /// What the translation units of one profile observed in one header.
@@ -219,6 +236,11 @@ impl Headers {
                 if let Some(name) = &effect.name {
                     remember(&mut function.names, name);
                 }
+                observe_points(
+                    &mut function.points,
+                    &effect.effective,
+                    &effect.macro_points,
+                );
             }
             for function in &header.effective_only {
                 observe_only(&mut merged.effective_only, unit, function);
@@ -267,6 +289,7 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
                 source_range: function.source_range,
                 effective: Agreement::default(),
                 names: Vec::new(),
+                points: Vec::new(),
             });
             records.last_mut().expect("pushed above")
         }
@@ -275,6 +298,11 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
         .effective
         .observe(unit.ordinal, unit.path, &function.effective);
     remember(&mut record.names, &function.name);
+    observe_points(
+        &mut record.points,
+        &function.effective,
+        &function.macro_points,
+    );
 }
 
 fn remember(names: &mut Vec<String>, name: &str) {
