@@ -753,4 +753,9 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - 可否: `M_REFERENCE_COUNT`の規則（ADR-026: `missing_build_profile`、`not_applicable`、翻訳単位の順で最初の利用不可の理由、`exclude`したファイルの呼び出しは数えない）をトークン数・比率・ネストに、`MACRO_TRACE_COVERAGE`の規則を`M_CONTROL_CONTRIBUTION`に適用する。`--require-complete`はこれらも判定に含める。
 - メモリ（ADR-015、Issue #63）: 定義ごとに持つのは、ソース呼び出し位置ごとの（トークン数、書かれたトークン数、ネスト）だけとし、トークンや展開の記録は持たない。保存は`M_REFERENCE_COUNT`と同じく全翻訳単位の後、公開前に書く。
 - 集計: 実引数の中の呼び出しは外側の定義の`M_EXPANSION_TOKENS`にも含まれるので、定義をまたいだ和は展開トークンの総数ではない。`lcm report`での扱い（カタログの集約区分の見直しを含む）はIssue #62で決め、それまでは`unsupported_aggregation`とする。
+- 補足（2026-12-26、E16の質問への回答）:
+  - `#if`/`#elif`の式の中の呼び出しは、`M_EXPANSION_TOKENS`・`M_SOURCE_EXPANSION_RATIO`・`M_EXPANSION_DEPTH`のソース呼び出しに含めない（3指標は「コードに展開された量」を表し、式の展開はコードにならない。式の評価器が読むトークンはClangのトークン列に出ない）。`M_REFERENCE_COUNT`は従来どおり含める。`#if`でしか使われないマクロはソース呼び出しなし（トークン数0、ネスト0、比率null）となる。
+  - トークン数は、パーサーに渡る最終トークンのうち、位置の展開の連鎖（本体の展開と実引数の展開）にその呼び出しを含むものの数とする。`#define F(x) x x`で`F(A)`ならAは2。実引数がClangに展開されない場合（`#x`、`x##y`、使われない仮引数）はAの展開がないので、Aのソース呼び出しにならない。置換リストに書かれた実引数のために同じ書かれた位置が一つの展開の中で複数回展開され、結果が違えば、一致規則で`unknown/translation_unit_dependent`とする。
+  - ソース呼び出しの判定: 名前トークンのspellingが解析対象ファイルにあり、どの`#define`の置換リストの中にもないもの。書かれたトークン数は、名前1、括弧2、各実引数の未展開のトークン数、実際に書かれたカンマの数の和（可変引数を省略したときにClangが足す空の実引数にはカンマを数えない）。
+  - ネストの親: 呼び出しZの名前が、展開中のfunction-like呼び出しの実引数の範囲にあればその呼び出し（事前展開）、それ以外はZの名前トークンを含む展開（再走査）。深さは各ソース呼び出しから見た子孫の最大の段（`F(G(A))`のFは3）。
 - この決定に含めないもの: `M_EXPRESSION_CONTRIBUTION`と`M_STATEMENT_CONTRIBUTION`（どのClangノードを式・文と数えるかを、Eの`STATEMENT_COUNT`と一緒に決める。Issue #64）。
