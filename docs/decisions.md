@@ -596,3 +596,11 @@ lwIP 2.2.1とFreeRTOS-Kernel 11.3.0の検証で、関数の64%・82%のSが`unpr
   - `worst_profile`は、グループの各profile行に統計ごとに付ける。
   - G1は推定値を扱わないので、`evidence`は`measured_count`、`unknown_count`、`not_available_count`、`excluded_count`（not_applicableとmissing_build_profileの件数）とする。
 - `--worst-profile`: E/D由来の指標について、グループと統計ごとに、値が最大のprofileを`worst_profile: {metric_id, stat, value, build_profile_id}`として行に付ける。同じ値ならprofileの指定順で先のものとする。その統計値がunavailableなprofileがあるグループでは、worst_profileもunavailableとする。
+
+## ADR-022: 関数の同一性は本体の波括弧の物理位置で決める
+
+### 決定（2026-12-25、E9のV2再測定による）
+
+- 背景: S5以降、展開前の走査は`static portTASK_FUNCTION( prvIdleTask, pvParameters ) {`を、名前`portTASK_FUNCTION`のsource関数として見つける。Clangはその同じ定義を`prvIdleTask`と呼ぶ。名前のトークン位置が違うので、ADR-019の規則では対応せず、同じ関数が二つのレコードになっていた（source側のEはunmatched_function、effective_only側にE）。
+- 一つのファイルの中で、本体の`{`と`}`の物理位置が同じ関数定義は一つしかない。そこで、S関数とE関数の対応（ADR-016/019）と、構成をまたぐ`effective_only`関数の束ね（ADR-020）は、どちらも「本体の`{`と`}`がどちらもファイル上に書かれていて、その物理位置が一致する」ことだけで成立するものとし、名前のトークン位置は条件にしない（ADR-019の第3項とADR-020の第2項をこれで置き換える）。本体の波括弧のどちらかがマクロ展開で生じる関数は、従来どおり構成ごとの`effective_only`とする。
+- 関数レコードの`name`は従来どおりsource関数の名前（ファイル上の語）とする。対応したE関数の名前（Clangの名前）がそれと異なる場合は、レコードに`effective_name`として出す。関数をコンパイルする全構成で名前が同じときはその名前、構成によって異なるときはnullとし、警告の診断を出す。`effective_only`レコードの`name`は従来どおりClangの名前とする。
