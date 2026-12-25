@@ -488,13 +488,12 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
                 entry_count: 1,
             }),
             None,
-            0,
         )
         .unwrap();
     for (ordinal, path) in paths.iter().enumerate() {
         writer.write_file(ordinal, &file(path), &[]).unwrap();
     }
-    writer.publish().unwrap();
+    writer.publish(0).unwrap();
 }
 
 fn report_to_sink(db: &std::path::Path, level: &str, sink: &mut Sink) -> (ExitCode, Vec<u8>) {
