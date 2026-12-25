@@ -421,3 +421,161 @@ fn streamed_envelope_matches_value_bytes_and_preserves_output_failures() {
         );
     }
 }
+
+/// A stored snapshot for `lcm report`: files in input order `z.c`, then `m/b.c`,
+/// `a.c` and many `n<k>.c`, each with `functions` functions measured in the
+/// source scope and in the effective scope of two profiles.
+fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize) {
+    use lcm_core::{
+        AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionOrigin, FunctionSnapshot,
+        MetricValue, ProfileSnapshot, Scope, SourceRange, ToolInfo,
+    };
+
+    let value =
+        |metric_id: &str, scope, function: &str, profile: Option<&str>, n: i64| MetricValue {
+            metric_id: metric_id.into(),
+            scope,
+            entity_kind: EntityKind::Function,
+            entity_id: function.into(),
+            build_profile_id: profile.map(Into::into),
+            value: Some(n.into()),
+            numerator: None,
+            denominator: None,
+            formula_version: "LCM-BC-v1".into(),
+            availability: Availability::Available,
+            unavailable_reason: None,
+        };
+    let file = |path: &str| FileSnapshot {
+        path: path.into(),
+        input_hash: "sha256:x".into(),
+        analysis_status: AnalysisStatus::Complete,
+        profiles: vec![],
+        values: vec![],
+        functions: (0..functions)
+            .map(|k| {
+                let id = format!("{path}#{k}");
+                FunctionSnapshot {
+                    values: vec![
+                        value("S_COMPLEXITY", Scope::S, &id, None, k as i64 + 1),
+                        value("E_COMPLEXITY", Scope::E, &id, Some("a"), k as i64 + 1),
+                        value("E_COMPLEXITY", Scope::E, &id, Some("b"), k as i64 + 2),
+                    ],
+                    id,
+                    name: format!("f{k}"),
+                    effective_name: None,
+                    origin: FunctionOrigin::Source,
+                    source_range: SourceRange {
+                        start: [k as u32 + 1, 1],
+                        end: [k as u32 + 2, 1],
+                    },
+                }
+            })
+            .collect(),
+    };
+    let mut paths = vec!["z.c".to_owned(), "m/b.c".into(), "a.c".into()];
+    paths.extend((0..extra_files).map(|k| format!("n{k}.c")));
+    let mut writer = lcm_storage::SnapshotWriter::open(Some(db)).unwrap();
+    writer
+        .start(
+            &ToolInfo {
+                lcm_version: "0".into(),
+                engine_abi_version: 1,
+                clang_version: "18".into(),
+            },
+            &["a", "b"].map(|id| ProfileSnapshot {
+                build_profile_id: id.into(),
+                compile_commands: format!("{id}.json"),
+                entry_count: 1,
+            }),
+            None,
+            0,
+        )
+        .unwrap();
+    for (ordinal, path) in paths.iter().enumerate() {
+        writer.write_file(ordinal, &file(path), &[]).unwrap();
+    }
+    writer.publish().unwrap();
+}
+
+fn report_to_sink(db: &std::path::Path, level: &str, sink: &mut Sink) -> (ExitCode, Vec<u8>) {
+    let metrics = ["E_COMPLEXITY".to_owned(), "S_COMPLEXITY".to_owned()];
+    let prepared = crate::report::prepare(db, None, level, &metrics, &["sum".to_owned()], true)
+        .unwrap_or_else(|failure| panic!("{}", failure.message));
+    let mut stderr = Vec::new();
+    let exit = emit_envelope(&mut *sink, &mut stderr, &prepared.envelope(), 0);
+    (exit, stderr)
+}
+
+// ADR-015: the `report` rows are written as they become final. The document is
+// the one the `Value` route wrote, its rows are in request-metric order and then
+// path order whatever the input order, and a write failure ends it (exit 40) with
+// no second envelope.
+#[test]
+fn streamed_report_keeps_the_document_and_preserves_output_failures() {
+    use crate::capture_fixture::Fixture;
+
+    let dir = Fixture::new();
+    let db = dir.0.join("report.db");
+    stored_for_report(&db, 60, 4);
+
+    for level in ["function", "file", "directory", "repository"] {
+        let mut stdout = Sink::default();
+        let (exit, stderr) = report_to_sink(&db, level, &mut stdout);
+        assert_eq!(exit, ExitCode::SUCCESS, "{level}");
+        assert!(stderr.is_empty());
+        let document: Value = serde_json::from_slice(&stdout.bytes).unwrap();
+        assert!(
+            original_bytes(&document) == stdout.bytes,
+            "{level}: the bytes are not those of the sorted Value document"
+        );
+        let rows = document["result"]["rows"].as_array().unwrap();
+        let order: Vec<(u8, &str)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    u8::from(row["metric_id"] == "S_COMPLEXITY"),
+                    row["group"]["path"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] <= w[1]), "{level}: {order:?}");
+        if level == "function" {
+            assert!(stdout.bytes.len() > 4 * STDOUT_BUFFER_BYTES);
+            assert_eq!(rows[0]["group"]["path"], "a.c");
+            assert!(rows[0]["worst_profile"].is_array());
+        }
+    }
+
+    let mut full = Sink::default();
+    report_to_sink(&db, "function", &mut full);
+    for (mut stdout, prefix, counts, diagnostic) in [
+        (
+            Sink {
+                write_limit: Some(17),
+                fail_write: Some(2),
+                ..Sink::default()
+            },
+            &full.bytes[..17],
+            (2, 0),
+            "write",
+        ),
+        (
+            Sink {
+                fail_flush: true,
+                ..Sink::default()
+            },
+            &full.bytes[..],
+            (full.writes, 1),
+            "flush",
+        ),
+    ] {
+        let (exit, stderr) = report_to_sink(&db, "function", &mut stdout);
+        assert_eq!(exit, ExitCode::from(EXIT_OUTPUT));
+        assert_eq!(stdout.bytes, prefix);
+        assert_eq!((stdout.writes, stdout.flushes), counts);
+        assert_eq!(
+            stderr,
+            format!("lcm: failed to write output: {diagnostic} failed\n").as_bytes()
+        );
+    }
+}

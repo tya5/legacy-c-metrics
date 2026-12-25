@@ -683,6 +683,20 @@ impl StoredSnapshot {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// ファイルの入力順の番号を、パスの昇順（バイト順）に並べて返す。`lcm report`はこの順に
+    /// ファイルを読み、グループの行をパス順に確定させる。
+    pub fn ordinals_by_path(&self) -> Result<Vec<usize>, Error> {
+        let mut select = self
+            .connection
+            .prepare("SELECT ordinal FROM source_file WHERE snapshot_id = ?1 ORDER BY path")?;
+        let rows = select.query_map([self.snapshot_id], |row| row.get::<_, i64>(0))?;
+        rows.map(|ordinal| {
+            let ordinal = ordinal?;
+            usize::try_from(ordinal).map_err(|_| Error::Corrupt(format!("ordinal {ordinal}")))
+        })
+        .collect()
+    }
+
     /// 入力順で`ordinal`番目のファイルの診断を、書いた順に返す。
     pub fn diagnostics_of(&self, ordinal: usize) -> Result<Vec<Diagnostic>, Error> {
         let mut select = self.connection.prepare_cached(

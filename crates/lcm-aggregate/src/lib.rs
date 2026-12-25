@@ -3,16 +3,17 @@
 //! 扱う集約分類は`unique-source additive`、`function distribution`、
 //! `defined max/mean`の3つだけで、ほかは[`Error::Unsupported`]とする。
 //!
-//! ファイルを入力順に一つずつ[`Aggregator::add_file`]へ渡して流し込む。保持するのは
-//! （指標、グループ、scope、ビルド構成）ごとの途中の統計だけで、スナップショット全体は
-//! メモリに置かない（ADR-015）。
+//! ファイルを一つずつ[`Aggregator::add_file`]へ渡して流し込む。保持するのは
+//! （グループ、scope、ビルド構成）ごとの途中の統計だけで、スナップショット全体は
+//! メモリに置かない。functionとfileのグループは、そのファイルを足し終えた時点で行が確定する
+//! ので、[`Aggregator::finished_rows`]で取り出して解放できる（ADR-015）。
 
 use std::collections::BTreeMap;
 
 use lcm_core::{
     AggregationClass, Availability, CatalogStatus, EntityKind, Evidence, FileSnapshot, Group,
-    GroupFunction, GroupLevel, MetricValue, ProfileSnapshot, Report, ReportRow, Scope,
-    UnavailableReason, WorstProfile, catalog,
+    GroupFunction, GroupLevel, MetricValue, ProfileSnapshot, ReportRow, Scope, UnavailableReason,
+    WorstProfile, catalog,
 };
 use serde_json::Number;
 
@@ -204,105 +205,126 @@ impl Acc {
     }
 }
 
-struct MetricState {
+/// Whether the rows of `level` are final one file after the other (function and
+/// file groups lie inside one file), or only once every file has been added
+/// (a directory or the repository collects the values of many files).
+pub fn rows_finish_per_file(level: GroupLevel) -> bool {
+    matches!(level, GroupLevel::Function | GroupLevel::File)
+}
+
+/// Aggregates one metric over the files of a snapshot, which are added one at a
+/// time. [`Aggregator::for_request`] makes one per requested metric.
+///
+/// Rows come out in the order of their groups. At function and file level that
+/// is the order the files were added (the caller adds them in path order) and,
+/// inside a file, the order of the functions; at directory level it is the path
+/// order of the directories. Within a group the rows follow scope and profile.
+pub struct Aggregator {
+    level: GroupLevel,
+    worst_profile: bool,
+    profiles: Vec<String>,
     metric_id: String,
     plan: Plan,
     cells: BTreeMap<(Key, usize, usize), Acc>,
     scopes: BTreeMap<usize, Scope>,
 }
 
-/// Aggregates the files of one snapshot, which are added in input order.
-pub struct Aggregator {
-    level: GroupLevel,
-    worst_profile: bool,
-    profiles: Vec<String>,
-    metrics: Vec<MetricState>,
-}
-
 impl Aggregator {
-    /// Validates the metrics of `request` against the catalog.
-    pub fn new(request: &Request, profiles: &[ProfileSnapshot]) -> Result<Self, Error> {
-        let metrics = request
+    /// Validates the metrics of `request` against the catalog; one aggregator
+    /// for each, in the order of the request.
+    pub fn for_request(
+        request: &Request,
+        profiles: &[ProfileSnapshot],
+    ) -> Result<Vec<Self>, Error> {
+        request
             .metrics
             .iter()
             .map(|metric_id| {
-                Ok(MetricState {
+                Ok(Self {
+                    level: request.level,
+                    worst_profile: request.worst_profile,
+                    profiles: profiles
+                        .iter()
+                        .map(|profile| profile.build_profile_id.clone())
+                        .collect(),
                     metric_id: metric_id.clone(),
                     plan: plan(metric_id, &request.stats)?,
                     cells: BTreeMap::new(),
                     scopes: BTreeMap::new(),
                 })
             })
-            .collect::<Result<_, Error>>()?;
-        Ok(Self {
-            level: request.level,
-            worst_profile: request.worst_profile,
-            profiles: profiles
-                .iter()
-                .map(|profile| profile.build_profile_id.clone())
-                .collect(),
-            metrics,
-        })
+            .collect()
     }
 
     /// Adds one file's values to the running statistics.
     pub fn add_file(&mut self, file: &FileSnapshot) -> Result<(), Error> {
-        for state in &mut self.metrics {
-            for feed in feeds(file, &state.plan) {
-                let scope = feed.value.scope;
-                let profile = match &feed.value.build_profile_id {
-                    None => 0,
-                    Some(id) => {
-                        1 + self
-                            .profiles
-                            .iter()
-                            .position(|profile| profile == id)
-                            .ok_or_else(|| {
-                                Error::Corrupt(format!(
-                                    "{} names the unknown profile {id}",
-                                    state.metric_id
-                                ))
-                            })?
-                    }
-                };
-                state.scopes.insert(scope as usize, scope);
-                for (key, function) in keys(self.level, file, &feed) {
-                    state
-                        .cells
-                        .entry((key, scope as usize, profile))
-                        .or_insert_with(|| Acc::new(function))
-                        .add(feed.value);
+        for feed in feeds(file, &self.plan) {
+            let scope = feed.value.scope;
+            let profile = match &feed.value.build_profile_id {
+                None => 0,
+                Some(id) => {
+                    1 + self
+                        .profiles
+                        .iter()
+                        .position(|profile| profile == id)
+                        .ok_or_else(|| {
+                            Error::Corrupt(format!(
+                                "{} names the unknown profile {id}",
+                                self.metric_id
+                            ))
+                        })?
                 }
+            };
+            self.scopes.insert(scope as usize, scope);
+            for (key, function) in keys(self.level, file, &feed) {
+                self.cells
+                    .entry((key, scope as usize, profile))
+                    .or_insert_with(|| Acc::new(function))
+                    .add(feed.value);
             }
         }
         Ok(())
     }
 
-    /// The report: one row per (metric, group, scope, profile).
-    pub fn finish(self, snapshot_id: i64) -> Result<Report, Error> {
-        let mut rows = Vec::new();
-        for state in &self.metrics {
-            let first = rows.len();
-            for ((key, scope, profile), acc) in &state.cells {
-                rows.push(row(
+    /// The rows no later file can change, taken out of the aggregator: at
+    /// function and file level every row of the files added so far, at the other
+    /// levels none ([`rows_finish_per_file`]).
+    pub fn finished_rows(&mut self) -> Result<Vec<ReportRow>, Error> {
+        if rows_finish_per_file(self.level) {
+            self.take_rows()
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    /// The rows not taken yet, once every file has been added.
+    pub fn finish(&mut self) -> Result<Vec<ReportRow>, Error> {
+        self.take_rows()
+    }
+
+    /// One row per (group, scope, profile) held, with `--worst-profile` attached.
+    /// Every profile row of a group is held together, so the worst profile is
+    /// known whenever the rows are taken.
+    fn take_rows(&mut self) -> Result<Vec<ReportRow>, Error> {
+        let cells = std::mem::take(&mut self.cells);
+        let mut rows = cells
+            .iter()
+            .map(|((key, scope, profile), acc)| {
+                row(
                     self.level,
-                    &state.metric_id,
-                    &state.plan,
+                    &self.metric_id,
+                    &self.plan,
                     key,
-                    state.scopes[scope],
+                    self.scopes[scope],
                     (*profile > 0).then(|| self.profiles[profile - 1].clone()),
                     acc,
-                )?);
-            }
-            if self.worst_profile {
-                attach_worst_profiles(&mut rows[first..], &state.metric_id, &state.plan);
-            }
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if self.worst_profile {
+            attach_worst_profiles(&mut rows, &self.metric_id, &self.plan);
         }
-        Ok(Report {
-            snapshot_id,
-            group_by: self.level,
-            rows,
-        })
+        Ok(rows)
     }
 }
 

@@ -1,18 +1,22 @@
 use lcm_core::{
     AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    GroupLevel, MetricValue, ProfileSnapshot, Report, Scope, Snapshot, SourceRange, ToolInfo,
+    GroupLevel, MetricValue, ProfileSnapshot, ReportRow, Scope, Snapshot, SourceRange, ToolInfo,
     UnavailableReason,
 };
 
 use super::{Aggregator, Error, Request, Stat};
 
 /// The files of `snapshot` streamed through an [`Aggregator`], as `lcm report` does.
-fn aggregate(snapshot_id: i64, snapshot: &Snapshot, request: &Request) -> Result<Report, Error> {
-    let mut aggregator = Aggregator::new(request, &snapshot.profiles)?;
-    for file in &snapshot.files {
-        aggregator.add_file(file)?;
+fn aggregate(snapshot: &Snapshot, request: &Request) -> Result<Vec<ReportRow>, Error> {
+    let mut rows = Vec::new();
+    for mut aggregator in Aggregator::for_request(request, &snapshot.profiles)? {
+        for file in &snapshot.files {
+            aggregator.add_file(file)?;
+            rows.extend(aggregator.finished_rows()?);
+        }
+        rows.extend(aggregator.finish()?);
     }
-    aggregator.finish(snapshot_id)
+    Ok(rows)
 }
 
 type Cell = (Option<i64>, Availability, Option<UnavailableReason>);
@@ -98,10 +102,10 @@ fn request(metric: &str) -> Request {
 #[test]
 fn worst_profile_takes_the_greatest_value_the_earlier_on_a_tie() {
     let worst = |cells: [Cell; 2]| {
-        let report = aggregate(1, &snapshot(cells), &request("E_COMPLEXITY")).unwrap();
-        assert_eq!(report.rows.len(), 2, "one row per profile");
-        let worst = report.rows[0].worst_profile.clone().unwrap();
-        assert_eq!(worst, report.rows[1].worst_profile.clone().unwrap());
+        let rows = aggregate(&snapshot(cells), &request("E_COMPLEXITY")).unwrap();
+        assert_eq!(rows.len(), 2, "one row per profile");
+        let worst = rows[0].worst_profile.clone().unwrap();
+        assert_eq!(worst, rows[1].worst_profile.clone().unwrap());
         worst
     };
     let cases = [
@@ -156,8 +160,7 @@ fn worst_profile_takes_the_greatest_value_the_earlier_on_a_tie() {
 /// `excluded_count`に出す。空集合はnull（not_applicable）。G1の分類以外は未対応。
 #[test]
 fn excluded_values_are_counted_and_unsupported_metrics_are_refused() {
-    let report = aggregate(
-        1,
+    let rows = aggregate(
         &snapshot([
             gap(
                 Availability::NotAvailable,
@@ -171,7 +174,7 @@ fn excluded_values_are_counted_and_unsupported_metrics_are_refused() {
         &request("E_COMPLEXITY"),
     )
     .unwrap();
-    for row in &report.rows {
+    for row in &rows {
         assert_eq!(row.availability, Availability::NotApplicable);
         assert_eq!(row.stats["sum"], None);
         assert_eq!(
@@ -180,7 +183,7 @@ fn excluded_values_are_counted_and_unsupported_metrics_are_refused() {
         );
     }
     let refused =
-        |metric: &str| aggregate(1, &snapshot([known(1), known(1)]), &request(metric)).unwrap_err();
+        |metric: &str| aggregate(&snapshot([known(1), known(1)]), &request(metric)).unwrap_err();
     assert!(matches!(
         refused("PP_DIRECTIVE_DENSITY"),
         Error::Unsupported { .. }

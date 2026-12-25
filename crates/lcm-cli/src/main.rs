@@ -147,8 +147,8 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             stats,
             worst_profile,
         } => {
-            let report = report::run(&db, snapshot, &group_by, &metric, &stats, worst_profile)?;
-            Ok(print_envelope("report", &report, &[], true))
+            let report = report::prepare(&db, snapshot, &group_by, &metric, &stats, worst_profile)?;
+            Ok(write_envelope(&report.envelope(), 0))
         }
         Command::Analyze {
             root,

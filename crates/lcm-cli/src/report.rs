@@ -1,23 +1,36 @@
 //! `lcm report` (ADR-021): aggregate a stored snapshot without analyzing again.
 
+use std::cell::RefCell;
 use std::path::Path;
 
-use lcm_aggregate::{Aggregator, Request, Stat};
-use lcm_core::{GroupLevel, Report};
+use lcm_aggregate::{Aggregator, Request, Stat, rows_finish_per_file};
+use lcm_core::{GroupLevel, ReportRow};
 use lcm_storage::StoredSnapshot;
+use serde::{
+    Serialize, Serializer,
+    ser::{Error as _, SerializeSeq},
+};
 use serde_json::json;
 
 use crate::failure::Failure;
 
-/// Validate the options, read the snapshot and aggregate it.
-pub(crate) fn run(
+/// A validated `lcm report` request over a stored snapshot, ready to be written.
+pub(crate) struct Prepared {
+    stored: StoredSnapshot,
+    level: GroupLevel,
+    ordinals: Vec<usize>,
+    aggregators: RefCell<Vec<Aggregator>>,
+}
+
+/// Validate the options and open the snapshot. Nothing is aggregated yet.
+pub(crate) fn prepare(
     db: &Path,
     snapshot: Option<i64>,
     group_by: &str,
     metrics: &[String],
     stats: &[String],
     worst_profile: bool,
-) -> Result<Report, Failure> {
+) -> Result<Prepared, Failure> {
     let request = Request {
         level: level(group_by)?,
         metrics: metrics.to_vec(),
@@ -39,20 +52,100 @@ pub(crate) fn run(
         ),
     };
     let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
-    // The files go through the aggregator one at a time, in input order; only the
-    // running statistics of each group are kept (ADR-015).
     let profiles = stored.profiles().map_err(unreadable)?;
-    let mut aggregator =
-        Aggregator::new(&request, &profiles).map_err(|e| aggregation_failure(e, db))?;
-    for ordinal in 0..stored.file_count() {
-        let file = stored.read_file(ordinal).map_err(unreadable)?;
-        aggregator
-            .add_file(&file)
-            .map_err(|e| aggregation_failure(e, db))?;
+    let aggregators =
+        Aggregator::for_request(&request, &profiles).map_err(|e| aggregation_failure(e, db))?;
+    Ok(Prepared {
+        level: request.level,
+        ordinals: stored.ordinals_by_path().map_err(unreadable)?,
+        aggregators: RefCell::new(aggregators),
+        stored,
+    })
+}
+
+impl Prepared {
+    /// The `report` envelope. The rows are written as they become final, so a
+    /// failure while aggregating or reading the snapshot ends the output like a
+    /// write failure: exit 40 and no second envelope (ADR-015).
+    pub(crate) fn envelope(&self) -> impl Serialize + '_ {
+        Envelope {
+            command: "report",
+            diagnostics: [],
+            error: None,
+            lcm_output_version: 1,
+            result: ResultView {
+                group_by: self.level,
+                rows: Rows(self),
+                snapshot_id: self.stored.snapshot_id(),
+            },
+            status: "complete",
+        }
     }
-    aggregator
-        .finish(stored.snapshot_id())
-        .map_err(|e| aggregation_failure(e, db))
+}
+
+/// The keys are in the sorted order of the former `serde_json::Value` document.
+#[derive(Serialize)]
+struct Envelope<'a> {
+    command: &'static str,
+    diagnostics: [(); 0],
+    error: Option<()>,
+    lcm_output_version: u32,
+    result: ResultView<'a>,
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct ResultView<'a> {
+    group_by: GroupLevel,
+    rows: Rows<'a>,
+    snapshot_id: i64,
+}
+
+/// The rows, in the order of the requested metrics. The files are read in path
+/// order, so the rows of function and file groups are final file by file and are
+/// written and dropped at once. One pass over the files serves one metric, so
+/// the metrics stay in request order; the levels whose rows are only final at the
+/// end (directory, repository) keep a few rows and serve all metrics in one pass.
+struct Rows<'a>(&'a Prepared);
+
+impl Serialize for Rows<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let Prepared {
+            stored,
+            level,
+            ordinals,
+            aggregators,
+        } = self.0;
+        let mut aggregators = aggregators.borrow_mut();
+        let pass_len = if rows_finish_per_file(*level) {
+            1
+        } else {
+            aggregators.len().max(1)
+        };
+        let mut seq = s.serialize_seq(None)?;
+        for pass in aggregators.chunks_mut(pass_len) {
+            for &ordinal in ordinals {
+                let file = stored.read_file(ordinal).map_err(S::Error::custom)?;
+                for aggregator in pass.iter_mut() {
+                    aggregator.add_file(&file).map_err(S::Error::custom)?;
+                    for row in aggregator.finished_rows().map_err(S::Error::custom)? {
+                        seq.serialize_element(&sorted(&row)?)?;
+                    }
+                }
+            }
+            for aggregator in pass {
+                for row in aggregator.finish().map_err(S::Error::custom)? {
+                    seq.serialize_element(&sorted(&row)?)?;
+                }
+            }
+        }
+        seq.end()
+    }
+}
+
+/// A row with its keys sorted, as the former `Value` document wrote it.
+fn sorted<E: serde::ser::Error>(row: &ReportRow) -> Result<serde_json::Value, E> {
+    serde_json::to_value(row).map_err(E::custom)
 }
 
 fn aggregation_failure(err: lcm_aggregate::Error, db: &Path) -> Failure {
