@@ -855,3 +855,21 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - 指標への当てはめ: `PP_ELIF_COUNT`に1件ずつ数える。`P_COMPLEXITY`（LCM-PC-v1）では`#elif`として1点、式の`&&`/`||`はないので0（`#ifdef`/`#ifndef`と同じ）。`PP_BRANCH_COUNT`（グループの開始ディレクティブ）には数えない。`PP_DEPENDENCY_COUNT`ではXを`#ifdef`/`#ifndef`の対象名と同じく数える。`PP_DEPTH`、条件アーム（ADR-025・ADR-027）、`PP_ACTIVE_BRANCH_COUNT`のアームは`#elif`と同じ。
 - 名前のない`#elifdef`・`#elifndef`、名前の後に余分なトークンがあるものは、`#ifdef`・`#ifndef`の同じ誤りと同じ扱いとする。
 - この決定に含めないもの: C23のほかのディレクティブ（`#embed`、`#warning`の扱いの変更など）。
+
+## ADR-035: includeの依存グラフとinclude指標（P2、FR-015、`dependencies`）
+
+### 決定（2026-12-26、ロードマップP2「include依存、循環include」、完了条件「依存グラフを保存できる」の最初の部分）
+
+- 辺の観測（Eの側、構成ごと）: 解析対象ファイル（ADR-024）に書かれた`#include`・`#include_next`のディレクティブのうち、その構成のどれかの翻訳単位でClangが処理したもの（選ばれなかったアームの中は処理されない）を、ClangのInclusionDirectiveの通知で記録する。記録は（書かれたファイル、ディレクティブの`#`の物理位置、Clangが解決したファイル）とする。include guard等でファイルに入らなかった場合も、ディレクティブは処理されているので記録する。同じ位置のディレクティブは翻訳単位をまたいで1つとし、解決先が翻訳単位で違えば両方の辺を持つ。
+- ノード: ルートの中のファイルはルート相対パス（解析対象でも`exclude`したものでも）。ルートの外のファイルは、ディレクティブに書かれた名前を区切りごと（`<stdio.h>`、`"port.h"`）IDにした外部ノードとし、絶対パスは保存も出力もしない（ホストに依存しない決定的な出力、NFR-004）。外部ノードは葉として扱い、その中のincludeはたどらない（解析対象でないので記録もない）。同じ名前の別のファイルは一つの外部ノードになる。
+- 値（I、ファイル、構成ごと。解析対象ファイルだけに付ける）:
+  - `INCLUDE_COUNT`: そのファイルの、記録したディレクティブの異なる位置の数。
+  - `INCLUDE_FAN_OUT`: そのファイルから直接の辺がある異なるノード（外部ノードを含む）の数。
+  - `RECURSIVE_INCLUDE_COUNT`: そのファイルから辺をたどって到達する、自分以外の異なるノードの数（解析対象ファイルの先だけたどる）。
+  - `INCLUDE_FAN_IN`: そのファイルへ直接の辺を持つ、異なる解析対象ファイルの数。
+  - `CIRCULAR_INCLUDE_COUNT`: そのファイルが、その構成のグラフで、2つ以上の解析対象ファイルからなる強連結成分に属するか、自分への辺を持てば1、そうでなければ0。翻訳単位ごとの辺を合わせた構成のグラフで判定するので、一つの翻訳単位では閉じない循環も数える（ファイル間の依存の構造を表すため）。
+  - カタログの定義文はこの決定に合わせて直す（`INCLUDE_FAN_OUT`は直接、`RECURSIVE_INCLUDE_COUNT`は推移的）。
+- 可否: `PP_ACTIVE_BRANCH_COUNT`と同じ（その構成でファイルを読んだ翻訳単位がなければ`missing_build_profile`、読んだ翻訳単位のどれかが失敗していれば翻訳単位の順で最初の理由）。グラフを使う値（`RECURSIVE_INCLUDE_COUNT`・`INCLUDE_FAN_IN`・`CIRCULAR_INCLUDE_COUNT`）は、構成の中の翻訳単位がどれか失敗していれば、グラフが欠けるのでその理由で利用不可とする。
+- 保存: グラフそのものを保存する。スナップショットのJSONでは各ファイルに`includes`（構成ID、ディレクティブの位置、解決先のノードIDと種類`file`/`external`の列。構成ID・位置・解決先の順）を置き、SQLiteには同じ内容の表`include_directive`を加える（スキーマの版を上げる。ADR-017）。値はこの記録から計算する。
+- 集計（ADR-021、カタログ§11のgraph-derived）: ファイルの値の和は禁止。グループのグラフを組み直す集計は別の決定とし、それまで`lcm report`では`unsupported_aggregation`とする。
+- この決定に含めないもの: シンボル依存・結合系（`EXTERNAL_SYMBOL_COUNT`、`*_COUPLING`）、モジュール循環（`CIRCULAR_DEPENDENCY_COUNT`）、展開前（S）のinclude数、差分解析でのinclude逆参照（FR-024以降）、`#embed`・`__has_include`（ファイルを読み込むディレクティブではない、または辺を作らない）。
