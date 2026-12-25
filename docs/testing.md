@@ -79,3 +79,7 @@ NFR-003、ADR-015、M2に対応する。通常の`cargo test`とは別に実行�
 100万物理LOCの合成入力（3,302ファイル、3,000翻訳単位、2構成）の測定: source-only 2.2〜2.4秒、2構成の`--compile-commands` 87〜120秒（1構成あたり約45〜60秒）、ピークRSS約1.1 GiB。入力生成と実行のスクリプトは`tests/benchmark/`、結果は[Issue #11のコメント](https://github.com/tya5/legacy-c-metrics/issues/11#issuecomment-8064829055)。
 
 実時間の合格閾値（2026-12-25確定。利用者合意のオーダーと上の実測による）: 参照環境（Apple M1、8コア、8 GiB）で、100万物理LOCのsource-only解析が10秒以内、構成付き解析が1構成あたり90秒以内。メモリの閾値は、ピークRSSが出力量に比例して増える問題（[Issue #57](https://github.com/tya5/legacy-c-metrics/issues/57)、ADR-015）を直した後の実測で記録する。
+
+Issue #57の修正後（main 55e9acb）の同じ入力の測定: source-only 3.3秒・ピークRSS 101 MiB、2構成 96.8秒・122 MiB、2構成＋`--db` 93.4秒・125 MiB。ピークRSSは出力量（stdout 185〜360 MB）に比例しなくなった。
+
+メモリの合格閾値（2026-12-25確定。上の実測による）: 参照環境で、100万物理LOCの`lcm analyze`（source-only、構成付き、`--db`の有無を問わない）のピークRSSが256 MiB以内。`lcm report`の閾値は[Issue #56](https://github.com/tya5/legacy-c-metrics/issues/56)の修正後の実測で記録する。
