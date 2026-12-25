@@ -1254,6 +1254,7 @@ fn project_source_with(
                         value: function.parameter_count,
                     },
                 ),
+                (Scope::S, "STATEMENT_COUNT", function.statement_count),
                 (Scope::P, "PP_BRANCH_COUNT", function.pp_branch_count),
                 (Scope::P, "PP_ELIF_COUNT", function.pp_elif_count),
                 (Scope::P, "PP_DEPTH", function.pp_depth),

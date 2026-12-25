@@ -82,6 +82,17 @@ enum class Expect {
   TypeName
 };
 
+// ADR-030: the first clause of a `for` header is a declaration (one statement)
+// or an expression (none). Only the first tokens are evidence: a type word, a
+// name followed by a name, or a name followed by `*`s and a name.
+enum class ForInit : uint8_t {
+  Start,
+  Name,
+  Pointer,
+  Declaration,
+  Done
+};
+
 struct Frame {
   Kind kind;
   End end = End::Semi;
@@ -91,10 +102,12 @@ struct Frame {
   // cast evidence.
   bool flag = false;
   bool typeSeen = false;
+  ForInit forInit = ForInit::Done;
 
   bool operator==(const Frame &b) const {
     return kind == b.kind && end == b.end && expect == b.expect &&
-           questions == b.questions && flag == b.flag && typeSeen == b.typeSeen;
+           questions == b.questions && flag == b.flag &&
+           typeSeen == b.typeSeen && forInit == b.forInit;
   }
 };
 
@@ -116,6 +129,15 @@ bool typeWord(llvm::StringRef word) {
 
 bool qualifier(llvm::StringRef word) {
   return word == "const" || word == "volatile" || word == "restrict";
+}
+
+bool declarationWord(llvm::StringRef word) {
+  return typeWord(word) || qualifier(word) ||
+         llvm::StringSwitch<bool>(word)
+             .Cases("struct", "union", "enum", "static", "register", true)
+             .Cases("auto", "extern", "_Atomic", "typeof", "__typeof__", true)
+             .Case("__typeof", true)
+             .Default(false);
 }
 
 bool controlWord(llvm::StringRef word) {
@@ -180,10 +202,12 @@ public:
         continue;
       }
       std::optional<Role> agreed;
+      bool statementAnywhere = false;
       bool unproven = false;
       for (auto &state : active) {
         Role role = Role::None;
-        if (!step(state, token, role)) {
+        bool statement = false;
+        if (!step(state, token, role, statement)) {
           if (failure == ComplexityFailureKind::FrameLimit)
             return failed();
           unproven = true;
@@ -195,11 +219,17 @@ public:
           return failed();
         }
         agreed = role;
+        // ADR-030: a token that ends a statement in some arm is one
+        // statement, however the other arms read it. Unlike a role, it never
+        // changes what another point is, so it does not need to agree.
+        statementAnywhere |= statement;
       }
       if (unproven)
         return failed();
       if (agreed)
         count(*agreed);
+      if (statementAnywhere)
+        ++counts.statements;
       for (size_t j = 0; j < active.size(); ++j) {
         for (size_t k = j + 1; k < active.size();) {
           if (active[j] == active[k]) {
@@ -223,6 +253,7 @@ public:
     result.conditions = counts.conditions;
     result.returns = counts.returns;
     result.nesting = counts.nesting;
+    result.statements = counts.statements;
     return result;
   }
 
@@ -233,6 +264,7 @@ private:
     int64_t conditions = 0;
     int64_t returns = 0;
     int64_t nesting = 0;
+    int64_t statements = 0;
   };
 
   // Each role is a distinct textual occurrence: tokens at which several
@@ -388,7 +420,9 @@ private:
     return false;
   }
 
-  bool step(State &state, const SourceToken &token, Role &role);
+  bool step(State &state, const SourceToken &token, Role &role,
+            bool &statement);
+  static void classifyForInit(Frame &frame, const SourceToken &token);
   bool opaque(State &state, const SourceToken &token, Role &role);
   bool hasSwitch(const State &state) const {
     return std::any_of(state.rbegin(), state.rend(), [](const Frame &f) {
@@ -406,7 +440,8 @@ private:
   ComplexityFailureKind failure = ComplexityFailureKind::UnprovenSyntax;
 };
 
-bool Scanner::step(State &state, const SourceToken &token, Role &role) {
+bool Scanner::step(State &state, const SourceToken &token, Role &role,
+                   bool &statement) {
   const auto kind = token.kind;
   const auto word = token.spelling;
   // A completed child statement may complete several enclosing statements.
@@ -449,6 +484,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
           continue;
         }
         structureStarts(state);
+        statement = true;
         if (word == "do") {
           role = Role::Do;
           frame = {Kind::DoBody};
@@ -502,6 +538,8 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
         return false;
       frame.kind = Kind::Run;
       frame.expect = Expect::Start;
+      if (frame.end == End::ForHeader)
+        frame.forInit = ForInit::Start;
       return true;
     case Kind::MaybeElse:
       if (word == "else") {
@@ -535,6 +573,9 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
       switch (frame.end) {
       case End::Semi:
         if (kind == tok::semi) {
+          // A declaration or expression statement ends at its `;`. One that
+          // ends at `}` instead (a macro call) is not a statement.
+          statement = true;
           pop(state);
           return true;
         }
@@ -560,6 +601,16 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
       case End::Condition:
       case End::ForHeader:
       case End::DoCondition:
+        if (frame.end == End::ForHeader && frame.forInit != ForInit::Done) {
+          // The first clause: a declaration is a statement at its `;`.
+          if (kind == tok::semi) {
+            statement = frame.forInit == ForInit::Declaration;
+            frame.forInit = ForInit::Done;
+            frame.expect = Expect::Start;
+            return true;
+          }
+          classifyForInit(frame, token);
+        }
         if (kind == tok::r_paren) {
           const auto end = frame.end;
           pop(state);
@@ -579,6 +630,33 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role) {
     }
   }
   return false;
+}
+
+// Classifies the first clause of a `for` header from its leading tokens and
+// leaves the token to the opaque scan.
+void Scanner::classifyForInit(Frame &frame, const SourceToken &token) {
+  const bool name = token.kind == tok::raw_identifier;
+  switch (frame.forInit) {
+  case ForInit::Start:
+    frame.forInit = !name                             ? ForInit::Done
+                    : declarationWord(token.spelling) ? ForInit::Declaration
+                    : controlWord(token.spelling)     ? ForInit::Done
+                                                      : ForInit::Name;
+    break;
+  case ForInit::Name:
+    frame.forInit = name                  ? ForInit::Declaration
+                    : token.kind == tok::star ? ForInit::Pointer
+                                              : ForInit::Done;
+    break;
+  case ForInit::Pointer:
+    frame.forInit = name                      ? ForInit::Declaration
+                    : token.kind == tok::star ? ForInit::Pointer
+                                              : ForInit::Done;
+    break;
+  case ForInit::Declaration:
+  case ForInit::Done:
+    break;
+  }
 }
 
 // One token of an opaque run or a delimiter group (ADR-018). Nothing is

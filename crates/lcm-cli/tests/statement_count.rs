@@ -152,8 +152,9 @@ fn statements_and_contributions_per_profile() {
     .map(|row| [row.0, row.1, row.2, row.3].join(" | "));
     assert_eq!(macros, expected_macros);
 
-    // A file's statements are the sum of its functions' (unique_source_additive);
-    // an unknown function leaves the sum unknown.
+    // A file's statements are the sum of its functions' (unique_source_additive),
+    // for S without a profile and for E per profile; an unknown function leaves
+    // the sum unknown.
     let out = lcm(&[
         "report",
         "--db",
@@ -171,9 +172,10 @@ fn statements_and_contributions_per_profile() {
         .iter()
         .map(|row| {
             format!(
-                "{} {} | {} | {}",
+                "{} {} {} | {} | {}",
                 row["group"]["path"].as_str().unwrap(),
-                row["group"]["build_profile_id"].as_str().unwrap(),
+                row["group"]["scope"].as_str().unwrap(),
+                row["group"]["build_profile_id"].as_str().unwrap_or("-"),
                 row["stats"]["sum"],
                 row["unavailable_reason"],
             )
@@ -182,12 +184,145 @@ fn statements_and_contributions_per_profile() {
     assert_eq!(
         rows,
         [
-            "a.c p | null | \"unresolved_effective_structure\"",
-            "a.c q | null | \"not_applicable\"",
-            "b.c p | 3 | null",
-            "b.c q | 3 | null",
-            "include/s.h p | null | \"translation_unit_dependent\"",
-            "include/s.h q | 3 | null",
+            "a.c S - | 25 | null",
+            "a.c E p | null | \"unresolved_effective_structure\"",
+            "a.c E q | null | \"not_applicable\"",
+            "b.c S - | 1 | null",
+            "b.c E p | 3 | null",
+            "b.c E q | 3 | null",
+            "include/s.h S - | 3 | null",
+            "include/s.h E p | null | \"translation_unit_dependent\"",
+            "include/s.h E q | 3 | null",
         ]
     );
+}
+
+/// The S-side fixture: no build profile, read without expansion.
+fn source_project() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c/statements_source")
+}
+
+/// The functions of `statements_source/statements.c` with their S value, and
+/// their E value under profile `p` when a compile database is given.
+fn source_functions(profile: Option<&str>) -> Vec<(String, String, Option<String>)> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lcm"));
+    command
+        .arg("analyze")
+        .args(["--root", source_project().to_str().unwrap()]);
+    let tree = Fixture::new();
+    if profile.is_some() {
+        let database = tree.write(
+            "p/compile_commands.json",
+            json!([{
+                "directory": source_project().to_str().unwrap(),
+                "file": "statements.c",
+                "arguments": ["clang", "-c", "statements.c"],
+            }])
+            .to_string()
+            .as_bytes(),
+        );
+        command.args([
+            "--compile-commands",
+            &format!("p={}", database.to_str().unwrap()),
+        ]);
+    }
+    let output = command
+        .arg(source_project().join("statements.c"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+    envelope["result"]["files"][0]["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|function| {
+            let values = function["values"].as_array().unwrap();
+            let of = |scope: &str| {
+                let mut matching = values
+                    .iter()
+                    .filter(|v| v["metric_id"] == "STATEMENT_COUNT" && v["scope"] == scope);
+                let value = matching.next();
+                assert!(matching.next().is_none());
+                value.map(|v| {
+                    if v["availability"] == "available" {
+                        v["value"].to_string()
+                    } else {
+                        v["unavailable_reason"].as_str().unwrap().to_owned()
+                    }
+                })
+            };
+            let s = values
+                .iter()
+                .find(|v| v["metric_id"] == "STATEMENT_COUNT" && v["scope"] == "S")
+                .expect("S STATEMENT_COUNT");
+            assert_eq!(s["build_profile_id"], Value::Null);
+            assert_eq!(s["formula_version"], "STATEMENT_COUNT/v1");
+            (
+                function["name"].as_str().unwrap().to_owned(),
+                of("S").unwrap(),
+                of("E"),
+            )
+        })
+        .collect()
+}
+
+/// 契約: ADR-030のS。構成なしで、展開前のトークンから全条件アームの記述を数える。
+/// 文式は追わず、その関数だけがunknown。手導出は`statements_source/README.md`。
+#[test]
+fn source_statement_count_matches_the_hand_derivation() {
+    let expected = [
+        ("declarations", "8"),
+        ("control", "15"),
+        ("loops", "24"),
+        ("blocks", "2"),
+        ("empty", "0"),
+        ("machine", "2"),
+        ("macros", "4"),
+        ("arms", "5"),
+        ("partial", "3"),
+        ("roles", "2"),
+        ("unknown", "unproven_source_structure"),
+        ("kept", "1"),
+    ];
+    let actual: Vec<_> = source_functions(None)
+        .into_iter()
+        .map(|(name, s, e)| {
+            assert_eq!(e, None, "{name}: no profile, no E");
+            (name, s)
+        })
+        .collect();
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+/// 契約: ADR-030の補足。マクロのないコードでは、SとEの`STATEMENT_COUNT`は同じ値。
+/// マクロや条件アームのある関数は、SがすべてのアームとマクロのままEと離れてよい。
+#[test]
+fn source_and_effective_statement_counts_agree_without_macros() {
+    let functions = source_functions(Some("p"));
+    let mut checked = Vec::new();
+    for (name, s, e) in &functions {
+        if [
+            "declarations",
+            "control",
+            "loops",
+            "blocks",
+            "empty",
+            "machine",
+        ]
+        .contains(&name.as_str())
+        {
+            assert_eq!(Some(s), e.as_ref(), "{name}");
+            checked.push(name.as_str());
+        }
+    }
+    assert_eq!(checked.len(), 6);
 }

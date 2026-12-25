@@ -103,6 +103,7 @@ void sourceStructure(llvm::json::Object &function,
   function["s_condition_count"] = measure(metric.conditions);
   function["nesting_depth"] = measure(metric.nesting);
   function["return_count"] = measure(metric.returns);
+  function["statement_count"] = measure(metric.statements);
 }
 
 const char *unavailableName(lcm::EffectiveUnavailable reason) {

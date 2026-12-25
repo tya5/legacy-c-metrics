@@ -180,6 +180,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 ("NESTING_DEPTH", "S"),
                 ("RETURN_COUNT", "S"),
                 ("PARAMETER_COUNT", "S"),
+                ("STATEMENT_COUNT", "S"),
                 ("PP_BRANCH_COUNT", "P"),
                 ("PP_ELIF_COUNT", "P"),
                 ("PP_DEPTH", "P"),
@@ -224,8 +225,6 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "D_COMPLEXITY",
         "MACRO_TRACE_COVERAGE",
         "PP_ACTIVE_BRANCH_COUNT",
-        // ADR-030: the E side (the S side is a separate task).
-        "STATEMENT_COUNT",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [

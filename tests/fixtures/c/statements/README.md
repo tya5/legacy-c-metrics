@@ -93,3 +93,11 @@ Expression contributions per function:
 The sum of the file's functions: `a.c` `p` unknown (`odd`), `q`
 `not_applicable` (not built); `b.c` 3 in both; `include/s.h` `p` unknown
 (`stepped`), `q` 1 + 2 = 3.
+
+The S rows (no build profile, the macro calls are not expanded; see
+`../statements_source/README.md`): `a.c` 25 = `kinds` 12 + `loops` 9 +
+`guarded` 3 (`CHECK(x) CHECK(x > 1) int y = TWICE(x + 1);` has no `;` after the
+two calls, so with the declaration it is one statement, then `INC(y);` and the
+`return`) + `odd` 1 (`CHECK(n)` and the `return` are one statement); `b.c` 1
+(`CHECK(y) return TWICE(y);`); `include/s.h` 3 = `scaled` 1 + `stepped` 2
+(`STEP(v);`, `return`).

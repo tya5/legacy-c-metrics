@@ -330,6 +330,9 @@
         },
         "source_range": {
           "$ref": "#/$defs/SourceRange"
+        },
+        "statement_count": {
+          "$ref": "#/$defs/Measurement"
         }
       },
       "additionalProperties": false,
@@ -345,6 +348,7 @@
         "s_condition_count",
         "nesting_depth",
         "return_count",
+        "statement_count",
         "pp_branch_count",
         "pp_elif_count",
         "pp_depth",

@@ -142,6 +142,7 @@ pub struct EngineFunction {
     pub s_condition_count: Measurement,
     pub nesting_depth: Measurement,
     pub return_count: Measurement,
+    pub statement_count: Measurement,
     /// The conditional directives physically inside the function's range
     /// (ADR-004); the same scan as the file's P metrics.
     pub pp_branch_count: Measurement,

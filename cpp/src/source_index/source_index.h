@@ -63,6 +63,8 @@ struct BranchComplexity {
   int64_t conditions = 0;
   int64_t returns = 0;
   int64_t nesting = 0;
+  // ADR-030 STATEMENT_COUNT.
+  int64_t statements = 0;
 };
 // Zero-based starts of physical tokens, never presumed locations or the
 // inclusive ends of the corresponding SourceRange.
