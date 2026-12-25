@@ -2,6 +2,7 @@
 
 #include "effective_ast/evidence.h"
 #include "function_correspondence/profile_evidence.h"
+#include "profile/builtin_headers.h"
 #include "profile/compile_invocation.h"
 
 #include "clang/AST/ASTConsumer.h"
@@ -628,8 +629,11 @@ std::vector<ProfileDependency> dependencies(const SourceManager &sm) {
 }
 
 // Is `path` below the directory `root`? Directories are compared by identity,
-// not by spelling (symlinks, Windows path forms).
+// not by spelling (symlinks, Windows path forms). The embedded builtin headers
+// (ADR-037) are below no host directory.
 bool under(const llvm::sys::fs::UniqueID &root, llvm::StringRef path) {
+  if (isBuiltinPath(path))
+    return false;
   for (auto parent = llvm::sys::path::parent_path(path); !parent.empty();) {
     llvm::sys::fs::UniqueID id;
     if (!llvm::sys::fs::getUniqueID(parent, id) && id == root)
@@ -642,9 +646,9 @@ bool under(const llvm::sys::fs::UniqueID &root, llvm::StringRef path) {
   return false;
 }
 
-std::string realPath(llvm::StringRef path) {
+std::string realPath(llvm::vfs::FileSystem &fs, llvm::StringRef path) {
   llvm::SmallString<256> real;
-  if (llvm::sys::fs::real_path(path, real))
+  if (fs.getRealPath(path, real))
     throw std::runtime_error("cannot resolve the path of a read file");
   llvm::sys::path::native(real);
   return real.str().str();
@@ -667,8 +671,9 @@ readHeaders(const SourceManager &sm, const llvm::sys::fs::UniqueID &root,
     const auto data = it->second->getBufferDataIfLoaded();
     if (&file == &main || !data)
       continue;
+    auto &fs = sm.getFileManager().getVirtualFileSystem();
     auto path =
-        realPath(absolutePath(sm.getFileManager(), it->first.getName()));
+        realPath(fs, absolutePath(sm.getFileManager(), it->first.getName()));
     if (under(root, path))
       headers.try_emplace(std::move(path),
                           ReadHeader{sha256Hex(*data), *data, &file});
@@ -1077,7 +1082,8 @@ includesOf(const SourceManager &sm, const std::vector<IncludeEvent> &events,
     if (const auto target = targets.find(&event.file->getFileEntry());
         target != targets.end())
       include.target = target->second;
-    else if (under(root, realPath(absolutePath(sm.getFileManager(),
+    else if (under(root, realPath(sm.getFileManager().getVirtualFileSystem(),
+                                  absolutePath(sm.getFileManager(),
                                                event.file->getName()))))
       throw std::logic_error("an included file under the root was not read");
     result[file->second].push_back(std::move(include));
@@ -1117,8 +1123,7 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     }
     return std::move(result);
   };
-  llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> fs(
-      llvm::vfs::createPhysicalFileSystem().release());
+  auto fs = analysisFileSystem();
   if (fs->setCurrentWorkingDirectory(input.directory))
     throw std::runtime_error("cannot enter the compile directory");
   std::vector<std::string> rejections;

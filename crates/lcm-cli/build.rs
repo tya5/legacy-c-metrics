@@ -1,10 +1,11 @@
-//! `lcm` finds `lcm_engine` next to the executable (the packaged layout, ADR-012).
-//! `lcm-cpp-bridge` copies the library there; this adds the matching rpath.
+//! `lcm` links the static engine (ADR-037) with the link arguments
+//! lcm-cpp-bridge's build script derives from CMake's link line.
 
 fn main() {
-    if cfg!(target_os = "macos") {
-        println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path");
-    } else if cfg!(unix) {
-        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    println!("cargo:rerun-if-env-changed=DEP_LCM_ENGINE_LINK_ARGS");
+    let args = std::env::var_os("DEP_LCM_ENGINE_LINK_ARGS")
+        .expect("lcm-cpp-bridge gives the link arguments");
+    for arg in std::env::split_paths(&args) {
+        println!("cargo:rustc-link-arg={}", arg.display());
     }
 }

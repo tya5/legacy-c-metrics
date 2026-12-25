@@ -1,5 +1,6 @@
 #include "profile/compile_invocation.h"
 
+#include "profile/builtin_headers.h"
 #include "profile/profile_analysis.h"
 
 #include "clang/Basic/Diagnostic.h"
@@ -132,7 +133,8 @@ createCompileInvocation(const ProfileInput &input,
 
   driver::Driver driver(argv.front(), llvm::sys::getDefaultTargetTriple(),
                         diagnostics, "lcm", fs);
-  driver.ResourceDir = LCM_CLANG_RESOURCE_DIR;
+  // ADR-037: the builtin headers embedded in the executable.
+  driver.ResourceDir = builtinResourceDir().str();
   // The engine reads the main file itself; argv names it as written.
   driver.setCheckInputsExist(false);
   std::unique_ptr<driver::Compilation> compilation(
