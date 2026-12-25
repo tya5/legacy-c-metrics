@@ -11,7 +11,11 @@
 
 // Real-frontend S<->E correspondence (#21) through the public profile
 // analysis (ADR-016). Fixture contracts: tests/fixtures/c/profile/
-// correspondence/README.md.
+// correspondence/README.md. Only contracts no Rust test proves are here:
+// arm selection, body macros, header macros, macro names and macro braces
+// are proved through the engine in crates/lcm-cpp-bridge/tests/
+// profile_analysis.rs and through `lcm` in crates/lcm-cli/tests/
+// effective_command.rs.
 
 namespace {
 
@@ -63,29 +67,25 @@ std::set<std::string> effectiveOnly(const ProfileAnalysis &result) {
 void selectedDefinitions(const std::filesystem::path &root) {
   const auto file = root / "arms.c";
   const IndexedMain source(read(file));
-  require(source.index().functions.size() == 4,
-          "expected both physical arms and shared definitions");
+  require(source.index().functions.size() == 3,
+          "expected both physical arms and undecided_s");
   require(source.index().functions[0].conditionPath ==
-                  std::vector<Position>{{3, 1}} &&
+                  std::vector<Position>{{2, 1}} &&
               source.index().functions[1].conditionPath ==
-                  std::vector<Position>{{5, 1}} &&
-              source.index().functions[2].conditionPath.empty(),
+                  std::vector<Position>{{4, 1}},
           "use the original #12 condition paths");
-  require(!source.index().functions[3].complexity.value,
-          "identity can be proved independently of an S measurement");
+  require(!source.index().functions[2].complexity.value &&
+              source.index().functions[2].complexity.failure,
+          "undecided_s: the statement expression leaves S unknown");
   for (const bool enabled : {true, false}) {
     const auto result = run(file, source, enabled);
     require(result.complete() && result.effectiveOnly.empty(),
-            "one active definition per name, no prototype candidate");
+            "the prototype is no candidate");
     require(matched(result.source[enabled ? 0 : 1]) &&
                 is(result.source[enabled ? 1 : 0],
                    EffectiveUnavailable::NotApplicable),
-            "match only the selected physical arm, without using names as a "
-            "key; the skipped arm is not applicable");
+            "the prototype does not stand for the selected definition");
     require(matched(result.source[2]),
-            "selecting a body macro or another arm does not affect the "
-            "definition identity");
-    require(matched(result.source[3]),
             "a failed S measurement is not a failed definition match");
   }
 }
@@ -101,35 +101,6 @@ void physicalLocations(const std::filesystem::path &root) {
               source.index().functions[0].range.end == Position{7, 2},
           "source physical range is not the #line file or the presumed line "
           "number");
-}
-
-void headerMacroEvidence(const std::filesystem::path &root) {
-  const auto file = root / "headers.c";
-  const IndexedMain source(read(file));
-  const auto result = run(file, source, true);
-  require(effectiveOnly(result) == std::set<std::string>{"generated"},
-          "ADR-022: macro expansions in the header, the name included, do not "
-          "prevent correspondence; a macro-generated body does");
-  const auto &functions = source.index().functions;
-  for (std::size_t i = 0; i < functions.size(); ++i) {
-    require(matched(result.source[i]),
-            "every source definition with written braces matches");
-    require(*result.source[i].name ==
-                (functions[i].name == "NAME" ? "renamed" : functions[i].name),
-            "the E name is Clang's, which differs only for the macro name");
-  }
-  require(std::any_of(functions.begin(), functions.end(),
-                      [](const auto &f) { return f.name == "NAME"; }),
-          "the source index sees the written NAME definition");
-
-  const auto bracesFile = root / "braces.c";
-  const IndexedMain braces(read(bracesFile));
-  const auto bracesResult = run(bracesFile, braces, true);
-  require(std::none_of(bracesResult.source.begin(), bracesResult.source.end(),
-                       matched) &&
-              effectiveOnly(bracesResult) ==
-                  std::set<std::string>{"open_macro", "close_macro"},
-          "both opening and closing brace locations must be direct");
 }
 
 void incompleteSourceOrAst(const std::filesystem::path &root) {
@@ -162,6 +133,5 @@ int main(int argc, char **argv) {
   require(argc == 2, "pass profile fixture directory");
   selectedDefinitions(argv[1]);
   physicalLocations(argv[1]);
-  headerMacroEvidence(argv[1]);
   incompleteSourceOrAst(argv[1]);
 }

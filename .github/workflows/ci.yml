@@ -88,3 +88,16 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # The native contract tests (testing.md §5, C++ unit layer); the same
+      # compilers as the engine build (MSVC on Windows, as cmake-rs selects).
+      - name: Native contract tests
+        shell: bash
+        run: |
+          compilers=()
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            compilers=(-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl)
+          fi
+          cmake -S cpp -B target/native-tests -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLCM_BUILD_NATIVE_TESTS=ON "${compilers[@]}"
+          cmake --build target/native-tests
+          ctest --test-dir target/native-tests --output-on-failure --no-tests=error

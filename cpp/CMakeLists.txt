@@ -64,8 +64,10 @@ install(TARGETS lcm_engine
   ARCHIVE DESTINATION lib)
 install(FILES include/lcm/lcm_engine.h DESTINATION include/lcm)
 
-option(LCM_BUILD_SOURCE_TESTS "Build native source-index contract tests" OFF)
-if(LCM_BUILD_SOURCE_TESTS)
+# Native contract tests (testing.md §5, C++ unit layer); CI runs them on every
+# host with ctest.
+option(LCM_BUILD_NATIVE_TESTS "Build the native contract tests" OFF)
+if(LCM_BUILD_NATIVE_TESTS)
   enable_testing()
   # The native tests exercise internal source-index entry points without
   # exporting them from the shared library or changing the C ABI.
@@ -98,11 +100,6 @@ if(LCM_BUILD_SOURCE_TESTS)
   target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangDriver clangParse clangSema clangAST ${LCM_TARGET_INFO_LIBS})
   add_test(NAME ast_function_correspondence
     COMMAND lcm_ast_function_correspondence_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
-endif()
-
-option(LCM_BUILD_EFFECTIVE_AST_TESTS "Build native AST evaluation contract tests" OFF)
-if(LCM_BUILD_EFFECTIVE_AST_TESTS)
-  enable_testing()
   add_executable(lcm_effective_evaluation_test
     ../tests/cpp/effective_evaluation_test.cpp
     src/effective_ast/evaluation.cpp)

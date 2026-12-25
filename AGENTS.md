@@ -42,6 +42,10 @@ LLVMの場所は`CMAKE_PREFIX_PATH`で渡す（macOS/Homebrew例: `/opt/homebrew
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+# C++単体層のテスト（`tests/cpp`、testing.md §5）
+cmake -S cpp -B target/native-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DLCM_BUILD_NATIVE_TESTS=ON
+cmake --build target/native-tests
+ctest --test-dir target/native-tests --output-on-failure --no-tests=error
 ```
 
 - JSONスキーマを型から再生成: `LCM_UPDATE_SCHEMA=1 cargo test --workspace --locked`
@@ -49,6 +53,6 @@ cargo test --workspace --locked
 
 ## 5. CI
 
-`.github/workflows/ci.yml`。Windows x86_64、Linux x86_64、macOS x86_64、macOS arm64でClippyと全テストを実行する（NFR-006）。`cargo fmt --all --check`はLinuxジョブで実行する。
+`.github/workflows/ci.yml`。Windows x86_64、Linux x86_64、macOS x86_64、macOS arm64でClippyと全テスト（Rustのテストと`tests/cpp`のC++単体テスト）を実行する（NFR-006）。Windowsでは、C++単体テストもエンジンと同じMSVCでビルドする。`cargo fmt --all --check`はLinuxジョブで実行する。
 文書だけの変更（`docs/**`、`README.md`、`AGENTS.md`）では走らない。ただしテストが読む文書（現在は`docs/metric-catalog.md`）は対象に残す。
 テストが新しく文書を読むようにしたら、その文書をCIの対象へ戻すこと。

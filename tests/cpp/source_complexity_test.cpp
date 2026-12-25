@@ -48,18 +48,17 @@ void unknown(const SourceFunction &function, ComplexityFailureKind kind,
           function.name + ": wrong S failure or physical location");
 }
 
+// Contracts here are the S scanner's own (testing.md §5, C++ unit layer)
+// and are not proved by a Rust test: `all` in formula.c, choices.c,
+// unknown.c, the 65th state and the 16,384th frame are proved through `lcm`
+// in crates/lcm-cli/tests/source_complexity.rs, and functions/state_limit.c
+// in function_loc.rs and source_metrics.rs.
 void formulaAndPhysicalPoints(const std::filesystem::path &fixtures) {
   // ADR-004: every formula term, and lexical lookalikes excluded by role.
   const auto formula = fixture(fixtures / "source_complexity/formula.c");
   require(formula.functions.size() == 3, "formula: wrong function count");
-  known(formula.functions[0], 10);
   known(formula.functions[1], 14);
   known(formula.functions[2], 6);
-
-  const auto example = fixture(fixtures / "source_complexity/choices.c");
-  require(example.pp.complexity == 2 && example.functions.size() == 1,
-          "ADR-002 update: P=2 and one function");
-  known(example.functions[0], 4);
 
   // ADR-001: inventory over arms, not per-configuration counts.
   const auto physical = fixture(fixtures / "source_complexity/physical.c");
@@ -75,35 +74,6 @@ void formulaAndPhysicalPoints(const std::filesystem::path &fixtures) {
           "separate physical definitions must retain separate identities");
   known(first, 1);
   known(second, 2);
-}
-
-void localUnknown(const std::filesystem::path &fixtures) {
-  // ADR-001/006: unknown only affects the measured function's S.
-  const auto result = fixture(fixtures / "source_complexity/unknown.c");
-  require(result.functions.size() == 9 && result.lines.loc == 36 &&
-              result.pp.complexity == 5 && result.diagnostics.empty(),
-          "S failure must not change source-only independent results");
-  struct Boundary {
-    uint32_t start;
-    uint32_t end;
-    Position evidence;
-  };
-  const Boundary ambiguities[] = {
-      {1, 7, {6, 5}}, {9, 19, {16, 9}}, {21, 29, {27, 5}}};
-  for (size_t i = 0; i < 3; ++i) {
-    const auto &row = ambiguities[i];
-    const auto &function = result.functions[i];
-    require(function.range.start == Position{row.start, 1} &&
-                function.range.end == Position{row.end, 1},
-            "unknown metric must not affect proven function range");
-    unknown(function, ComplexityFailureKind::VaryingRole, row.evidence);
-  }
-  const Position unsupported[] = {
-      {31, 30}, {32, 38}, {33, 37}, {34, 39}, {35, 37}};
-  for (size_t i = 0; i < 5; ++i)
-    unknown(result.functions[i + 3], ComplexityFailureKind::UnprovenSyntax,
-            unsupported[i]);
-  known(result.functions[8], 1);
 }
 
 std::string nestedChoices(int depth, bool distinct) {
@@ -129,7 +99,7 @@ void operandContext(const std::filesystem::path &fixtures) {
   const auto result = fixture(fixtures / "source_complexity/operand_context.c");
   require(result.functions.size() == 4 && result.diagnostics.empty(),
           "operand context must not change proven boundaries or diagnostics");
-  unknown(result.functions[0], ComplexityFailureKind::UnprovenSyntax, {2, 15});
+  unknown(result.functions[0], ComplexityFailureKind::UnprovenSyntax, {2, 29});
   known(result.functions[1], 2);
   known(result.functions[2], 1);
   unknown(result.functions[3], ComplexityFailureKind::UnprovenSyntax, {15, 13});
@@ -149,31 +119,23 @@ void overwrittenParentExpectations() {
   known(result.functions[1], 1);
 }
 
-void independentLimits(const std::filesystem::path &fixtures) {
-  // 64 distinct S states fit; the 65th does not. #12's states still coalesce.
+void independentLimits() {
+  // 64 distinct S states fit (the 65th: source_complexity.rs). #12's states
+  // still coalesce.
   const auto full = indexSource(nestedChoices(6, true));
   require(full.functions.size() == 2 && full.diagnostics.empty(),
           "64 states fit");
   known(full.functions[0], 8); // base + six distinct if tokens + common if
-  const auto wide = indexSource(nestedChoices(7, true));
-  require(wide.functions.size() == 2 && wide.diagnostics.empty(),
-          "S state limit must not stop #12 or surface a public diagnostic");
-  unknown(wide.functions[0], ComplexityFailureKind::StateLimit, {36, 1});
-  known(wide.functions[1], 1);
 
   const auto equivalent = indexSource(nestedChoices(7, false));
   require(equivalent.functions.size() == 2, "equivalent states fit");
   known(equivalent.functions[0], 16); // base + fourteen arm tokens + common if
 
-  // The root block and return expression occupy two of the 16,384 slots.
+  // The root block and return expression occupy two of the 16,384 slots
+  // (one more: source_complexity.rs).
   const auto fits = indexSource(nestedGroups(16382));
   require(fits.functions.size() == 2, "16,384 slots fit");
   known(fits.functions[0], 1);
-  const auto deep = indexSource(nestedGroups(16383));
-  require(deep.functions.size() == 2 && deep.diagnostics.empty(),
-          "S frame limit must not stop #12 or surface a public diagnostic");
-  unknown(deep.functions[0], ComplexityFailureKind::FrameLimit, {1, 16409});
-  known(deep.functions[1], 1);
 
   // Saved choice entries consume slots even while scanning an empty arm.
   const auto snapshot = [](size_t depth) {
@@ -189,14 +151,6 @@ void independentLimits(const std::filesystem::path &fixtures) {
           "choice snapshot limit remains local to S");
   unknown(entryTooLarge.functions[0], ComplexityFailureKind::FrameLimit,
           {2, 1});
-
-  const auto structural = fixture(fixtures / "functions/state_limit.c");
-  require(structural.functions.size() == 1 && structural.lines.loc == 73 &&
-              structural.diagnostics.size() == 1 &&
-              llvm::StringRef(structural.diagnostics[0].code) ==
-                  "source_structure_state_limit",
-          "the existing #12 limit is unchanged");
-  known(structural.functions[0], 1);
 }
 
 } // namespace
@@ -204,8 +158,7 @@ void independentLimits(const std::filesystem::path &fixtures) {
 int main(int argc, char **argv) {
   require(argc == 2, "pass tests/fixtures/c path");
   formulaAndPhysicalPoints(argv[1]);
-  localUnknown(argv[1]);
   overwrittenParentExpectations();
   operandContext(argv[1]);
-  independentLimits(argv[1]);
+  independentLimits();
 }

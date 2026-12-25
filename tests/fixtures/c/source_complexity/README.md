@@ -27,8 +27,10 @@ are for unexpanded GNU C17 tokens, not compiled configurations.
   (`typedef_decl`, `complex_declarator`); typedef casts, statement
   expressions and an incomplete `do` are still unknown; `kept` remains **1**. The first function spans
   lines 1–7, the second 9–19, the third 21–29. No new public diagnostics.
-- `operand_context.c` (issue #15 review): an unsupported GNU `__extension__`
-  prefix cannot be a left operand for binary `&&`; this function is unknown.
+- `operand_context.c` (issue #15 review, ADR-018): the declaration
+  `void *p = __extension__ &&done;` is an opaque run, so `__extension__` is
+  not rejected, but whether the `&&` at 2:29 is binary or a GNU label address
+  is not proved; this function is unknown at that `&&`.
   Ordinary binary `&&` gives **2**, and direct GNU `&&label` gives **1**.
   `sizeof` affects the child group: without it, `(x) && x` needs type-name
   evidence to distinguish a cast and a binary expression; this S is unknown.
