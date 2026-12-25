@@ -32,6 +32,7 @@ add_library(lcm_engine SHARED
   src/profile/compile_invocation.cpp
   src/profile/profile_analysis.cpp
   src/effective_ast/evidence.cpp
+  src/effective_ast/statements.cpp
   src/effective_ast/evaluation.cpp
   src/effective_ast/complexity.cpp
   ${LCM_SOURCE_INDEX_SOURCES}

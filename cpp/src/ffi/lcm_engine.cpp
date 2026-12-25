@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 19;
+constexpr int64_t kResultVersion = 20;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -154,14 +154,16 @@ llvm::json::Object effective(const lcm::EffectiveValue &value) {
     return llvm::json::Object{{"status", "unavailable"},
                               {"reason", unavailableName(*reason)}};
   const auto &counts = std::get<lcm::EffectiveCounts>(value);
-  return llvm::json::Object{{"status", "available"},
-                            {"total", counts.total},
-                            {"source", counts.source},
-                            {"macro_body", counts.macroBody},
-                            {"builtin_or_generated", counts.builtinOrGenerated},
-                            {"unresolved", counts.unresolved},
-                            {"conditional_active", counts.conditionalActive},
-                            {"macro_trace_coverage", macroTraceCoverage(counts)}};
+  return llvm::json::Object{
+      {"status", "available"},
+      {"total", counts.total},
+      {"source", counts.source},
+      {"macro_body", counts.macroBody},
+      {"builtin_or_generated", counts.builtinOrGenerated},
+      {"unresolved", counts.unresolved},
+      {"conditional_active", counts.conditionalActive},
+      {"macro_trace_coverage", macroTraceCoverage(counts)},
+      {"statements", counts.statements}};
 }
 
 // All strings, none containing NUL; `absolute` also requires absolute paths.
@@ -207,6 +209,8 @@ macroPoints(const std::vector<lcm::MacroContribution> &contributions) {
     point["definition"] = static_cast<int64_t>(c.definition);
     point["resolved"] = c.resolved;
     point["unresolved"] = c.unresolved;
+    point["statements"] = c.statements;
+    point["expressions"] = c.expressions;
     result.push_back(std::move(point));
   }
   return result;

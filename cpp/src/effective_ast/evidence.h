@@ -34,10 +34,14 @@ using MacroKey = std::pair<unsigned, unsigned>;
 // A function's points attributed to one macro definition (ADR-026
 // MACRO_TRACE_COVERAGE): macro_replacement points spelled in its
 // replacement list, and unresolved points whose innermost expansion is one
-// of its expansions.
+// of its expansions. ADR-030: the statements whose first token and the
+// operator expressions whose operator token is spelled in its replacement
+// list.
 struct MacroPoints {
   int64_t resolved = 0;
   int64_t unresolved = 0;
+  int64_t statements = 0;
+  int64_t expressions = 0;
 };
 
 // How points are attributed to the macro definitions of the analyzed files.
@@ -51,6 +55,8 @@ struct MacroAttribution {
 struct FunctionEvidence {
   const clang::FunctionDecl *definition;
   EffectiveComplexity complexity;
+  // ADR-030 STATEMENT_COUNT.
+  int64_t statements;
   std::map<MacroKey, MacroPoints> macros;
 };
 

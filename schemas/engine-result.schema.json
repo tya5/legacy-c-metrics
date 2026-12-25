@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 19
+      "const": 20
     },
     "values": {
       "type": "array",
@@ -121,6 +121,11 @@
               "type": "integer",
               "format": "int64"
             },
+            "statements": {
+              "description": "ADR-030 STATEMENT_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
             "status": {
               "type": "string",
               "const": "available"
@@ -142,7 +147,8 @@
             "macro_body",
             "builtin_or_generated",
             "unresolved",
-            "conditional_active"
+            "conditional_active",
+            "statements"
           ]
         },
         {
@@ -495,6 +501,11 @@
           "format": "uint32",
           "minimum": 0
         },
+        "expressions": {
+          "description": "ADR-030: operator expressions whose operator token is spelled in its\nreplacement list.",
+          "type": "integer",
+          "format": "int64"
+        },
         "file": {
           "type": "integer",
           "format": "uint32",
@@ -502,6 +513,11 @@
         },
         "resolved": {
           "description": "`macro_replacement` points spelled in its replacement list.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "statements": {
+          "description": "ADR-030: statements whose first token is spelled in its replacement list.",
           "type": "integer",
           "format": "int64"
         },
@@ -516,7 +532,9 @@
         "file",
         "definition",
         "resolved",
-        "unresolved"
+        "unresolved",
+        "statements",
+        "expressions"
       ]
     },
     "MacroUses": {

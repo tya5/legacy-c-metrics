@@ -27,6 +27,13 @@ struct DefinitionUse {
     unresolved_points: i64,
     /// The units that compile one function attribute different points to it.
     dependent: bool,
+    /// ADR-030: the statements and operator expressions spelled in its
+    /// replacement list, and whether the units that compile one function
+    /// attribute different numbers of them.
+    statements: i64,
+    expressions: i64,
+    statements_dependent: bool,
+    expressions_dependent: bool,
     /// ADR-029: per source call position, the final tokens produced, the
     /// tokens written and the nesting depth.
     calls: BTreeMap<Position, Call>,
@@ -184,15 +191,20 @@ impl MacroLedger {
                 self.files[point.file as usize].profiles[profile].definition(point.definition);
             definition.resolved_points += point.resolved;
             definition.unresolved_points += point.unresolved;
+            definition.statements += point.statements;
+            definition.expressions += point.expressions;
         }
     }
 
-    /// The units that compile one function attribute different points to the
-    /// definition (ADR-026 supplement).
-    pub(crate) fn dependent(&mut self, profile: usize, file: u32, definition: u32) {
-        self.files[file as usize].profiles[profile]
-            .definition(definition)
-            .dependent = true;
+    /// The units that compile one function attribute different `part`s to the
+    /// definition (ADR-026 supplement, ADR-030).
+    pub(crate) fn dependent(&mut self, profile: usize, file: u32, definition: u32, part: Part) {
+        let definition = self.files[file as usize].profiles[profile].definition(definition);
+        match part {
+            Part::Points => definition.dependent = true,
+            Part::Statements => definition.statements_dependent = true,
+            Part::Expressions => definition.expressions_dependent = true,
+        }
     }
 
     /// The file `path` is stored as the `ordinal`th with definitions `ids`.
@@ -252,7 +264,7 @@ fn definition_values(
 }
 
 /// The per-profile metrics of a definition, in the order of [`readings`].
-const METRICS: [&str; 7] = [
+const METRICS: [&str; 9] = [
     "M_REFERENCE_COUNT",
     "M_UNRESOLVED_EXPANSION_COUNT",
     "MACRO_TRACE_COVERAGE",
@@ -260,12 +272,14 @@ const METRICS: [&str; 7] = [
     "M_SOURCE_EXPANSION_RATIO",
     "M_EXPANSION_DEPTH",
     "M_CONTROL_CONTRIBUTION",
+    "M_STATEMENT_CONTRIBUTION",
+    "M_EXPRESSION_CONTRIBUTION",
 ];
 
-/// ADR-026/029: no unit read the file, a unit that read it failed (the first
+/// ADR-026/029/030: no unit read the file, a unit that read it failed (the first
 /// one's reason), every unit skipped the definition, or the counts.
-fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 7] {
-    let all = |availability, reason| [(); 7].map(|()| Reading::unavailable(availability, reason));
+fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 9] {
+    let all = |availability, reason| [(); 9].map(|()| Reading::unavailable(availability, reason));
     if !read.read {
         return all(
             Availability::NotAvailable,
@@ -314,6 +328,13 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 7] {
             Reading::available(i64::from(deepest).into()),
         ]
     };
+    let contribution = |dependent_part: bool, count: i64| {
+        if dependent_part {
+            dependent()
+        } else {
+            Reading::available(count.into())
+        }
+    };
     [
         count(&used.references),
         count(&used.unresolved_expansions),
@@ -322,6 +343,8 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 7] {
         expansion_ratio,
         depth,
         control,
+        contribution(used.statements_dependent, used.statements),
+        contribution(used.expressions_dependent, used.expressions),
     ]
 }
 
@@ -340,10 +363,23 @@ fn ratio(numerator: i64, denominator: i64) -> Reading {
     }
 }
 
+/// What the units of one function may attribute differently to a definition,
+/// each on its own: the ADR-026 points, the ADR-030 statements, the ADR-030
+/// operator expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Points,
+    Statements,
+    Expressions,
+}
+
 /// The points of one header function as the units that compile it give them
-/// (each distinct list once): those every unit agrees on, and the definitions
-/// the units attribute differently to (ADR-026 supplement).
-pub(crate) fn agreed_points(distinct: &[Vec<MacroPoints>]) -> (Vec<MacroPoints>, Vec<(u32, u32)>) {
+/// (each distinct list once): those every unit agrees on (a part the units
+/// disagree on is 0), and the definitions and parts the units attribute
+/// differently (ADR-026 supplement, ADR-030).
+pub(crate) fn agreed_points(
+    distinct: &[Vec<MacroPoints>],
+) -> (Vec<MacroPoints>, Vec<(u32, u32, Part)>) {
     let mut keys: Vec<(u32, u32)> = distinct
         .iter()
         .flatten()
@@ -358,19 +394,38 @@ pub(crate) fn agreed_points(distinct: &[Vec<MacroPoints>]) -> (Vec<MacroPoints>,
             points
                 .iter()
                 .find(|point| (point.file, point.definition) == key)
-                .map_or((0, 0), |point| (point.resolved, point.unresolved))
+                .map_or((0, 0, 0, 0), |point| {
+                    (
+                        point.resolved,
+                        point.unresolved,
+                        point.statements,
+                        point.expressions,
+                    )
+                })
         };
-        let first = of(&distinct[0]);
-        if distinct.iter().all(|points| of(points) == first) {
-            agreed.push(MacroPoints {
-                file: key.0,
-                definition: key.1,
-                resolved: first.0,
-                unresolved: first.1,
-            });
-        } else {
-            dependent.push(key);
+        let given: Vec<_> = distinct.iter().map(of).collect();
+        let first = given[0];
+        let mut point = MacroPoints {
+            file: key.0,
+            definition: key.1,
+            resolved: first.0,
+            unresolved: first.1,
+            statements: first.2,
+            expressions: first.3,
+        };
+        if given.iter().any(|p| (p.0, p.1) != (first.0, first.1)) {
+            (point.resolved, point.unresolved) = (0, 0);
+            dependent.push((key.0, key.1, Part::Points));
         }
+        if given.iter().any(|p| p.2 != first.2) {
+            point.statements = 0;
+            dependent.push((key.0, key.1, Part::Statements));
+        }
+        if given.iter().any(|p| p.3 != first.3) {
+            point.expressions = 0;
+            dependent.push((key.0, key.1, Part::Expressions));
+        }
+        agreed.push(point);
     }
     (agreed, dependent)
 }

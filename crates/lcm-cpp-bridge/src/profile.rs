@@ -125,6 +125,11 @@ pub struct MacroPoints {
     pub resolved: i64,
     /// `unresolved` points whose innermost expansion is one of its expansions.
     pub unresolved: i64,
+    /// ADR-030: statements whose first token is spelled in its replacement list.
+    pub statements: i64,
+    /// ADR-030: operator expressions whose operator token is spelled in its
+    /// replacement list.
+    pub expressions: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -205,6 +210,8 @@ pub enum EffectiveMeasurement {
         /// unresolved points located in a macro expansion; `None` when that
         /// denominator is 0 (ADR-002).
         macro_trace_coverage: Option<Ratio>,
+        /// ADR-030 STATEMENT_COUNT.
+        statements: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,

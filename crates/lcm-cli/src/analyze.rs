@@ -928,8 +928,8 @@ impl<'a> Analyzer<'a> {
                     for distinct in distinct.filter(|distinct| !distinct.is_empty()) {
                         let (agreed, dependent) = agreed_points(distinct);
                         self.ledger.add_points(profile, &agreed);
-                        for (file, definition) in dependent {
-                            self.ledger.dependent(profile, file, definition);
+                        for (file, definition, part) in dependent {
+                            self.ledger.dependent(profile, file, definition, part);
                         }
                     }
                 }
@@ -1666,6 +1666,7 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             unresolved,
             conditional_active,
             macro_trace_coverage,
+            statements,
         } => {
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
@@ -1675,7 +1676,7 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                 "E_COMPLEXITY {total} (source {source}, macro_body {macro_body}, \
                  builtin_or_generated {builtin_or_generated}, unresolved {unresolved}), \
                  E_CONDITIONAL_ACTIVE_COUNT {conditional_active}, \
-                 MACRO_TRACE_COVERAGE {coverage}"
+                 MACRO_TRACE_COVERAGE {coverage}, STATEMENT_COUNT {statements}"
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -1710,7 +1711,7 @@ fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String)
     }
 }
 
-/// The six E values of one entity in one profile, and D when `s` is given
+/// The seven E values of one entity in one profile, and D when `s` is given
 /// (functions of the source). D needs both S and E (ADR-016): otherwise it is
 /// unavailable for the same reason as the operand that is.
 fn effective_values(
@@ -1742,6 +1743,7 @@ fn effective_values(
             unresolved,
             conditional_active,
             macro_trace_coverage,
+            statements,
         }) => (
             Some((
                 [
@@ -1751,6 +1753,7 @@ fn effective_values(
                     *builtin_or_generated,
                     *unresolved,
                     *conditional_active,
+                    *statements,
                 ],
                 *macro_trace_coverage,
             )),
@@ -1767,6 +1770,8 @@ fn effective_values(
         "E_BUILTIN_OR_GENERATED",
         "E_UNRESOLVED",
         "E_CONDITIONAL_ACTIVE_COUNT",
+        // ADR-030: the statements of the function's expanded AST.
+        "STATEMENT_COUNT",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {

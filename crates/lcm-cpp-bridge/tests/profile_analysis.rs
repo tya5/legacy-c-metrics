@@ -20,6 +20,30 @@ fn fixtures() -> PathBuf {
         .join("profiles")
 }
 
+/// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT and the
+/// ADR-030 contributions are the contract of
+/// `crates/lcm-cli/tests/statement_count.rs`, so they are cleared here.
+fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
+    let mut effective = effective.clone();
+    if let EffectiveMeasurement::Available { statements, .. } = &mut effective {
+        *statements = 0;
+    }
+    effective
+}
+
+/// The ADR-026 points of a function (see [`adr002`]).
+fn adr026(points: &[MacroPoints]) -> Vec<MacroPoints> {
+    points
+        .iter()
+        .filter(|point| point.resolved != 0 || point.unresolved != 0)
+        .map(|point| MacroPoints {
+            statements: 0,
+            expressions: 0,
+            ..*point
+        })
+        .collect()
+}
+
 /// `[total, source, macro_body, builtin_or_generated, unresolved, conditional_active]`
 /// and MACRO_TRACE_COVERAGE as `[numerator, denominator]`.
 fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
@@ -34,6 +58,7 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
             numerator,
             denominator,
         }),
+        statements: 0,
     }
 }
 
@@ -64,6 +89,8 @@ fn in_main_body(definition: u32, resolved: i64) -> MacroPoints {
         definition,
         resolved,
         unresolved: 0,
+        statements: 0,
+        expressions: 0,
     }
 }
 
@@ -493,7 +520,7 @@ fn profile_effective_complexity_golden() {
         let effective: Vec<_> = profile
             .functions
             .iter()
-            .map(|f| f.effective.clone())
+            .map(|f| adr002(&f.effective))
             .collect();
         assert_eq!(effective, case.functions, "{label}");
         // ADR-022: a source function with a corresponding E function carries
@@ -521,7 +548,16 @@ fn profile_effective_complexity_golden() {
                 "{label}: function {index}"
             );
         }
-        assert_eq!(profile.effective_only, case.effective_only, "{label}");
+        let effective_only: Vec<_> = profile
+            .effective_only
+            .iter()
+            .map(|f| EffectiveOnlyFunction {
+                effective: adr002(&f.effective),
+                macro_points: adr026(&f.macro_points),
+                ..f.clone()
+            })
+            .collect();
+        assert_eq!(effective_only, case.effective_only, "{label}");
         // Every expansion in these fixtures is written in a file, so none is
         // unresolved; an error leaves the count unknown.
         assert_eq!(

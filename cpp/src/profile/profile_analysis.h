@@ -39,6 +39,7 @@ struct EffectiveCounts {
   int64_t unresolved;
   int64_t conditionalActive;
   int64_t unresolvedMacro; // Unresolved points located in a macro expansion.
+  int64_t statements;      // ADR-030 STATEMENT_COUNT.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.
@@ -63,6 +64,9 @@ struct MacroContribution {
   int64_t resolved;
   // Unresolved points whose innermost expansion is one of its expansions.
   int64_t unresolved;
+  // ADR-030: statements and operator expressions spelled in its list.
+  int64_t statements;
+  int64_t expressions;
 };
 
 // Where a macro name token is written: (analyzed file as above, byte offset).

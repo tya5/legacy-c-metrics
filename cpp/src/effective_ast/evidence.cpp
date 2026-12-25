@@ -1,5 +1,6 @@
 #include "effective_ast/evidence.h"
 #include "effective_ast/evaluation.h"
+#include "effective_ast/statements.h"
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
@@ -142,11 +143,23 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
       if (points.selectedConditionalArm(expansion))
         ++conditionalActive;
     }
+    int64_t statements = 0;
+    walkStatements(
+        *fn,
+        [&](SourceLocation first) {
+          ++statements;
+          if (const auto key = attribution.body(sm.getSpellingLoc(first)))
+            ++macros[*key].statements;
+        },
+        [&](SourceLocation token) {
+          if (const auto key = attribution.body(sm.getSpellingLoc(token)))
+            ++macros[*key].expressions;
+        });
     result.functions.push_back(
         {fn,
          summarizeEffective(counts, conditionalActive, unresolvedMacro,
                             physicalIssues(sm, evaluation.issues)),
-         std::move(macros)});
+         statements, std::move(macros)});
   }
   return result;
 }

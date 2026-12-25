@@ -224,6 +224,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "D_COMPLEXITY",
         "MACRO_TRACE_COVERAGE",
         "PP_ACTIVE_BRANCH_COUNT",
+        // ADR-030: the E side (the S side is a separate task).
+        "STATEMENT_COUNT",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [
@@ -231,7 +233,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "PP_ACTIVE_BRANCH_COUNT",
         "PP_UNDEFINED_MACRO_COUNT",
     ];
-    // Per macro definition and profile (ADR-026, ADR-029), with the two above.
+    // Per macro definition and profile (ADR-026, ADR-029, ADR-030), with the two above.
     let macro_effective = [
         "M_REFERENCE_COUNT",
         "M_UNRESOLVED_EXPANSION_COUNT",
@@ -240,6 +242,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "M_SOURCE_EXPANSION_RATIO",
         "M_EXPANSION_DEPTH",
         "M_CONTROL_CONTRIBUTION",
+        "M_STATEMENT_CONTRIBUTION",
+        "M_EXPRESSION_CONTRIBUTION",
     ];
     // Cross-profile statistics are output only on request (--profile-stats).
     let statistics = [

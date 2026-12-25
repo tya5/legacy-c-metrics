@@ -65,7 +65,7 @@
       "definition": "解析対象スコープの文数",
       "formula_version": "STATEMENT_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "FUNCTION_COUNT",
@@ -837,7 +837,7 @@
       "definition": "展開後式・演算子数",
       "formula_version": "M_EXPRESSION_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_STATEMENT_CONTRIBUTION",
@@ -851,7 +851,7 @@
       "definition": "展開後文数",
       "formula_version": "M_STATEMENT_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_SOURCE_EXPANSION_RATIO",

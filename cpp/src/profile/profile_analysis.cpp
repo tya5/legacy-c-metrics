@@ -487,7 +487,8 @@ readHeaders(const SourceManager &sm, const llvm::sys::fs::UniqueID &root,
   return headers;
 }
 
-EffectiveValue effectiveValue(const EffectiveComplexity &complexity) {
+EffectiveValue effectiveValue(const FunctionEvidence &fn) {
+  const auto &complexity = fn.complexity;
   const auto total = complexity.exact();
   if (!total)
     return EffectiveUnavailable::UnresolvedEffectiveStructure;
@@ -498,7 +499,8 @@ EffectiveValue effectiveValue(const EffectiveComplexity &complexity) {
                                origins.builtinOrGenerated,
                                origins.unresolved,
                                complexity.conditionalActive,
-                               complexity.unresolvedMacro};
+                               complexity.unresolvedMacro,
+                               fn.statements};
   // ADR-002: E_TOTAL = E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED +
   // E_UNRESOLVED; E_CONDITIONAL_ACTIVE_COUNT is never added.
   if (counts.total != counts.source + counts.macroBody +
@@ -564,8 +566,8 @@ bool skippedEverywhere(const Conditionals &conditionals,
 std::vector<MacroContribution> contributions(const FunctionEvidence &fn) {
   std::vector<MacroContribution> result;
   for (const auto &[key, points] : fn.macros)
-    result.push_back(
-        {key.first, key.second, points.resolved, points.unresolved});
+    result.push_back({key.first, key.second, points.resolved, points.unresolved,
+                      points.statements, points.expressions});
   return result;
 }
 
@@ -800,7 +802,7 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     if (found == candidates.end())
       throw std::logic_error("paired definition without E evidence");
     const auto &fn = evidence.functions[found->second];
-    result.source[pair.sourceIndex] = {effectiveValue(fn.complexity),
+    result.source[pair.sourceIndex] = {effectiveValue(fn),
                                        fn.definition->getNameAsString(),
                                        contributions(fn)};
     paired.insert(found->second);
@@ -836,12 +838,12 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
       };
       written = WrittenBraces{at(braces->open), at(braces->close)};
     }
-    result.effectiveOnly.push_back(
-        {fn.getNameAsString(),
-         fileRange(sm, observed.ctx.getLangOpts(), file.bytes(), inclusions,
-                   fn),
-         written, effectiveValue(evidence.functions[i].complexity),
-         contributions(evidence.functions[i])});
+    result.effectiveOnly.push_back({fn.getNameAsString(),
+                                    fileRange(sm, observed.ctx.getLangOpts(),
+                                              file.bytes(), inclusions, fn),
+                                    written,
+                                    effectiveValue(evidence.functions[i]),
+                                    contributions(evidence.functions[i])});
   }
   return result;
 }

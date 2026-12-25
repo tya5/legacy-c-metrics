@@ -138,12 +138,13 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     assert_eq!(envelope["command"], "analyze");
     assert_eq!(envelope["result"], Value::Null);
     assert_eq!(envelope["error"]["code"], "incomplete_result");
-    // missing.c's one function: six E values, D, the coverage and the selected
-    // arms; plus the file's unresolved expansion count, selected arms and
-    // undefined names — twelve values, all not_available (missing_header).
+    // missing.c's one function: six E values, the statements, D, the coverage
+    // and the selected arms; plus the file's unresolved expansion count,
+    // selected arms and undefined names — thirteen values, all not_available
+    // (missing_header).
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 12, "unknown": 0, "files": ["missing.c"]})
+        json!({"not_available": 13, "unknown": 0, "files": ["missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");
