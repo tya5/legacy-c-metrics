@@ -46,7 +46,7 @@ physicalIssues(const SourceManager &sm,
 
 class Points {
 public:
-  Points(const SourceManager &sm, const ConditionalRanges &conditions)
+  Points(const SourceManager &sm, const FileConditions &conditions)
       : sm(sm), conditions(conditions) {}
 
   // ADR-002: classify the spelling origin of the deciding token.
@@ -67,21 +67,25 @@ public:
     return PointOrigin::Unresolved;
   }
 
-  // ADR-002 activation: a point expanded inside a conditional group of the
-  // main file belongs to the arm this profile selected.
+  // ADR-002 activation: a point expanded inside a conditional group of an
+  // analyzed file belongs to the arm this profile selected.
   bool selectedConditionalArm(SourceLocation expansion) const {
-    if (expansion.isInvalid() || !sm.isWrittenInMainFile(expansion))
+    if (expansion.isInvalid() || !expansion.isFileID())
       return false;
-    const unsigned offset = sm.getFileOffset(expansion);
+    const auto [id, offset] = sm.getDecomposedLoc(expansion);
+    const auto groups = conditions.find(id);
+    if (groups == conditions.end())
+      return false;
+    const auto &ranges = groups->second;
     const auto next = std::upper_bound(
-        conditions.begin(), conditions.end(), offset,
+        ranges.begin(), ranges.end(), offset,
         [](unsigned value, const auto &range) { return value < range.first; });
-    return next != conditions.begin() && offset < std::prev(next)->second;
+    return next != ranges.begin() && offset < std::prev(next)->second;
   }
 
 private:
   const SourceManager &sm;
-  const ConditionalRanges &conditions;
+  const FileConditions &conditions;
 };
 
 // ADR-002: the base point's origin is the spelling location of the body's
@@ -98,9 +102,11 @@ SourceLocation originLocation(const FunctionDecl &fn,
 
 } // namespace
 
-AstEvidence collectAstEvidence(ASTContext &ctx, ConditionalRanges conditions) {
+AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
+                               FileConditions conditions) {
   const auto &sm = ctx.getSourceManager();
-  conditions = outerRanges(std::move(conditions));
+  for (auto &[id, ranges] : conditions)
+    ranges = outerRanges(std::move(ranges));
   const Points points(sm, conditions);
   AstEvidence result;
   for (const auto *decl : ctx.getTranslationUnitDecl()->decls()) {
@@ -108,7 +114,7 @@ AstEvidence collectAstEvidence(ASTContext &ctx, ConditionalRanges conditions) {
     if (!fn || !fn->doesThisDeclarationHaveABody())
       continue;
     const auto at = sm.getExpansionLoc(fn->getLocation());
-    if (at.isInvalid() || !sm.isWrittenInMainFile(at))
+    if (at.isInvalid() || !analyzed(sm.getFileID(at)))
       continue;
     const auto evaluation = evaluateFunction(*fn);
     OriginCounts counts;

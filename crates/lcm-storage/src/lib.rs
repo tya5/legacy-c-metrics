@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 6;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -86,15 +86,14 @@ impl SnapshotWriter {
         tool: &ToolInfo,
         profiles: &[ProfileSnapshot],
         config: Option<&ConfigSnapshot>,
-        excluded_file_count: u64,
     ) -> Result<(), Error> {
         let connection = self.connection();
         connection.execute_batch("BEGIN IMMEDIATE")?;
         // 作成時刻はスナップショットの識別用で、メトリクス値には影響しない（ADR-017）。
         connection.execute(
             "INSERT INTO snapshot (snapshot_schema_version, lcm_version, engine_abi_version, \
-             clang_version, created_at_utc, config_path, config_sha256, excluded_file_count) \
-             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6, ?7)",
+             clang_version, created_at_utc, config_path, config_sha256) \
+             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6)",
             params![
                 Snapshot::SCHEMA_VERSION,
                 tool.lcm_version,
@@ -102,7 +101,6 @@ impl SnapshotWriter {
                 tool.clang_version,
                 config.map(|config| &config.path),
                 config.map(|config| &config.sha256),
-                int(excluded_file_count)?,
             ],
         )?;
         let snapshot_id = connection.last_insert_rowid();
@@ -150,7 +148,7 @@ impl SnapshotWriter {
             connection
                 .prepare_cached(
                     "INSERT INTO file_profile (source_file_id, build_profile_id, analysis_status, \
-                 command_hash, dependency_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
+                 command_hash, dependency_hash, translation_units) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )?
                 .execute(params![
                     file_id,
@@ -158,6 +156,10 @@ impl SnapshotWriter {
                     tag(&profile.analysis_status),
                     profile.command_hash,
                     profile.dependency_hash,
+                    profile
+                        .translation_units
+                        .as_ref()
+                        .map(|units| serde_json::to_string(units).expect("strings serialize")),
                 ])?;
         }
         for (position, function) in file.functions.iter().enumerate() {
@@ -192,10 +194,16 @@ impl SnapshotWriter {
         Ok(())
     }
 
-    /// スナップショットを公開（コミット）して、読み戻す窓口を返す。ファイルの順序キーが
-    /// 0からの連番でなければ公開しない。
-    pub fn publish(mut self) -> Result<StoredSnapshot, Error> {
+    /// 設定の`exclude`で対象から外したファイルの数を記録して、スナップショットを公開
+    /// （コミット）し、読み戻す窓口を返す。除外数は解析が加えたファイル（ADR-024）を
+    /// 含むので、解析を終えてから決まる。ファイルの順序キーが0からの連番でなければ
+    /// 公開しない。
+    pub fn publish(mut self, excluded_file_count: u64) -> Result<StoredSnapshot, Error> {
         let connection = self.connection();
+        connection.execute(
+            "UPDATE snapshot SET excluded_file_count = ?1 WHERE id = ?2",
+            params![int(excluded_file_count)?, self.snapshot_id],
+        )?;
         let (files, dense): (i64, bool) = connection.query_row(
             "SELECT count(*), count(*) = coalesce(max(ordinal) + 1, 0) \
              FROM source_file WHERE snapshot_id = ?1",
@@ -289,6 +297,9 @@ fn upgrade(connection: &Connection, create: bool) -> Result<(), Error> {
     }
     if found < 5 {
         migrate_to_5(connection)?;
+    }
+    if found < 6 {
+        migrate_to_6(connection)?;
     }
     connection.execute_batch("COMMIT")?;
     Ok(())
@@ -467,6 +478,18 @@ fn migrate_to_5(connection: &Connection) -> Result<(), Error> {
         );
         CREATE INDEX diagnostic_owner ON diagnostic (source_file_id);
         PRAGMA user_version = 5;
+        ",
+    )?;
+    Ok(())
+}
+
+/// ADR-024 版6: ヘッダーの構成ごとの記録に、そのファイルを読んだ翻訳単位（ルート相対パスの
+/// JSON配列）。翻訳単位自身の記録と、版5までの記録はNULL。
+fn migrate_to_6(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        ALTER TABLE file_profile ADD COLUMN translation_units TEXT;
+        PRAGMA user_version = 6;
         ",
     )?;
     Ok(())
@@ -690,8 +713,8 @@ impl StoredSnapshot {
             })?;
         let mut profiles = Vec::new();
         let mut select = connection.prepare_cached(
-            "SELECT build_profile_id, analysis_status, command_hash, dependency_hash \
-             FROM file_profile WHERE source_file_id = ?1 ORDER BY rowid",
+            "SELECT build_profile_id, analysis_status, command_hash, dependency_hash, \
+             translation_units FROM file_profile WHERE source_file_id = ?1 ORDER BY rowid",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
@@ -700,6 +723,7 @@ impl StoredSnapshot {
                 analysis_status: parse(&row.get::<_, String>(1)?)?,
                 command_hash: row.get(2)?,
                 dependency_hash: row.get(3)?,
+                translation_units: translation_units(row.get(4)?)?,
             });
         }
         let mut functions = Vec::new();
@@ -827,6 +851,13 @@ fn int<T: TryInto<i64>>(value: T) -> Result<i64, Error> {
             "integer does not fit in an SQLite INTEGER".into(),
         ))
     })
+}
+
+/// The JSON array of a header's translation units, or NULL.
+fn translation_units(stored: Option<String>) -> Result<Option<Vec<String>>, Error> {
+    stored
+        .map(|json| serde_json::from_str(&json).map_err(|err| Error::Corrupt(err.to_string())))
+        .transpose()
 }
 
 /// 保存した列挙値の文字列（JSONと同じ表記）を型へ戻す。

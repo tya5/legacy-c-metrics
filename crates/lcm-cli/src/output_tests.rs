@@ -247,7 +247,6 @@ struct Run {
 fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
     use crate::{
         analyze::{self, Destination},
-        compile_commands::Input,
         pending::Pending,
     };
     use lcm_core::{ConfigSnapshot, Diagnostic, FileSnapshot, Snapshot, ToolInfo};
@@ -271,12 +270,11 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         },
         lcm_storage::SnapshotWriter::open(None).unwrap(),
         &Pending::new(2),
-        |absolute, relative| {
-            let result =
-                analyze::analyze_file(&engine, absolute, relative, &Input::default(), None)?;
+        analyze::EachFile(|absolute: &std::path::Path, relative| {
+            let result = analyze::analyze_source(&engine, absolute, relative)?;
             captured.borrow_mut().push(result.clone());
             Ok(result)
-        },
+        }),
     )
     .unwrap();
     let results = captured.into_inner();

@@ -19,7 +19,10 @@
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Parse/ParseAST.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/SHA256.h"
@@ -43,35 +46,63 @@ std::string absolutePath(const FileManager &files, llvm::StringRef name) {
   return path.str().str();
 }
 
-// Conditional groups and the arms this profile skipped, in the main file.
-struct MainConditionals {
-  ConditionalRanges groups;
-  std::vector<Interval> skipped;
+// Conditional groups and the arms this profile skipped, per file inclusion.
+struct Conditionals {
+  FileConditions groups;
+  std::map<FileID, std::vector<Interval>> skipped;
 };
 
 class ConditionalCallbacks final : public PPCallbacks {
 public:
-  ConditionalCallbacks(const SourceManager &sm, MainConditionals &out)
+  ConditionalCallbacks(const SourceManager &sm, Conditionals &out)
       : sm(sm), out(out) {}
 
   void Endif(SourceLocation end, SourceLocation start) override {
-    if (inMain(start) && inMain(end))
-      out.groups.emplace_back(sm.getFileOffset(start), sm.getFileOffset(end));
+    if (const auto id = sameFile(start, end))
+      out.groups[*id].emplace_back(sm.getFileOffset(start),
+                                   sm.getFileOffset(end));
   }
 
   void SourceRangeSkipped(clang::SourceRange range, SourceLocation) override {
-    if (inMain(range.getBegin()) && inMain(range.getEnd()))
-      out.skipped.emplace_back(sm.getFileOffset(range.getBegin()),
-                               sm.getFileOffset(range.getEnd()));
+    if (const auto id = sameFile(range.getBegin(), range.getEnd()))
+      out.skipped[*id].emplace_back(sm.getFileOffset(range.getBegin()),
+                                    sm.getFileOffset(range.getEnd()));
   }
 
 private:
-  bool inMain(SourceLocation loc) const {
-    return loc.isValid() && loc.isFileID() && sm.isWrittenInMainFile(loc);
+  std::optional<FileID> sameFile(SourceLocation a, SourceLocation b) const {
+    if (a.isInvalid() || b.isInvalid() || !a.isFileID() || !b.isFileID())
+      return std::nullopt;
+    const auto id = sm.getFileID(a);
+    if (id != sm.getFileID(b))
+      return std::nullopt;
+    return id;
   }
 
   const SourceManager &sm;
-  MainConditionals &out;
+  Conditionals &out;
+};
+
+// Every inclusion of each file the preprocessor entered, in order.
+using Inclusions = std::map<const FileEntry *, std::vector<FileID>>;
+
+class InclusionCallbacks final : public PPCallbacks {
+public:
+  InclusionCallbacks(const SourceManager &sm, Inclusions &out)
+      : sm(sm), out(out) {}
+
+  void LexedFileChanged(FileID id, LexedFileChangeReason reason,
+                        SrcMgr::CharacteristicKind, FileID,
+                        SourceLocation) override {
+    if (reason != LexedFileChangeReason::EnterFile)
+      return;
+    if (const auto file = sm.getFileEntryRefForID(id))
+      out[&file->getFileEntry()].push_back(id);
+  }
+
+private:
+  const SourceManager &sm;
+  Inclusions &out;
 };
 
 // Does `loc` map to a location in a file (not a scratch, built-in or
@@ -84,30 +115,32 @@ bool fileLocation(const SourceManager &sm, SourceLocation loc) {
          sm.getFileEntryRefForID(sm.getFileID(loc));
 }
 
-// M_UNRESOLVED_EXPANSION_COUNT. An expansion belongs to the main file when it
-// happens while the main file is the file being lexed (expansions nested in
-// other expansions included), independent of the range being checked.
+// M_UNRESOLVED_EXPANSION_COUNT per file inclusion. An expansion belongs to
+// the inclusion being lexed when it happens (expansions nested in other
+// expansions included), independent of the range being checked.
+using Expansions = std::map<FileID, int64_t>;
+
 class ExpansionCallbacks final : public PPCallbacks {
 public:
-  ExpansionCallbacks(const Preprocessor &pp, int64_t &unresolved)
+  ExpansionCallbacks(const Preprocessor &pp, Expansions &unresolved)
       : pp(pp), unresolved(unresolved) {}
 
   void MacroExpands(const Token &, const MacroDefinition &,
                     clang::SourceRange range, const MacroArgs *) override {
     const auto *lexer = pp.getCurrentFileLexer();
     const auto &sm = pp.getSourceManager();
-    if (!lexer || lexer->getFileID() != sm.getMainFileID())
+    if (!lexer)
       return;
     const auto begin = range.getBegin();
     const auto end = range.getEnd();
     if (!fileLocation(sm, begin) || !fileLocation(sm, end) ||
         sm.getFileID(sm.getFileLoc(begin)) != sm.getFileID(sm.getFileLoc(end)))
-      ++unresolved;
+      ++unresolved[lexer->getFileID()];
   }
 
 private:
   const Preprocessor &pp;
-  int64_t &unresolved;
+  Expansions &unresolved;
 };
 
 void locate(const SourceManager &sm, SourceLocation loc,
@@ -159,6 +192,11 @@ private:
   std::vector<ProfileDiagnostic> &out;
 };
 
+std::string sha256Hex(llvm::StringRef data) {
+  return llvm::toHex(llvm::SHA256::hash(llvm::arrayRefFromStringRef(data)),
+                     /*LowerCase=*/true);
+}
+
 std::vector<ProfileDependency> dependencies(const SourceManager &sm) {
   std::map<std::string, std::string> read;
   for (auto it = sm.fileinfo_begin(); it != sm.fileinfo_end(); ++it) {
@@ -166,13 +204,61 @@ std::vector<ProfileDependency> dependencies(const SourceManager &sm) {
     if (!data)
       continue;
     read.emplace(absolutePath(sm.getFileManager(), it->first.getName()),
-                 llvm::toHex(llvm::SHA256::hash(llvm::arrayRefFromStringRef(*data)),
-                             /*LowerCase=*/true));
+                 sha256Hex(*data));
   }
   std::vector<ProfileDependency> result;
   for (auto &[path, hash] : read)
     result.push_back({path, hash});
   return result;
+}
+
+// Is `path` below the directory `root`? Directories are compared by identity,
+// not by spelling (symlinks, Windows path forms).
+bool under(const llvm::sys::fs::UniqueID &root, llvm::StringRef path) {
+  for (auto parent = llvm::sys::path::parent_path(path); !parent.empty();) {
+    llvm::sys::fs::UniqueID id;
+    if (!llvm::sys::fs::getUniqueID(parent, id) && id == root)
+      return true;
+    const auto next = llvm::sys::path::parent_path(parent);
+    if (next == parent)
+      break;
+    parent = next;
+  }
+  return false;
+}
+
+std::string realPath(llvm::StringRef path) {
+  llvm::SmallString<256> real;
+  if (llvm::sys::fs::real_path(path, real))
+    throw std::runtime_error("cannot resolve the path of a read file");
+  llvm::sys::path::native(real);
+  return real.str().str();
+}
+
+// A file the translation unit read under the root, other than its main file
+// (ADR-024).
+struct ReadHeader {
+  std::string sha256;
+  llvm::StringRef bytes;
+  const FileEntry *file;
+};
+
+std::map<std::string, ReadHeader>
+readHeaders(const SourceManager &sm, const llvm::sys::fs::UniqueID &root,
+            const FileEntry &main) {
+  std::map<std::string, ReadHeader> headers;
+  for (auto it = sm.fileinfo_begin(); it != sm.fileinfo_end(); ++it) {
+    const auto &file = it->first.getFileEntry();
+    const auto data = it->second->getBufferDataIfLoaded();
+    if (&file == &main || !data)
+      continue;
+    auto path =
+        realPath(absolutePath(sm.getFileManager(), it->first.getName()));
+    if (under(root, path))
+      headers.try_emplace(std::move(path),
+                          ReadHeader{sha256Hex(*data), *data, &file});
+  }
+  return headers;
 }
 
 EffectiveValue effectiveValue(const EffectiveComplexity &complexity) {
@@ -197,11 +283,13 @@ EffectiveValue effectiveValue(const EffectiveComplexity &complexity) {
   return counts;
 }
 
-// A main-file location of `loc`, following includes back to the main file.
-std::optional<unsigned> mainOffset(const SourceManager &sm,
+// The location of `loc` in one of the file's inclusions, following includes
+// back to it.
+std::optional<unsigned> fileOffset(const SourceManager &sm,
+                                   llvm::ArrayRef<FileID> inclusions,
                                    SourceLocation loc) {
   loc = sm.getExpansionLoc(loc);
-  while (loc.isValid() && sm.getFileID(loc) != sm.getMainFileID())
+  while (loc.isValid() && !llvm::is_contained(inclusions, sm.getFileID(loc)))
     loc = sm.getIncludeLoc(sm.getFileID(loc));
   if (loc.isInvalid())
     return std::nullopt;
@@ -216,16 +304,17 @@ Position position(llvm::StringRef bytes, unsigned offset) {
           static_cast<uint32_t>(offset - lineStart + 1)};
 }
 
-SourceRange mainRange(const SourceManager &sm, const LangOptions &lang,
-                      llvm::StringRef bytes, const FunctionDecl &fn) {
-  const auto begin = mainOffset(sm, fn.getBeginLoc());
+SourceRange fileRange(const SourceManager &sm, const LangOptions &lang,
+                      llvm::StringRef bytes, llvm::ArrayRef<FileID> inclusions,
+                      const FunctionDecl &fn) {
+  const auto begin = fileOffset(sm, inclusions, fn.getBeginLoc());
   // The last character of the outermost expansion: a definition generated by
   // a macro ends at the invocation's closing parenthesis.
   const auto endLoc = sm.getExpansionRange(fn.getEndLoc()).getEnd();
-  auto end = mainOffset(sm, endLoc);
+  auto end = fileOffset(sm, inclusions, endLoc);
   if (!begin || !end)
-    throw std::logic_error("main-file definition without a main-file range");
-  if (sm.getFileID(endLoc) == sm.getMainFileID())
+    throw std::logic_error("definition without a range in its file");
+  if (llvm::is_contained(inclusions, sm.getFileID(endLoc)))
     if (const auto length = Lexer::MeasureTokenLength(endLoc, sm, lang))
       *end += length - 1;
   return {position(bytes, *begin), position(bytes, *end)};
@@ -235,6 +324,108 @@ bool skipped(const std::vector<Interval> &ranges, std::size_t offset) {
   return std::any_of(ranges.begin(), ranges.end(), [&](const Interval &r) {
     return r.first <= offset && offset < r.second;
   });
+}
+
+bool skippedEverywhere(const Conditionals &conditionals,
+                       llvm::ArrayRef<FileID> inclusions, std::size_t offset) {
+  return std::all_of(inclusions.begin(), inclusions.end(), [&](FileID id) {
+    const auto ranges = conditionals.skipped.find(id);
+    return ranges != conditionals.skipped.end() &&
+           skipped(ranges->second, offset);
+  });
+}
+
+// What one translation unit observed: the AST evidence of every analyzed
+// file and the preprocessing of each inclusion.
+struct Observed {
+  ASTContext &ctx;
+  const AstEvidence &evidence;
+  const Conditionals &conditionals;
+  const Expansions &expansions;
+};
+
+// The E of the functions written in one analyzed file, whose inclusions in
+// the translation unit are `inclusions` (none: the unit read the file but did
+// not enter it, so none of its functions is compiled).
+FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
+                        llvm::ArrayRef<FileID> inclusions) {
+  const auto &sm = observed.ctx.getSourceManager();
+  const auto &functions = file.index().functions;
+  const auto &evidence = observed.evidence;
+  FileEffects result;
+  int64_t unresolved = 0;
+  for (const auto id : inclusions)
+    if (const auto found = observed.expansions.find(id);
+        found != observed.expansions.end())
+      unresolved += found->second;
+  result.unresolvedExpansions = unresolved;
+
+  llvm::DenseMap<const FunctionDecl *, std::size_t> evidenceIndex;
+  std::vector<std::size_t> own;
+  for (std::size_t i = 0; i < evidence.functions.size(); ++i) {
+    const auto at =
+        sm.getExpansionLoc(evidence.functions[i].definition->getLocation());
+    if (llvm::is_contained(inclusions, sm.getFileID(at))) {
+      evidenceIndex.try_emplace(evidence.functions[i].definition, i);
+      own.push_back(i);
+    }
+  }
+  llvm::DenseMap<std::size_t, std::size_t> candidates;
+  llvm::DenseMap<std::size_t, std::size_t> definitionOf;
+  const auto matching = matchDefinitions(
+      observed.ctx, file, inclusions,
+      [&](const FunctionDecl &fn, std::size_t candidate) {
+        const auto found = evidenceIndex.find(&fn);
+        if (found != evidenceIndex.end()) {
+          candidates.try_emplace(candidate, found->second);
+          definitionOf.try_emplace(found->second, candidate);
+        }
+      });
+  if (!inclusions.empty() && !matching.astObserved)
+    throw std::logic_error("definition evidence missing after a clean parse");
+
+  result.source.assign(functions.size(),
+                       {EffectiveUnavailable::UnmatchedFunction, std::nullopt});
+  llvm::DenseSet<std::size_t> paired;
+  for (const auto &pair : matching.pairs) {
+    const auto found = candidates.find(pair.effectiveIndex);
+    if (found == candidates.end())
+      throw std::logic_error("paired definition without E evidence");
+    const auto &fn = evidence.functions[found->second];
+    result.source[pair.sourceIndex] = {effectiveValue(fn.complexity),
+                                       fn.definition->getNameAsString()};
+    paired.insert(found->second);
+  }
+  // ADR-016: an unmatched S function in an arm this profile skipped (in every
+  // inclusion of the file) does not exist in this profile.
+  for (std::size_t i = 0; i < functions.size(); ++i)
+    if (std::holds_alternative<EffectiveUnavailable>(result.source[i].value) &&
+        std::get<EffectiveUnavailable>(result.source[i].value) ==
+            EffectiveUnavailable::UnmatchedFunction &&
+        skippedEverywhere(observed.conditionals, inclusions,
+                          functions[i].anchors.declaration))
+      result.source[i].value = EffectiveUnavailable::NotApplicable;
+  for (const auto i : own) {
+    if (paired.contains(i))
+      continue;
+    const auto &fn = *evidence.functions[i].definition;
+    const auto definition = definitionOf.find(i);
+    if (definition == definitionOf.end())
+      throw std::logic_error("E definition without correspondence evidence");
+    std::optional<WrittenBraces> written;
+    if (const auto &braces = matching.definitions[definition->second].braces) {
+      const auto at = [&](std::size_t offset) {
+        return position(file.bytes(), static_cast<unsigned>(offset));
+      };
+      written = WrittenBraces{at(braces->open), at(braces->close)};
+    }
+    result.effectiveOnly.push_back(
+        {fn.getNameAsString(),
+         fileRange(sm, observed.ctx.getLangOpts(), file.bytes(), inclusions,
+                   fn),
+         written, effectiveValue(evidence.functions[i].complexity)});
+  }
+  return result;
 }
 
 } // namespace
@@ -247,12 +438,23 @@ bool ProfileAnalysis::complete() const {
 ProfileAnalysis analyzeProfile(const ProfileInput &input,
                                const IndexedMain &main) {
   ProfileAnalysis result;
-  const auto &functions = main.index().functions;
+  llvm::sys::fs::UniqueID root;
+  if (llvm::sys::fs::getUniqueID(input.root, root))
+    throw std::runtime_error("cannot identify the root directory");
+  std::map<std::string, ReadHeader> headers;
+  // An error withholds E for the whole translation unit: of the main file and
+  // of every header it read.
   const auto withhold = [&](EffectiveUnavailable reason) {
-    result.source.assign(functions.size(), {reason, std::nullopt});
+    result.source.assign(main.index().functions.size(), {reason, std::nullopt});
+    for (const auto &[path, header] : headers) {
+      const IndexedMain indexed(header.bytes.str());
+      FileEffects effects;
+      effects.source.assign(indexed.index().functions.size(),
+                            {reason, std::nullopt});
+      result.headers.push_back({path, header.sha256, std::move(effects)});
+    }
     return std::move(result);
   };
-
   llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> fs(
       llvm::vfs::createPhysicalFileSystem().release());
   if (fs->setCurrentWorkingDirectory(input.directory))
@@ -296,25 +498,43 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   // Without it no __builtin_* name is known and its use is a frontend error.
   pp.getBuiltinInfo().initializeBuiltins(pp.getIdentifierTable(),
                                          pp.getLangOpts());
-  MainConditionals conditionals;
+  Conditionals conditionals;
   pp.addPPCallbacks(std::make_unique<ConditionalCallbacks>(sm, conditionals));
-  int64_t unresolvedExpansions = 0;
-  pp.addPPCallbacks(
-      std::make_unique<ExpansionCallbacks>(pp, unresolvedExpansions));
+  Inclusions inclusions;
+  pp.addPPCallbacks(std::make_unique<InclusionCallbacks>(sm, inclusions));
+  Expansions expansions;
+  pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(pp, expansions));
   compiler.createASTContext();
   compiler.setASTConsumer(std::make_unique<ASTConsumer>());
   compiler.createSema(TU_Complete, nullptr);
   ParseAST(compiler.getSema());
   pp.EndSourceFile();
   result.dependencies = dependencies(sm);
+  headers = readHeaders(sm, root, entry->getFileEntry());
   if (compiler.getDiagnostics().hasErrorOccurred())
     return withhold(consumer.missingHeader
                         ? EffectiveUnavailable::MissingHeader
                         : EffectiveUnavailable::FrontendError);
 
-  result.unresolvedExpansions = unresolvedExpansions;
+  // The analyzed files: the main file and the headers (ADR-024).
+  const auto mainInclusions = std::vector<FileID>{sm.getMainFileID()};
+  std::vector<const std::vector<FileID> *> analyzed{&mainInclusions};
+  const std::vector<FileID> notEntered;
+  for (const auto &[path, header] : headers) {
+    const auto found = inclusions.find(header.file);
+    analyzed.push_back(found == inclusions.end() ? &notEntered
+                                                 : &found->second);
+  }
+  llvm::DenseSet<FileID> analyzedIds;
+  for (const auto *ids : analyzed)
+    analyzedIds.insert(ids->begin(), ids->end());
+  const auto isAnalyzed = [&](FileID id) { return analyzedIds.contains(id); };
+  FileConditions groups;
+  for (auto &[id, ranges] : conditionals.groups)
+    if (isAnalyzed(id))
+      groups.emplace(id, ranges);
   auto &ctx = compiler.getASTContext();
-  auto evidence = collectAstEvidence(ctx, std::move(conditionals.groups));
+  const auto evidence = collectAstEvidence(ctx, isAnalyzed, std::move(groups));
   for (const auto loc : evidence.unresolved) {
     ProfileDiagnostic diagnostic{
         ProfileDiagnosticCode::UnresolvedOrigin, false,
@@ -323,61 +543,14 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     locate(sm, loc, diagnostic);
     result.diagnostics.push_back(std::move(diagnostic));
   }
-
-  llvm::DenseMap<const FunctionDecl *, std::size_t> observed;
-  for (std::size_t i = 0; i < evidence.functions.size(); ++i)
-    observed.try_emplace(evidence.functions[i].definition, i);
-  llvm::DenseMap<std::size_t, std::size_t> candidates;
-  llvm::DenseMap<std::size_t, std::size_t> definitionOf;
-  const auto matching = matchDefinitions(
-      ctx, main, [&](const FunctionDecl &fn, std::size_t candidate) {
-        const auto found = observed.find(&fn);
-        if (found != observed.end()) {
-          candidates.try_emplace(candidate, found->second);
-          definitionOf.try_emplace(found->second, candidate);
-        }
-      });
-  if (!matching.astObserved)
-    throw std::logic_error("definition evidence missing after a clean parse");
-
-  result.source.assign(functions.size(),
-                       {EffectiveUnavailable::UnmatchedFunction, std::nullopt});
-  std::vector<bool> paired(evidence.functions.size(), false);
-  for (const auto &pair : matching.pairs) {
-    const auto found = candidates.find(pair.effectiveIndex);
-    if (found == candidates.end())
-      throw std::logic_error("paired definition without E evidence");
-    const auto &fn = evidence.functions[found->second];
-    result.source[pair.sourceIndex] = {effectiveValue(fn.complexity),
-                                       fn.definition->getNameAsString()};
-    paired[found->second] = true;
-  }
-  // ADR-016: an unmatched S function in an arm this profile skipped does not
-  // exist in this profile.
-  for (std::size_t i = 0; i < functions.size(); ++i)
-    if (std::holds_alternative<EffectiveUnavailable>(result.source[i].value) &&
-        std::get<EffectiveUnavailable>(result.source[i].value) ==
-            EffectiveUnavailable::UnmatchedFunction &&
-        skipped(conditionals.skipped, functions[i].anchors.declaration))
-      result.source[i].value = EffectiveUnavailable::NotApplicable;
-  for (std::size_t i = 0; i < evidence.functions.size(); ++i) {
-    if (paired[i])
-      continue;
-    const auto &fn = *evidence.functions[i].definition;
-    const auto definition = definitionOf.find(i);
-    if (definition == definitionOf.end())
-      throw std::logic_error("E definition without correspondence evidence");
-    std::optional<WrittenBraces> written;
-    if (const auto &braces = matching.definitions[definition->second].braces) {
-      const auto at = [&](std::size_t offset) {
-        return position(main.bytes(), static_cast<unsigned>(offset));
-      };
-      written = WrittenBraces{at(braces->open), at(braces->close)};
-    }
-    result.effectiveOnly.push_back(
-        {fn.getNameAsString(),
-         mainRange(sm, ctx.getLangOpts(), main.bytes(), fn), written,
-         effectiveValue(evidence.functions[i].complexity)});
+  const Observed observed{ctx, evidence, conditionals, expansions};
+  static_cast<FileEffects &>(result) =
+      fileEffects(observed, main, mainInclusions);
+  std::size_t next = 1;
+  for (const auto &[path, header] : headers) {
+    const IndexedMain indexed(header.bytes.str());
+    result.headers.push_back(
+        {path, header.sha256, fileEffects(observed, indexed, *analyzed[next++])});
   }
   return result;
 }

@@ -454,6 +454,7 @@ fn profile_effective_complexity_golden() {
                 } else {
                     vec![]
                 },
+                root: dir.clone(),
             })
             .unwrap();
         assert_eq!(

@@ -51,7 +51,11 @@
         },
         "request_version": {
           "type": "integer",
-          "const": 5
+          "const": 6
+        },
+        "root": {
+          "description": "Absolute; the files the unit reads below it are its headers (ADR-024).",
+          "type": "string"
         },
         "system_include": {
           "description": "Absolute directories searched as `-isystem` after the command's own.",
@@ -68,7 +72,8 @@
         "path",
         "directory",
         "arguments",
-        "system_include"
+        "system_include",
+        "root"
       ]
     }
   ]

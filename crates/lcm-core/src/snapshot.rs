@@ -30,7 +30,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 9;
+    pub const SCHEMA_VERSION: u32 = 10;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -72,12 +72,16 @@ pub struct FileSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct FileProfile {
     pub build_profile_id: String,
-    /// `not_analyzed`はこのファイルがその構成のデータベースにないこと。
+    /// `not_analyzed`は、このファイルがその構成で解析する翻訳単位でも、その翻訳単位が読んだ
+    /// ファイルでもないこと（ADR-016、ADR-024）。
     pub analysis_status: AnalysisStatus,
-    /// 圧縮JSON配列としたargvのSHA-256（`sha256:<hex>`）。データベースにエントリがなければnull。
+    /// 圧縮JSON配列としたargvのSHA-256（`sha256:<hex>`）。翻訳単位でなければnull。
     pub command_hash: Option<String>,
-    /// Clangが読んだ全ファイルの（パス、SHA-256）から作るSHA-256（`sha256:<hex>`）。エントリがなければnull。
+    /// Clangが読んだ全ファイルの（パス、SHA-256）から作るSHA-256（`sha256:<hex>`）。翻訳単位でなければnull。
     pub dependency_hash: Option<String>,
+    /// ADR-024: この構成でこのファイルを読んだ翻訳単位（ルートからの相対パス、解析順）。
+    /// 翻訳単位自身のエントリと、どの翻訳単位も読まなかった構成ではnull。
+    pub translation_units: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -176,6 +180,8 @@ pub enum UnavailableReason {
     MissingExternalEvidence,
     ToolNotInstalled,
     NotApplicable,
+    // ADR-024: ヘッダーの値が、それを読んだ翻訳単位によって違う。
+    TranslationUnitDependent,
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと

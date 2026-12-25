@@ -2,6 +2,7 @@
 //! `lcm.toml.example` are accepted; an unknown key or a value of another type
 //! is `invalid_config`, never skipped.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -76,19 +77,31 @@ fn wildcard(pattern: &str, text: &str) -> bool {
 /// Counts the files a configuration's `exclude` leaves out (ADR-023).
 pub(crate) struct Excluder<'a> {
     globs: &'a [Glob],
-    pub(crate) excluded: u64,
+    /// The paths excluded so far: a file is counted once however often it is
+    /// met (an input file the units also read, ADR-024).
+    excluded: BTreeSet<String>,
 }
 
 impl<'a> Excluder<'a> {
     pub(crate) fn new(globs: &'a [Glob]) -> Self {
-        Self { globs, excluded: 0 }
+        Self {
+            globs,
+            excluded: BTreeSet::new(),
+        }
     }
 
     /// Whether `relative` (a root-relative POSIX path) is excluded; counted.
     pub(crate) fn excludes(&mut self, relative: &str) -> bool {
         let excluded = self.globs.iter().any(|glob| glob.matches(relative));
-        self.excluded += u64::from(excluded);
+        if excluded {
+            self.excluded.insert(relative.to_owned());
+        }
         excluded
+    }
+
+    /// How many distinct files were excluded.
+    pub(crate) fn count(&self) -> u64 {
+        self.excluded.len() as u64
     }
 }
 

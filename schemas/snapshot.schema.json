@@ -36,7 +36,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 9
+      "const": 10
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -100,32 +100,43 @@
       "type": "object",
       "properties": {
         "analysis_status": {
-          "description": "`not_analyzed`はこのファイルがその構成のデータベースにないこと。",
+          "description": "`not_analyzed`は、このファイルがその構成で解析する翻訳単位でも、その翻訳単位が読んだ\nファイルでもないこと（ADR-016、ADR-024）。",
           "$ref": "#/$defs/AnalysisStatus"
         },
         "build_profile_id": {
           "type": "string"
         },
         "command_hash": {
-          "description": "圧縮JSON配列としたargvのSHA-256（`sha256:<hex>`）。データベースにエントリがなければnull。",
+          "description": "圧縮JSON配列としたargvのSHA-256（`sha256:<hex>`）。翻訳単位でなければnull。",
           "type": [
             "string",
             "null"
           ]
         },
         "dependency_hash": {
-          "description": "Clangが読んだ全ファイルの（パス、SHA-256）から作るSHA-256（`sha256:<hex>`）。エントリがなければnull。",
+          "description": "Clangが読んだ全ファイルの（パス、SHA-256）から作るSHA-256（`sha256:<hex>`）。翻訳単位でなければnull。",
           "type": [
             "string",
             "null"
           ]
+        },
+        "translation_units": {
+          "description": "ADR-024: この構成でこのファイルを読んだ翻訳単位（ルートからの相対パス、解析順）。\n翻訳単位自身のエントリと、どの翻訳単位も読まなかった構成ではnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
         "build_profile_id",
         "analysis_status",
         "command_hash",
-        "dependency_hash"
+        "dependency_hash",
+        "translation_units"
       ]
     },
     "FileSnapshot": {
@@ -407,7 +418,8 @@
         "analysis_limit_exceeded",
         "missing_external_evidence",
         "tool_not_installed",
-        "not_applicable"
+        "not_applicable",
+        "translation_unit_dependent"
       ]
     }
   }

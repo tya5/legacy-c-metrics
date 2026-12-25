@@ -19,6 +19,9 @@ pub struct ProfileRequest {
     /// `--system-include` directories (absolute), searched after the
     /// command's own include directories.
     pub system_include: Vec<PathBuf>,
+    /// The analysis root (absolute): the files the unit reads below it, other
+    /// than its main file, are its headers (ADR-024).
+    pub root: PathBuf,
 }
 
 /// Engine result for a profile request: S/P exactly as for source-only
@@ -37,6 +40,9 @@ pub struct ProfileResult {
     pub diagnostics: Vec<ProfileDiagnostic>,
     /// Every file Clang read, sorted by path (input of `dependency_hash`).
     pub dependencies: Vec<ProfileDependency>,
+    /// The files read below the root other than the main file, sorted by
+    /// path (ADR-024).
+    pub headers: Vec<HeaderEffects>,
     /// One entry per source function of the result, in the same order.
     pub functions: Vec<SourceEffect>,
     /// E functions with no source function counterpart.
@@ -44,6 +50,24 @@ pub struct ProfileResult {
     /// M_UNRESOLVED_EXPANSION_COUNT: macro expansions in the main file whose
     /// expansion range Clang cannot map back to a file location. `None` when
     /// an error withheld E.
+    pub unresolved_expansion_count: Option<i64>,
+}
+
+/// ADR-024: the E of the functions written in one header the unit read, as
+/// for the main file. Positions are in the header.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeaderEffects {
+    /// Absolute real path (symlinks resolved), native separators.
+    pub path: String,
+    /// `sha256:<hex>` of the bytes Clang read.
+    pub sha256: String,
+    /// One entry per source function of the header's S index (computed from
+    /// these bytes), in the same order.
+    pub functions: Vec<SourceEffect>,
+    pub effective_only: Vec<EffectiveOnlyFunction>,
+    /// M_UNRESOLVED_EXPANSION_COUNT of the expansions while the header was
+    /// lexed; `None` when an error withheld E.
     pub unresolved_expansion_count: Option<i64>,
 }
 
@@ -156,9 +180,10 @@ pub enum EffectiveUnavailableReason {
 #[serde(deny_unknown_fields)]
 pub struct EffectiveOnlyFunction {
     pub name: String,
-    /// Main-file range of the definition (its macro invocation if generated).
+    /// Range of the definition in its file (its macro invocation if
+    /// generated).
     pub source_range: SourceRange,
-    /// Where the body braces are written in the main file; `None` when either
+    /// Where the body braces are written in the file; `None` when either
     /// comes from a macro expansion (ADR-022).
     pub braces: Option<WrittenBraces>,
     pub effective: EffectiveMeasurement,

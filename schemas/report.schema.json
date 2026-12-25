@@ -225,7 +225,8 @@
         "analysis_limit_exceeded",
         "missing_external_evidence",
         "tool_not_installed",
-        "not_applicable"
+        "not_applicable",
+        "translation_unit_dependent"
       ]
     },
     "WorstProfile": {

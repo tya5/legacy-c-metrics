@@ -3,6 +3,8 @@
 
 #include "function_correspondence/correspondence.h"
 
+#include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 namespace clang {
@@ -17,7 +19,7 @@ struct OwnedEffectiveDefinition {
 };
 
 struct ProfileCorrespondence {
-  // False means that the main buffer was not available. An observed, valid
+  // False means that the file's buffer was not available. An observed, valid
   // TU may instead have zero definitions or zero pairs.
   bool astObserved = false;
   std::vector<OwnedEffectiveDefinition> definitions;
@@ -29,9 +31,13 @@ struct ProfileCorrespondence {
 using DefinitionObserver =
     llvm::function_ref<void(const clang::FunctionDecl &, std::size_t)>;
 
-// Pair the main file's E definitions with the S index (ADR-016, ADR-022).
+// Pair the E definitions written in one file with its S index (ADR-016,
+// ADR-022, ADR-024). `inclusions` are the file's inclusions in the
+// translation unit (the main file: its main FileID); a definition belongs to
+// the file when its name is expanded in one of them.
 ProfileCorrespondence matchDefinitions(clang::ASTContext &ctx,
                                        const IndexedMain &source,
+                                       llvm::ArrayRef<clang::FileID> inclusions,
                                        DefinitionObserver observe = nullptr);
 
 } // namespace lcm

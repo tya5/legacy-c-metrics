@@ -17,8 +17,8 @@ mod profile;
 pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
-const PROFILE_REQUEST_VERSION: u32 = 5;
-const RESULT_VERSION: u32 = 15;
+const PROFILE_REQUEST_VERSION: u32 = 6;
+const RESULT_VERSION: u32 = 16;
 
 #[repr(C)]
 struct LcmStatus {
@@ -67,6 +67,8 @@ enum EngineRequest {
         arguments: Vec<String>,
         /// Absolute directories searched as `-isystem` after the command's own.
         system_include: Vec<String>,
+        /// Absolute; the files the unit reads below it are its headers (ADR-024).
+        root: String,
     },
 }
 
@@ -208,6 +210,7 @@ impl Engine {
                     .iter()
                     .map(|dir| utf8(dir))
                     .collect::<Result<_, _>>()?,
+                root: utf8(&request.root)?,
             },
             Self::call_abi,
         )?;
@@ -215,6 +218,11 @@ impl Engine {
         if profile.functions.len() != source.functions.len() {
             return Err(BridgeError::InvalidResult(
                 "profile entries do not align with the source functions".into(),
+            ));
+        }
+        if !profile.headers.is_sorted_by(|a, b| a.path < b.path) {
+            return Err(BridgeError::InvalidResult(
+                "profile headers are not sorted by path".into(),
             ));
         }
         Ok(ProfileAnalysis { source, profile })
@@ -352,6 +360,7 @@ mod tests {
                     "directory",
                     "arguments",
                     "system_include",
+                    "root",
                 ][..],
             ),
         ] {
@@ -388,6 +397,7 @@ mod tests {
             directory: utf8(&fixtures).unwrap(),
             arguments: vec!["clang".into(), "-c".into(), "update.c".into()],
             system_include: vec![],
+            root: utf8(&fixtures).unwrap(),
         })
         .unwrap();
         for valid in [&source, &profile] {
@@ -405,6 +415,7 @@ mod tests {
             (&profile, "arguments", json!([])),
             (&profile, "directory", json!("relative")),
             (&profile, "system_include", json!(["relative"])),
+            (&profile, "root", json!("relative")),
         ] {
             let mut request = valid.clone();
             request[key] = value;

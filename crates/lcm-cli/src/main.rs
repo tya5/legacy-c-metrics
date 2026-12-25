@@ -3,6 +3,7 @@ mod compile_commands;
 mod completeness;
 mod config;
 mod failure;
+mod headers;
 mod ordered_output;
 mod pending;
 mod profile_stats;
@@ -303,7 +304,7 @@ fn analyze_source_list(
 ) -> Result<ExitCode, Failure> {
     let mut excluder = config::Excluder::new(config.map_or(&[][..], |c| c.exclude.as_slice()));
     let jobs = source_list::prepare(root, list, &mut excluder)?;
-    let excluded = excluder.excluded;
+    let excluded = excluder.count();
     if jobs.is_empty() {
         return Err(analyze::no_files_left(excluded).into());
     }

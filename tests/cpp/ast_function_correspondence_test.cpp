@@ -41,7 +41,8 @@ ProfileAnalysis run(const std::filesystem::path &file, const IndexedMain &main,
        file.parent_path().string(),
        {"clang", "--target=x86_64-unknown-linux-gnu",
         enabled ? "-DENABLE=1" : "-DENABLE=0", "-c", file.string()},
-       {}},
+       {},
+       file.parent_path().string()},
       main);
 }
 

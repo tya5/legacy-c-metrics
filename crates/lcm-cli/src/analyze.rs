@@ -21,6 +21,7 @@ use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
 use crate::config::Excluder;
 use crate::failure::Failure;
+use crate::headers::{self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, Verdict};
 use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
@@ -75,13 +76,17 @@ fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> 
     }
 }
 
-/// Diagnostics about one function across the build profiles.
+/// Diagnostics about one function (or file) across the build profiles or
+/// translation units.
 #[derive(Serialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum FunctionCode {
     /// ADR-022: the profiles that compile the function give it different Clang
     /// names.
     InconsistentEffectiveName,
+    /// ADR-024: the translation units of a profile that read a header give one
+    /// of its values differently.
+    TranslationUnitDependent,
 }
 
 /// `ProfileDiagnosticCode` as serialized in the envelope.
@@ -114,7 +119,8 @@ pub(crate) struct Destination<'a> {
     pub(crate) require_complete: bool,
     /// The configuration file used, if any.
     pub(crate) config: Option<&'a ConfigSnapshot>,
-    /// Files its `exclude` left out of the input.
+    /// Files its `exclude` left out of the input; those it leaves out of the
+    /// files the analysis adds (ADR-024) are counted by the analysis.
     pub(crate) excluded_file_count: u64,
 }
 
@@ -159,10 +165,10 @@ pub fn run(
         })
         .collect::<Vec<_>>();
     if files.is_empty() {
-        return Err(no_files_left(excluder.excluded).into());
+        return Err(no_files_left(excluder.count()).into());
     }
     let destination = Destination {
-        excluded_file_count: excluder.excluded,
+        excluded_file_count: excluder.count(),
         ..destination
     };
 
@@ -191,7 +197,7 @@ pub fn run(
             Ok((absolute, relative))
         })
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
-    run_jobs(jobs.into_iter(), input, Some(&root), destination)
+    run_jobs(jobs.into_iter(), input, Some(&root), destination, excluder)
 }
 
 /// `file` relative to the root, by its lexically normalized absolute path (no
@@ -227,6 +233,7 @@ pub(crate) fn run_jobs(
     input: &Input,
     root: Option<&Path>,
     destination: Destination,
+    excluder: Excluder,
 ) -> Result<Stored, Failure> {
     let writer = SnapshotWriter::open(destination.db)
         .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
@@ -237,7 +244,7 @@ pub(crate) fn run_jobs(
         destination,
         writer,
         &Pending::new(PENDING_RESULTS),
-        |absolute, relative| analyze_file(&engine, absolute, relative, input, root),
+        Analyzer::new(&engine, input, root, excluder),
     )
 }
 
@@ -245,7 +252,13 @@ pub(super) fn run_list_jobs(
     jobs: impl Iterator<Item = (PathBuf, String)>,
     destination: Destination,
 ) -> Result<Stored, Failure> {
-    run_jobs(jobs, &Input::default(), None, destination)
+    run_jobs(
+        jobs,
+        &Input::default(),
+        None,
+        destination,
+        Excluder::new(&[]),
+    )
 }
 
 /// How many analyzed results may wait for the storage thread. Analysis stops
@@ -300,7 +313,6 @@ impl<'a> Storing<'a> {
                 &tool_info(result.clang_version),
                 &self.profiles,
                 self.destination.config,
-                self.destination.excluded_file_count,
             )?;
             self.started = true;
         }
@@ -309,20 +321,66 @@ impl<'a> Storing<'a> {
             .write_file(ordinal, &result.file, &result.diagnostics)
     }
 
-    /// Publish the stored results, unless `--require-complete` is not met.
-    /// Dropping `self` instead publishes nothing.
-    pub(crate) fn publish(self) -> Result<Stored, Failure> {
+    /// Publish the stored results, with `added_excluded` more files left out
+    /// by `exclude`, unless `--require-complete` is not met. Dropping `self`
+    /// instead publishes nothing.
+    pub(crate) fn publish(self, added_excluded: u64) -> Result<Stored, Failure> {
         if self.destination.require_complete && !self.completeness.is_complete() {
             return Err(Failure::incomplete(&self.completeness));
         }
         let snapshot = self
             .writer
-            .publish()
+            .publish(self.destination.excluded_file_count + added_excluded)
             .map_err(|err| storage_failure(self.destination, "store the snapshot", &err))?;
         Ok(Stored {
             snapshot,
             completeness: self.completeness,
         })
+    }
+}
+
+/// The analysis side of the pipeline.
+pub(crate) trait Analysis {
+    /// The result of the `ordinal`th job, or `None` when it must wait until
+    /// every job has been analyzed.
+    fn analyze(
+        &mut self,
+        ordinal: usize,
+        absolute: &Path,
+        relative: String,
+    ) -> Result<Option<FileResult>, AnalyzeError>;
+
+    /// After the `jobs` jobs: hand the results that waited, and those of files
+    /// the jobs added, to `store` with their positions (`false`: stop). Gives
+    /// how many files the jobs added that `exclude` left out.
+    fn finish(
+        self,
+        jobs: usize,
+        store: &mut dyn FnMut(usize, FileResult) -> bool,
+    ) -> Result<u64, AnalyzeError>;
+}
+
+/// An analysis of each job on its own.
+#[cfg(test)]
+pub(crate) struct EachFile<F>(pub(crate) F);
+
+#[cfg(test)]
+impl<F: FnMut(&Path, String) -> Result<FileResult, AnalyzeError>> Analysis for EachFile<F> {
+    fn analyze(
+        &mut self,
+        _: usize,
+        absolute: &Path,
+        relative: String,
+    ) -> Result<Option<FileResult>, AnalyzeError> {
+        (self.0)(absolute, relative).map(Some)
+    }
+
+    fn finish(
+        self,
+        _: usize,
+        _: &mut dyn FnMut(usize, FileResult) -> bool,
+    ) -> Result<u64, AnalyzeError> {
+        Ok(0)
     }
 }
 
@@ -336,30 +394,35 @@ pub(crate) fn run_jobs_with(
     destination: Destination,
     writer: SnapshotWriter,
     pending: &Pending<Arrived>,
-    analyze: impl Fn(&Path, String) -> Result<FileResult, AnalyzeError>,
+    mut analysis: impl Analysis,
 ) -> Result<Stored, Failure> {
     let mut storing = Storing::new(destination, profiles, writer);
     let (produced, stored) = pipelined(
         pending,
         |arrived| storing.store(arrived),
-        |pending| -> Result<(), AnalyzeError> {
+        |pending| -> Result<u64, AnalyzeError> {
+            let mut count = 0;
             for (ordinal, (absolute, relative)) in jobs.enumerate() {
-                let result = analyze(&absolute, relative)?;
-                if pending.push(Arrived { ordinal, result }).is_err() {
+                count = ordinal + 1;
+                if let Some(result) = analysis.analyze(ordinal, &absolute, relative)?
+                    && pending.push(Arrived { ordinal, result }).is_err()
+                {
                     // The storage thread failed; its error is reported.
-                    break;
+                    return Ok(0);
                 }
             }
-            Ok(())
+            analysis.finish(count, &mut |ordinal, result| {
+                pending.push(Arrived { ordinal, result }).is_ok()
+            })
         },
     );
     // A storage failure came from a result before any analysis failure.
     if let Err(err) = stored {
         return Err(storage_failure(destination, "store the snapshot", &err));
     }
-    produced?;
+    let added_excluded = produced?;
     // Both input adapters require a nonempty plan.
-    storing.publish()
+    storing.publish(added_excluded)
 }
 
 /// A failure of the database that holds the result: `--db`'s file, or the
@@ -372,64 +435,291 @@ pub(crate) fn storage_failure(
     Failure::storage_at(destination.db, action, err)
 }
 
-/// One profile's outcome for one file: the database's entry and the engine's
-/// result, or none when the database has no entry for the file.
-struct ProfileRun<'a> {
-    id: &'a str,
-    analyzed: Option<(&'a Entry, ProfileResult)>,
+/// How one profile built one file (ADR-016, ADR-024).
+enum Built<'a> {
+    /// The file is not an analyzed translation unit of the profile, and none
+    /// read it.
+    Missing,
+    /// The file is an analyzed translation unit of the profile.
+    Unit {
+        entry: &'a Entry,
+        profile: ProfileResult,
+    },
+    /// Analyzed translation units of the profile read the file.
+    Header(HeaderProfile),
 }
 
-/// S/P come from one engine call per file, never per profile: from the first
-/// profile with an entry, or from a source-only call when there is none.
-pub(crate) fn analyze_file(
+/// One profile's outcome for one file.
+struct ProfileRun<'a> {
+    id: &'a str,
+    built: Built<'a>,
+}
+
+/// An input file whose result waits until every job has been analyzed: a
+/// profile has no entry for it, so the units of that profile may read it
+/// (ADR-024). Its units in the other profiles are already analyzed.
+struct Waiting<'a> {
+    ordinal: usize,
+    absolute: PathBuf,
+    relative: String,
+    /// The file's S/P and its entries' results, when it has an entry.
+    analyzed: Option<Analyzed<'a>>,
+}
+
+/// Each profile's entry for a file and the engine's result, if it has one.
+type Units<'a> = Vec<Option<(&'a Entry, ProfileResult)>>;
+/// A file's S/P with its units.
+type Analyzed<'a> = (SourceOnlyResult, Units<'a>);
+
+/// The analysis of the jobs with the input's build profiles. S/P come from one
+/// engine call per file, never per profile: from the first profile with an
+/// entry, or from a source-only call when there is none.
+pub(crate) struct Analyzer<'a> {
+    engine: &'a Engine,
+    input: &'a Input,
+    root: Option<&'a Path>,
+    headers: Headers,
+    /// The configuration's `exclude`, holding the input files it left out.
+    excluder: Excluder<'a>,
+    /// The root-relative paths of the jobs.
+    jobs: BTreeSet<String>,
+    waiting: Vec<Waiting<'a>>,
+}
+
+impl<'a> Analyzer<'a> {
+    pub(crate) fn new(
+        engine: &'a Engine,
+        input: &'a Input,
+        root: Option<&'a Path>,
+        excluder: Excluder<'a>,
+    ) -> Self {
+        Self {
+            engine,
+            input,
+            root,
+            headers: Headers::new(input.profiles.len()),
+            excluder,
+            jobs: BTreeSet::new(),
+            waiting: Vec::new(),
+        }
+    }
+
+    /// The results of the file's entries; their units' header observations
+    /// are merged here.
+    fn units(
+        &mut self,
+        ordinal: usize,
+        absolute: &Path,
+        relative: &str,
+    ) -> Result<Option<Analyzed<'a>>, AnalyzeError> {
+        let fail =
+            |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
+        let mut source: Option<SourceOnlyResult> = None;
+        let mut units = Vec::with_capacity(self.input.profiles.len());
+        for (index, profile) in self.input.profiles.iter().enumerate() {
+            let Some(entry) = profile.entry_for(absolute) else {
+                units.push(None);
+                continue;
+            };
+            let root = self
+                .root
+                .expect("an analysis with build profiles has a root");
+            let mut analysis = self
+                .engine
+                .analyze_profile(&ProfileRequest {
+                    path: entry.file.clone(),
+                    directory: entry.directory.clone(),
+                    arguments: entry.arguments.clone(),
+                    system_include: profile.system_includes.clone(),
+                    root: root.to_path_buf(),
+                })
+                .map_err(|err| fail(&err))?;
+            match &source {
+                None => source = Some(analysis.source),
+                Some(first) if *first == analysis.source => {}
+                Some(_) => {
+                    return Err(fail(
+                        &"profiles disagree on the file's S/P (the engine must not depend on the profile)",
+                    ));
+                }
+            }
+            let headers = std::mem::take(&mut analysis.profile.headers);
+            let unit = headers::Unit {
+                ordinal,
+                path: relative,
+                status: analysis.profile.status,
+                withheld: withheld(&analysis.profile)?,
+            };
+            self.headers.observe(root, index, &unit, headers)?;
+            units.push(Some((entry, analysis.profile)));
+        }
+        Ok(source.map(|source| (source, units)))
+    }
+
+    /// The file's S/P from a source-only call; when units read the file, the
+    /// bytes must be the ones they read.
+    fn source_only(
+        &self,
+        absolute: &Path,
+        relative: &str,
+        read: Option<&str>,
+    ) -> Result<SourceOnlyResult, AnalyzeError> {
+        let source = self
+            .engine
+            .analyze_source_only(absolute)
+            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
+        if read.is_some_and(|sha256| sha256 != source.input_hash) {
+            return Err(AnalyzeError::Analysis(format!(
+                "{relative} changed during the analysis"
+            )));
+        }
+        Ok(source)
+    }
+
+    fn project(
+        &self,
+        relative: String,
+        source: SourceOnlyResult,
+        runs: Vec<ProfileRun>,
+    ) -> Result<FileResult, AnalyzeError> {
+        let clang_version = source.clang_version.clone();
+        let (file, diagnostics) =
+            project_source_with(relative, source, runs, self.root, self.input.profile_stats)?;
+        Ok(FileResult {
+            file,
+            diagnostics,
+            clang_version,
+        })
+    }
+
+    /// Each profile's role for a file that is not a unit in every profile:
+    /// its unit, the observations of the units that read it, or neither.
+    fn runs(&self, units: Units<'a>, read: Option<HeaderUse>) -> Vec<ProfileRun<'a>> {
+        let mut read = read.map_or_else(
+            || (0..self.input.profiles.len()).map(|_| None).collect(),
+            |header| header.profiles,
+        );
+        self.input
+            .profiles
+            .iter()
+            .zip(units)
+            .zip(read.drain(..))
+            .map(|((profile, unit), header)| ProfileRun {
+                id: &profile.id,
+                built: match (unit, header) {
+                    (Some((entry, profile)), _) => Built::Unit { entry, profile },
+                    (None, Some(header)) => Built::Header(header),
+                    (None, None) => Built::Missing,
+                },
+            })
+            .collect()
+    }
+}
+
+impl Analysis for Analyzer<'_> {
+    fn analyze(
+        &mut self,
+        ordinal: usize,
+        absolute: &Path,
+        relative: String,
+    ) -> Result<Option<FileResult>, AnalyzeError> {
+        self.jobs.insert(relative.clone());
+        let analyzed = self.units(ordinal, absolute, &relative)?;
+        let units_everywhere = analyzed
+            .as_ref()
+            .is_some_and(|(_, units)| units.iter().all(Option::is_some));
+        if !self.input.profiles.is_empty() && !units_everywhere {
+            self.waiting.push(Waiting {
+                ordinal,
+                absolute: absolute.to_path_buf(),
+                relative,
+                analyzed,
+            });
+            return Ok(None);
+        }
+        match analyzed {
+            Some((source, units)) => {
+                let runs = self.runs(units, None);
+                self.project(relative, source, runs).map(Some)
+            }
+            None => analyze_source(self.engine, absolute, relative).map(Some),
+        }
+    }
+
+    /// The waiting input files in input order, then the files the units read
+    /// that are neither jobs nor excluded, by path, after the jobs (ADR-024).
+    fn finish(
+        mut self,
+        jobs: usize,
+        store: &mut dyn FnMut(usize, FileResult) -> bool,
+    ) -> Result<u64, AnalyzeError> {
+        let mut headers = std::mem::replace(&mut self.headers, Headers::new(0));
+        for waiting in std::mem::take(&mut self.waiting) {
+            let read = headers.take(&waiting.relative);
+            let (source, units) = match waiting.analyzed {
+                Some((source, units)) => (source, units),
+                None => (
+                    self.source_only(
+                        &waiting.absolute,
+                        &waiting.relative,
+                        read.as_ref().map(|header| header.sha256.as_str()),
+                    )?,
+                    (0..self.input.profiles.len()).map(|_| None).collect(),
+                ),
+            };
+            if let Some(header) = &read
+                && header.sha256 != source.input_hash
+            {
+                return Err(AnalyzeError::Analysis(format!(
+                    "{} changed during the analysis",
+                    waiting.relative
+                )));
+            }
+            let runs = self.runs(units, read);
+            let result = self.project(waiting.relative, source, runs)?;
+            if !store(waiting.ordinal, result) {
+                return Ok(0);
+            }
+        }
+        // A job that is a unit in every profile keeps its own E.
+        for job in &self.jobs {
+            headers.take(job);
+        }
+        let root = match self.root {
+            Some(root) => root,
+            None => return Ok(0),
+        };
+        let input_excluded = self.excluder.count();
+        let added = headers
+            .into_files()
+            .filter(|(relative, _)| !self.excluder.excludes(relative))
+            .collect::<Vec<_>>();
+        let added_excluded = self.excluder.count() - input_excluded;
+        for (ordinal, (relative, header)) in (jobs..).zip(added) {
+            let source =
+                self.source_only(&root.join(&relative), &relative, Some(&header.sha256))?;
+            let units = (0..self.input.profiles.len()).map(|_| None).collect();
+            let runs = self.runs(units, Some(header));
+            let result = self.project(relative, source, runs)?;
+            if !store(ordinal, result) {
+                return Ok(added_excluded);
+            }
+        }
+        Ok(added_excluded)
+    }
+}
+
+/// A file's result without build profiles (source-only analysis).
+pub(crate) fn analyze_source(
     engine: &Engine,
     absolute: &Path,
     relative: String,
-    input: &Input,
-    root: Option<&Path>,
 ) -> Result<FileResult, AnalyzeError> {
-    let fail = |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
-    let mut source: Option<SourceOnlyResult> = None;
-    let mut runs = Vec::with_capacity(input.profiles.len());
-    for profile in &input.profiles {
-        let Some(entry) = profile.entry_for(absolute) else {
-            runs.push(ProfileRun {
-                id: &profile.id,
-                analyzed: None,
-            });
-            continue;
-        };
-        let analysis = engine
-            .analyze_profile(&ProfileRequest {
-                path: entry.file.clone(),
-                directory: entry.directory.clone(),
-                arguments: entry.arguments.clone(),
-                system_include: profile.system_includes.clone(),
-            })
-            .map_err(|err| fail(&err))?;
-        match &source {
-            None => source = Some(analysis.source),
-            Some(first) if *first == analysis.source => {}
-            Some(_) => {
-                return Err(fail(
-                    &"profiles disagree on the file's S/P (the engine must not depend on the profile)",
-                ));
-            }
-        }
-        runs.push(ProfileRun {
-            id: &profile.id,
-            analyzed: Some((entry, analysis.profile)),
-        });
-    }
-    let source = match source {
-        Some(source) => source,
-        None => engine
-            .analyze_source_only(absolute)
-            .map_err(|err| fail(&err))?,
-    };
+    let source = engine
+        .analyze_source_only(absolute)
+        .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics) =
-        project_source_with(relative, source, runs, root, input.profile_stats)?;
+    let (file, diagnostics) = project_source_with(relative, source, Vec::new(), None, false)?;
     Ok(FileResult {
         file,
         diagnostics,
@@ -482,6 +772,7 @@ fn project_source_with(
     let mut function_loc = Vec::new();
     let mut s_complexity = Vec::new();
     let mut name_diagnostics = Vec::new();
+    let mut dependent_diagnostics = Vec::new();
     let functions = result
         .functions
         .into_iter()
@@ -545,16 +836,31 @@ fn project_source_with(
                 .collect::<Result<Vec<_>, _>>()?;
             let mut names = Vec::new();
             for run in &runs {
-                let effect = run.analyzed.as_ref().map(|(_, p)| &p.functions[index]);
-                if let Some(name) = effect.and_then(|e| e.name.as_deref()) {
-                    names.push((run.id, name));
-                }
-                values.extend(effective_values(
-                    &id,
-                    run.id,
-                    effect.map(|e| &e.effective),
-                    Some(&s_measurement),
-                )?);
+                let effect = match &run.built {
+                    Built::Missing => Effect::Missing,
+                    Built::Unit { profile, .. } => {
+                        let effect = &profile.functions[index];
+                        if let Some(name) = effect.name.as_deref() {
+                            names.push((run.id, name));
+                        }
+                        Effect::Measured(effect.effective.clone())
+                    }
+                    Built::Header(header) => {
+                        let function = &header.functions[index];
+                        names.extend(function.names.iter().map(|name| (run.id, name.as_str())));
+                        agreed(
+                            &function.effective,
+                            None,
+                            &mut dependent_diagnostics,
+                            || Dependent {
+                                path: &relative,
+                                profile_id: run.id,
+                                source_range: Some(range),
+                            },
+                        )
+                    }
+                };
+                values.extend(effective_values(&id, run.id, effect, Some(&s_measurement))?);
             }
             if profile_stats {
                 push_profile_statistics(&mut values, &id)?;
@@ -625,7 +931,11 @@ fn project_source_with(
         )?);
     }
     for run in &runs {
-        values.push(unresolved_expansion_count(run, &file_entity)?);
+        values.push(unresolved_expansion_count(
+            run,
+            &file_entity,
+            &mut dependent_diagnostics,
+        )?);
     }
     let mut functions = functions;
     functions.extend(effective_only_functions(
@@ -633,6 +943,7 @@ fn project_source_with(
         &runs,
         profile_stats,
         &mut name_diagnostics,
+        &mut dependent_diagnostics,
     )?);
 
     let mut diagnostics: Vec<Diagnostic> = result
@@ -655,14 +966,31 @@ fn project_source_with(
     };
     let mut file_profiles = Vec::with_capacity(runs.len());
     for run in runs {
-        file_profiles.push(match run.analyzed {
-            None => FileProfile {
+        file_profiles.push(match run.built {
+            Built::Missing => FileProfile {
                 build_profile_id: run.id.to_owned(),
                 analysis_status: AnalysisStatus::NotAnalyzed,
                 command_hash: None,
                 dependency_hash: None,
+                translation_units: None,
             },
-            Some((entry, profile)) => {
+            // ADR-024: the units' own diagnostics stay with the units.
+            Built::Header(header) => {
+                let status = if header.partial {
+                    analysis_status = AnalysisStatus::Partial;
+                    AnalysisStatus::Partial
+                } else {
+                    AnalysisStatus::Complete
+                };
+                FileProfile {
+                    build_profile_id: run.id.to_owned(),
+                    analysis_status: status,
+                    command_hash: None,
+                    dependency_hash: None,
+                    translation_units: Some(header.translation_units),
+                }
+            }
+            Built::Unit { entry, profile } => {
                 let status = match profile.status {
                     ProfileStatus::Complete => AnalysisStatus::Complete,
                     ProfileStatus::Partial => {
@@ -705,11 +1033,13 @@ fn project_source_with(
                     analysis_status: status,
                     command_hash: Some(command_hash(&entry.arguments)?),
                     dependency_hash: Some(dependency_hash(&profile)),
+                    translation_units: None,
                 }
             }
         });
     }
     diagnostics.extend(name_diagnostics);
+    diagnostics.extend(dependent_diagnostics);
     let snapshot = FileSnapshot {
         path: relative,
         input_hash: result.input_hash,
@@ -780,25 +1110,119 @@ fn reading_of(outcome: Outcome) -> Reading {
     }
 }
 
+/// The E of one entity in one profile.
+enum Effect {
+    /// The profile neither analyzes the file nor reads it.
+    Missing,
+    Measured(EffectiveMeasurement),
+    /// ADR-024: the units that read the header give different values.
+    Dependent,
+}
+
+/// Where a value whose units disagree is written (ADR-024).
+struct Dependent<'a> {
+    path: &'a str,
+    profile_id: &'a str,
+    /// The function's range; `None` for a value of the file.
+    source_range: Option<SourceRange>,
+}
+
+/// The profile's E from what its units gave (ADR-024), with the warning that
+/// names the units when they disagree.
+fn agreed<'a>(
+    agreement: &Agreement<EffectiveMeasurement>,
+    withheld: Option<(usize, EffectiveUnavailableReason)>,
+    diagnostics: &mut Vec<Diagnostic>,
+    at: impl FnOnce() -> Dependent<'a>,
+) -> Effect {
+    match agreement.verdict(withheld) {
+        Verdict::Agreed(value) => Effect::Measured(value.clone()),
+        Verdict::Unavailable(reason) => {
+            Effect::Measured(EffectiveMeasurement::Unavailable { reason })
+        }
+        Verdict::NotApplicable => Effect::Measured(EffectiveMeasurement::Unavailable {
+            reason: EffectiveUnavailableReason::NotApplicable,
+        }),
+        Verdict::Dependent(values) => {
+            diagnostics.push(dependent(at(), values, effective_text));
+            Effect::Dependent
+        }
+    }
+}
+
+fn effective_text(value: &EffectiveMeasurement) -> String {
+    match value {
+        EffectiveMeasurement::Available {
+            total,
+            source,
+            macro_body,
+            builtin_or_generated,
+            unresolved,
+            conditional_active,
+            macro_trace_coverage,
+        } => {
+            let coverage = macro_trace_coverage.as_ref().map_or_else(
+                || "null".to_owned(),
+                |ratio| format!("{}/{}", ratio.numerator, ratio.denominator),
+            );
+            format!(
+                "E_COMPLEXITY {total} (source {source}, macro_body {macro_body}, \
+                 builtin_or_generated {builtin_or_generated}, unresolved {unresolved}), \
+                 E_CONDITIONAL_ACTIVE_COUNT {conditional_active}, \
+                 MACRO_TRACE_COVERAGE {coverage}"
+            )
+        }
+        EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
+    }
+}
+
+/// The warning for a value that the units of one profile give differently,
+/// naming the units of each value.
+fn dependent<T>(at: Dependent, values: &[(T, Vec<String>)], text: fn(&T) -> String) -> Diagnostic {
+    let values: Vec<String> = values
+        .iter()
+        .map(|(value, units)| format!("{} in {}", text(value), units.join(", ")))
+        .collect();
+    Diagnostic {
+        severity: DiagnosticSeverity::Warning,
+        code: code_tag(&FunctionCode::TranslationUnitDependent),
+        message: format!(
+            "the translation units of build profile {} give different values: {}",
+            at.profile_id,
+            values.join("; ")
+        ),
+        path: at.path.to_owned(),
+        build_profile_id: Some(at.profile_id.to_owned()),
+        source_range: at.source_range,
+        location: None,
+    }
+}
+
 /// The six E values of one entity in one profile, and D when `s` is given
-/// (functions of the source). `effective` is `None` when the profile's database
-/// has no entry for the file. D needs both S and E (ADR-016): otherwise it is
+/// (functions of the source). D needs both S and E (ADR-016): otherwise it is
 /// unavailable for the same reason as the operand that is.
 fn effective_values(
     entity_id: &str,
     profile_id: &str,
-    effective: Option<&EffectiveMeasurement>,
+    effective: Effect,
     s: Option<&Measurement>,
 ) -> Result<Vec<MetricValue>, AnalyzeError> {
-    let (counted, e_unavailable) = match effective {
-        None => (
+    let (counted, e_unavailable) = match &effective {
+        Effect::Missing => (
             None,
             Some((
                 Availability::NotAvailable,
                 UnavailableReason::MissingBuildProfile,
             )),
         ),
-        Some(EffectiveMeasurement::Available {
+        Effect::Dependent => (
+            None,
+            Some((
+                Availability::Unknown,
+                UnavailableReason::TranslationUnitDependent,
+            )),
+        ),
+        Effect::Measured(EffectiveMeasurement::Available {
             total,
             source,
             macro_body,
@@ -820,7 +1244,9 @@ fn effective_values(
             )),
             None,
         ),
-        Some(EffectiveMeasurement::Unavailable { reason }) => (None, Some(unavailable(*reason))),
+        Effect::Measured(EffectiveMeasurement::Unavailable { reason }) => {
+            (None, Some(unavailable(*reason)))
+        }
     };
     let ids = [
         "E_COMPLEXITY",
@@ -916,16 +1342,24 @@ fn push_profile_statistics(values: &mut Vec<MetricValue>, id: &str) -> Result<()
 }
 
 /// One `effective_only` record: identified across the profiles by where its
-/// body braces are written, or of one profile only (ADR-022).
+/// body braces are written, or of one profile only (ADR-022, ADR-024).
 enum EffectiveOnlyRecord<'a> {
     Written {
-        first: &'a EffectiveOnlyFunction,
+        name: &'a str,
+        source_range: SourceRange,
         braces: WrittenBraces,
     },
-    Profile {
+    /// Of one unit of a profile: the file is the unit's main file.
+    Unit {
         profile_id: &'a str,
         index: usize,
         function: &'a EffectiveOnlyFunction,
+    },
+    /// Of the units of a profile that read a header.
+    Generated {
+        profile_id: &'a str,
+        record: &'a headers::OnlyUse,
+        withheld: Option<(usize, EffectiveUnavailableReason)>,
     },
 }
 
@@ -933,59 +1367,87 @@ enum EffectiveOnlyRecord<'a> {
 /// body braces are written in the file is one record across the profiles
 /// (ADR-022); in a profile where the file was analyzed without it, it is not
 /// compiled (`not_applicable`); where an error withheld the file's E, it has
-/// that reason; without a database entry, `missing_build_profile`. Its name is
-/// the one of the first profile it appears in, with a warning when the
-/// profiles name it differently. A definition whose braces come from a macro
-/// expansion is a record of its profile only (ADR-016).
+/// that reason; where no unit is or reads the file, `missing_build_profile`.
+/// In a header, the units of a profile decide its value together (ADR-024).
+/// Its name is the one of the first profile it appears in, with a warning when
+/// the profiles name it differently. A definition whose braces come from a
+/// macro expansion is a record of its profile only (ADR-016).
 fn effective_only_functions(
     relative: &str,
     runs: &[ProfileRun],
     profile_stats: bool,
     diagnostics: &mut Vec<Diagnostic>,
+    dependent_diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<FunctionSnapshot>, AnalyzeError> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut written = |name, source_range, braces| {
+        seen.insert(braces).then_some(EffectiveOnlyRecord::Written {
+            name,
+            source_range,
+            braces,
+        })
+    };
     for run in runs {
-        let Some((_, profile)) = &run.analyzed else {
-            continue;
-        };
-        for (index, function) in profile.effective_only.iter().enumerate() {
-            match function.braces {
-                Some(braces) => {
-                    if seen.insert(braces) {
-                        records.push(EffectiveOnlyRecord::Written {
-                            first: function,
+        match &run.built {
+            Built::Missing => {}
+            Built::Unit { profile, .. } => {
+                for (index, function) in profile.effective_only.iter().enumerate() {
+                    match function.braces {
+                        Some(braces) => records.extend(written(
+                            function.name.as_str(),
+                            function.source_range,
                             braces,
-                        });
+                        )),
+                        None => records.push(EffectiveOnlyRecord::Unit {
+                            profile_id: run.id,
+                            index,
+                            function,
+                        }),
                     }
                 }
-                None => records.push(EffectiveOnlyRecord::Profile {
-                    profile_id: run.id,
-                    index,
-                    function,
-                }),
+            }
+            Built::Header(header) => {
+                for record in &header.effective_only {
+                    match &record.key {
+                        OnlyKey::Written(braces) => records.extend(written(
+                            record.name.as_str(),
+                            record.source_range,
+                            *braces,
+                        )),
+                        OnlyKey::Generated { .. } => records.push(EffectiveOnlyRecord::Generated {
+                            profile_id: run.id,
+                            record,
+                            withheld: header.withheld,
+                        }),
+                    }
+                }
             }
         }
     }
     records
         .into_iter()
         .map(|record| match record {
-            EffectiveOnlyRecord::Profile {
+            EffectiveOnlyRecord::Unit {
                 profile_id,
                 index,
                 function,
             } => {
-                let id = serde_json::to_string(&(
+                let id = json_id(&(
                     "effective_only",
                     profile_id,
                     relative,
                     function.source_range.start,
                     &function.name,
                     index,
-                ))
-                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+                ))?;
                 Ok(FunctionSnapshot {
-                    values: effective_values(&id, profile_id, Some(&function.effective), None)?,
+                    values: effective_values(
+                        &id,
+                        profile_id,
+                        Effect::Measured(function.effective.clone()),
+                        None,
+                    )?,
                     id,
                     name: function.name.clone(),
                     effective_name: None,
@@ -993,19 +1455,46 @@ fn effective_only_functions(
                     source_range: function.source_range,
                 })
             }
-            EffectiveOnlyRecord::Written { first, braces } => {
-                let id = serde_json::to_string(&(
+            EffectiveOnlyRecord::Generated {
+                profile_id,
+                record,
+                withheld,
+            } => {
+                let id = json_id(&(
                     "effective_only",
+                    profile_id,
                     relative,
-                    [braces.open, braces.close],
-                ))
-                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+                    record.source_range.start,
+                    &record.name,
+                ))?;
+                let effect = agreed(&record.effective, withheld, dependent_diagnostics, || {
+                    Dependent {
+                        path: relative,
+                        profile_id,
+                        source_range: Some(record.source_range),
+                    }
+                });
+                Ok(FunctionSnapshot {
+                    values: effective_values(&id, profile_id, effect, None)?,
+                    id,
+                    name: record.name.clone(),
+                    effective_name: None,
+                    origin: FunctionOrigin::EffectiveOnly,
+                    source_range: record.source_range,
+                })
+            }
+            EffectiveOnlyRecord::Written {
+                name,
+                source_range,
+                braces,
+            } => {
+                let id = json_id(&("effective_only", relative, [braces.open, braces.close]))?;
                 let mut values = Vec::new();
                 let mut names = Vec::new();
                 for run in runs {
-                    let effective = match &run.analyzed {
-                        None => None,
-                        Some((_, profile)) => Some(
+                    let effect = match &run.built {
+                        Built::Missing => Effect::Missing,
+                        Built::Unit { profile, .. } => Effect::Measured(
                             match profile
                                 .effective_only
                                 .iter()
@@ -1021,27 +1510,57 @@ fn effective_only_functions(
                                 },
                             },
                         ),
+                        Built::Header(header) => match header
+                            .effective_only
+                            .iter()
+                            .find(|record| record.key == OnlyKey::Written(braces))
+                        {
+                            Some(record) => {
+                                names.extend(
+                                    record.names.iter().map(|name| (run.id, name.as_str())),
+                                );
+                                agreed(
+                                    &record.effective,
+                                    header.withheld,
+                                    dependent_diagnostics,
+                                    || Dependent {
+                                        path: relative,
+                                        profile_id: run.id,
+                                        source_range: Some(record.source_range),
+                                    },
+                                )
+                            }
+                            None => Effect::Measured(EffectiveMeasurement::Unavailable {
+                                reason: header
+                                    .withheld
+                                    .map_or(EffectiveUnavailableReason::NotApplicable, |(_, r)| r),
+                            }),
+                        },
                     };
-                    values.extend(effective_values(&id, run.id, effective.as_ref(), None)?);
+                    values.extend(effective_values(&id, run.id, effect, None)?);
                 }
                 if profile_stats {
                     push_profile_statistics(&mut values, &id)?;
                 }
                 if effective_name(&names).is_err() {
-                    diagnostics.push(inconsistent_names(relative, first.source_range, &names));
+                    diagnostics.push(inconsistent_names(relative, source_range, &names));
                 }
                 Ok(FunctionSnapshot {
                     values,
                     id,
-                    name: first.name.clone(),
+                    name: name.to_owned(),
                     effective_name: None,
                     origin: FunctionOrigin::EffectiveOnly,
                     // As written in the first profile it appears in.
-                    source_range: first.source_range,
+                    source_range,
                 })
             }
         })
         .collect()
+}
+
+fn json_id(value: &impl Serialize) -> Result<String, AnalyzeError> {
+    serde_json::to_string(value).map_err(|err| AnalyzeError::Analysis(err.to_string()))
 }
 
 /// ADR-022: the one Clang name of a function in the profiles that compile it
@@ -1098,23 +1617,50 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
 }
 
 /// `M_UNRESOLVED_EXPANSION_COUNT` of one file in one profile. Where an error
-/// withheld E the engine has no count: the profile's error is the reason.
+/// withheld E the engine has no count: the profile's error is the reason. In a
+/// header, the units of the profile decide it together (ADR-024).
 fn unresolved_expansion_count(
     run: &ProfileRun,
     file_entity: &str,
+    diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<MetricValue, AnalyzeError> {
-    let reading = match &run.analyzed {
-        None => Reading::unavailable(
+    let reading = match &run.built {
+        Built::Missing => Reading::unavailable(
             Availability::NotAvailable,
             UnavailableReason::MissingBuildProfile,
         ),
-        Some((_, profile)) => match (profile.unresolved_expansion_count, withheld(profile)?) {
-            (Some(count), _) => reading_of(Outcome::Value(count)),
-            (None, Some(reason)) => {
+        Built::Unit { profile, .. } => {
+            match (profile.unresolved_expansion_count, withheld(profile)?) {
+                (Some(count), _) => reading_of(Outcome::Value(count)),
+                (None, Some(reason)) => {
+                    let (availability, reason) = unavailable(reason);
+                    Reading::unavailable(availability, reason)
+                }
+                (None, None) => unreachable!("withheld when there is no count"),
+            }
+        }
+        Built::Header(header) => match header.unresolved_expansions.verdict(None) {
+            Verdict::Agreed(count) => reading_of(Outcome::Value(*count)),
+            Verdict::Unavailable(reason) => {
                 let (availability, reason) = unavailable(reason);
                 Reading::unavailable(availability, reason)
             }
-            (None, None) => unreachable!("withheld when there is no count"),
+            Verdict::NotApplicable => unreachable!("every unit that reads a file counts it"),
+            Verdict::Dependent(values) => {
+                diagnostics.push(dependent(
+                    Dependent {
+                        path: file_entity,
+                        profile_id: run.id,
+                        source_range: None,
+                    },
+                    values,
+                    |count| format!("M_UNRESOLVED_EXPANSION_COUNT {count}"),
+                ));
+                Reading::unavailable(
+                    Availability::Unknown,
+                    UnavailableReason::TranslationUnitDependent,
+                )
+            }
         },
     };
     build_metric(

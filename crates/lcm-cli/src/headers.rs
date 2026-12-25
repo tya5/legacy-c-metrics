@@ -1,0 +1,301 @@
+//! ADR-024: the files under the root that the analyzed translation units read,
+//! and what each unit observed in them. Each unit's observations are merged as
+//! it is analyzed, so only one merged record per header and profile is kept,
+//! not the units' results.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use lcm_core::SourceRange;
+use lcm_cpp_bridge::{
+    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, HeaderEffects,
+    ProfileStatus, WrittenBraces,
+};
+
+use crate::analyze::AnalyzeError;
+
+/// One value as the translation units of one profile gave it (ADR-024).
+pub(crate) struct Agreement<T> {
+    /// The first unavailability, in translation-unit order: the unit's position
+    /// in the input and the reason.
+    unavailable: Option<(usize, EffectiveUnavailableReason)>,
+    /// Each distinct value with the units that gave it, in first-seen order.
+    values: Vec<(T, Vec<String>)>,
+}
+
+impl<T> Default for Agreement<T> {
+    fn default() -> Self {
+        Self {
+            unavailable: None,
+            values: Vec::new(),
+        }
+    }
+}
+
+/// What the units of one profile establish for one value.
+pub(crate) enum Verdict<'a, T> {
+    /// Every unit that compiled it gave this value.
+    Agreed(&'a T),
+    /// A unit could not give it; the first such unit's reason.
+    Unavailable(EffectiveUnavailableReason),
+    /// The units gave these different values (each with its units).
+    Dependent(&'a [(T, Vec<String>)]),
+    /// No unit compiled it: every unit skipped its arm.
+    NotApplicable,
+}
+
+impl<T: PartialEq> Agreement<T> {
+    fn unavailable(&mut self, ordinal: usize, reason: EffectiveUnavailableReason) {
+        if self.unavailable.is_none() {
+            self.unavailable = Some((ordinal, reason));
+        }
+    }
+
+    fn value(&mut self, unit: &str, value: T) {
+        match self.values.iter_mut().find(|(seen, _)| *seen == value) {
+            Some((_, units)) => units.push(unit.to_owned()),
+            None => self.values.push((value, vec![unit.to_owned()])),
+        }
+    }
+
+    /// Unavailability comes first, since agreement cannot be confirmed without
+    /// it: the earlier of this value's own and `withheld` (a unit whose error
+    /// withheld every E it would have given).
+    pub(crate) fn verdict(
+        &self,
+        withheld: Option<(usize, EffectiveUnavailableReason)>,
+    ) -> Verdict<'_, T> {
+        let first = match (self.unavailable, withheld) {
+            (Some(own), Some(unit)) => Some(if own.0 <= unit.0 { own } else { unit }),
+            (own, unit) => own.or(unit),
+        };
+        match (first, self.values.as_slice()) {
+            (Some((_, reason)), _) => Verdict::Unavailable(reason),
+            (None, []) => Verdict::NotApplicable,
+            (None, [(value, _)]) => Verdict::Agreed(value),
+            (None, values) => Verdict::Dependent(values),
+        }
+    }
+}
+
+impl Agreement<EffectiveMeasurement> {
+    /// A unit's E of one function: a skipped arm is no observation.
+    fn observe(&mut self, ordinal: usize, unit: &str, effective: &EffectiveMeasurement) {
+        match effective {
+            EffectiveMeasurement::Unavailable {
+                reason: EffectiveUnavailableReason::NotApplicable,
+            } => {}
+            EffectiveMeasurement::Unavailable { reason } => self.unavailable(ordinal, *reason),
+            available => self.value(unit, available.clone()),
+        }
+    }
+}
+
+/// One source function of a header in one profile.
+#[derive(Default)]
+pub(crate) struct FunctionUse {
+    pub(crate) effective: Agreement<EffectiveMeasurement>,
+    /// ADR-022: the distinct Clang names the units gave it.
+    pub(crate) names: Vec<String>,
+}
+
+/// How an `effective_only` definition of a header is identified (ADR-022,
+/// ADR-024): by its written braces across the profiles, or, when they come from
+/// a macro expansion, within one profile by where that expansion starts and the
+/// name it defines.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum OnlyKey {
+    Written(WrittenBraces),
+    Generated { start: [u32; 2], name: String },
+}
+
+/// One `effective_only` definition of a header in one profile.
+pub(crate) struct OnlyUse {
+    pub(crate) key: OnlyKey,
+    /// As the first unit that defines it gives them.
+    pub(crate) name: String,
+    pub(crate) source_range: SourceRange,
+    pub(crate) effective: Agreement<EffectiveMeasurement>,
+    pub(crate) names: Vec<String>,
+}
+
+/// What the translation units of one profile observed in one header.
+pub(crate) struct HeaderProfile {
+    /// Root-relative, in analysis order.
+    pub(crate) translation_units: Vec<String>,
+    /// A unit that read the header is `partial`: an error withheld its E.
+    pub(crate) partial: bool,
+    /// The first unit whose error withheld its E, and why.
+    pub(crate) withheld: Option<(usize, EffectiveUnavailableReason)>,
+    /// Aligned with the header's S functions.
+    pub(crate) functions: Vec<FunctionUse>,
+    pub(crate) effective_only: Vec<OnlyUse>,
+    pub(crate) unresolved_expansions: Agreement<i64>,
+}
+
+/// One header: the bytes every unit read, and each profile's observations
+/// (`None` where no unit of the profile read it).
+pub(crate) struct HeaderUse {
+    pub(crate) sha256: String,
+    pub(crate) profiles: Vec<Option<HeaderProfile>>,
+}
+
+/// The headers read so far, by root-relative path.
+pub(crate) struct Headers {
+    profiles: usize,
+    files: BTreeMap<String, HeaderUse>,
+}
+
+/// One translation unit's result, as the header observations need it.
+pub(crate) struct Unit<'a> {
+    /// The unit's position in the input.
+    pub(crate) ordinal: usize,
+    /// Root-relative.
+    pub(crate) path: &'a str,
+    pub(crate) status: ProfileStatus,
+    /// Why an error withheld the unit's E, if it did.
+    pub(crate) withheld: Option<EffectiveUnavailableReason>,
+}
+
+impl Headers {
+    pub(crate) fn new(profiles: usize) -> Self {
+        Self {
+            profiles,
+            files: BTreeMap::new(),
+        }
+    }
+
+    /// Merge what `unit` of profile number `profile` observed in the headers it
+    /// read. Units are observed in input order.
+    pub(crate) fn observe(
+        &mut self,
+        root: &Path,
+        profile: usize,
+        unit: &Unit,
+        headers: Vec<HeaderEffects>,
+    ) -> Result<(), AnalyzeError> {
+        for header in headers {
+            let relative = root_relative(root, Path::new(&header.path)).ok_or_else(|| {
+                AnalyzeError::Analysis(format!(
+                    "{}: the engine reported {} as a header under the root",
+                    unit.path, header.path
+                ))
+            })?;
+            let profiles = self.profiles;
+            let file = self
+                .files
+                .entry(relative.clone())
+                .or_insert_with(|| HeaderUse {
+                    sha256: header.sha256.clone(),
+                    profiles: (0..profiles).map(|_| None).collect(),
+                });
+            if file.sha256 != header.sha256 {
+                return Err(changed(&relative));
+            }
+            let merged = file.profiles[profile].get_or_insert_with(|| HeaderProfile {
+                translation_units: Vec::new(),
+                partial: false,
+                withheld: None,
+                functions: (0..header.functions.len())
+                    .map(|_| FunctionUse::default())
+                    .collect(),
+                effective_only: Vec::new(),
+                unresolved_expansions: Agreement::default(),
+            });
+            if merged.functions.len() != header.functions.len() {
+                return Err(changed(&relative));
+            }
+            merged.translation_units.push(unit.path.to_owned());
+            merged.partial |= unit.status == ProfileStatus::Partial;
+            if let Some(reason) = unit.withheld
+                && merged.withheld.is_none()
+            {
+                merged.withheld = Some((unit.ordinal, reason));
+            }
+            for (function, effect) in merged.functions.iter_mut().zip(&header.functions) {
+                function
+                    .effective
+                    .observe(unit.ordinal, unit.path, &effect.effective);
+                if let Some(name) = &effect.name {
+                    remember(&mut function.names, name);
+                }
+            }
+            for function in &header.effective_only {
+                observe_only(&mut merged.effective_only, unit, function);
+            }
+            match (header.unresolved_expansion_count, unit.withheld) {
+                (Some(count), _) => merged.unresolved_expansions.value(unit.path, count),
+                (None, Some(reason)) => merged
+                    .unresolved_expansions
+                    .unavailable(unit.ordinal, reason),
+                (None, None) => {
+                    return Err(AnalyzeError::Analysis(format!(
+                        "{}: the engine withheld E of {relative} without an error",
+                        unit.path
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The observations of one file, if a unit read it.
+    pub(crate) fn take(&mut self, relative: &str) -> Option<HeaderUse> {
+        self.files.remove(relative)
+    }
+
+    /// The files read, by path, with their observations.
+    pub(crate) fn into_files(self) -> impl Iterator<Item = (String, HeaderUse)> {
+        self.files.into_iter()
+    }
+}
+
+fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnlyFunction) {
+    let key = match function.braces {
+        Some(braces) => OnlyKey::Written(braces),
+        None => OnlyKey::Generated {
+            start: function.source_range.start,
+            name: function.name.clone(),
+        },
+    };
+    let record = match records.iter().position(|record| record.key == key) {
+        Some(index) => &mut records[index],
+        None => {
+            records.push(OnlyUse {
+                key,
+                name: function.name.clone(),
+                source_range: function.source_range,
+                effective: Agreement::default(),
+                names: Vec::new(),
+            });
+            records.last_mut().expect("pushed above")
+        }
+    };
+    record
+        .effective
+        .observe(unit.ordinal, unit.path, &function.effective);
+    remember(&mut record.names, &function.name);
+}
+
+fn remember(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|seen| seen == name) {
+        names.push(name.to_owned());
+    }
+}
+
+fn changed(relative: &str) -> AnalyzeError {
+    AnalyzeError::Analysis(format!("{relative} changed during the analysis"))
+}
+
+/// The root-relative path (POSIX separators) of an existing file under `root`
+/// (symlinks resolved), or `None`.
+pub(crate) fn root_relative(root: &Path, path: &Path) -> Option<String> {
+    let canonical = path.canonicalize().ok()?;
+    canonical
+        .strip_prefix(root)
+        .ok()?
+        .components()
+        .map(|component| component.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join("/"))
+}

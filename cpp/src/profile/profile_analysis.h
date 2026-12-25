@@ -16,12 +16,14 @@ class IndexedMain;
 
 // One translation unit of one build profile (ADR-016). `path` is the main
 // file; `arguments` is the full compile command, argv[0] included, which is
-// never executed.
+// never executed. The files the unit reads under `root` are its headers
+// (ADR-024).
 struct ProfileInput {
   std::string path;
   std::string directory;
   std::vector<std::string> arguments;
   std::vector<std::string> systemIncludes;
+  std::string root;
 };
 
 // ADR-002 per-function E counts. `total` is the sum of the four origins;
@@ -58,8 +60,8 @@ struct SourceEffect {
   std::optional<std::string> name;
 };
 
-// ADR-022: where the body braces are written in the main file, positions as
-// in the S index. Absent when either comes from a macro expansion; such a
+// ADR-022: where the body braces are written in the analyzed file (the main
+// file or a header), positions as in that file's S index. Absent when either comes from a macro expansion; such a
 // definition is not identified across profiles.
 struct WrittenBraces {
   Position open;
@@ -68,7 +70,7 @@ struct WrittenBraces {
 
 struct EffectiveOnlyFunction {
   std::string name;
-  SourceRange range; // In the main file, positions as in the S index.
+  SourceRange range; // In the analyzed file, positions as in its S index.
   std::optional<WrittenBraces> braces;
   EffectiveValue value;
 };
@@ -93,21 +95,36 @@ struct ProfileDependency {
   std::string sha256; // Lowercase hex.
 };
 
-struct ProfileAnalysis {
-  std::vector<ProfileDiagnostic> diagnostics;
-  std::vector<ProfileDependency> dependencies; // Sorted by path.
-  std::vector<SourceEffect> source; // Aligned with the S function index.
+// E of the functions written in one analyzed file in this translation unit.
+struct FileEffects {
+  std::vector<SourceEffect> source; // Aligned with the file's S index.
   std::vector<EffectiveOnlyFunction> effectiveOnly;
-  // M_UNRESOLVED_EXPANSION_COUNT: macro expansions while lexing the main file
+  // M_UNRESOLVED_EXPANSION_COUNT: macro expansions while lexing the file
   // whose expansion range the SourceManager cannot map back to a file
   // location. Absent when an error withheld E.
   std::optional<int64_t> unresolvedExpansions;
+};
+
+// ADR-024: a file under the root that the translation unit read, other than
+// its main file, with the E of the functions written in it.
+struct HeaderAnalysis {
+  std::string path;   // Real path (symlinks resolved), native separators.
+  std::string sha256; // Lowercase hex of the bytes Clang read.
+  FileEffects effects;
+};
+
+// The main file's effects, and those of every header under the root.
+struct ProfileAnalysis : FileEffects {
+  std::vector<ProfileDiagnostic> diagnostics;
+  std::vector<ProfileDependency> dependencies; // Sorted by path.
+  std::vector<HeaderAnalysis> headers;         // Sorted by path.
 
   bool complete() const;
 };
 
 // Analyse `main` (the bytes already read from input.path for S/P) under the
-// compile command with Clang reading headers from the real filesystem.
+// compile command with Clang reading headers from the real filesystem. Each
+// header's S index is computed from the bytes Clang read.
 ProfileAnalysis analyzeProfile(const ProfileInput &input,
                                const IndexedMain &main);
 

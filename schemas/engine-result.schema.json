@@ -44,7 +44,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 15
+      "const": 16
     },
     "values": {
       "type": "array",
@@ -160,7 +160,7 @@
       "type": "object",
       "properties": {
         "braces": {
-          "description": "Where the body braces are written in the main file; `None` when either\ncomes from a macro expansion (ADR-022).",
+          "description": "Where the body braces are written in the file; `None` when either\ncomes from a macro expansion (ADR-022).",
           "anyOf": [
             {
               "$ref": "#/$defs/WrittenBraces"
@@ -177,7 +177,7 @@
           "type": "string"
         },
         "source_range": {
-          "description": "Main-file range of the definition (its macro invocation if generated).",
+          "description": "Range of the definition in its file (its macro invocation if\ngenerated).",
           "$ref": "#/$defs/SourceRange"
         }
       },
@@ -338,6 +338,48 @@
         "measurement"
       ]
     },
+    "HeaderEffects": {
+      "description": "ADR-024: the E of the functions written in one header the unit read, as\nfor the main file. Positions are in the header.",
+      "type": "object",
+      "properties": {
+        "effective_only": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EffectiveOnlyFunction"
+          }
+        },
+        "functions": {
+          "description": "One entry per source function of the header's S index (computed from\nthese bytes), in the same order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceEffect"
+          }
+        },
+        "path": {
+          "description": "Absolute real path (symlinks resolved), native separators.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "`sha256:<hex>` of the bytes Clang read.",
+          "type": "string"
+        },
+        "unresolved_expansion_count": {
+          "description": "M_UNRESOLVED_EXPANSION_COUNT of the expansions while the header was\nlexed; `None` when an error withheld E.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "functions",
+        "effective_only"
+      ]
+    },
     "Measurement": {
       "description": "The engine result cannot encode an unknown measurement with a numeric value.",
       "oneOf": [
@@ -481,6 +523,13 @@
             "$ref": "#/$defs/SourceEffect"
           }
         },
+        "headers": {
+          "description": "The files read below the root other than the main file, sorted by\npath (ADR-024).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeaderEffects"
+          }
+        },
         "status": {
           "description": "`partial` when any error diagnostic withheld E for this translation unit.",
           "$ref": "#/$defs/ProfileStatus"
@@ -499,6 +548,7 @@
         "status",
         "diagnostics",
         "dependencies",
+        "headers",
         "functions",
         "effective_only"
       ]
@@ -619,7 +669,8 @@
         "analysis_limit_exceeded",
         "missing_external_evidence",
         "tool_not_installed",
-        "not_applicable"
+        "not_applicable",
+        "translation_unit_dependent"
       ]
     },
     "WrittenBraces": {

@@ -23,8 +23,8 @@
 namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
-constexpr int64_t kProfileRequestVersion = 5;
-constexpr int64_t kResultVersion = 15;
+constexpr int64_t kProfileRequestVersion = 6;
+constexpr int64_t kResultVersion = 16;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -183,15 +183,48 @@ std::optional<std::vector<std::string>> strings(const llvm::json::Array *array,
 std::optional<lcm::ProfileInput> profileInput(const llvm::json::Object &request,
                                               llvm::StringRef path) {
   const auto directory = request.getString("directory");
+  const auto root = request.getString("root");
   auto arguments = strings(request.getArray("arguments"), false);
   auto systemIncludes = strings(request.getArray("system_include"), true);
-  if (request.size() != 6 || !directory || directory->contains('\0') ||
-      !llvm::sys::path::is_absolute(*directory) ||
+  const auto absolute = [](std::optional<llvm::StringRef> text) {
+    return text && !text->contains('\0') && llvm::sys::path::is_absolute(*text);
+  };
+  if (request.size() != 7 || !absolute(directory) || !absolute(root) ||
       !llvm::sys::path::is_absolute(path) || !arguments ||
       arguments->empty() || !systemIncludes)
     return std::nullopt;
   return lcm::ProfileInput{path.str(), directory->str(), std::move(*arguments),
-                           std::move(*systemIncludes)};
+                           std::move(*systemIncludes), root->str()};
+}
+
+// The E of one analyzed file's functions, as fields of its record.
+template <typename Position, typename Range>
+void effectRecord(llvm::json::Object &record, const lcm::FileEffects &effects,
+                  const Position &position, const Range &range) {
+  llvm::json::Array functions;
+  for (const auto &function : effects.source)
+    functions.push_back(llvm::json::Object{
+        {"name", function.name ? llvm::json::Value(*function.name)
+                               : llvm::json::Value(nullptr)},
+        {"effective", effective(function.value)}});
+  llvm::json::Array effectiveOnly;
+  for (const auto &function : effects.effectiveOnly) {
+    llvm::json::Value braces = nullptr;
+    if (const auto &b = function.braces)
+      braces = llvm::json::Object{{"open", position(b->open)},
+                                  {"close", position(b->close)}};
+    effectiveOnly.push_back(
+        llvm::json::Object{{"name", function.name},
+                           {"source_range", range(function.range)},
+                           {"braces", std::move(braces)},
+                           {"effective", effective(function.value)}});
+  }
+  record["functions"] = std::move(functions);
+  record["effective_only"] = std::move(effectiveOnly);
+  record["unresolved_expansion_count"] =
+      effects.unresolvedExpansions
+          ? llvm::json::Value(*effects.unresolvedExpansions)
+          : llvm::json::Value(nullptr);
 }
 
 template <typename Position, typename Range>
@@ -215,34 +248,20 @@ llvm::json::Object profileRecord(const lcm::ProfileAnalysis &analysis,
   for (const auto &dependency : analysis.dependencies)
     dependencies.push_back(llvm::json::Object{
         {"path", dependency.path}, {"sha256", "sha256:" + dependency.sha256}});
-  llvm::json::Array functions;
-  for (const auto &function : analysis.source)
-    functions.push_back(llvm::json::Object{
-        {"name", function.name ? llvm::json::Value(*function.name)
-                               : llvm::json::Value(nullptr)},
-        {"effective", effective(function.value)}});
-  llvm::json::Array effectiveOnly;
-  for (const auto &function : analysis.effectiveOnly) {
-    llvm::json::Value braces = nullptr;
-    if (const auto &b = function.braces)
-      braces = llvm::json::Object{{"open", position(b->open)},
-                                  {"close", position(b->close)}};
-    effectiveOnly.push_back(
-        llvm::json::Object{{"name", function.name},
-                           {"source_range", range(function.range)},
-                           {"braces", std::move(braces)},
-                           {"effective", effective(function.value)}});
+  llvm::json::Array headers;
+  for (const auto &header : analysis.headers) {
+    llvm::json::Object record{{"path", header.path},
+                              {"sha256", "sha256:" + header.sha256}};
+    effectRecord(record, header.effects, position, range);
+    headers.push_back(std::move(record));
   }
-  return llvm::json::Object{
+  llvm::json::Object record{
       {"status", analysis.complete() ? "complete" : "partial"},
       {"diagnostics", std::move(diagnostics)},
       {"dependencies", std::move(dependencies)},
-      {"functions", std::move(functions)},
-      {"effective_only", std::move(effectiveOnly)},
-      {"unresolved_expansion_count",
-       analysis.unresolvedExpansions
-           ? llvm::json::Value(*analysis.unresolvedExpansions)
-           : llvm::json::Value(nullptr)}};
+      {"headers", std::move(headers)}};
+  effectRecord(record, analysis, position, range);
+  return record;
 }
 
 lcm_status analyze(const char *requestJson, char **resultJson) {

@@ -31,27 +31,17 @@ fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error>
 /// Write `snapshot` in input order and publish it.
 fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<i64, Error> {
     let mut writer = SnapshotWriter::open(Some(path))?;
-    writer.start(
-        &snapshot.tool,
-        &snapshot.profiles,
-        snapshot.config.as_ref(),
-        snapshot.excluded_file_count,
-    )?;
+    writer.start(&snapshot.tool, &snapshot.profiles, snapshot.config.as_ref())?;
     for (ordinal, file) in snapshot.files.iter().enumerate() {
         writer.write_file(ordinal, file, &[])?;
     }
-    Ok(writer.publish()?.snapshot_id())
+    Ok(writer.publish(snapshot.excluded_file_count)?.snapshot_id())
 }
 
 fn open_started(path: Option<&Path>, snapshot: &Snapshot) -> SnapshotWriter {
     let mut writer = SnapshotWriter::open(path).unwrap();
     writer
-        .start(
-            &snapshot.tool,
-            &snapshot.profiles,
-            snapshot.config.as_ref(),
-            snapshot.excluded_file_count,
-        )
+        .start(&snapshot.tool, &snapshot.profiles, snapshot.config.as_ref())
         .unwrap();
     writer
 }
@@ -322,7 +312,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -343,7 +333,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 5,
+            supported: 6,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -378,8 +368,9 @@ fn a_failed_write_leaves_no_snapshot_behind() {
     assert_eq!(snapshots, 0);
 }
 
-/// ADR-017 版2・版3: ファイルごとのビルド構成の記録（NULLのハッシュを含む）と、関数レコードの
-/// 由来（source / effective_only）とClangの名前（ADR-022、NULLを含む）を、JSONと同じ値で保存する。
+/// ADR-017 版2・版3・版6: ファイルごとのビルド構成の記録（NULLのハッシュ、ヘッダーを読んだ
+/// 翻訳単位の一覧（ADR-024）を含む）と、関数レコードの由来（source / effective_only）と
+/// Clangの名前（ADR-022、NULLを含む）を、JSONと同じ値で保存する。
 #[test]
 fn profile_records_and_function_origin_are_stored() {
     let temp = TempDb::new();
@@ -392,12 +383,14 @@ fn profile_records_and_function_origin_are_stored() {
             analysis_status: AnalysisStatus::Complete,
             command_hash: Some("sha256:c".into()),
             dependency_hash: Some("sha256:d".into()),
+            translation_units: None,
         },
         FileProfile {
             build_profile_id: "release".into(),
-            analysis_status: AnalysisStatus::NotAnalyzed,
+            analysis_status: AnalysisStatus::Partial,
             command_hash: None,
             dependency_hash: None,
+            translation_units: Some(vec!["src/b.c".into(), "a.c".into()]),
         },
     ];
     a.functions.push(FunctionSnapshot {
@@ -413,16 +406,28 @@ fn profile_records_and_function_origin_are_stored() {
     });
     save_snapshot(&temp.0, &snapshot).unwrap();
     let db = temp.open();
-    type Profile = (String, String, Option<String>, Option<String>);
+    type Profile = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
     let profiles: Vec<Profile> = db
         .prepare(
             "SELECT f.path, p.build_profile_id || ':' || p.analysis_status, p.command_hash, \
-             p.dependency_hash FROM file_profile p JOIN source_file f ON f.id = p.source_file_id \
-             ORDER BY p.rowid",
+             p.dependency_hash, p.translation_units FROM file_profile p \
+             JOIN source_file f ON f.id = p.source_file_id ORDER BY p.rowid",
         )
         .unwrap()
         .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
         })
         .unwrap()
         .collect::<Result<_, _>>()
@@ -434,13 +439,15 @@ fn profile_records_and_function_origin_are_stored() {
                 "a.c".to_owned(),
                 "debug:complete".to_owned(),
                 Some("sha256:c".to_owned()),
-                Some("sha256:d".to_owned())
+                Some("sha256:d".to_owned()),
+                None
             ),
             (
                 "a.c".to_owned(),
-                "release:not_analyzed".to_owned(),
+                "release:partial".to_owned(),
                 None,
-                None
+                None,
+                Some(r#"["src/b.c","a.c"]"#.to_owned())
             ),
         ]
     );
@@ -516,7 +523,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -605,7 +612,7 @@ fn files_written_in_any_order_read_back_in_input_order() {
         let (file, diagnostics) = &written[ordinal];
         writer.write_file(ordinal, file, diagnostics).unwrap();
     }
-    let stored = writer.publish().unwrap();
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
     assert_eq!(stored.file_count(), 3);
     assert_eq!(stored.tool().unwrap(), snapshot.tool);
     assert_eq!(stored.profiles().unwrap(), snapshot.profiles);
@@ -660,7 +667,7 @@ fn a_gap_in_the_file_order_is_not_published() {
     writer.write_file(0, &snapshot.files[0], &[]).unwrap();
     writer.write_file(2, &snapshot.files[1], &[]).unwrap();
     assert!(matches!(
-        writer.publish(),
+        writer.publish(snapshot.excluded_file_count),
         Err(Error::BrokenOrder { files: 2 })
     ));
     let snapshots: i64 = temp
@@ -678,7 +685,7 @@ fn a_temporary_database_works_without_a_path() {
     for (ordinal, file) in snapshot.files.iter().enumerate() {
         writer.write_file(ordinal, file, &[]).unwrap();
     }
-    let stored = writer.publish().unwrap();
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
     assert_eq!(stored.read_file(1).unwrap(), snapshot.files[1]);
 }
 
@@ -701,7 +708,7 @@ fn a_reader_sees_the_published_snapshot_while_another_is_being_written() {
     assert_eq!(reader.snapshot_id(), 1);
     assert_eq!(reader.read_file(0).unwrap(), snapshot.files[0]);
     writer.write_file(1, &snapshot.files[1], &[]).unwrap();
-    let stored = writer.publish().unwrap();
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
     assert_eq!(stored.snapshot_id(), 2);
     // The reader that began before the publication still has its own snapshot;
     // a new one finds the new snapshot.
@@ -728,7 +735,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 5
+            supported: 6
         })
     ));
     let version: i64 = temp

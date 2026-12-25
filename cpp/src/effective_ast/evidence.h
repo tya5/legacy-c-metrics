@@ -5,6 +5,9 @@
 
 #include "clang/Basic/SourceLocation.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -15,8 +18,12 @@ class FunctionDecl;
 
 namespace lcm {
 
-// Matched conditional directive pairs in the main file, as byte offsets.
+// Matched conditional directive pairs in one file inclusion, as byte offsets.
 using ConditionalRanges = std::vector<std::pair<unsigned, unsigned>>;
+// The conditional groups of the analyzed files, per inclusion.
+using FileConditions = std::map<clang::FileID, ConditionalRanges>;
+// Is this inclusion one of an analyzed file?
+using AnalyzedFile = llvm::function_ref<bool(clang::FileID)>;
 
 struct FunctionEvidence {
   const clang::FunctionDecl *definition;
@@ -24,14 +31,14 @@ struct FunctionEvidence {
 };
 
 struct AstEvidence {
-  // Definitions whose name is expanded in the main file, in TU order.
+  // Definitions whose name is expanded in an analyzed file, in TU order.
   std::vector<FunctionEvidence> functions;
   // Outer expansion locations of points whose spelling origin is unresolved.
   std::vector<clang::SourceLocation> unresolved;
 };
 
-AstEvidence collectAstEvidence(clang::ASTContext &ctx,
-                               ConditionalRanges conditions);
+AstEvidence collectAstEvidence(clang::ASTContext &ctx, AnalyzedFile analyzed,
+                               FileConditions conditions);
 
 } // namespace lcm
 #endif

@@ -189,7 +189,7 @@ fn envelope_of_arrival(results: &[FileResult], order: &[usize]) -> (Vec<u8>, Vec
         let result = results[ordinal].clone();
         storing.store(Arrived { ordinal, result }).unwrap();
     }
-    let stored = storing.publish().unwrap();
+    let stored = storing.publish(0).unwrap();
     let header = ordered_output::Header::read(&stored.snapshot).unwrap();
     let mut bytes = Vec::new();
     crate::write_document(
@@ -246,7 +246,7 @@ fn run_fake(
         destination,
         SnapshotWriter::open(destination.db).unwrap(),
         &Pending::new(2),
-        |_, relative| {
+        super::EachFile(|_: &std::path::Path, relative: String| {
             if fail_at == Some(relative.as_str()) {
                 return Err(AnalyzeError::Analysis("the engine failed".into()));
             }
@@ -256,7 +256,7 @@ fn run_fake(
                 Availability::Available
             };
             Ok(analyzed(&relative, availability))
-        },
+        }),
     )
 }
 

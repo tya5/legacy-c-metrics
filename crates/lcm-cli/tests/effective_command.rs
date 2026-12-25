@@ -531,7 +531,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 9);
+    assert_eq!(json["result"]["snapshot_schema_version"], 10);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()
@@ -608,6 +608,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
                 "dependency_hash": sha256(
                     format!("{}\0{}\n", main("update.c"), update["input_hash"].as_str().unwrap()).as_bytes()
                 ),
+                "translation_units": null,
             },
             {
                 "build_profile_id": "b",
@@ -616,6 +617,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
                 "dependency_hash": sha256(
                     format!("{}\0{}\n", main("update.c"), update["input_hash"].as_str().unwrap()).as_bytes()
                 ),
+                "translation_units": null,
             },
         ])
     );
@@ -739,7 +741,7 @@ fn a_file_in_no_database_has_s_p_and_missing_build_profile() {
     assert_eq!(host["analysis_status"], "complete");
     assert_eq!(
         host["profiles"],
-        json!([{"build_profile_id": "a", "analysis_status": "not_analyzed", "command_hash": null, "dependency_hash": null}])
+        json!([{"build_profile_id": "a", "analysis_status": "not_analyzed", "command_hash": null, "dependency_hash": null, "translation_units": null}])
     );
     assert_eq!(
         values(&host["functions"][0], "a"),
