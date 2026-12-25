@@ -14,7 +14,7 @@ NFR-003の100万物理LOCは入力規模の測定条件であり、この仕様�
 | 次元 | 値の例 | 説明 |
 |---|---|---|
 | scope | S/P/M/E/D/I/C/EMB/EXT | メトリクスが測った層 |
-| entity | function/file/directory/module/repository | 集約対象単位 |
+| entity | function/macro/file/directory/module/repository | 集約対象単位 |
 | build profile | target-a/debug/arm-none-eabi | コンパイル構成 |
 | snapshot | commit、タグ、スナップショットID | 時系列点 |
 | metric | S_COMPLEXITY、PP_BRANCH_COUNT等 | 指標 |
@@ -205,7 +205,7 @@ paths = ["src/boot/**"]
 }
 ```
 
-G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`file`/`directory`/`repository`。moduleはG2）だけを書く。
+G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`macro`/`file`/`directory`/`repository`。moduleはG2。`macro`はADR-031）だけを書く。
 
 ## 10. 増分差分との統合
 
