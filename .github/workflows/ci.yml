@@ -101,3 +101,30 @@ jobs:
             -DLCM_BUILD_NATIVE_TESTS=ON "${compilers[@]}"
           cmake --build target/native-tests
           ctest --test-dir target/native-tests --output-on-failure --no-tests=error
+      # M2 "the S/P results of the same input fixtures agree across operating
+      # systems" (testing.md §6): every host analyzes the same fixtures source-only
+      # and keeps the stdout envelope; the `fixtures-agree` job compares them.
+      - name: Analyze the fixtures source-only
+        shell: bash
+        run: bash tests/ci/analyze-fixtures.sh target/debug/lcm fixture-snapshot
+      - name: Keep the fixture envelope
+        uses: actions/upload-artifact@v5
+        with:
+          name: fixture-snapshot-${{ matrix.os }}
+          path: fixture-snapshot/
+          if-no-files-found: error
+
+  # Compares the hosts with each other, never with a stored copy.
+  fixtures-agree:
+    name: fixtures agree across hosts
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: fixture-snapshot-*
+          path: fixture-snapshots
+      - name: Compare the envelopes of the four hosts
+        shell: bash
+        run: bash tests/ci/compare-fixture-snapshots.sh fixture-snapshots 4

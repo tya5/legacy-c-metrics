@@ -56,6 +56,8 @@
 - 期待値は文書の式から手で導出し、導出根拠（ADR・カタログの該当箇所）をfixtureの隣に記す。ツールの実行結果を期待値として取り込まない。
 - 生成物（JSONスキーマ等、型から機械的に導かれるファイル）は再生成してよい。メトリクス期待値は再生成の対象にしない。
 - 同じfixtureのS/P結果は全ホストで一致しなければならない（ロードマップ §11）。goldenテストは全ホストのCIで同じ期待値に対して実行する。
+- 再現性（M2）: `crates/lcm-cli/tests/reproducibility.rs`が、同じ入力で`lcm analyze`を繰り返してstdoutの封筒がバイト単位で同一であることを、source-onlyと構成付き、`--db`の有無の組み合わせで確かめる（CIの`check`ジョブ、4ホスト）。SQLiteの作成時刻は対象外（ADR-017）。
+- OS間一致（M2）: CIの各ホストが`tests/fixtures/c`の全`.c`/`.h`をsource-onlyで解析した封筒をartifactに上げ、`fixtures-agree`ジョブが4つのバイト列の一致を比べる（保存したコピーとは比べない。`tests/ci/`のスクリプト）。E/DはClangとシステムヘッダーがOSごとに違うため対象外。
 
 ## 7. CI
 
