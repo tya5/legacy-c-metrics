@@ -820,4 +820,8 @@ system_include = ["/opt/sdk/include"]      # その構成だけの--system-inclu
 - `M_REDEFINITION_COUNT`（M、ファイル、構成ごと）: そのファイルに書かれた`#define`のうち、その構成のどれかの翻訳単位で処理された時点で、同じ名前の別の定義が有効で、置換リストが同一でなかったもの（Clangの同一性判定。`-Wmacro-redefined`の対象と同じ）の、異なる位置の数。同一の再定義（Cで許される）は数えない。可否は`PP_ACTIVE_BRANCH_COUNT`と同じ。
 - `M_UNUSED_COUNT`（M、ファイル、構成ごと）: そのファイルのマクロ定義のうち、その構成で`M_REFERENCE_COUNT`が`available`で0、かつ`defined`・`#ifdef`・`#ifndef`のどれでも調べられなかったもの（Clangがその定義を指すと示した検査がない）の数。include guardは`#ifndef`で調べられるので未使用にならない。その構成で`not_applicable`の定義は数えない。対象の定義のどれかの`M_REFERENCE_COUNT`が利用不可なら、最初のその理由で利用不可とする。
 - 集計（ADR-031）: `M_MULTIPLE_EVALUATION_COUNT`と`M_SIDE_EFFECT_COUNT`はunique-source additive（定義をファイルへsum）。`M_REDEFINITION_COUNT`と`M_UNUSED_COUNT`はdistinct setで、G1では従来どおり未対応のエラーとする。
+- 補足（2026-12-26、E19の質問への回答）:
+  - include guardの`#ifndef`は、評価の時点で定義がまだないので、検査がその定義を指さない。そこで、Clangがそのファイルのinclude guardと認めた制御マクロ（ADR-002の明確化と同じ判定）の定義は、調べられたものとする。名前だけで後ろの定義へ結び付けることはしない（`#ifndef N`／`#define N 1`の既定値の形は、参照されなければ未使用）。
+  - `#elifdef`・`#elifndef`も`#ifdef`・`#ifndef`と同じ種類の検査とする。
+  - 関数呼び出しの形は、識別子トークンの直後（空白を挟んでよい）が`(`であるもの。キーワード（`sizeof`など）は識別子ではない。2回以上展開されるかは、その呼び出しでClangが使った定義の置換リストで判定する。
 - この決定に含めないもの: マクロ以外のP2指標（認知複雑度、状態変更、ポインタ参照など）、副作用の型による判定（`volatile`アクセス等、P3）。
