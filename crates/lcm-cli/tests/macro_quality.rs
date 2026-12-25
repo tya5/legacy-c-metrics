@@ -98,6 +98,11 @@ fn macro_quality_per_file_and_definition() {
     ]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    // select.h's `#elifdef` is an #elif arm (ADR-034): every file is complete
+    // (the result is partial only for OPEN's unknown multiple evaluation).
+    for file in json["result"]["files"].as_array().unwrap() {
+        assert_eq!(file["analysis_status"], "complete", "{}", file["path"]);
+    }
     let mut files = Vec::new();
     let mut definitions = Vec::new();
     for file in json["result"]["files"].as_array().unwrap() {

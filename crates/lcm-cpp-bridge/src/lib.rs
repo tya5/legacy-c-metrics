@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 21;
+const RESULT_VERSION: u32 = 22;
 
 #[repr(C)]
 struct LcmStatus {
@@ -177,7 +177,6 @@ pub enum DiagnosticCode {
     SourceComplexityStateLimit,
     SourceComplexityFrameLimit,
     MalformedPpConditional,
-    UnsupportedPpConditional,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

@@ -1,4 +1,4 @@
 #if X
 #elifdef Y
-#elifndef Z
+#elifndef Z extra
 #endif

@@ -387,6 +387,7 @@ private:
       choices.emplace_back();
       return copy(choices.back().entry, active);
     case DirectiveKind::Elif:
+    case DirectiveKind::ElifDefined:
     case DirectiveKind::Else:
     case DirectiveKind::Endif: {
       if (choices.empty())
@@ -412,8 +413,6 @@ private:
       --held;
       return true;
     }
-    case DirectiveKind::UnsupportedConditional:
-      return false;
     case DirectiveKind::Other:
       return true;
     }

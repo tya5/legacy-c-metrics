@@ -32,10 +32,12 @@ enum class DirectiveKind {
   Ifdef,
   Ifndef,
   Elif,
+  // ADR-034: `#elifdef X` and `#elifndef X`, an #elif arm whose operand is
+  // a macro name as for #ifdef/#ifndef.
+  ElifDefined,
   Else,
   Define,
   Endif,
-  UnsupportedConditional,
   Other
 };
 

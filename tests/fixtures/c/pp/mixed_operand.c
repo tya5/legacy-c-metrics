@@ -1,3 +1,0 @@
-#if
-#elifndef B
-#endif

@@ -61,6 +61,8 @@ fn counts_written_directives_in_all_arms() {
         ("pp/pragma.c", [0, 0, 0, 1]),
         ("pp/macro.c", [1, 0, 1, 2]),
         ("pp/not_validated.c", [2, 1, 1, 5]),
+        // ADR-034: `#elifdef`/`#elifndef` are #elif arms.
+        ("pp/elifdef_arms.c", [1, 2, 1, 4]),
     ];
     let paths: Vec<_> = cases.iter().map(|(path, _)| *path).collect();
     let envelope = analyze(&paths);
@@ -80,7 +82,6 @@ fn counts_written_directives_in_all_arms() {
 #[test]
 fn unavailable_metrics_preserve_counts_and_diagnostic_causes() {
     let malformed = Err("ambiguous_source_range");
-    let unsupported = Err("unsupported_language_extension");
     let cases = [
         ("pp/orphan_elif.c", [Ok(0), Ok(1), malformed, malformed], 1),
         (
@@ -91,21 +92,8 @@ fn unavailable_metrics_preserve_counts_and_diagnostic_causes() {
         ("pp/arm_order.c", [Ok(1), Ok(1), malformed, malformed], 5),
         ("pp/unclosed.c", [Ok(1), Ok(0), malformed, malformed], 2),
         ("pp/missing_operands.c", [Ok(3), Ok(1), Ok(1), malformed], 7),
-        (
-            "pp/unsupported_arms.c",
-            [Ok(1), Ok(0), unsupported, unsupported],
-            4,
-        ),
-        (
-            "pp/mixed_structure.c",
-            [Ok(1), Ok(0), malformed, malformed],
-            4,
-        ),
-        (
-            "pp/mixed_operand.c",
-            [Ok(1), Ok(0), unsupported, malformed],
-            3,
-        ),
+        // ADR-034: a missing name as for #ifdef/#ifndef.
+        ("pp/elifdef_missing.c", [Ok(1), Ok(2), Ok(1), malformed], 4),
         ("lines/empty.c", [Ok(0), Ok(0), Ok(0), Ok(1)], 0),
     ];
     let paths: Vec<_> = cases.iter().map(|(path, _, _)| *path).collect();
@@ -142,35 +130,24 @@ fn unavailable_metrics_preserve_counts_and_diagnostic_causes() {
 
     let actual = envelope["diagnostics"].as_array().unwrap();
     let expected = [
-        ("pp/orphan_elif.c", false, [1, 1], [1, 7]),
-        ("pp/orphan_else_endif.c", false, [1, 1], [1, 5]),
-        ("pp/orphan_else_endif.c", false, [2, 1], [2, 6]),
-        ("pp/arm_order.c", false, [3, 1], [3, 5]),
-        ("pp/arm_order.c", false, [4, 1], [4, 7]),
-        ("pp/unclosed.c", false, [1, 1], [2, 28]),
-        ("pp/missing_operands.c", false, [1, 1], [1, 3]),
-        ("pp/missing_operands.c", false, [2, 1], [2, 5]),
-        ("pp/missing_operands.c", false, [4, 1], [4, 10]),
-        ("pp/missing_operands.c", false, [6, 1], [6, 7]),
-        ("pp/unsupported_arms.c", true, [2, 1], [2, 10]),
-        ("pp/unsupported_arms.c", true, [3, 1], [3, 11]),
-        ("pp/mixed_structure.c", false, [1, 1], [1, 6]),
-        ("pp/mixed_structure.c", true, [3, 1], [3, 10]),
-        ("pp/mixed_operand.c", false, [1, 1], [1, 3]),
-        ("pp/mixed_operand.c", true, [2, 1], [2, 11]),
+        ("pp/orphan_elif.c", [1, 1], [1, 7]),
+        ("pp/orphan_else_endif.c", [1, 1], [1, 5]),
+        ("pp/orphan_else_endif.c", [2, 1], [2, 6]),
+        ("pp/arm_order.c", [3, 1], [3, 5]),
+        ("pp/arm_order.c", [4, 1], [4, 7]),
+        ("pp/unclosed.c", [1, 1], [2, 28]),
+        ("pp/missing_operands.c", [1, 1], [1, 3]),
+        ("pp/missing_operands.c", [2, 1], [2, 5]),
+        ("pp/missing_operands.c", [4, 1], [4, 10]),
+        ("pp/missing_operands.c", [6, 1], [6, 7]),
+        ("pp/elifdef_missing.c", [2, 1], [2, 8]),
+        ("pp/elifdef_missing.c", [3, 1], [3, 11]),
     ];
     assert_eq!(actual.len(), expected.len(), "{actual:?}");
-    for (warning, (path, extension, start, end)) in actual.iter().zip(expected) {
+    for (warning, (path, start, end)) in actual.iter().zip(expected) {
         assert_eq!(warning["path"], path);
         assert_eq!(warning["severity"], "warning");
-        assert_eq!(
-            warning["code"],
-            if extension {
-                "unsupported_pp_conditional"
-            } else {
-                "malformed_pp_conditional"
-            }
-        );
+        assert_eq!(warning["code"], "malformed_pp_conditional");
         assert_eq!(
             warning["source_range"],
             json!({"start":start,"end":end}),

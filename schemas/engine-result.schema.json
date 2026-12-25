@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 21
+      "const": 22
     },
     "values": {
       "type": "array",
@@ -83,8 +83,7 @@
         "source_complexity_varying_role",
         "source_complexity_state_limit",
         "source_complexity_frame_limit",
-        "malformed_pp_conditional",
-        "unsupported_pp_conditional"
+        "malformed_pp_conditional"
       ]
     },
     "EffectiveMeasurement": {

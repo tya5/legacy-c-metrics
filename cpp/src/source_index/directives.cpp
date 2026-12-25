@@ -25,11 +25,10 @@ std::optional<Directive> directiveAt(llvm::ArrayRef<SourceToken> remaining) {
                      .Case("ifdef", DirectiveKind::Ifdef)
                      .Case("ifndef", DirectiveKind::Ifndef)
                      .Case("elif", DirectiveKind::Elif)
+                     .Cases("elifdef", "elifndef", DirectiveKind::ElifDefined)
                      .Case("else", DirectiveKind::Else)
                      .Case("define", DirectiveKind::Define)
                      .Case("endif", DirectiveKind::Endif)
-                     .Cases("elifdef", "elifndef",
-                            DirectiveKind::UnsupportedConditional)
                      .Default(DirectiveKind::Other);
   return Directive{kind, remaining.take_front(end)};
 }
@@ -80,7 +79,6 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
   int64_t logicalOperators = 0;
   bool badStructure = false;
   bool missingOperand = false;
-  bool unsupported = false;
   auto malformed = [&](SourceRange range, const char *message, bool &flag) {
     flag = true;
     if (diagnostics)
@@ -105,6 +103,7 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
       pp.depth = std::max(pp.depth, static_cast<int64_t>(choices.size()));
       break;
     case DirectiveKind::Elif:
+    case DirectiveKind::ElifDefined:
       ++pp.elifs;
       [[fallthrough]];
     case DirectiveKind::Else:
@@ -128,14 +127,6 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
       } else
         choices.pop_back();
       break;
-    case DirectiveKind::UnsupportedConditional:
-      unsupported = true;
-      if (diagnostics)
-        diagnostics->push_back(
-            {"unsupported_pp_conditional",
-             "Unsupported conditional directive in GNU C17 source analysis",
-             directive->range()});
-      break;
     case DirectiveKind::Define:
       ++pp.definitions;
       break;
@@ -152,7 +143,8 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
         if (token.kind == tok::ampamp || token.kind == tok::pipepipe)
           ++logicalOperators;
       collectDependencies(operands, dependencies);
-    } else if (kind == DirectiveKind::Ifdef || kind == DirectiveKind::Ifndef) {
+    } else if (kind == DirectiveKind::Ifdef || kind == DirectiveKind::Ifndef ||
+               kind == DirectiveKind::ElifDefined) {
       const auto operands = directive->operands();
       if (operands.empty() || operands.front().kind != tok::raw_identifier)
         malformed(directive->range(), "Missing macro identifier",
@@ -169,11 +161,7 @@ scanConditionals(llvm::ArrayRef<SourceToken> tokens,
 
   pp.dependencies = static_cast<int64_t>(dependencies.size());
   pp.complexity = 1 + pp.branches + pp.elifs + logicalOperators;
-  // Affected metrics prefer the malformed reason; other diagnostics are
-  // still emitted even though a value can carry only one reason.
-  pp.depthReason = badStructure  ? "ambiguous_source_range"
-                   : unsupported ? "unsupported_language_extension"
-                                 : nullptr;
+  pp.depthReason = badStructure ? "ambiguous_source_range" : nullptr;
   pp.complexityReason =
       missingOperand ? "ambiguous_source_range" : pp.depthReason;
   return pp;
@@ -202,6 +190,7 @@ collectConditionalArms(llvm::ArrayRef<SourceToken> tokens, std::size_t end) {
     case DirectiveKind::Ifdef:
     case DirectiveKind::Ifndef:
     case DirectiveKind::Elif:
+    case DirectiveKind::ElifDefined:
     case DirectiveKind::Else:
       result.push_back(
           {hash, i < tokens.size() ? tokens[i].physicalStart : end});

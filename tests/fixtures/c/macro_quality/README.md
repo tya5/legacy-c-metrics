@@ -124,6 +124,5 @@ as `1` before including it) and not in the `b.c` unit. `M_REDEFINITION_COUNT`:
 `#ifdef PICK_A` is false, so the first `PICKED` is in a skipped arm
 (`not_applicable`, not counted); `#elifdef PICK_B` is true (`b.c` defined
 `PICK_B`), and the second `PICKED` is never referenced. `M_UNUSED_COUNT`: 1 in
-both profiles. `M_REDEFINITION_COUNT`: 0. (The S index does not support
-`#elifdef`, so the file's own analysis status is `partial`; that does not
-change these values.)
+both profiles. `M_REDEFINITION_COUNT`: 0. The S index reads `#elifdef` as an
+`#elif` arm (ADR-034), so the file is `complete`.

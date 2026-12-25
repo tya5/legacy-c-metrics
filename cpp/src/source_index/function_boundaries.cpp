@@ -534,8 +534,9 @@ private:
       choices.push_back({i, states, {}, false, false, 0, {}});
       enterArm(choices.back(), i, next);
       path.push_back(i);
-    } else if (kind == DirectiveKind::Elif || kind == DirectiveKind::Else ||
-               kind == DirectiveKind::Endif) {
+    } else if (kind == DirectiveKind::Elif ||
+               kind == DirectiveKind::ElifDefined ||
+               kind == DirectiveKind::Else || kind == DirectiveKind::Endif) {
       if (choices.empty())
         return; // P owns malformed directive diagnostics.
       auto &choice = choices.back();
