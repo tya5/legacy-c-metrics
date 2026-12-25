@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 20;
+const RESULT_VERSION: u32 = 21;
 
 #[repr(C)]
 struct LcmStatus {
@@ -124,6 +124,10 @@ pub struct EngineMacro {
     /// M_PARAMETER_COUNT of a function-like macro (unknown when its
     /// parameter list is not closed); `None` for an object-like macro.
     pub parameter_count: Option<Measurement>,
+    /// ADR-032 M_MULTIPLE_EVALUATION_COUNT: the parameters written at two or
+    /// more positions of the replacement list that are not operands of `#`
+    /// or `##`; known, unknown and `None` as `parameter_count`.
+    pub multiple_evaluation: Option<Measurement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -252,6 +256,8 @@ impl Engine {
                         .map(|[definition, ..]| definition),
                 )
                 .chain(uses.expansions.iter().map(|(definition, ..)| definition))
+                .chain(&uses.redefined)
+                .chain(&uses.tested)
                 .any(|&definition| definition as usize >= count)
         }) {
             return Err(BridgeError::InvalidResult(

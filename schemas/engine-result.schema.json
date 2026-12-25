@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 20
+      "const": 21
     },
     "values": {
       "type": "array",
@@ -363,6 +363,17 @@
         "function_like": {
           "type": "boolean"
         },
+        "multiple_evaluation": {
+          "description": "ADR-032 M_MULTIPLE_EVALUATION_COUNT: the parameters written at two or\nmore positions of the replacement list that are not operands of `#`\nor `##`; known, unknown and `None` as `parameter_count`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Measurement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -546,12 +557,12 @@
       "type": "object",
       "properties": {
         "expansions": {
-          "description": "ADR-029: the expansions at source call positions (written outside\nevery replacement list and every `#if`/`#elif` expression), as\n`(definition, file, byte offset, produced, written, depth)`: the final\ntokens the call produced, the tokens written for it and its nesting\ndepth. Distinct; a position appears more than once only when its\nexpansions differ.",
+          "description": "ADR-029: the expansions at source call positions (written outside\nevery replacement list and every `#if`/`#elif` expression), as\n`(definition, file, byte offset, produced, written, depth,\nside_effect)`: the final tokens the call produced, the tokens written\nfor it, its nesting depth, and whether an argument for a parameter\nthe definition expands twice or more is written with an assignment,\n`++`, `--` or a call (ADR-032). Distinct; a position appears more than\nonce only when its expansions differ.",
           "type": "array",
           "items": {
             "type": "array",
-            "maxItems": 6,
-            "minItems": 6,
+            "maxItems": 7,
+            "minItems": 7,
             "prefixItems": [
               {
                 "type": "integer",
@@ -582,8 +593,20 @@
                 "type": "integer",
                 "format": "uint32",
                 "minimum": 0
+              },
+              {
+                "type": "boolean"
               }
             ]
+          }
+        },
+        "redefined": {
+          "description": "ADR-032: the definitions that replaced a different active definition\nof their name (the `-Wmacro-redefined` cases), ascending.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
           }
         },
         "references": {
@@ -602,6 +625,15 @@
         },
         "skipped": {
           "description": "The definitions in an arm the unit skipped in every inclusion.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "tested": {
+          "description": "ADR-032: the definitions found by `defined`, `#ifdef`, `#ifndef`,\n`#elifdef` or `#elifndef`, and those of the file's include guard,\nascending.",
           "type": "array",
           "items": {
             "type": "integer",
@@ -629,7 +661,9 @@
         "skipped",
         "references",
         "unresolved_expansions",
-        "expansions"
+        "expansions",
+        "redefined",
+        "tested"
       ]
     },
     "Measurement": {

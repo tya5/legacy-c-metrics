@@ -153,6 +153,8 @@ struct ExpansionRecord {
   bool unresolved;
   // In an #if/#elif expression: not a source call of ADR-029.
   bool condition;
+  // ADR-032: an argument for a multiply expanded parameter changes state.
+  bool sideEffect;
   // The expansion during which it happened (index + 1), 0 at the top.
   unsigned parent;
   // 1 at the top, one more than its parent's.
@@ -165,6 +167,66 @@ struct ExpansionRecord {
   // The final tokens (those the parser receives) it produced.
   uint64_t produced;
 };
+
+// ADR-032: are the unexpanded tokens of one argument written with an
+// assignment, a compound assignment, `++`, `--` or a call shape (an
+// identifier, not a keyword, followed by `(`; macro calls included)?
+bool changesState(const Token *token) {
+  for (; token->isNot(tok::eof); ++token)
+    switch (token->getKind()) {
+    case tok::equal:
+    case tok::plusequal:
+    case tok::minusequal:
+    case tok::starequal:
+    case tok::slashequal:
+    case tok::percentequal:
+    case tok::ampequal:
+    case tok::pipeequal:
+    case tok::caretequal:
+    case tok::lesslessequal:
+    case tok::greatergreaterequal:
+    case tok::plusplus:
+    case tok::minusminus:
+      return true;
+    case tok::identifier:
+      // The argument ends with an eof token, so the next token exists.
+      if (token[1].is(tok::l_paren))
+        return true;
+      break;
+    default:
+      break;
+    }
+  return false;
+}
+
+// ADR-032 M_SIDE_EFFECT_COUNT: is an argument for a parameter that the
+// definition used (`info`) expands at two or more positions of its
+// replacement list written with a state change? Operands of `#` and `##` do
+// not evaluate the argument and are not positions.
+bool sideEffect(const MacroInfo &info, const MacroArgs *args) {
+  if (!args || !info.isFunctionLike())
+    return false;
+  llvm::SmallVector<unsigned, 8> positions(info.getNumParams(), 0);
+  const auto tokens = info.tokens();
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const auto *name = tokens[i].getIdentifierInfo();
+    const int parameter = name ? info.getParameterNum(name) : -1;
+    if (parameter < 0)
+      continue;
+    const bool operand =
+        (i > 0 && tokens[i - 1].isOneOf(tok::hash, tok::hashhash)) ||
+        (i + 1 < tokens.size() && tokens[i + 1].is(tok::hashhash));
+    if (!operand)
+      ++positions[parameter];
+  }
+  const unsigned count =
+      std::min<unsigned>(positions.size(), args->getNumMacroArguments());
+  for (unsigned parameter = 0; parameter < count; ++parameter)
+    if (positions[parameter] >= 2 &&
+        changesState(args->getUnexpArgument(parameter)))
+      return true;
+  return false;
+}
 
 // ADR-029: the expansions of the unit, their nesting and the final tokens
 // each produced, taken from Clang's own expansions and token stream.
@@ -187,8 +249,8 @@ public:
     const unsigned level = parent ? all[*parent].level + 1 : 1;
     const auto index = static_cast<unsigned>(all.size());
     all.push_back({loc, info.getDefinitionLoc(), unresolved, condition,
-                   parent ? *parent + 1 : 0, level, level, written(info, args),
-                   0});
+                   sideEffect(info, args), parent ? *parent + 1 : 0, level,
+                   level, written(info, args), 0});
     byName.try_emplace(loc, index);
     for (auto up = all[index].parent; up; up = all[up - 1].parent)
       all[up - 1].deepest = std::max(all[up - 1].deepest, level);
@@ -324,6 +386,113 @@ private:
   Expansions &unresolved;
   ExpansionTree &tree;
 };
+
+// ADR-032: the definitions that replaced a different active definition of
+// their name, and the definitions a test of a name found, by their name
+// tokens (Clang's definition locations).
+struct DefinitionEvents {
+  llvm::DenseSet<SourceLocation> redefinitions;
+  llvm::DenseSet<SourceLocation> tests;
+};
+
+class DefinitionCallbacks final : public PPCallbacks {
+public:
+  DefinitionCallbacks(Preprocessor &pp, DefinitionEvents &out)
+      : pp(pp), out(out) {}
+
+  // M_REDEFINITION_COUNT: the cases -Wmacro-redefined reports (Clang's
+  // HandleDefineDirective): an active previous definition that is not a
+  // language-defined builtin, does not allow redefinition and is not
+  // identical to the new one.
+  void MacroDefined(const Token &name,
+                    const MacroDirective *directive) override {
+    const auto *previous = directive->getPrevious();
+    if (!previous)
+      return;
+    const auto active = previous->getDefinition();
+    if (!active || active.isUndefined())
+      return;
+    const auto *other = active.getMacroInfo();
+    const auto &info = *cast<DefMacroDirective>(directive)->getInfo();
+    if (!languageDefined(*other, name.getIdentifierInfo()->getName()) &&
+        !other->isAllowRedefinitionsWithoutWarning() &&
+        !info.isIdenticalTo(*other, pp,
+                            /*Syntactically=*/pp.getLangOpts().MicrosoftExt))
+      out.redefinitions.insert(info.getDefinitionLoc());
+  }
+
+  // M_UNUSED_COUNT: `defined`, #ifdef, #ifndef, #elifdef and #elifndef point
+  // at the definition they found (none when the name is not defined).
+  void Defined(const Token &, const MacroDefinition &definition,
+               clang::SourceRange) override {
+    tested(definition);
+  }
+  void Ifdef(SourceLocation, const Token &,
+             const MacroDefinition &definition) override {
+    tested(definition);
+  }
+  void Ifndef(SourceLocation, const Token &,
+              const MacroDefinition &definition) override {
+    tested(definition);
+  }
+  // The overloads without a definition are the directives Clang did not
+  // evaluate.
+  using PPCallbacks::Elifdef;
+  using PPCallbacks::Elifndef;
+  void Elifdef(SourceLocation, const Token &,
+               const MacroDefinition &definition) override {
+    tested(definition);
+  }
+  void Elifndef(SourceLocation, const Token &,
+                const MacroDefinition &definition) override {
+    tested(definition);
+  }
+
+private:
+  // Clang 18's isLanguageDefinedBuiltin: their redefinition is reported by
+  // -Wbuiltin-macro-redefined instead.
+  bool languageDefined(const MacroInfo &info, StringRef name) const {
+    if (info.isBuiltinMacro())
+      return true;
+    if (!pp.getSourceManager().isWrittenInBuiltinFile(info.getDefinitionLoc()))
+      return false;
+    return name.starts_with("__STDC") || name == "__cplusplus" ||
+           name.starts_with("__cpp");
+  }
+
+  void tested(const MacroDefinition &definition) {
+    if (const auto *info = definition.getMacroInfo())
+      out.tests.insert(info->getDefinitionLoc());
+  }
+
+  Preprocessor &pp;
+  DefinitionEvents &out;
+};
+
+// ADR-032 supplement: the definitions of the include guard Clang recognized
+// for an analyzed file (its controlling macro, as for ADR-002) written in
+// that file count as tested: the guard's #ifndef runs before the definition.
+std::vector<std::pair<unsigned, SourceLocation>>
+guardDefinitions(const Preprocessor &pp,
+                 const std::vector<const std::vector<FileID> *> &analyzed) {
+  std::vector<std::pair<unsigned, SourceLocation>> result;
+  const auto &sm = pp.getSourceManager();
+  for (unsigned file = 0; file < analyzed.size(); ++file) {
+    if (analyzed[file]->empty())
+      continue;
+    const auto entry = sm.getFileEntryRefForID(analyzed[file]->front());
+    const auto *info =
+        entry ? pp.getHeaderSearchInfo().getExistingFileInfo(*entry) : nullptr;
+    if (!info || !info->ControllingMacro)
+      continue;
+    for (const auto *directive =
+             pp.getLocalMacroDirectiveHistory(info->ControllingMacro);
+         directive; directive = directive->getPrevious())
+      if (const auto *definition = dyn_cast<DefMacroDirective>(directive))
+        result.emplace_back(file, definition->getInfo()->getDefinitionLoc());
+  }
+  return result;
+}
 
 // ADR-027 PP_UNDEFINED_MACRO_COUNT: the identifiers Clang evaluated as 0 in
 // an #if/#elif expression, which are the ones -Wundef reports
@@ -639,7 +808,9 @@ public:
   // Each analyzed file's definitions as this unit used them.
   std::vector<MacroUses>
   uses(const Conditionals &conditionals,
-       const std::vector<const std::vector<FileID> *> &inclusions) const {
+       const std::vector<const std::vector<FileID> *> &inclusions,
+       const DefinitionEvents &events,
+       const std::vector<std::pair<unsigned, SourceLocation>> &guards) const {
     std::vector<MacroUses> result(indexes.size());
     for (unsigned file = 0; file < indexes.size(); ++file) {
       const auto &macros = indexes[file]->index().macros;
@@ -662,11 +833,26 @@ public:
       // ADR-029: a source call is written outside every replacement list and
       // outside #if/#elif expressions.
       if (!record.condition && !body(spelling))
-        uses.expansions.push_back({key->second, *at, record.produced,
-                                   record.written,
-                                   record.deepest - record.level + 1});
+        uses.expansions.push_back(
+            {key->second, *at, record.produced, record.written,
+             record.deepest - record.level + 1, record.sideEffect});
     }
+    for (const auto loc : events.redefinitions)
+      if (const auto key = named(loc))
+        result[key->first].redefined.push_back(key->second);
+    for (const auto loc : events.tests)
+      if (const auto key = named(loc))
+        result[key->first].tested.push_back(key->second);
+    for (const auto &[file, loc] : guards)
+      if (const auto key = named(loc); key && key->first == file)
+        result[file].tested.push_back(key->second);
     for (auto &uses : result) {
+      for (auto *definitions : {&uses.redefined, &uses.tested}) {
+        llvm::sort(*definitions);
+        definitions->erase(
+            std::unique(definitions->begin(), definitions->end()),
+            definitions->end());
+      }
       for (auto *references : {&uses.references, &uses.unresolvedExpansions}) {
         llvm::sort(*references);
         references->erase(std::unique(references->begin(), references->end()),
@@ -926,6 +1112,9 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   Expansions expansions;
   ExpansionTree tree(sm);
   pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(pp, expansions, tree));
+  DefinitionEvents definitionEvents;
+  pp.addPPCallbacks(
+      std::make_unique<DefinitionCallbacks>(pp, definitionEvents));
   pp.setTokenWatcher(
       [&tree](const Token &token) { tree.token(token.getLocation()); });
   revealUndefined(compiler.getDiagnostics(), SourceLocation());
@@ -985,7 +1174,8 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     locate(sm, loc, diagnostic);
     result.diagnostics.push_back(std::move(diagnostic));
   }
-  auto uses = macros.uses(conditionals, analyzed);
+  auto uses = macros.uses(conditionals, analyzed, definitionEvents,
+                          guardDefinitions(pp, analyzed));
   const Observed observed{ctx, evidence, conditionals, expansions, undefined};
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions);

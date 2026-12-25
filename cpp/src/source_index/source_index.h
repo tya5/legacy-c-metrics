@@ -145,6 +145,10 @@ struct SourceMacro {
   // M_PARAMETER_COUNT of a function-like macro (`...` and `name...` count
   // one); none when its parameter list is not closed.
   std::optional<int64_t> parameters;
+  // ADR-032 M_MULTIPLE_EVALUATION_COUNT, when `parameters` is known: the
+  // parameters (`__VA_ARGS__` included) written at two or more positions of
+  // the replacement list that are not operands of `#` or `##`.
+  int64_t multipleEvaluation;
   // The replacement list as physical bytes [begin, end); empty without one.
   std::size_t bodyBegin;
   std::size_t bodyEnd;

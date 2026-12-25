@@ -163,6 +163,8 @@ pub(crate) struct HeaderProfile {
     pub(crate) selected_arms: BTreeSet<u32>,
     /// ADR-027: the names any unit evaluated as 0 in the file's conditions.
     pub(crate) undefined_macros: BTreeSet<String>,
+    /// ADR-032: the definitions any unit processed as a redefinition.
+    pub(crate) redefined: BTreeSet<u32>,
 }
 
 /// One header: the bytes every unit read, and each profile's observations
@@ -235,6 +237,7 @@ impl Headers {
                 unresolved_expansions: Agreement::default(),
                 selected_arms: BTreeSet::new(),
                 undefined_macros: BTreeSet::new(),
+                redefined: BTreeSet::new(),
             });
             if merged.functions.len() != header.functions.len() {
                 return Err(changed(&relative));
@@ -267,6 +270,12 @@ impl Headers {
             merged
                 .undefined_macros
                 .extend(header.undefined_macros.into_iter().flatten());
+            merged.redefined.extend(
+                header
+                    .macros
+                    .iter()
+                    .flat_map(|uses| uses.redefined.iter().copied()),
+            );
             match (header.unresolved_expansion_count, unit.withheld) {
                 (Some(count), _) => merged.unresolved_expansions.value(unit.ordinal, count),
                 (None, Some(reason)) => merged

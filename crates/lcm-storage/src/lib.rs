@@ -250,6 +250,20 @@ impl SnapshotWriter {
         )
     }
 
+    /// 入力順で`ordinal`番目のファイルに、ファイルの値を足す。マクロ定義の参照に依存する
+    /// 値（ADR-032の`M_UNUSED_COUNT`）は全翻訳単位の解析後に決まるので、ファイルより後に書く。
+    pub fn write_file_values(
+        &mut self,
+        ordinal: usize,
+        values: &[MetricValue],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let file_id: i64 = connection
+            .prepare_cached("SELECT id FROM source_file WHERE snapshot_id = ?1 AND ordinal = ?2")?
+            .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
+        insert_values(connection, self.snapshot_id, file_id, Owner::File, values)
+    }
+
     /// 設定の`exclude`で対象から外したファイルの数を記録して、スナップショットを公開
     /// （コミット）し、読み戻す窓口を返す。除外数は解析が加えたファイル（ADR-024）を
     /// 含むので、解析を終えてから決まる。ファイルの順序キーが0からの連番でなければ

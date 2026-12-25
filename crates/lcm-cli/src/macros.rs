@@ -2,8 +2,10 @@
 //! references come from every translation unit that read its file, also units
 //! analyzed after the file was stored, so the values are written once every
 //! unit has been analyzed. Only the reference positions and counts, and per
-//! source call position one (produced, written, depth) (ADR-029), are kept per
-//! definition, never output records (ADR-015).
+//! source call position one (produced, written, depth, side effect) (ADR-029,
+//! ADR-032), are kept per definition, never output records (ADR-015). The
+//! file's `M_UNUSED_COUNT` (ADR-032) depends on those references, so it is
+//! written with them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -39,14 +41,18 @@ struct DefinitionUse {
     calls: BTreeMap<Position, Call>,
     /// Two expansions at one source call position differ (ADR-029).
     calls_dependent: bool,
+    /// ADR-032: a unit tested its name and Clang found it, or it defines the
+    /// file's include guard.
+    tested: bool,
 }
 
-/// One source call position's expansion (ADR-029).
+/// One source call position's expansion (ADR-029, ADR-032).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Call {
     produced: u64,
     written: u32,
     depth: u32,
+    side_effect: bool,
 }
 
 /// One file's definitions in one profile.
@@ -73,9 +79,9 @@ impl ProfileUse {
     }
 }
 
-/// A file whose definitions the units used, or that was stored with some.
+/// A file whose definitions the units used, or that was stored.
 struct FileUse {
-    /// The stored file: its position and its definitions' IDs.
+    /// The stored file: its position, its path and its definitions' IDs.
     stored: Option<(usize, String, Vec<String>)>,
     profiles: Vec<ProfileUse>,
 }
@@ -87,10 +93,13 @@ pub(crate) struct MacroLedger {
     files: Vec<FileUse>,
 }
 
-/// The per-profile values of one stored file's definitions.
+/// The per-profile values of one stored file's definitions, and the file's
+/// own values that depend on them.
 pub(crate) struct FileMacroValues {
     pub(crate) ordinal: usize,
     pub(crate) path: String,
+    /// The file's `M_UNUSED_COUNT` in profile order.
+    pub(crate) file: Vec<MetricValue>,
     /// (definition index, its values in profile order).
     pub(crate) definitions: Vec<(usize, Vec<MetricValue>)>,
 }
@@ -145,7 +154,11 @@ impl MacroLedger {
             for &definition in &uses.skipped {
                 read.definition(definition).skipped += 1;
             }
-            for &(definition, at, offset, produced, written, depth) in &uses.expansions {
+            for &definition in &uses.tested {
+                read.definition(definition).tested = true;
+            }
+            for &(definition, at, offset, produced, written, depth, side_effect) in &uses.expansions
+            {
                 let at = *files.get(at as usize).ok_or_else(|| {
                     AnalyzeError::Analysis("a macro expansion names no analyzed file".into())
                 })?;
@@ -156,6 +169,7 @@ impl MacroLedger {
                     produced,
                     written,
                     depth,
+                    side_effect,
                 };
                 if *used.calls.entry((at, offset)).or_insert(call) != call {
                     used.calls_dependent = true;
@@ -209,7 +223,7 @@ impl MacroLedger {
 
     /// The file `path` is stored as the `ordinal`th with definitions `ids`.
     pub(crate) fn stored(&mut self, path: &str, ordinal: usize, ids: Vec<String>) {
-        if ids.is_empty() || self.profiles.is_empty() {
+        if self.profiles.is_empty() {
             return;
         }
         let file = self.file(path);
@@ -221,17 +235,56 @@ impl MacroLedger {
         let profiles = self.profiles;
         self.files.into_iter().filter_map(move |file| {
             let (ordinal, path, ids) = file.stored?;
-            Some(
-                definition_values(&profiles, &file.profiles, &ids).map(|definitions| {
-                    FileMacroValues {
-                        ordinal,
-                        path,
-                        definitions,
-                    }
-                }),
-            )
+            let values = || -> Result<_, AnalyzeError> {
+                let unused = profiles
+                    .iter()
+                    .zip(&file.profiles)
+                    .map(|(profile, read)| {
+                        build_metric(
+                            "M_UNUSED_COUNT",
+                            Scope::M,
+                            EntityKind::File,
+                            &path,
+                            Some(profile),
+                            unused(read, ids.len()),
+                        )
+                    })
+                    .collect::<Result<_, _>>()?;
+                let definitions = definition_values(&profiles, &file.profiles, &ids)?;
+                Ok(FileMacroValues {
+                    ordinal,
+                    path: path.clone(),
+                    file: unused,
+                    definitions,
+                })
+            };
+            Some(values())
         })
     }
+}
+
+/// ADR-032 `M_UNUSED_COUNT` of a file with `definitions` definitions in one
+/// profile: those the profile does not skip that no unit referenced or tested.
+/// Unavailable as their `M_REFERENCE_COUNT` is.
+fn unused(read: &ProfileUse, definitions: usize) -> Reading {
+    if !read.read {
+        return Reading::unavailable(
+            Availability::NotAvailable,
+            UnavailableReason::MissingBuildProfile,
+        );
+    }
+    if let Some(reason) = read.unavailable {
+        let (availability, reason) = unavailable(reason);
+        return Reading::unavailable(availability, reason);
+    }
+    let unused = (0..definitions)
+        .filter(|&index| {
+            read.definitions.get(index).is_none_or(|used| {
+                used.skipped != read.units && used.references.is_empty() && !used.tested
+            })
+        })
+        .count();
+    Reading::available((unused as i64).into())
 }
 
 fn definition_values(
@@ -264,7 +317,7 @@ fn definition_values(
 }
 
 /// The per-profile metrics of a definition, in the order of [`readings`].
-const METRICS: [&str; 9] = [
+const METRICS: [&str; 10] = [
     "M_REFERENCE_COUNT",
     "M_UNRESOLVED_EXPANSION_COUNT",
     "MACRO_TRACE_COVERAGE",
@@ -274,12 +327,13 @@ const METRICS: [&str; 9] = [
     "M_CONTROL_CONTRIBUTION",
     "M_STATEMENT_CONTRIBUTION",
     "M_EXPRESSION_CONTRIBUTION",
+    "M_SIDE_EFFECT_COUNT",
 ];
 
-/// ADR-026/029/030: no unit read the file, a unit that read it failed (the first
-/// one's reason), every unit skipped the definition, or the counts.
-fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 9] {
-    let all = |availability, reason| [(); 9].map(|()| Reading::unavailable(availability, reason));
+/// ADR-026/029/030/032: no unit read the file, a unit that read it failed (the
+/// first one's reason), every unit skipped the definition, or the counts.
+fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 10] {
+    let all = |availability, reason| [(); 10].map(|()| Reading::unavailable(availability, reason));
     if !read.read {
         return all(
             Availability::NotAvailable,
@@ -313,19 +367,21 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 9] {
             Reading::available(used.resolved_points.into()),
         )
     };
-    let [tokens, expansion_ratio, depth] = if used.calls_dependent {
-        [dependent(), dependent(), dependent()]
+    let [tokens, expansion_ratio, depth, side_effects] = if used.calls_dependent {
+        [dependent(), dependent(), dependent(), dependent()]
     } else {
         let calls = used.calls.values();
         let produced: u64 = calls.clone().map(|call| call.produced).sum();
         let written: u64 = calls.clone().map(|call| u64::from(call.written)).sum();
-        let deepest = calls.map(|call| call.depth).max().unwrap_or(0);
+        let deepest = calls.clone().map(|call| call.depth).max().unwrap_or(0);
+        let side_effects = calls.filter(|call| call.side_effect).count();
         let produced = i64::try_from(produced).expect("fewer than 2^63 tokens");
         let written = i64::try_from(written).expect("fewer than 2^63 tokens");
         [
             Reading::available(produced.into()),
             ratio(produced, written),
             Reading::available(i64::from(deepest).into()),
+            Reading::available((side_effects as i64).into()),
         ]
     };
     let contribution = |dependent_part: bool, count: i64| {
@@ -345,6 +401,7 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 9] {
         control,
         contribution(used.statements_dependent, used.statements),
         contribution(used.expressions_dependent, used.expressions),
+        side_effects,
     ]
 }
 

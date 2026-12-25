@@ -86,15 +86,18 @@ struct MacroReference {
 };
 
 // ADR-029: one expansion at a source call position: the final tokens it
-// produced, the tokens written for the call and its nesting depth.
+// produced, the tokens written for the call and its nesting depth. ADR-032:
+// whether an argument for a parameter the definition expands twice or more is
+// written with an assignment, `++`, `--` or a call.
 struct MacroExpansion {
   unsigned definition;
   MacroPosition at;
   uint64_t produced;
   unsigned written;
   unsigned depth;
+  bool sideEffect;
   auto key() const {
-    return std::tie(definition, at, produced, written, depth);
+    return std::tie(definition, at, produced, written, depth, sideEffect);
   }
   bool operator<(const MacroExpansion &other) const {
     return key() < other.key();
@@ -115,6 +118,13 @@ struct MacroUses {
   // ADR-029: the expansions at source call positions, sorted and distinct
   // (one position appears more than once only when its expansions differ).
   std::vector<MacroExpansion> expansions;
+  // ADR-032: the definitions that replaced a different active definition of
+  // the same name (the -Wmacro-redefined cases), ascending.
+  std::vector<unsigned> redefined;
+  // ADR-032: the definitions Clang found when `defined`, #ifdef, #ifndef,
+  // #elifdef or #elifndef tested their name, and the definitions of the
+  // file's include guard, ascending.
+  std::vector<unsigned> tested;
 };
 
 // E of one S function in this profile.

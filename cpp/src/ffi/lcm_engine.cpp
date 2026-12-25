@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 20;
+constexpr int64_t kResultVersion = 21;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -262,7 +262,8 @@ void macroReferences(OStream &j, llvm::StringRef key,
 }
 
 // ADR-029: [definition, file, offset, produced, written, depth] per
-// expansion at a source call position.
+// expansion at a source call position, and whether an argument for a
+// multiply expanded parameter changes state (ADR-032).
 void macroExpansions(OStream &j,
                      const std::vector<lcm::MacroExpansion> &expansions) {
   j.attributeArray("expansions", [&] {
@@ -274,6 +275,7 @@ void macroExpansions(OStream &j,
         j.value(static_cast<int64_t>(expansion.produced));
         j.value(static_cast<int64_t>(expansion.written));
         j.value(static_cast<int64_t>(expansion.depth));
+        j.value(expansion.sideEffect);
       });
   });
 }
@@ -322,12 +324,18 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
   j.attributeBegin("macros");
   if (const auto &uses = effects.macros)
     j.object([&] {
+      const auto definitions = [&](llvm::StringRef key,
+                                   const std::vector<unsigned> &list) {
+        j.attributeArray(key, [&] {
+          for (const auto definition : list)
+            j.value(static_cast<int64_t>(definition));
+        });
+      };
       macroExpansions(j, uses->expansions);
+      definitions("redefined", uses->redefined);
       macroReferences(j, "references", uses->references);
-      j.attributeArray("skipped", [&] {
-        for (const auto definition : uses->skipped)
-          j.value(static_cast<int64_t>(definition));
-      });
+      definitions("skipped", uses->skipped);
+      definitions("tested", uses->tested);
       macroReferences(j, "unresolved_expansions", uses->unresolvedExpansions);
     });
   else
@@ -553,6 +561,15 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
       for (const auto &macro : source.macros)
         j.object([&] {
           j.attribute("function_like", macro.functionLike);
+          // ADR-032: like parameter_count.
+          j.attributeBegin("multiple_evaluation");
+          if (!macro.functionLike)
+            j.value(nullptr);
+          else if (macro.parameters)
+            measurement(j, macro.multipleEvaluation);
+          else
+            measurement(j, 0, "unproven_source_structure");
+          j.attributeEnd();
           j.attribute("name", macro.name);
           positionAttribute(j, "name_position", macro.namePosition);
           j.attributeBegin("parameter_count");

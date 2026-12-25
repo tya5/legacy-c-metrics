@@ -206,7 +206,10 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             definition,
             "macro",
             &definition["id"],
-            &[("M_PARAMETER_COUNT", "M")],
+            &[
+                ("M_PARAMETER_COUNT", "M"),
+                ("M_MULTIPLE_EVALUATION_COUNT", "M"),
+            ],
         ));
     }
     let implemented: BTreeSet<String> = lcm_core::catalog()
@@ -231,8 +234,11 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "M_UNRESOLVED_EXPANSION_COUNT",
         "PP_ACTIVE_BRANCH_COUNT",
         "PP_UNDEFINED_MACRO_COUNT",
+        "M_REDEFINITION_COUNT",
+        "M_UNUSED_COUNT",
     ];
-    // Per macro definition and profile (ADR-026, ADR-029, ADR-030), with the two above.
+    // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
+    // with the two above.
     let macro_effective = [
         "M_REFERENCE_COUNT",
         "M_UNRESOLVED_EXPANSION_COUNT",
@@ -243,6 +249,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "M_CONTROL_CONTRIBUTION",
         "M_STATEMENT_CONTRIBUTION",
         "M_EXPRESSION_CONTRIBUTION",
+        "M_SIDE_EFFECT_COUNT",
     ];
     // Cross-profile statistics are output only on request (--profile-stats).
     let statistics = [
@@ -289,7 +296,10 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     for value in file["values"].as_array().unwrap() {
         let id = value["metric_id"].as_str().unwrap();
         if file_effective.contains(&id) {
-            let scope = if id == "PP_UNDEFINED_MACRO_COUNT" {
+            let scope = if matches!(
+                id,
+                "PP_UNDEFINED_MACRO_COUNT" | "M_REDEFINITION_COUNT" | "M_UNUSED_COUNT"
+            ) {
                 "M"
             } else {
                 "E"

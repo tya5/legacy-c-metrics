@@ -119,9 +119,10 @@ fn cell(value: &Value) -> String {
 
 /// A definition's values: `M_PARAMETER_COUNT`, then per profile in input
 /// order `M_REFERENCE_COUNT`, `M_UNRESOLVED_EXPANSION_COUNT`,
-/// `MACRO_TRACE_COVERAGE`. Its other values are the ADR-029 and ADR-030
-/// ones, once per profile (their values are the contracts of
-/// `macro_expansion.rs` and `statement_count.rs`).
+/// `MACRO_TRACE_COVERAGE`. Its other values are the ADR-032
+/// `M_MULTIPLE_EVALUATION_COUNT` without a profile and the ADR-029, ADR-030
+/// and ADR-032 ones once per profile (their values are the contracts of
+/// `macro_expansion.rs`, `statement_count.rs` and `macro_quality.rs`).
 fn cells(definition: &Value, profiles: &[&str]) -> Vec<String> {
     let values = definition["values"].as_array().unwrap();
     for value in values {
@@ -143,6 +144,7 @@ fn cells(definition: &Value, profiles: &[&str]) -> Vec<String> {
         cell(found[0])
     };
     let mut cells = vec![of("M_PARAMETER_COUNT", None)];
+    of("M_MULTIPLE_EVALUATION_COUNT", None);
     for profile in profiles {
         for metric in [
             "M_REFERENCE_COUNT",
@@ -160,13 +162,14 @@ fn cells(definition: &Value, profiles: &[&str]) -> Vec<String> {
             "M_CONTROL_CONTRIBUTION",
             "M_STATEMENT_CONTRIBUTION",
             "M_EXPRESSION_CONTRIBUTION",
+            "M_SIDE_EFFECT_COUNT",
         ] {
             of(metric, Some(profile));
         }
     }
     assert_eq!(
         values.len(),
-        cells.len() + 6 * profiles.len(),
+        cells.len() + 1 + 7 * profiles.len(),
         "{}",
         definition["id"]
     );

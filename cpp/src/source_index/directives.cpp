@@ -1,5 +1,7 @@
 #include "source_index/directives.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
 
@@ -211,6 +213,32 @@ collectConditionalArms(llvm::ArrayRef<SourceToken> tokens, std::size_t end) {
   return result;
 }
 
+namespace {
+
+// ADR-032 M_MULTIPLE_EVALUATION_COUNT: the parameters written at two or more
+// positions of the replacement list `body` that are not operands of `#`
+// (stringizing) or `##` (pasting); such positions do not evaluate the argument.
+int64_t multiplyEvaluated(llvm::ArrayRef<llvm::StringRef> parameters,
+                          llvm::ArrayRef<SourceToken> body) {
+  llvm::SmallVector<unsigned, 8> positions(parameters.size(), 0);
+  for (size_t i = 0; i < body.size(); ++i) {
+    if (body[i].kind != tok::raw_identifier)
+      continue;
+    const auto *parameter = llvm::find(parameters, body[i].spelling);
+    if (parameter == parameters.end())
+      continue;
+    const bool operand =
+        (i > 0 && (body[i - 1].kind == tok::hash ||
+                   body[i - 1].kind == tok::hashhash)) ||
+        (i + 1 < body.size() && body[i + 1].kind == tok::hashhash);
+    if (!operand)
+      ++positions[parameter - parameters.begin()];
+  }
+  return llvm::count_if(positions, [](unsigned n) { return n >= 2; });
+}
+
+} // namespace
+
 std::vector<SourceMacro>
 collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens) {
   std::vector<SourceMacro> result;
@@ -233,9 +261,12 @@ collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens) {
                            false,
                            std::nullopt,
                            0,
+                           0,
                            0};
     // C17 6.10.3: function-like when `(` follows the name without whitespace.
     size_t body = 1;
+    // The parameters' names: `...` alone is `__VA_ARGS__`, `name...` is name.
+    llvm::SmallVector<llvm::StringRef, 8> names;
     if (operands.size() > 1 && operands[1].kind == tok::l_paren &&
         !operands[1].leadingSpace) {
       definition.functionLike = true;
@@ -248,14 +279,22 @@ collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens) {
           break;
         }
         // A parameter starts at an identifier or `...` (`name...` is one).
-        if (parameters == 0 || operands[body - 1].kind == tok::comma)
+        if (parameters == 0 || operands[body - 1].kind == tok::comma) {
           parameters += kind != tok::comma;
+          if (kind == tok::raw_identifier)
+            names.push_back(operands[body].spelling);
+          else if (kind == tok::ellipsis)
+            names.push_back("__VA_ARGS__");
+        }
       }
     }
     if (body < operands.size()) {
       definition.bodyBegin = operands[body].physicalStart;
       definition.bodyEnd = operands.back().physicalEnd;
     }
+    if (definition.parameters)
+      definition.multipleEvaluation =
+          multiplyEvaluated(names, operands.drop_front(body));
     result.push_back(std::move(definition));
   }
   return result;

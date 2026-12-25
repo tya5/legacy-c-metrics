@@ -768,7 +768,7 @@
       "definition": "同一スコープでの再定義回数",
       "formula_version": "M_REDEFINITION_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_PARAMETER_COUNT",
@@ -906,7 +906,7 @@
       "definition": "定義後に参照されないマクロ数",
       "formula_version": "M_UNUSED_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_SIDE_EFFECT_COUNT",
@@ -919,7 +919,7 @@
       "definition": "引数の複数評価等を検出",
       "formula_version": "M_SIDE_EFFECT_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "M_MULTIPLE_EVALUATION_COUNT",
@@ -932,7 +932,7 @@
       "definition": "引数が複数回展開される箇所数",
       "formula_version": "M_MULTIPLE_EVALUATION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented"
     },
     {
       "id": "PP_CONDITIONAL_RATIO",

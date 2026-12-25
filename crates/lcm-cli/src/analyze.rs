@@ -323,8 +323,9 @@ pub(crate) struct FileResult {
 pub(crate) enum Arrived {
     /// The result of the file that is `ordinal`th in the input.
     File { ordinal: usize, result: FileResult },
-    /// The per-profile values of a stored file's macro definitions, known
-    /// once every unit has been analyzed (ADR-026).
+    /// The per-profile values of a stored file's macro definitions and its
+    /// `M_UNUSED_COUNT`, known once every unit has been analyzed (ADR-026,
+    /// ADR-032).
     Macros(FileMacroValues),
 }
 
@@ -359,6 +360,7 @@ impl<'a> Storing<'a> {
         let (ordinal, result) = match arrived {
             Arrived::File { ordinal, result } => (ordinal, result),
             Arrived::Macros(file) => {
+                self.writer.write_file_values(file.ordinal, &file.file)?;
                 for (definition, values) in &file.definitions {
                     self.writer
                         .write_macro_values(file.ordinal, *definition, values)?;
@@ -366,7 +368,9 @@ impl<'a> Storing<'a> {
                 self.completeness.observe_values(
                     file.ordinal,
                     &file.path,
-                    file.definitions.iter().flat_map(|(_, values)| values),
+                    file.file
+                        .iter()
+                        .chain(file.definitions.iter().flat_map(|(_, values)| values)),
                 );
                 return Ok(());
             }
@@ -1414,6 +1418,11 @@ fn project_source_with(
                 Scope::M,
                 preprocessed.as_ref().map(|found| found.undefined),
             ),
+            (
+                "M_REDEFINITION_COUNT",
+                Scope::M,
+                preprocessed.as_ref().map(|found| found.redefined),
+            ),
         ] {
             let reading = match count {
                 Ok(count) => reading_of(Outcome::Value(count as i64)),
@@ -2080,34 +2089,42 @@ fn effective_only_functions(
         .collect()
 }
 
-/// ADR-026: a definition with its S value; the per-profile values follow
-/// once every unit has been analyzed.
+/// ADR-026: a definition with its S values (ADR-032 adds
+/// `M_MULTIPLE_EVALUATION_COUNT`); the per-profile values follow once every
+/// unit has been analyzed.
 fn macro_snapshot(relative: &str, definition: EngineMacro) -> Result<MacroSnapshot, AnalyzeError> {
     let id = json_id(&(relative, definition.name_position))?;
-    let (kind, parameters) = match (definition.function_like, definition.parameter_count) {
-        (true, Some(count)) => (MacroKind::FunctionLike, count.into()),
-        (false, None) => (
-            MacroKind::ObjectLike,
-            Reading::unavailable(
-                Availability::NotApplicable,
-                UnavailableReason::NotApplicable,
-            ),
-        ),
+    let (kind, parameters, multiple) = match (
+        definition.function_like,
+        definition.parameter_count,
+        definition.multiple_evaluation,
+    ) {
+        (true, Some(parameters), Some(multiple)) => {
+            (MacroKind::FunctionLike, parameters.into(), multiple.into())
+        }
+        (false, None, None) => {
+            let not_applicable = || {
+                Reading::unavailable(
+                    Availability::NotApplicable,
+                    UnavailableReason::NotApplicable,
+                )
+            };
+            (MacroKind::ObjectLike, not_applicable(), not_applicable())
+        }
         _ => {
             return Err(AnalyzeError::Analysis(format!(
-                "{relative}: macro {} has a parameter count only if function-like",
+                "{relative}: macro {} has parameter counts only if function-like",
                 definition.name
             )));
         }
     };
-    let values = vec![build_metric(
-        "M_PARAMETER_COUNT",
-        Scope::M,
-        EntityKind::Macro,
-        &id,
-        None,
-        parameters,
-    )?];
+    let values = [
+        ("M_PARAMETER_COUNT", parameters),
+        ("M_MULTIPLE_EVALUATION_COUNT", multiple),
+    ]
+    .into_iter()
+    .map(|(metric, reading)| build_metric(metric, Scope::M, EntityKind::Macro, &id, None, reading))
+    .collect::<Result<_, _>>()?;
     Ok(MacroSnapshot {
         id,
         name: definition.name,
@@ -2175,12 +2192,16 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
 }
 
 /// ADR-027: what the units of one profile selected and named in a file's
-/// conditionals.
+/// conditionals; ADR-032: which of its definitions they processed as
+/// redefinitions.
 struct Preprocessed {
     /// The conditional arms selected by any unit, sorted.
     arms: Vec<u32>,
     /// The number of distinct undefined names in evaluated conditions.
     undefined: usize,
+    /// The number of distinct definitions any unit processed as a
+    /// redefinition (`M_REDEFINITION_COUNT`).
+    redefined: usize,
 }
 
 /// The file's [`Preprocessed`] in one profile, or why the profile has none: no
@@ -2195,10 +2216,15 @@ fn preprocessed(
         )),
         Built::Unit { profile, .. } => match withheld(profile)? {
             Some(reason) => Err(unavailable(reason)),
-            None => match (&profile.selected_arms, &profile.undefined_macros) {
-                (Some(arms), Some(names)) => Ok(Preprocessed {
+            None => match (
+                &profile.selected_arms,
+                &profile.undefined_macros,
+                &profile.macros,
+            ) {
+                (Some(arms), Some(names), Some(macros)) => Ok(Preprocessed {
                     arms: arms.clone(),
                     undefined: names.len(),
+                    redefined: macros.redefined.len(),
                 }),
                 _ => {
                     return Err(AnalyzeError::Analysis(
@@ -2212,6 +2238,7 @@ fn preprocessed(
             None => Ok(Preprocessed {
                 arms: header.selected_arms.iter().copied().collect(),
                 undefined: header.undefined_macros.len(),
+                redefined: header.redefined.len(),
             }),
         },
     })

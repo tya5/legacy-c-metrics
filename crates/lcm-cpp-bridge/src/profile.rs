@@ -107,11 +107,20 @@ pub struct MacroUses {
     pub unresolved_expansions: Vec<[u32; 3]>,
     /// ADR-029: the expansions at source call positions (written outside
     /// every replacement list and every `#if`/`#elif` expression), as
-    /// `(definition, file, byte offset, produced, written, depth)`: the final
-    /// tokens the call produced, the tokens written for it and its nesting
-    /// depth. Distinct; a position appears more than once only when its
-    /// expansions differ.
-    pub expansions: Vec<(u32, u32, u32, u64, u32, u32)>,
+    /// `(definition, file, byte offset, produced, written, depth,
+    /// side_effect)`: the final tokens the call produced, the tokens written
+    /// for it, its nesting depth, and whether an argument for a parameter
+    /// the definition expands twice or more is written with an assignment,
+    /// `++`, `--` or a call (ADR-032). Distinct; a position appears more than
+    /// once only when its expansions differ.
+    pub expansions: Vec<(u32, u32, u32, u64, u32, u32, bool)>,
+    /// ADR-032: the definitions that replaced a different active definition
+    /// of their name (the `-Wmacro-redefined` cases), ascending.
+    pub redefined: Vec<u32>,
+    /// ADR-032: the definitions found by `defined`, `#ifdef`, `#ifndef`,
+    /// `#elifdef` or `#elifndef`, and those of the file's include guard,
+    /// ascending.
+    pub tested: Vec<u32>,
 }
 
 /// ADR-026: a function's points attributed to one macro definition, which is

@@ -83,10 +83,10 @@ struct Plan {
 }
 
 /// The metrics whose values are only on macro definitions (ADR-026, ADR-029,
-/// ADR-030). The others that also have macro values (`M_UNRESOLVED_EXPANSION_COUNT`,
+/// ADR-030, ADR-032). The others that also have macro values (`M_UNRESOLVED_EXPANSION_COUNT`,
 /// `MACRO_TRACE_COVERAGE`) keep their file and function values at file level and
 /// above (ADR-031).
-const MACRO_ONLY: [&str; 8] = [
+const MACRO_ONLY: [&str; 10] = [
     "M_REFERENCE_COUNT",
     "M_PARAMETER_COUNT",
     "M_EXPANSION_TOKENS",
@@ -95,6 +95,8 @@ const MACRO_ONLY: [&str; 8] = [
     "M_CONTROL_CONTRIBUTION",
     "M_STATEMENT_CONTRIBUTION",
     "M_EXPRESSION_CONTRIBUTION",
+    "M_SIDE_EFFECT_COUNT",
+    "M_MULTIPLE_EVALUATION_COUNT",
 ];
 
 fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
