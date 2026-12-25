@@ -15,11 +15,11 @@ Neither test checks E point totals or derives D.
   presumed coordinates, leading continuations change raw lexed extents, and
   `spliced` has an internal continuation. `<%` / `%>` match on token starts;
   the inclusive raw source range still ends at the second byte of `%>`.
-- `headers.c`: a direct type expansion and even an empty replacement in the
-  header are disqualifying. `ALIAS(int)` supplies a macro-produced `TAKE` and
-  written arguments, so the invocation is not a proved contiguous written
-  range. Treat the overlapping header as unproven, not expansion-free.
-  Generated functions and macro-generated names supply no direct anchors.
+- `headers.c`: macro expansions in the return type or the parameter list (a
+  direct type, `ALIAS(int)`, an empty replacement) do not prevent
+  correspondence, because the name and braces are written in the file
+  (ADR-019). Generated functions and macro-generated names supply no direct
+  anchors and stay `effective_only`.
 - `braces.c`: either brace being macro-generated prevents correspondence.
 - `split.c`: the AST in either profile sees a definition of `split`, but #12
   cannot determine a unique source boundary. The independent `kept` matches.

@@ -4,7 +4,9 @@
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/Stmt.h"
 #include "clang/AST/TypeLoc.h"
+#include "clang/Basic/Builtins.h"
 #include "clang/Basic/SourceManager.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -74,7 +76,21 @@ bool ordinaryChildren(const Stmt &s) {
                    ParenExpr, UnaryOperator, BinaryOperator,
                    AbstractConditionalOperator, OpaqueValueExpr,
                    ImplicitCastExpr, CallExpr, ArraySubscriptExpr, MemberExpr,
-                   InitListExpr, ImplicitValueInitExpr, ConstantExpr>(&s);
+                   InitListExpr, ImplicitValueInitExpr, ConstantExpr,
+                   // ADR-019: no decision point of their own; the operand
+                   // expressions are the children and are counted as usual.
+                   GCCAsmStmt, MSAsmStmt>(&s);
+}
+
+// A builtin call whose arguments Clang never evaluates (__builtin_constant_p,
+// __builtin_object_size, ...). Other builtin calls evaluate their arguments
+// like any call.
+bool unevaluatedArguments(const ASTContext &ctx, const Stmt &stmt) {
+  const auto *call = llvm::dyn_cast<CallExpr>(&stmt);
+  if (!call)
+    return false;
+  const auto id = call->getBuiltinCallee();
+  return id && ctx.BuiltinInfo.isUnevaluated(id);
 }
 
 enum class TypeUse {
@@ -191,18 +207,38 @@ private:
       } else if (auto *alias = llvm::dyn_cast<TypedefDecl>(decl)) {
         inspectType(alias->getTypeSourceInfo(), alias->getLocation(), use,
                     pending);
+      } else if (const auto *record = llvm::dyn_cast<RecordDecl>(decl)) {
+        appendRecordChildren(*record, use, pending);
       } else if (!llvm::isa<FunctionDecl, EnumDecl, StaticAssertDecl>(decl)) {
-        // E.g. a GNU block-scope record containing variably modified members.
         note(EvaluationUncertainty::UnsupportedDeclaration,
              decl->getLocation());
       }
     }
   }
 
-  void scanUnevaluatedSizeofOperand(const Expr &expr) {
-    // Normally none of this tree is evaluated. Detect newly written VLA
-    // bounds whose value cannot affect sizeof, without counting ordinary ?:,
-    // && or || in the fixed-size operand. Do not follow alias-use types.
+  // ADR-019: a block-scope struct or union declaration has no decision point.
+  // Its member types are inspected like any declared type, so a (GNU)
+  // variably modified member still has its bound evaluated and counted.
+  void appendRecordChildren(const RecordDecl &record, TypeUse use,
+                            Worklist &pending) {
+    for (const auto *member : record.decls()) {
+      if (const auto *field = llvm::dyn_cast<FieldDecl>(member))
+        inspectType(field->getTypeSourceInfo(), field->getLocation(), use,
+                    pending);
+      else if (const auto *nested = llvm::dyn_cast<RecordDecl>(member))
+        appendRecordChildren(*nested, use, pending);
+      else if (!llvm::isa<IndirectFieldDecl, EnumDecl, StaticAssertDecl>(
+                   member))
+        note(EvaluationUncertainty::UnsupportedDeclaration,
+             member->getLocation());
+    }
+  }
+
+  void scanUnevaluatedOperand(const Expr &expr) {
+    // Normally none of this tree is evaluated (a sizeof operand, an argument
+    // of __builtin_constant_p). Detect newly written VLA bounds whose value
+    // cannot affect the result, without counting ordinary ?:, && or || in
+    // the operand. Do not follow alias-use types.
     Worklist pending{&expr};
     llvm::DenseSet<const Stmt *> visited;
     while (!pending.empty()) {
@@ -241,6 +277,9 @@ private:
                      llvm::dyn_cast<CompoundLiteralExpr>(stmt)) {
         inspectType(literal->getTypeSourceInfo(), literal->getExprLoc(),
                     TypeUse::OptionalSizeofOperand, pending);
+      } else if (const auto *offset = llvm::dyn_cast<OffsetOfExpr>(stmt)) {
+        inspectType(offset->getTypeSourceInfo(), offset->getOperatorLoc(),
+                    TypeUse::OptionalSizeofOperand, pending);
       } else if (!ordinaryChildren(*stmt) && !llvm::isa<StmtExpr>(stmt)) {
         // Unhandled forms may carry TypeLocs outside their expression children.
         note(EvaluationUncertainty::UnsupportedExpression, stmt->getBeginLoc());
@@ -269,7 +308,7 @@ private:
       } else if (trait->getTypeOfArgument()->isVariableArrayType()) {
         pending.push_back(trait->getArgumentExpr());
       } else {
-        scanUnevaluatedSizeofOperand(*trait->getArgumentExpr());
+        scanUnevaluatedOperand(*trait->getArgumentExpr());
       }
       return;
     }
@@ -297,9 +336,16 @@ private:
                    llvm::dyn_cast<CompoundLiteralExpr>(&stmt)) {
       inspectType(literal->getTypeSourceInfo(), literal->getExprLoc(),
                   TypeUse::DetectionOnly, pending);
-    } else if (!ordinaryChildren(stmt) ||
-               (llvm::isa<CallExpr>(stmt) &&
-                llvm::cast<CallExpr>(stmt).getBuiltinCallee())) {
+    } else if (const auto *offset = llvm::dyn_cast<OffsetOfExpr>(&stmt)) {
+      // ADR-019: offsetof has no decision point; a written array index is
+      // an evaluated child.
+      inspectType(offset->getTypeSourceInfo(), offset->getOperatorLoc(),
+                  TypeUse::DetectionOnly, pending);
+    } else if (unevaluatedArguments(ctx, stmt)) {
+      for (const auto *argument : llvm::cast<CallExpr>(stmt).arguments())
+        scanUnevaluatedOperand(*argument);
+      return;
+    } else if (!ordinaryChildren(stmt)) {
       note(EvaluationUncertainty::UnsupportedExpression, stmt.getBeginLoc());
     }
     for (const auto *child : stmt.children())

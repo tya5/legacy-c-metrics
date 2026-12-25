@@ -58,6 +58,8 @@ struct Case {
     file: &'static str,
     argv: &'static [&'static str],
     system_include: bool,
+    /// Local headers the file includes (read, so dependencies).
+    headers: &'static [&'static str],
     error: Option<ProfileDiagnosticCode>,
     functions: Vec<EffectiveMeasurement>,
     effective_only: Vec<EffectiveOnlyFunction>,
@@ -67,7 +69,8 @@ struct Case {
 /// ヘッダー探索先、読んだファイルの依存、Clangが拒否する引数）、Issue #54
 /// （コンパイラ名の接頭辞によるターゲット）、ADR-002 追跡率と
 /// M_UNRESOLVED_EXPANSION_COUNT（入れ子マクロ、マクロ引数のトークン、
-/// マクロが生成する関数定義）。
+/// マクロが生成する関数定義）、ADR-019（組み込み関数、asm・offsetof・
+/// ブロックスコープの構造体、戻り値型と引数リストのマクロ）。
 /// S/Pは同じファイルのsource-only結果と一致する。
 #[test]
 fn profile_effective_complexity_golden() {
@@ -78,6 +81,7 @@ fn profile_effective_complexity_golden() {
             file: "update.c",
             argv: &["clang", "-std=gnu17", "-DTARGET_A=1", "-c", "update.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
             effective_only: vec![],
@@ -86,6 +90,7 @@ fn profile_effective_complexity_golden() {
             file: "update.c",
             argv: &["clang", "-std=gnu17", "-c", "update.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
             effective_only: vec![],
@@ -95,6 +100,7 @@ fn profile_effective_complexity_golden() {
             file: "update.c",
             argv: &["clang-cl", "/c", "/DTARGET_A=1", "update.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 1], None)],
             effective_only: vec![],
@@ -103,6 +109,7 @@ fn profile_effective_complexity_golden() {
             file: "check.c",
             argv: &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([3, 2, 1, 0, 0, 1], Some([1, 1]))],
             effective_only: vec![],
@@ -111,6 +118,7 @@ fn profile_effective_complexity_golden() {
             file: "check.c",
             argv: &["clang", "-c", "check.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([2, 1, 1, 0, 0, 0], Some([1, 1]))],
             effective_only: vec![],
@@ -119,6 +127,7 @@ fn profile_effective_complexity_golden() {
             file: "arms.c",
             argv: &["clang", "-DTARGET_A=1", "-c", "arms.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([2, 2, 0, 0, 0, 2], None), unavailable(NotApplicable)],
             effective_only: vec![],
@@ -127,6 +136,7 @@ fn profile_effective_complexity_golden() {
             file: "arms.c",
             argv: &["clang", "-c", "arms.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![unavailable(NotApplicable), counts([1, 1, 0, 0, 0, 1], None)],
             effective_only: vec![],
@@ -135,6 +145,7 @@ fn profile_effective_complexity_golden() {
             file: "missing.c",
             argv: &["clang", "-c", "missing.c"],
             system_include: false,
+            headers: &[],
             error: missing_header,
             functions: vec![unavailable(MissingHeader)],
             effective_only: vec![],
@@ -143,6 +154,7 @@ fn profile_effective_complexity_golden() {
             file: "host.c",
             argv: &["clang", "-c", "host.c"],
             system_include: false,
+            headers: &[],
             error: missing_header,
             functions: vec![unavailable(MissingHeader)],
             effective_only: vec![],
@@ -151,6 +163,7 @@ fn profile_effective_complexity_golden() {
             file: "host.c",
             argv: &["clang", "-c", "host.c"],
             system_include: true,
+            headers: &[],
             error: None,
             functions: vec![counts([1, 1, 0, 0, 0, 0], None)],
             effective_only: vec![],
@@ -161,6 +174,7 @@ fn profile_effective_complexity_golden() {
             file: "target.c",
             argv: &["arm-none-eabi-gcc", "-c", "target.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([3, 3, 0, 0, 0, 2], None)],
             effective_only: vec![],
@@ -169,6 +183,7 @@ fn profile_effective_complexity_golden() {
             file: "target.c",
             argv: &["gcc", "-c", "target.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([2, 2, 0, 0, 0, 1], None)],
             effective_only: vec![],
@@ -182,6 +197,7 @@ fn profile_effective_complexity_golden() {
                 "target.c",
             ],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![counts([2, 2, 0, 0, 0, 1], None)],
             effective_only: vec![],
@@ -193,6 +209,7 @@ fn profile_effective_complexity_golden() {
             file: "nested.c",
             argv: &["clang", "-c", "nested.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![
                 counts([3, 1, 2, 0, 0, 0], Some([2, 2])),
@@ -206,6 +223,7 @@ fn profile_effective_complexity_golden() {
             file: "generated.c",
             argv: &["clang", "-c", "generated.c"],
             system_include: false,
+            headers: &[],
             error: None,
             functions: vec![],
             effective_only: vec![
@@ -223,10 +241,55 @@ fn profile_effective_complexity_golden() {
                 ),
             ],
         },
+        // ADR-019: Clang's builtins are registered; a builtin's arguments
+        // are evaluated unless Clang marks them unevaluated.
+        Case {
+            file: "builtins.c",
+            argv: &["clang", "-c", "builtins.c"],
+            system_include: false,
+            headers: &[],
+            error: None,
+            functions: vec![
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([3, 3, 0, 0, 0, 0], None),
+            ],
+            effective_only: vec![],
+        },
+        // ADR-019: asm statements, offsetof and block-scope records are
+        // evaluated with no point of their own; expressions inside count.
+        Case {
+            file: "context.c",
+            argv: &["clang", "-c", "context.c"],
+            system_include: false,
+            headers: &[],
+            error: None,
+            functions: vec![
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([2, 2, 0, 0, 0, 0], None),
+            ],
+            effective_only: vec![],
+        },
+        // ADR-019: macros in the return type or the parameter list do not
+        // prevent correspondence; the name and braces are written in the file.
+        Case {
+            file: "header_macros.c",
+            argv: &["clang", "-c", "header_macros.c"],
+            system_include: false,
+            headers: &["local_bool.h"],
+            error: None,
+            functions: vec![
+                counts([2, 2, 0, 0, 0, 0], None),
+                counts([3, 3, 0, 0, 0, 0], None),
+            ],
+            effective_only: vec![],
+        },
         Case {
             file: "update.c",
             argv: &["clang", "-fno-such-flag", "-c", "update.c"],
             system_include: false,
+            headers: &[],
             error: Some(ProfileDiagnosticCode::UnsupportedCompilerFlag),
             functions: vec![unavailable(UnsupportedCompilerFlag)],
             effective_only: vec![],
@@ -276,6 +339,7 @@ fn profile_effective_complexity_golden() {
         );
         if case.error.is_none() {
             let mut expected = vec![path.clone()];
+            expected.extend(case.headers.iter().map(|header| dir.join(header)));
             if case.system_include {
                 expected.push(system.join("stdio.h"));
             }

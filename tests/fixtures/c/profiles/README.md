@@ -56,3 +56,24 @@ denominator is 0. No point in these fixtures is unresolved, so it is 1/1 for
 `check.c`, 2/2 for `nested.c` and `generated.c`, and null everywhere else.
 `unresolved_expansion_count` is 0 for every complete profile here (every
 expansion's range lies in a file), and null when an error withheld E.
+
+ADR-019 (real-project validation V1):
+
+- `builtins.c` uses `va_start`/`va_end` as Clang's `<stdarg.h>` defines them
+  (`__builtin_va_start`/`__builtin_va_end`) and `__builtin_constant_p`. With
+  the builtins registered there is no frontend error. `sum` is base + `for` =
+  2. `folded` is base + `if` + `&&` = 3; the `?:` inside
+  `__builtin_constant_p(...)` is not evaluated (Clang marks its arguments
+  unevaluated), so it is not counted. All `source`.
+- `context.c`: inline `asm`, `offsetof` and a block-scope `struct` have no
+  point of their own and do not make E unresolved. `barrier` is base + `if` =
+  2 (the `asm` comes from `BARRIER()`). `operand` is base + the `?:` in the
+  `asm` input operand = 2. `offset` is base + the `?:` in the `offsetof`
+  array index = 2 (written in the macro argument, so `source`). `local` is
+  base + `?:` = 2. All `source`.
+- `header_macros.c` includes `local_bool.h` (`#define bool _Bool` as
+  `<stdbool.h>` does) and passes a parameter through `ADDRTYPE_ARG(...)`.
+  The name tokens and braces are written in the file, so both functions
+  correspond to their source functions. `positive` is base + `?:` = 2;
+  `lookup` is base + `if` + `&&` = 3. All `source`. A name produced by a
+  macro still does not correspond (`generated.c`).

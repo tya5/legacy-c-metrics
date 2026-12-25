@@ -102,23 +102,18 @@ void physicalLocations(const std::filesystem::path &root) {
           "number");
 }
 
-void rejectedMacroEvidence(const std::filesystem::path &root) {
+void headerMacroEvidence(const std::filesystem::path &root) {
   const auto file = root / "headers.c";
   const IndexedMain source(read(file));
   const auto result = run(file, source, true);
-  const auto pairs = std::count_if(result.source.begin(), result.source.end(),
-                                   matched);
-  require(pairs == 1 && effectiveOnly(result) ==
-                            std::set<std::string>{"direct_type", "mixed_range",
-                                                  "erased_parameter",
-                                                  "generated", "renamed"},
-          "macro expansion in the header (even empty, or a macro-produced "
-          "callee with written arguments) and macro-generated names prevent "
-          "correspondence; only the direct later definition matches");
+  require(effectiveOnly(result) ==
+              std::set<std::string>{"generated", "renamed"},
+          "ADR-019: macro expansions in the return type or parameter list do "
+          "not prevent correspondence; macro-generated names do");
   const auto &functions = source.index().functions;
   for (std::size_t i = 0; i < functions.size(); ++i)
-    require(matched(result.source[i]) == (functions[i].name == "kept"),
-            "the direct later definition must retain correspondence");
+    require(matched(result.source[i]),
+            "every source definition with a written name and braces matches");
 
   const auto bracesFile = root / "braces.c";
   const IndexedMain braces(read(bracesFile));
@@ -160,6 +155,6 @@ int main(int argc, char **argv) {
   require(argc == 2, "pass profile fixture directory");
   selectedDefinitions(argv[1]);
   physicalLocations(argv[1]);
-  rejectedMacroEvidence(argv[1]);
+  headerMacroEvidence(argv[1]);
   incompleteSourceOrAst(argv[1]);
 }

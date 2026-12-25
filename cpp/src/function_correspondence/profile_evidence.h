@@ -3,29 +3,23 @@
 
 #include "function_correspondence/correspondence.h"
 
-#include "clang/Basic/SourceLocation.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
-
-#include <utility>
 
 namespace clang {
 class ASTContext;
 class FunctionDecl;
-class Preprocessor;
-class SourceManager;
 } // namespace clang
 
 namespace lcm {
 
 struct OwnedEffectiveDefinition {
   std::string name;
-  std::optional<DefinitionAnchors> directAnchors;
-  HeaderMacroEvidence headerMacros = HeaderMacroEvidence::Unproven;
+  std::optional<WrittenAnchors> directAnchors;
 };
 
 struct ProfileCorrespondence {
-  // False means that no successful AST/buffer evidence was supplied. An
-  // observed, valid TU may instead have zero definitions or zero pairs.
+  // False means that the main buffer was not available. An observed, valid
+  // TU may instead have zero definitions or zero pairs.
   bool astObserved = false;
   std::vector<OwnedEffectiveDefinition> definitions;
   std::vector<FunctionCorrespondence> pairs;
@@ -36,22 +30,10 @@ struct ProfileCorrespondence {
 using DefinitionObserver =
     llvm::function_ref<void(const clang::FunctionDecl &, std::size_t)>;
 
-class DefinitionMacroEvidence {
-public:
-  void registerWith(clang::Preprocessor &pp);
-  ProfileCorrespondence match(clang::ASTContext &ctx, const IndexedMain &source,
-                              DefinitionObserver observe = nullptr);
-
-private:
-  friend class DefinitionCallbacks;
-  void observe(const clang::Preprocessor &pp, clang::SourceLocation name,
-               clang::SourceRange invocation);
-  const clang::SourceManager *manager = nullptr;
-  bool complete = false;
-  using Interval = std::pair<std::size_t, std::size_t>; // [begin, end)
-  std::vector<Interval> exact;
-  std::vector<Interval> uncertain;
-};
+// Pair the main file's E definitions with the S index (ADR-016, ADR-019).
+ProfileCorrespondence matchDefinitions(clang::ASTContext &ctx,
+                                       const IndexedMain &source,
+                                       DefinitionObserver observe = nullptr);
 
 } // namespace lcm
 

@@ -7,18 +7,19 @@
 namespace lcm {
 namespace {
 
-using Key = std::tuple<std::size_t, std::size_t, std::size_t, std::size_t>;
+using Key = std::tuple<std::size_t, std::size_t, std::size_t>;
 
 Key key(const DefinitionAnchors &anchors) {
-  return {anchors.declaration, anchors.name, anchors.bodyOpen,
-          anchors.bodyClose};
+  return {anchors.name, anchors.bodyOpen, anchors.bodyClose};
 }
 
-bool ordered(const DefinitionAnchors &anchors, std::size_t size) {
-  // The first declaration token can itself be the function name in some C
-  // dialects. The name and both braces must be distinct, in-buffer tokens.
-  return anchors.declaration <= anchors.name &&
-         anchors.name < anchors.bodyOpen &&
+Key key(const WrittenAnchors &anchors) {
+  return {anchors.name, anchors.bodyOpen, anchors.bodyClose};
+}
+
+bool ordered(const WrittenAnchors &anchors, std::size_t size) {
+  // The name and both braces must be distinct, in-buffer tokens.
+  return anchors.name < anchors.bodyOpen &&
          anchors.bodyOpen < anchors.bodyClose && anchors.bodyClose < size;
 }
 
@@ -29,10 +30,8 @@ struct CandidateSlot {
 
 using Candidates = std::map<Key, CandidateSlot>;
 
-void add(Candidates &candidates, const DefinitionAnchors &anchors,
-         std::size_t index) {
-  auto [it, inserted] =
-      candidates.try_emplace(key(anchors), CandidateSlot{index});
+void add(Candidates &candidates, Key anchors, std::size_t index) {
+  auto [it, inserted] = candidates.try_emplace(anchors, CandidateSlot{index});
   if (!inserted)
     it->second.duplicate = true;
 }
@@ -50,12 +49,12 @@ std::vector<FunctionCorrespondence> matchFunctions(const IndexedMain &source,
   Candidates written, expanded;
   const auto &definitions = source.index().functions;
   for (std::size_t i = 0; i < definitions.size(); ++i)
-    add(written, definitions[i].anchors, i);
+    add(written, key(definitions[i].anchors), i);
   for (std::size_t i = 0; i < effective.definitions.size(); ++i) {
     const auto &candidate = effective.definitions[i];
     if (candidate.directAnchors &&
         ordered(*candidate.directAnchors, effective.bytes.size()))
-      add(expanded, *candidate.directAnchors, i);
+      add(expanded, key(*candidate.directAnchors), i);
   }
 
   std::vector<FunctionCorrespondence> pairs;
@@ -68,10 +67,9 @@ std::vector<FunctionCorrespondence> matchFunctions(const IndexedMain &source,
     if (it == expanded.end() || it->second.duplicate)
       continue;
     const auto &candidate = effective.definitions[it->second.index];
-    // Check uniqueness before eligibility: even a competing candidate with
-    // an unproven header or mismatching name disqualifies the same key.
-    if (candidate.headerMacros == HeaderMacroEvidence::NoExpansion &&
-        candidate.name == definition.name)
+    // Check uniqueness before eligibility: even a competing candidate with a
+    // mismatching name disqualifies the same key.
+    if (candidate.name == definition.name)
       pairs.push_back({i, it->second.index});
   }
   return pairs;

@@ -22,17 +22,21 @@ private:
   SourceIndex source;
 };
 
-enum class HeaderMacroEvidence { Unproven, NoExpansion, Expansion };
+// ADR-019: a definition is identified by its name token and body braces as
+// written in the main file. Macro expansions elsewhere in the header (the
+// return type, the parameter list) do not affect the identity.
+struct WrittenAnchors {
+  std::size_t name;
+  std::size_t bodyOpen;
+  std::size_t bodyClose;
+};
 
 struct EffectiveDefinitionCandidate {
   llvm::StringRef name;
-  // Present only if the producer proved all four locations are direct,
+  // Present only if the producer proved all three locations are direct,
   // non-macro token starts from the same physical main as EffectiveMain.
   // Expansion and spelling fallbacks do not meet this contract.
-  std::optional<DefinitionAnchors> directAnchors;
-  // Evidence is about actual PP expansions intersecting [declaration, '{').
-  // Absence of evidence is not evidence of absence.
-  HeaderMacroEvidence headerMacros = HeaderMacroEvidence::Unproven;
+  std::optional<WrittenAnchors> directAnchors;
 };
 
 // Borrowed observation: both fields come from one effective main snapshot.

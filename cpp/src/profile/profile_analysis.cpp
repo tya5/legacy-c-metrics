@@ -7,6 +7,7 @@
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
+#include "clang/Basic/Builtins.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticLex.h"
 #include "clang/Basic/FileManager.h"
@@ -291,13 +292,15 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   sm.setMainFileID(sm.createFileID(*entry, SourceLocation(), SrcMgr::C_User));
   compiler.createPreprocessor(TU_Complete);
   auto &pp = compiler.getPreprocessor();
+  // ADR-019: what FrontendAction::BeginSourceFile does for a compilation.
+  // Without it no __builtin_* name is known and its use is a frontend error.
+  pp.getBuiltinInfo().initializeBuiltins(pp.getIdentifierTable(),
+                                         pp.getLangOpts());
   MainConditionals conditionals;
   pp.addPPCallbacks(std::make_unique<ConditionalCallbacks>(sm, conditionals));
   int64_t unresolvedExpansions = 0;
   pp.addPPCallbacks(
       std::make_unique<ExpansionCallbacks>(pp, unresolvedExpansions));
-  DefinitionMacroEvidence definitions;
-  definitions.registerWith(pp);
   compiler.createASTContext();
   compiler.setASTConsumer(std::make_unique<ASTConsumer>());
   compiler.createSema(TU_Complete, nullptr);
@@ -325,7 +328,7 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   for (std::size_t i = 0; i < evidence.functions.size(); ++i)
     observed.try_emplace(evidence.functions[i].definition, i);
   llvm::DenseMap<std::size_t, std::size_t> candidates;
-  const auto matching = definitions.match(
+  const auto matching = matchDefinitions(
       ctx, main, [&](const FunctionDecl &fn, std::size_t candidate) {
         const auto found = observed.find(&fn);
         if (found != observed.end())
