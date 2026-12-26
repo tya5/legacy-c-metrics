@@ -3,9 +3,25 @@
 組み込みレガシーCコード向けの、プリプロセッサ対応メトリクス解析ツール。
 
 展開前ソース、プリプロセッサ構造、ビルド構成ごとの展開後ソースを分離して計測し、コードの変化を追跡します。
-Linux・Windows・macOS向けCLIを計画し、有償ビルドツールがなくても計算可能な指標を部分解析できる設計です。
+Linux・Windows・macOS向けのCLIで、有償ビルドツールがなくても計算可能な指標を部分解析できる設計です。
 MVPの設計目標は、Cソースとヘッダーの100万物理行を1つのスナップショットとして解析することです。
 対応済みという意味ではなく、性能は[専用ベンチマーク](docs/testing.md#8-大規模ベンチマーク)で検証します。
+
+## インストール
+
+[GitHub Releases](https://github.com/tya5/legacy-c-metrics/releases) に、ホストごとに 1 つの実行ファイルを置いています（v0.1.0 は技術プレビュー）。
+Linux x86_64（glibc 2.28 以上）、macOS arm64・x86_64（11.0 以上）、Windows x86_64 の 4 つで、ほかのインストールは要りません。
+同じ場所の `SHA256SUMS` で確かめてから使ってください。
+
+```sh
+shasum -a 256 -c SHA256SUMS --ignore-missing
+chmod +x lcm-0.1.0-macos-arm64
+./lcm-0.1.0-macos-arm64 catalog
+./lcm-0.1.0-macos-arm64 analyze --compile-commands build/compile_commands.json --db lcm.sqlite
+```
+
+実行ファイルは署名していません。macOS では初回の起動時に、システム設定で実行を許可してください。
+使い方と既知の制限は [リリースノート](release-notes/v0.1.0.md) にあります。ソースからのビルドは [AGENTS.md](AGENTS.md) を参照してください。
 
 ## 主なメトリクス
 
