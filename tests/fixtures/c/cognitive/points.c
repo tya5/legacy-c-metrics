@@ -106,3 +106,16 @@ loop:
     goto loop;
   return i;
 }
+
+int labelled(int a)
+{
+  if (a > 1) {
+    a--;
+  } else
+  again:
+    if (a < 0) {
+      a++;
+      goto again;
+    }
+  return a;
+}

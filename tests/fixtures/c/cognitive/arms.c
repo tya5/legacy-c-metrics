@@ -39,3 +39,19 @@ int both_arms(int a, int b, int c)
 #endif
       ;
 }
+
+/* The shape of lwIP's `udp.c`: the `if` after the `else` is in an arm. */
+int else_arm(int x, int y)
+{
+  if (x) {
+    y++;
+  }
+  else
+#if A
+    if (x > y)
+#endif
+    {
+      y--;
+    }
+  return y;
+}

@@ -24,6 +24,7 @@ count 1 for the first and 1 for every change of operator, whatever parentheses,
 | `headers` | `if (a && b)` 1 + 1; `while (a \|\| b)` at depth 1 = 2 + 1 | **5** |
 | `others` | `switch (a && b)` 1 + 1; `do` at depth 1 = 2; `while (a \|\| b)` of the `do` 1 (the `do` tail is no structure); `return a ? b && a : 0;` `&&` 1; `case`, `default`, `break`, `?:` 0 | 2+2+1+1 = **6** |
 | `free_of_points` | `?:`, the label and `goto` are nothing; `if (i < 0)` 1 | **1** |
+| `labelled` | a label sits between `else` and `if`, so this is no `else if`: `if` 1, `else` 1, the labelled `if` inside the `else` body at depth 1 = 2 | **4** |
 
 ## `arms.c`, `arms_depth.c`: `#if` arms (S counts every arm once, E per profile)
 
@@ -35,7 +36,13 @@ Profile `p` has no `A`; profile `q` is `-DA`.
 | `operator_arm`: `&& b` is in the arm | `if` 1, `&&` 1 → **2** | 1 | 2 |
 | `disagree`: `a #if A && b #endif && c`: the second `&&` continues the sequence when the arm is taken (0) and starts it when not (1) | **unknown** (`unproven_source_structure`, warning `source_cognitive_varying_points` at the second `&&`; S_COMPLEXITY is still 3) | 1 | 1 |
 | `both_arms`: `a #if A && b #else && c #endif`: each arm has its own first `&&` | `&&` 1 + `&&` 1 → **2** | 1 | 1 |
-| `depth_varies` (`arms_depth.c`): `if (b)` is at depth 1 when the arm opens `if (a) {`, at depth 0 when not | **unknown** (the `if (b)` token is 2 or 1) | 1 | 3 |
+| `else_arm` (the shape in lwIP's `udp.c`): `else #if A if (x > y) #endif { y--; }`. Without `A` the `else` is plain (1); with `A` it is an `else if` (nothing). A remaining combination reads it as plain, so it counts 1: `if (x)` 1 + `else` 1 + `if (x > y)` (depth of the chain's first `if`) 1. S can exceed every E, as S reads both builds at once | **3** | 2: `if`, `else` | 2: `if`, `else if` |
+| `depth_varies` (`arms_depth.c`): `if (b)` is at depth 1 when the arm opens `if (a) {`, at depth 0 when not; the deeper one counts (as `NESTING_DEPTH`): `if (a)` 1 + `if (b)` 2 | **3** (`NESTING_DEPTH` 2, `STATEMENT_COUNT` 4) | 1 | 3 |
+| `dropped` (`dropped_depth.c`, Issue #74): `if (x) {` in the `#if A` arm, `if (y) {` in the `#if !A` arm, then `if (z) { return 1; }` `}`. The combination that takes both headers is still open at the last `}` and is dropped, so it must not count: depth 3 is in no combination that remains (`x` + `z` and `y` + `z` are) | `if (x)` 1 + `if (y)` 1 + `if (z)` 2 = **4** (`NESTING_DEPTH` 2, `STATEMENT_COUNT` 5: three `if`s and two returns) | 3 | 3 |
+
+A statement count that only a dropped combination raises was not found: a `;`
+that ends a statement in a dropped combination ends one in a remaining one
+too, or its arm is read by no remaining combination and S is unknown.
 
 ## `macros.c`: macros hide structure from S
 

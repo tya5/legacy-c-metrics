@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <cassert>
-#include <iterator>
+#include <tuple>
 #include <utility>
 
 namespace lcm {
@@ -120,29 +120,46 @@ struct Frame {
   Head head = Head::None;
   // Run only: the last logical operator of its complete expression.
   Logical last = Logical::None;
+  // ElseBody only, until its body starts: the token index of the `else`.
+  uint32_t elseAt = 0;
 
   bool operator==(const Frame &b) const {
     return kind == b.kind && end == b.end && expect == b.expect &&
            questions == b.questions && flag == b.flag &&
            typeSeen == b.typeSeen && forInit == b.forInit && head == b.head &&
-           last == b.last;
+           last == b.last && elseAt == b.elseAt;
   }
 };
 
-// The `#if` arms (numbered in reading order) that this combination of arms
-// has entered. Equal states are merged, so a merged state has entered the
-// arms of all of them.
+// What one combination of arms read, for the values that may differ between
+// combinations (ADR-018): only the combinations that remain at the last `}`
+// decide them.
+enum class Read : uint8_t {
+  Nothing, // a join of two histories
+  Arm,     // `at` is the arm (numbered in reading order) that it entered
+  Statement,
+  Structure, // `value` is the depth of the control structure starting here
+  Else,      // an `else` that does not continue into an `if`
+  Operator   // `value` is the COGNITIVE_COMPLEXITY of an `&&` or `||`
+};
+
+struct Reading {
+  Read kind = Read::Nothing;
+  uint32_t at = 0; // the token index; the arm number for `Arm`
+  uint32_t value = 0;
+};
+
+// Histories are shared: a node adds a reading to `first`, or joins the
+// histories of two combinations that reached equal states. Node 0 is empty.
+struct Node {
+  uint32_t first = 0;
+  uint32_t second = 0;
+  Reading reading;
+};
+
 struct State : std::vector<Frame> {
   using std::vector<Frame>::vector;
-  std::vector<uint32_t> arms;
-
-  void enter(uint32_t arm) { arms.push_back(arm); }
-  void join(const State &other) {
-    std::vector<uint32_t> all;
-    std::set_union(arms.begin(), arms.end(), other.arms.begin(),
-                   other.arms.end(), std::back_inserter(all));
-    arms = std::move(all);
-  }
+  uint32_t history = 0;
 };
 using States = std::vector<State>;
 
@@ -236,10 +253,11 @@ public:
       }
       for (const auto &choice : choices)
         armHasTokens[choice.arm] = true;
+      tokenAt = static_cast<uint32_t>(i);
+      // Every remaining combination passes through the only state outside all
+      // conditionals, so its readings count at once.
+      const bool only = choices.empty() && active.size() == 1;
       std::optional<Role> agreed;
-      std::optional<int64_t> agreedPoints;
-      bool pointsVary = false;
-      bool statementAnywhere = false;
       bool unproven = false;
       std::vector<size_t> dead;
       for (size_t at = 0; at < active.size(); ++at) {
@@ -247,7 +265,7 @@ public:
         Role role = Role::None;
         bool statement = false;
         deadState = false;
-        points = 0;
+        readings.clear();
         if (!step(state, token, role, statement)) {
           if (failure == ComplexityFailureKind::FrameLimit)
             return failed();
@@ -266,13 +284,17 @@ public:
           return failed();
         }
         agreed = role;
-        // ADR-039: the points of a token must not depend on the combination.
-        pointsVary |= agreedPoints && *agreedPoints != points;
-        agreedPoints = points;
         // ADR-030: a token that ends a statement in some arm is one
         // statement, however the other arms read it. Unlike a role, it never
         // changes what another point is, so it does not need to agree.
-        statementAnywhere |= statement;
+        if (statement)
+          readings.push_back({Read::Statement, tokenAt, 0});
+        for (const auto &reading : readings) {
+          if (only)
+            direct.push_back(reading);
+          else
+            note(state, reading);
+        }
       }
       if (unproven)
         return failed();
@@ -284,20 +306,12 @@ public:
         failure = ComplexityFailureKind::UnprovenSyntax;
         return failed();
       }
-      if (pointsVary) {
-        if (!cognitiveVaries)
-          cognitiveVaries = current;
-      } else if (agreedPoints) {
-        counts.cognitive += *agreedPoints;
-      }
       if (agreed)
         count(*agreed);
-      if (statementAnywhere)
-        ++counts.statements;
       for (size_t j = 0; j < active.size(); ++j) {
         for (size_t k = j + 1; k < active.size();) {
           if (active[j] == active[k]) {
-            active[j].join(active[k]);
+            active[j].history = join(active[j].history, active[k].history);
             held -= slots(active[k]);
             active.erase(active.begin() + k);
           } else {
@@ -316,13 +330,10 @@ public:
                  active.end());
     if (!choices.empty() || active.empty())
       return failed();
+    decide();
     // Dropping combinations must not drop arms: an arm that no remaining
     // combination entered was not read, and a value would not count it
     // (ADR-001, ADR-018).
-    std::vector<bool> entered(armHasTokens.size(), false);
-    for (const auto &state : active)
-      for (const auto arm : state.arms)
-        entered[arm] = true;
     for (size_t arm = 0; arm < entered.size(); ++arm)
       if (armHasTokens[arm] && !entered[arm]) {
         failure = ComplexityFailureKind::UnprovenSyntax;
@@ -336,8 +347,8 @@ public:
     result.returns = counts.returns;
     result.nesting = counts.nesting;
     result.statements = counts.statements;
-    if (cognitiveVaries)
-      result.cognitiveVaries = *cognitiveVaries;
+    if (varying)
+      result.cognitiveVaries = tokens[*varying].range;
     else
       result.cognitive = counts.cognitive;
     return result;
@@ -384,16 +395,13 @@ private:
   // Depth of a control structure that starts at the top Statement frame:
   // 1 + the control bodies enclosing it. An `else if` is not enclosed by the
   // else of the `if` it continues.
-  // ADR-039: that depth is also the structure's points, 1 + the control
-  // bodies that enclose it.
-  int64_t structureStarts(const State &state) {
-    int64_t depth = 1;
+  static uint32_t depthOf(const State &state) {
+    uint32_t depth = 1;
     for (const auto &f : state)
       if (f.kind == Kind::MaybeElse || f.kind == Kind::ElseBody ||
           f.kind == Kind::LoopBody || f.kind == Kind::SwitchBody ||
           f.kind == Kind::DoBody)
         ++depth;
-    counts.nesting = std::max(counts.nesting, depth);
     return depth;
   }
 
@@ -403,9 +411,85 @@ private:
     auto run = std::find_if(state.rbegin(), state.rend(), [](const Frame &f) {
       return f.kind != Kind::Group;
     });
-    if (run->last != op)
-      ++points;
+    readings.push_back({Read::Operator, tokenAt, run->last != op ? 1u : 0u});
     run->last = op;
+  }
+
+  void note(State &state, Reading reading) {
+    nodes.push_back({state.history, 0, reading});
+    state.history = static_cast<uint32_t>(nodes.size() - 1);
+  }
+
+  uint32_t join(uint32_t a, uint32_t b) {
+    if (a == b || b == 0)
+      return a;
+    if (a == 0)
+      return b;
+    nodes.push_back({a, b, {}});
+    return static_cast<uint32_t>(nodes.size() - 1);
+  }
+
+  // The values of every reading of the remaining combinations: each token
+  // counts once (ADR-001), a structure at its deepest (ADR-039, as
+  // NESTING_DEPTH), and an operator only when all of them give it the same
+  // points.
+  void decide() {
+    std::vector<Reading> read = std::move(direct);
+    std::vector<bool> seen(nodes.size(), false);
+    std::vector<uint32_t> pending;
+    for (const auto &state : active)
+      pending.push_back(state.history);
+    while (!pending.empty()) {
+      const auto at = pending.back();
+      pending.pop_back();
+      if (at == 0 || seen[at])
+        continue;
+      seen[at] = true;
+      const auto &node = nodes[at];
+      if (node.reading.kind != Read::Nothing)
+        read.push_back(node.reading);
+      pending.push_back(node.first);
+      pending.push_back(node.second);
+    }
+    std::sort(read.begin(), read.end(), [](const Reading &a, const Reading &b) {
+      return std::tie(a.at, a.kind, a.value) < std::tie(b.at, b.kind, b.value);
+    });
+    entered.assign(armHasTokens.size(), false);
+    for (size_t first = 0; first < read.size();) {
+      size_t last = first;
+      while (last + 1 < read.size() && read[last + 1].at == read[first].at &&
+             read[last + 1].kind == read[first].kind)
+        ++last;
+      // Sorted by value: the group's smallest and largest.
+      const auto &low = read[first];
+      const auto &high = read[last];
+      switch (low.kind) {
+      case Read::Nothing:
+        break;
+      case Read::Arm:
+        entered[low.at] = true;
+        break;
+      case Read::Statement:
+        ++counts.statements;
+        break;
+      case Read::Structure:
+        counts.nesting = std::max<int64_t>(counts.nesting, high.value);
+        counts.cognitive += high.value;
+        break;
+      case Read::Else:
+        ++counts.cognitive;
+        break;
+      case Read::Operator:
+        if (low.value != high.value) {
+          if (!varying)
+            varying = low.at;
+        } else {
+          counts.cognitive += low.value;
+        }
+        break;
+      }
+      first = last + 1;
+    }
   }
 
   BranchComplexity failed() const {
@@ -476,7 +560,7 @@ private:
     for (auto &state : src) {
       if (const auto same = std::find(dest.begin(), dest.end(), state);
           same != dest.end()) {
-        same->join(state);
+        same->history = join(same->history, state.history);
         held -= slots(state);
       } else {
         if (dest.size() == kStateLimit)
@@ -493,7 +577,7 @@ private:
     choice.arm = static_cast<uint32_t>(armHasTokens.size());
     armHasTokens.push_back(false);
     for (auto &state : active)
-      state.enter(choice.arm);
+      note(state, {Read::Arm, choice.arm, 0});
   }
 
   bool directive(DirectiveKind kind) {
@@ -564,10 +648,16 @@ private:
   SourceRange current{};
   ComplexityFailureKind failure = ComplexityFailureKind::UnprovenSyntax;
   bool deadState = false;
-  // ADR-039: the points of the token for the state being stepped.
-  int64_t points = 0;
-  std::optional<SourceRange> cognitiveVaries;
+  uint32_t tokenAt = 0;
+  // What the state being stepped reads at the token.
+  std::vector<Reading> readings;
+  // Readings of the only state outside all conditionals.
+  std::vector<Reading> direct;
+  std::vector<Node> nodes = std::vector<Node>(1);
   std::vector<bool> armHasTokens;
+  std::vector<bool> entered;
+  // The first operator whose points vary between remaining combinations.
+  std::optional<uint32_t> varying;
 };
 
 bool Scanner::step(State &state, const SourceToken &token, Role &role,
@@ -587,7 +677,17 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
       if (!push(state, {Kind::Statement}))
         return false;
       continue;
-    case Kind::Statement:
+    case Kind::Statement: {
+      // The first token of an `else` body: an `if` here is an `else if`,
+      // which gives the `else` nothing (ADR-039).
+      bool startsElse = false;
+      if (state.size() >= 2 && state[state.size() - 2].elseAt != 0) {
+        auto &parent = state[state.size() - 2];
+        startsElse = true;
+        if (word != "if")
+          readings.push_back({Read::Else, parent.elseAt, 0});
+        parent.elseAt = 0;
+      }
       if (kind == tok::r_brace && state.size() >= 2 &&
           state[state.size() - 2].kind == Kind::Block) {
         // A label at the end of a block (C23, GNU): no statement follows.
@@ -604,18 +704,15 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
       }
       if (word == "if" || word == "for" || word == "while" ||
           word == "switch" || word == "do") {
-        if (word == "if" && state.size() >= 2 &&
-            state[state.size() - 2].kind == Kind::ElseBody) {
+        if (word == "if" && startsElse) {
           // `else if` continues the chain at the same depth: the else is
-          // not a body enclosing the if. Restart on the same token. The
-          // `else` was a point; the `if` takes its place (ADR-039).
-          --points;
+          // not a body enclosing the if. Restart on the same token.
           state[state.size() - 2] = state.back();
           state.pop_back();
           --held;
           continue;
         }
-        points += structureStarts(state);
+        readings.push_back({Read::Structure, tokenAt, depthOf(state)});
         statement = true;
         if (word == "do") {
           role = Role::Do;
@@ -656,6 +753,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
       }
       frame = {Kind::Run, End::Semi};
       continue;
+    }
     case Kind::LabelOrRun:
       if (kind == tok::colon) {
         frame = {Kind::Statement};
@@ -676,8 +774,8 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
     case Kind::MaybeElse:
     case Kind::MacroBlock:
       if (word == "else") {
-        ++points; // ADR-039: taken back at an `if` that follows
         frame = {Kind::ElseBody};
+        frame.elseAt = tokenAt;
         return push(state, {Kind::Statement});
       }
       pop(state);

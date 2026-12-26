@@ -137,6 +137,7 @@ fn points_are_the_hand_derived_values_and_s_equals_e() {
             ("points.c", "headers", "5", "5", "5"),
             ("points.c", "others", "6", "6", "6"),
             ("points.c", "free_of_points", "1", "1", "1"),
+            ("points.c", "labelled", "4", "4", "4"),
         ])
     );
     for function in envelope["result"]["files"][0]["functions"]
@@ -157,7 +158,7 @@ fn points_are_the_hand_derived_values_and_s_equals_e() {
 fn arms_and_macros_separate_s_from_e() {
     let envelope = analyze(
         &fixtures("cognitive"),
-        &["arms.c", "arms_depth.c", "macros.c"],
+        &["arms.c", "arms_depth.c", "dropped_depth.c", "macros.c"],
         true,
     );
     assert_eq!(
@@ -167,7 +168,9 @@ fn arms_and_macros_separate_s_from_e() {
             ("arms.c", "operator_arm", "2", "1", "2"),
             ("arms.c", "disagree", UNPROVEN, "1", "1"),
             ("arms.c", "both_arms", "2", "1", "1"),
-            ("arms_depth.c", "depth_varies", UNPROVEN, "1", "3"),
+            ("arms.c", "else_arm", "3", "2", "2"),
+            ("arms_depth.c", "depth_varies", "3", "1", "3"),
+            ("dropped_depth.c", "dropped", "4", "3", "3"),
             ("macros.c", "block", "3", "5", "5"),
             ("macros.c", "hidden", "1", "2", "2"),
         ])
@@ -189,10 +192,14 @@ fn arms_and_macros_separate_s_from_e() {
             )
         })
         .collect();
-    assert_eq!(
-        warnings,
-        [("arms.c", json!([29, 10])), ("arms_depth.c", json!([6, 5]))]
-    );
+    assert_eq!(warnings, [("arms.c", json!([29, 10]))]);
+    // ADR-018: only the combinations that remain decide a value: the deepest
+    // of them (`depth_varies`), never one that is dropped (`dropped`, Issue #74).
+    for (file, nesting, statements) in [(1, "2", "4"), (2, "2", "5")] {
+        let function = &files[file]["functions"][0];
+        assert_eq!(cell(function, "NESTING_DEPTH", "S", None), nesting);
+        assert_eq!(cell(function, "STATEMENT_COUNT", "S", None), statements);
+    }
 }
 
 /// 契約: ADR-039。`S_COMPLEXITY`が利用不可の関数のSは、同じ可用性と理由。
