@@ -1063,3 +1063,14 @@ int f(int a, int b) {
 - `GLOBAL_ACCESS_COUNT`: ファイルスコープの変数（`extern`宣言されたものと、ファイルスコープの`static`を含む。関数内の`static`変数は含めない）を参照する式（`DeclRefExpr`）の出現の数。読み書きを区別しない。関数やenumの定数は含めない。
 - 集計: function distribution（カタログの`entity`は`function`）。ファイルの値は作らない。
 - この決定に含めないもの: 異なるグローバル変数の数、グローバルへの書き込みだけの数、データ結合（`DATA_COUPLING`）、マクロごとの寄与。
+
+## ADR-045: CI連携の例（GitHub Actions・GitLab CI、M3）
+
+### 決定（2026-12-27、製品化マイルストーンM3の成果物「GitHub Actions/GitLab CI例」）
+
+- 例は、PRやマージリクエストで「新しい違反だけで落とす」（`lcm gate --base`、ADR-036）を回す1つの流れとする。手順: (1) リリースの`lcm`を取得し`SHA256SUMS`で検証する（ADR-042。版は例の先頭で固定する）。(2) baseのコミットを解析して`--db`に保存する。(3) headのコミットを同じDBに解析する。(4) `lcm gate --db --config --snapshot head --base base --format sarif`で判定し、終了コードでジョブを落とす。(5) SARIFをCIの表示に渡す（GitHubは`github/codeql-action/upload-sarif`、GitLabはSARIFの成果物）。
+- 手順(2)〜(4)は1つのシェルスクリプト`examples/ci/lcm-pr-gate.sh`にまとめ、GitHub Actionsの例（`examples/ci/github-actions.yml`）とGitLab CIの例（`examples/ci/gitlab-ci.yml`）は、そのスクリプトを呼ぶだけにする（手順を2か所に書かない）。スクリプトの引数はbaseとheadのコミット、`compile_commands.json`の場所（なければsource-only）、ゲートの設定ファイル、DBの場所。ビルドで`compile_commands.json`を作る手順は利用者のプロジェクトに依るので、例では1行の置き場所だけを示す。
+- スナップショットのIDの受け渡しは、`lcm analyze`の結果の封筒から読む（AIエージェント連携仕様 §2）。決まった名前を仮定しない。
+- 検証: このリポジトリのCIで、ビルドした`lcm`と小さなfixtureのgitリポジトリ（baseに既存の違反、headに新しい違反と既存の違反）に対してスクリプトを実行し、終了コード30と、SARIFに新しい違反だけが失敗として出ることを確かめる。リリースの取得の部分（(1)）はCIでは実行しない（公開前に存在しないため）。GitHub・GitLabのワークフローの文法は、例のファイルとして置くだけで、このリポジトリのCIとしては動かさない。
+- 文書: `docs/agent-integration.md`に「CIでの使い方」の節を足し、例の場所と流れを書く。
+- この決定に含めないもの: パッチ・PR差分を入力にした増分解析（差分解析仕様、別の決定）、PRへのコメントの投稿、キャッシュ。
