@@ -175,8 +175,7 @@ void lcm_free_string(char *value);
 
 起動時に`lcm_abi_version()`がブリッジのビルド時`LCM_ABI_VERSION`と一致しない場合、解析せずエラーにする。
 
-ADR-012に従い、エンジンは共有ライブラリ`lcm_engine`としてビルドする。
-エンジンからLLVM依存をどうリンクし同梱するかは配布作業（Issue #6）で検証する。配布時はヘッダーと、該当するホストではインポートライブラリの世代を固定する。
+ADR-012・ADR-037に従い、エンジンは静的ライブラリ`lcm_engine`としてビルドし、`lcm`にリンクする。リンクするライブラリはCMakeが書き出すリンク行（`lcm_engine_link.txt`）で決まる。Clangの組み込みヘッダーは`cpp/tools/embed_headers.cpp`がビルド時にソースへ書き出し、`cpp/src/profile/builtin_headers.cpp`が実行時に仮想ファイルシステムとしてClangに見せる。リリースはLLVMも静的にリンクし、実行に要るのはOSのライブラリだけとする（ADR-037）。
 
 ### lcm-diff
 
@@ -321,7 +320,7 @@ source-only解析は商用compilerやlicense serverを起動せず、組み込�
 
 ## 4. C++パッケージ
 
-C++エンジンは単一の共有ライブラリ`lcm_engine`として構築する（ADR-012）。以下はその内部の責務ごとのコンポーネントで、外部に公開するのはC ABIだけとする。
+C++エンジンは単一の静的ライブラリ`lcm_engine`として構築し、`lcm`にリンクする（ADR-012・ADR-037）。以下はその内部の責務ごとのコンポーネントで、外部に公開するのはC ABIだけとする。
 
 ### lcm_build_profile
 
@@ -434,15 +433,14 @@ LLMライブラリは解析パッケージへ追加しない。
 
 | 成果物 | 内容 |
 |---|---|
-| `lcm` | Rust CLI実行ファイル |
-| `lcm_engine` | C++解析エンジンの共有ライブラリ（OSごとのファイル名） |
-| `lcm_engine.h` | C ABIヘッダー |
+| `lcm` | Rust CLI実行ファイル。C++解析エンジン（静的ライブラリ`lcm_engine`）、静的にリンクしたLLVM/Clang、Clangの組み込みヘッダーを含む1ファイル（ADR-037） |
+| `lcm_engine.h` | C ABIヘッダー（ビルド時だけ使う） |
 | `catalog.json` | メトリクスカタログ |
 | `snapshot.schema.json` | JSONスキーマ |
 | `lcm.toml.example` | 設定例 |
-| Debian/RPM/MSIパッケージ | 配布パッケージ |
+| 配布物 | ホストごとの`lcm`の1ファイルと、そのSBOM（SPDX 2.3）・`THIRD_PARTY_LICENSES`（ADR-037）。OSのパッケージ形式（Debian/RPM/MSI）は作らない |
 
-配布形式はOSごとにClangランタイムとライブラリの互換性を検証する。
+リリースのビルドは`tests/ci/check-release-dependencies.sh`で、OSの外のライブラリ・rpathがないこと、Linuxはglibc 2.28まで、macOSは最低版11.0であることを確かめる（ADR-037）。
 
 ## 7. テストパッケージ
 

@@ -446,14 +446,15 @@ void lcm_free_string(char *value);
 
 ### 決定
 
-- C++エンジンはCMakeプロジェクト（`cpp/`）で、C ABI（ADR-010）だけを公開する共有ライブラリ`lcm_engine`としてビルドする。Rustは`lcm-cpp-bridge`から`lcm_engine`だけをリンクし、Clang/LLVMのライブラリを直接リンクしない。
+- C++エンジンはCMakeプロジェクト（`cpp/`）で、C ABI（ADR-010）だけを公開する静的ライブラリ`lcm_engine`としてビルドし、`lcm`にリンクする（ADR-037）。Rustが呼ぶのはC ABIだけで、Clang/LLVMのAPIを直接使わない。リンクするライブラリは、CMakeが`lcm_engine`の依存をターゲットからたどって書き出すリンク行（`lcm_engine_link.txt`）で決め、`lcm-cpp-bridge`のbuild scriptがそれをフルパスで渡す。
 - `lcm-cpp-bridge`のbuild scriptがCMakeを呼び、`lcm_engine`をビルドする。`cargo build`/`cargo test`以外の手順を要求しない。
 - CMakeは`find_package(Clang 18.1.8 EXACT CONFIG)`でLLVM/Clangを探す。LLVMの場所は`CMAKE_PREFIX_PATH`で与える。
 - C++はC++17、ジェネレータはNinjaとする。JSONの読み書きはLLVM Supportの`llvm::json`を使い、追加のC++依存を持たない。
 - 開発機（macOS）はHomebrewの`llvm@18`（18.1.8）、`cmake`、`ninja`を使う。
-- CIは4ホストともconda-forgeの`clangdev`/`llvmdev` 18.1.8、`cmake`、`ninja`をmicromambaで入れる。4ホストで同じ入手経路・同じ版を使うため。Windowsの公式LLVM配布はClangのC++ライブラリ（LibTooling等）を含まないため使わない。
-- テスト実行時に`PATH`、`DYLD_LIBRARY_PATH`、`LD_LIBRARY_PATH`等の環境変数を設定しない。`lcm`実行ファイルから`lcm_engine`を見つける方法は、配布時の配置（実行ファイルと同じ場所、またはrpath）と同じ形にする。
-- 配布物へのLLVM同梱・リンク方式の最終決定とライセンス監査はIssue #6とADR-005に従う。
+- CIのテストは4ホストともconda-forgeの`clangdev`/`llvmdev` 18.1.8、`cmake`、`ninja`をmicromambaで入れる。4ホストで同じ入手経路・同じ版を使うため。Windowsの公式LLVM配布はClangのC++ライブラリ（LibTooling等）を含まないため使わない。リリースのビルドは、CIで無改変のLLVM 18.1.8を静的にビルドして使う（`tests/ci/build-release-llvm.sh`、ADR-037）。
+- テスト実行時に`PATH`、`DYLD_LIBRARY_PATH`、`LD_LIBRARY_PATH`等の環境変数を設定しない。エンジンは`lcm`に入っているので、実行時に探す仕組みはない。開発・CIのテストで使うLLVMが共有の`libLLVM`のとき（Homebrew・conda-forge）だけ、そのlibディレクトリへのrpathが付く（リリースにはない）。
+- Clangの組み込みヘッダーは、ビルド時に`cpp/tools/embed_headers.cpp`がC++のソースに書き出して実行ファイルに埋め込み、実行時は仮想ファイルシステム（`/lcm-builtin/clang/18`、Windowsは`C:\lcm-builtin\clang\18`）からClangに見せる（ADR-037）。
+- 配布物のリンク方式・依存・SBOMはADR-037に従う。
 
 ## ADR-013: ソースリポジトリの公開
 
