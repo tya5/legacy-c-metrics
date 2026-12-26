@@ -1039,3 +1039,16 @@ int f(int a, int b) {
 - リリースはタグ`vX.Y.Z`をきっかけにCIで作る。CIのリリースのビルド（E22）と同じ手順で4ホストを作り、依存の検査（`tests/ci/check-release-dependencies.sh`）に通ったものだけを、生成した`THIRD_PARTY_LICENSES`・SBOM・SHA-256の一覧と一緒にReleaseへ置く。手元でビルドしたものは置かない。
 - 最初の版は`v0.1.0`（技術プレビュー、製品化マイルストーン§11）とし、スキーマ・式・CLIは互換性を約束しない。リリースノートに、対応ホスト、既知の制限（実装済みの指標、未着手の差分入力など）、署名していないこと（macOSでは初回に利用者の許可が要る）を書く。
 - タグを作る前に、置く物の一覧をプロダクトオーナーに示して確認する。コード署名・公証（有償の証明書が要る）は、この決定に含めない（M6）。
+
+## ADR-043: 継続制御数と、制御を呼び出し元の外へ移すマクロ（`CONTINUATION_COUNT`、`M_CONTINUATION_CONTRIBUTION`）
+
+### 決定（2026-12-27。マクロの利用の助言の試行で、本体に`return`・`goto`・`break`を持つマクロが「注意」の主な形だったことから。利用者と合意した「構造で候補を絞り、名前と意図はAIが個別に判断する」の、構造の側の指標）
+
+- `CONTINUATION_COUNT`（関数）: 関数本体の`return`・`break`・`continue`・`goto`の文の数（GNUの計算型`goto *式`も1つ）。カタログのscopeを`S/E`にする。
+  - S: 展開前の走査（ADR-018）で、関数の範囲の中にこれらのキーワードで始まる文の数。各アームを一度ずつ数え（ADR-001）、残った組合せが読んだ文だけを数える（ADR-018補足）。マクロの定義の中の文は数えない（Sは展開を見ない）。可用性は同じ関数の`S_COMPLEXITY`と同じ。
+  - E: 構成ごとに、その構成の展開後のASTの`ReturnStmt`・`BreakStmt`・`ContinueStmt`・`GotoStmt`・`IndirectGotoStmt`の数。マクロの展開から来た文も数える。可用性は同じ関数・構成の`E_COMPLEXITY`と同じ。
+  - `RETURN_COUNT`はそのまま（`return`だけ、S）。
+- `M_CONTINUATION_CONTRIBUTION`（マクロ定義、構成ごと、新しい指標、P2）: その構成の関数のEの`CONTINUATION_COUNT`に数えた文のうち、最初のトークン（キーワード）のspelling locationがその定義の置換リストの中にあるものの数。`M_STATEMENT_CONTRIBUTION`（ADR-030）と同じ帰属の規則で、可用性もそれと同じ。値が1以上のマクロは、呼び出し元の関数の制御を、呼び出しの見た目からは分からない形で外へ移す（`return`・`goto`）か、呼び出し元のループ・`switch`に作用する（`break`・`continue`）。良い使い方（エラー時の共通の`return`など）か悪い使い方かは、この値では決めない（名前と意図の判断は別、FR-037の読み方の規則に書く）。
+  - マクロの中で閉じたループ・`switch`の中の`break`・`continue`（`do { … break; … } while (0)`の中の`break`など）も数える。呼び出し元へ作用するものだけに絞る判定は、この決定に含めない。
+- 集計: `CONTINUATION_COUNT`はfunction distribution、`M_CONTINUATION_CONTRIBUTION`は`M_STATEMENT_CONTRIBUTION`と同じ分類。
+- この決定に含めないもの: `EXIT_POINT_COUNT`（実効終了地点の定義は別に決める）、マクロごとの呼び出し元関数の一覧。
