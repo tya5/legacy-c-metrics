@@ -22,10 +22,25 @@ fn main() {
     println!("cargo:rustc-env=LCM_ABI_VERSION={}", header_abi_version());
 
     // `CMAKE_PREFIX_PATH` is read by CMake from the environment (ADR-012).
-    let install = cmake::Config::new("../../cpp")
-        .generator("Ninja")
-        .profile("Release")
-        .build();
+    let mut config = cmake::Config::new("../../cpp");
+    config.generator("Ninja").profile("Release");
+    // The engine uses the C runtime `lcm` links: the static one (/MT) when
+    // Rust links with crt-static, as the release does (ADR-037).
+    if env::var("CARGO_CFG_TARGET_ENV").unwrap() == "msvc" {
+        let crt_static = env::var("CARGO_CFG_TARGET_FEATURE")
+            .unwrap_or_default()
+            .split(',')
+            .any(|feature| feature == "crt-static");
+        config.define(
+            "CMAKE_MSVC_RUNTIME_LIBRARY",
+            if crt_static {
+                "MultiThreaded"
+            } else {
+                "MultiThreadedDLL"
+            },
+        );
+    }
+    let install = config.build();
 
     let line = fs::read_to_string(install.join("lcm_engine_link.txt")).unwrap();
     let mut args = Vec::new();

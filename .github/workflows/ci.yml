@@ -114,10 +114,104 @@ jobs:
           path: fixture-snapshot/
           if-no-files-found: error
 
-  # Compares the hosts with each other, never with a stored copy.
+  # ADR-037: the release `lcm` of each host — LLVM/Clang built statically from
+  # the llvm.org source (tests/ci/build-release-llvm.sh, cached), the engine and
+  # the C++ runtime linked into one executable that needs only the OS. Built and
+  # tested here; the binary is never uploaded or published.
+  release:
+    name: release ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          # GCC 13: LLVM 18.1.8 does not compile with GCC 15 (ubuntu-latest is
+          # 26.04). Its glibc is the oldest the release `lcm` needs.
+          - ubuntu-24.04
+          - windows-latest
+          - macos-15-intel
+          - macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install CMake and Ninja
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: lcm-build
+          create-args: >-
+            cmake
+            ninja
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
+          cache-environment: true
+      - name: Set up MSVC for Ninja
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Select the MSVC linker for Rust
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Git for Windows also ships a link.exe, which is not a linker.
+          $linker = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/link.exe'
+          if (-not (Test-Path -LiteralPath $linker -PathType Leaf)) {
+            throw "MSVC linker not found: $linker"
+          }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" >> $env:GITHUB_ENV
+          # ADR-037: the static C runtime, as the release LLVM is built.
+          "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
+      - name: Point CMake at the release LLVM
+        shell: bash
+        run: |
+          tools="$MAMBA_ROOT_PREFIX/envs/lcm-build"
+          llvm="$RUNNER_TEMP/release-llvm"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            tools="$(cygpath -m "$tools")/Library"
+            llvm="$(cygpath -m "$llvm")"
+          fi
+          echo "$tools/bin" >> "$GITHUB_PATH"
+          echo "CMAKE_PREFIX_PATH=$llvm" >> "$GITHUB_ENV"
+      - name: Restore the release LLVM
+        id: llvm
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/release-llvm
+          key: release-llvm-${{ matrix.os }}-${{ hashFiles('tests/ci/build-release-llvm.sh') }}
+      - name: Build the release LLVM
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash tests/ci/build-release-llvm.sh "$RUNNER_TEMP/llvm-build" "$CMAKE_PREFIX_PATH"
+      - name: Keep the release LLVM
+        if: steps.llvm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/release-llvm
+          key: ${{ steps.llvm.outputs.cache-primary-key }}
+      - name: Test the release build
+        run: cargo test --release --workspace --locked
+      # The production feature set, as the check job's Windows step.
+      - name: Build the release lcm
+        run: cargo build --release -p lcm-cli --bin lcm --locked
+      - name: Check that lcm needs only the OS
+        shell: bash
+        run: bash tests/ci/check-release-dependencies.sh "target/release/lcm${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - name: Analyze the fixtures source-only
+        shell: bash
+        run: bash tests/ci/analyze-fixtures.sh target/release/lcm fixture-snapshot
+      - name: Keep the fixture envelope
+        uses: actions/upload-artifact@v5
+        with:
+          name: fixture-snapshot-release-${{ matrix.os }}
+          path: fixture-snapshot/
+          if-no-files-found: error
+
+  # Compares the hosts with each other, never with a stored copy: the four
+  # check builds and the four release builds.
   fixtures-agree:
     name: fixtures agree across hosts
-    needs: check
+    needs: [check, release]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -127,4 +221,4 @@ jobs:
           path: fixture-snapshots
       - name: Compare the envelopes of the four hosts
         shell: bash
-        run: bash tests/ci/compare-fixture-snapshots.sh fixture-snapshots 4
+        run: bash tests/ci/compare-fixture-snapshots.sh fixture-snapshots 8

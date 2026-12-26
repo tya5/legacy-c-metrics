@@ -148,6 +148,18 @@ get_property(LCM_LINK_LINE GLOBAL PROPERTY LCM_LINK_USED_FIRST)
 list(REVERSE LCM_LINK_LINE)
 set(LCM_CXX_RUNTIME ${CMAKE_CXX_IMPLICIT_LINK_LIBRARIES})
 list(REMOVE_ITEM LCM_CXX_RUNTIME ${CMAKE_C_IMPLICIT_LINK_LIBRARIES})
+# ADR-037: on Linux, libstdc++ is linked statically. A shared libLLVM (the
+# development and CI LLVM) needs the shared libstdc++, which the engine then
+# uses too.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT LLVM_LINK_LLVM_DYLIB)
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libstdc++.a
+    OUTPUT_VARIABLE LCM_STATIC_LIBSTDCXX OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT IS_ABSOLUTE "${LCM_STATIC_LIBSTDCXX}")
+    message(FATAL_ERROR "${CMAKE_CXX_COMPILER} has no libstdc++.a")
+  endif()
+  list(TRANSFORM LCM_CXX_RUNTIME REPLACE "^stdc\\+\\+$" "${LCM_STATIC_LIBSTDCXX}")
+endif()
 list(APPEND LCM_LINK_LINE ${LCM_CXX_RUNTIME})
 list(JOIN LCM_LINK_LINE "\n" LCM_LINK_LINE)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lcm_engine_link.txt"
