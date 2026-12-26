@@ -19,6 +19,7 @@ fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error>
     Ok((
         stored.snapshot_id(),
         Snapshot {
+            snapshot_id: None,
             snapshot_schema_version: stored.schema_version()?,
             tool: stored.tool()?,
             profiles: stored.profiles()?,
@@ -137,6 +138,7 @@ fn snapshot() -> Snapshot {
         ],
     };
     Snapshot {
+        snapshot_id: None,
         snapshot_schema_version: Snapshot::SCHEMA_VERSION,
         tool: ToolInfo {
             lcm_version: "0.1.0".into(),

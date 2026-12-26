@@ -8,6 +8,8 @@ use crate::Scope;
 /// `lcm analyze` の封筒の `result`。
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Snapshot {
+    /// `--db`に保存したスナップショットの整数ID（`lcm gate --snapshot`・`--base`などに渡す）。`--db`がなければnull（ADR-045）。
+    pub snapshot_id: Option<i64>,
     #[schemars(schema_with = "snapshot_schema_version")]
     pub snapshot_schema_version: u32,
     pub tool: ToolInfo,
@@ -30,7 +32,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 14;
+    pub const SCHEMA_VERSION: u32 = 15;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {

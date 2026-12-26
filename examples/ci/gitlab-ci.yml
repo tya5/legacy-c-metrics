@@ -1,0 +1,28 @@
+# Fail a merge request only for the violations it adds (ADR-045, docs/agent-integration.md 2.10).
+# An example: include it in .gitlab-ci.yml and adapt the marked lines. This repository does not run it.
+lcm-gate:
+  image: ubuntu:24.04 # any image with git, curl and a shell
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    LCM_VERSION: "0.1.0" # pinned; the release to use
+    LCM_HOST: linux-x86_64
+    GIT_DEPTH: "0" # the base commit must be present
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq git curl ca-certificates
+    - url=https://github.com/tya5/legacy-c-metrics/releases/download/v$LCM_VERSION
+    - mkdir -p /opt/lcm && cd /opt/lcm
+    - curl -fsSLO "$url/SHA256SUMS"
+    - curl -fsSLO "$url/lcm-$LCM_VERSION-$LCM_HOST"
+    - grep " lcm-$LCM_VERSION-$LCM_HOST\$" SHA256SUMS | sha256sum -c -
+    - mv "lcm-$LCM_VERSION-$LCM_HOST" lcm
+    - chmod +x lcm
+    - export PATH=/opt/lcm:$PATH
+    - cd "$CI_PROJECT_DIR"
+  script:
+    # Your build, producing build/compile_commands.json, goes here.
+    - sh examples/ci/lcm-pr-gate.sh "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA" build/compile_commands.json lcm.toml /tmp/lcm.sqlite lcm.sarif
+  artifacts:
+    when: always
+    paths:
+      - lcm.sarif

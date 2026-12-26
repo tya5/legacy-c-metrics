@@ -56,7 +56,7 @@ fn input_error() -> Value {
 }
 
 #[test]
-fn buffer_preserves_original_pretty_bytes_and_exit_codes() {
+fn buffer_preserves_original_bytes_and_exit_codes() {
     let complete =
         success_envelope::<Value>("analyze", &json!({"files": ["z 日本.c", "a.c"]}), &[], true);
     let mut partial = complete.clone();
@@ -287,6 +287,7 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         .collect();
     let files: Vec<FileSnapshot> = results.into_iter().map(|r| r.file).collect();
     let snapshot = Snapshot {
+        snapshot_id: None,
         snapshot_schema_version: Snapshot::SCHEMA_VERSION,
         tool: ToolInfo {
             lcm_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -316,6 +317,7 @@ fn streamed(run: &Run) -> impl serde::Serialize + '_ {
     ordered_output::analyze(
         &run.stored.snapshot,
         &run.header,
+        None,
         run.stored.completeness.is_complete(),
     )
 }
@@ -347,14 +349,14 @@ fn streamed_envelope_matches_value_bytes_and_preserves_output_failures() {
     assert!(
         partial
             .expected
-            .windows(b"\"value\": null".len())
-            .any(|b| b == b"\"value\": null")
+            .windows(b"\"value\":null".len())
+            .any(|b| b == b"\"value\":null")
     );
     assert!(
         partial
             .expected
-            .windows(b"\"availability\": \"unknown\"".len())
-            .any(|b| b == b"\"availability\": \"unknown\"")
+            .windows(b"\"availability\":\"unknown\"".len())
+            .any(|b| b == b"\"availability\":\"unknown\"")
     );
     // Many files, so that the document crosses the stdout buffer several times.
     let mut many = vec![(good_path, good.into())];

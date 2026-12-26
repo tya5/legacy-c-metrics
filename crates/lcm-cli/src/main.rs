@@ -473,7 +473,12 @@ fn print_analysis(stored: &analyze::Stored, db: Option<&Path>) -> Result<ExitCod
     let header = ordered_output::Header::read(&stored.snapshot)
         .map_err(|err| Failure::storage_at(db, "read the stored snapshot", &err))?;
     Ok(write_envelope(
-        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+        &ordered_output::analyze(
+            &stored.snapshot,
+            &header,
+            db.map(|_| stored.snapshot.snapshot_id()),
+            stored.completeness.is_complete(),
+        ),
         0,
     ))
 }
@@ -564,8 +569,10 @@ fn emit_envelope(
     }
 }
 
+/// One line of JSON without insignificant whitespace, and one final newline
+/// (`docs/agent-integration.md` §2.1, ADR-045).
 fn write_document(mut output: impl Write, envelope: &impl Serialize) -> std::io::Result<()> {
-    serde_json::to_writer_pretty(&mut output, envelope)
+    serde_json::to_writer(&mut output, envelope)
         .map_err(std::io::Error::from)
         .and_then(|()| writeln!(output))
 }

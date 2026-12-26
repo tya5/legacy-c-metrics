@@ -1,0 +1,4 @@
+[[gate.rules]]
+metric = "S_COMPLEXITY"
+entity = "function"
+max = 3

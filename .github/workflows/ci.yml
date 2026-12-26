@@ -92,6 +92,12 @@ jobs:
       - name: Release tooling tests
         if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      # The CI example of ADR-045 with the built lcm: exit 30 and only the new
+      # violation fails in the SARIF. The Windows run is the source-only one (the
+      # compilation database of the second run spells absolute paths per host).
+      - name: CI example (lcm-pr-gate.sh)
+        shell: bash
+        run: bash tests/ci/check-pr-gate-example.sh target/debug/lcm
       # The native contract tests (testing.md §5, C++ unit layer); the same
       # compilers as the engine build (MSVC on Windows, as cmake-rs selects).
       - name: Native contract tests

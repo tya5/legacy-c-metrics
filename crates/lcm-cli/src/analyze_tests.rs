@@ -199,7 +199,12 @@ fn envelope_of_arrival(results: &[FileResult], order: &[usize]) -> (Vec<u8>, Vec
     let mut bytes = Vec::new();
     crate::write_document(
         &mut bytes,
-        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+        &ordered_output::analyze(
+            &stored.snapshot,
+            &header,
+            None,
+            stored.completeness.is_complete(),
+        ),
     )
     .unwrap();
     (bytes, stored.completeness.files)
@@ -227,7 +232,7 @@ fn output_is_the_same_whatever_order_results_arrive_in() {
     let text = String::from_utf8(in_order).unwrap();
     let positions: Vec<_> = ["a.c", "b.c", "c.c", "d.c"]
         .iter()
-        .map(|path| text.find(&format!("\"path\": \"{path}\"")).unwrap())
+        .map(|path| text.find(&format!("\"path\":\"{path}\"")).unwrap())
         .collect();
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 }
@@ -375,7 +380,12 @@ fn bytes_of(stored: &super::Stored) -> Vec<u8> {
     let mut bytes = Vec::new();
     crate::write_document(
         &mut bytes,
-        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+        &ordered_output::analyze(
+            &stored.snapshot,
+            &header,
+            None,
+            stored.completeness.is_complete(),
+        ),
     )
     .unwrap();
     bytes

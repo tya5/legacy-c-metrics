@@ -14,6 +14,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 ### 2.1 ストリーム
 
 - stdout: 1コマンドにつき1つのJSON文書（封筒）だけを出力する。`--format csv`（§2.8）と`lcm gate --format sarif`（§2.7）は、明示したときだけ封筒の代わりにCSVの表・SARIFのログを出す
+- JSONの封筒は、意味のない空白（キーや値の前後・インデント）を含まない1行のJSONと最後の改行1つ（ADR-045）。`jq`のない環境でも`"snapshot_id":N`のような項目をそのまま読める。
 - 大規模解析でも、確定したスナップショットを安定順で読み出して同じ単一JSON封筒を出力する。分割したJSON文書を連ねたり、進捗を混ぜたりしない（ADR-015）。
 - stderr: 人間向けログ・進捗・警告。機械処理の対象にしない
 - 全コマンドは非対話。プロンプト、ページャ、色付け、TTY判定による出力形式の切り替えをしない
@@ -38,6 +39,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 - `status`は`complete`、`partial`、`error`のいずれか。必須
 - `complete`と`partial`の判定は`--require-complete`と同じ一つの規則による（ADR-006）。`not_available`または`unknown`の値があるか、`analysis_status`がcompleteでないファイルがあれば`partial`。`not_applicable`と、profileのデータベースにエントリが無いファイルの`missing_build_profile`は含めない。警告だけの診断は`complete`のまま`diagnostics`に残る
 - `status=error`の場合、`result`はnull、`error`は`{"code": "...", "message": "...", "details": {}}`
+- `lcm analyze`の`result.snapshot_id`は、`--db`で保存したスナップショットの整数ID（`lcm gate --snapshot`・`--base`、`lcm compare --base`・`--head`、`lcm report --snapshot`に渡す）。`--db`がなければnull（ADR-045）。
 - `lcm_output_version`は封筒の版。`result`はコマンドごとのJSONスキーマ（`schemas/`）で定義する。`analyze`は封筒v1のまま`result.snapshot_schema_version`を出力する。現在の版は`schemas/snapshot.schema.json`が定め、スナップショットのスキーマを変えるたびに上げる。読み手は両方の版を確認する。旧版の出力モードは提供しない。
 - 確定済み関数の`S_COMPLEXITY`を証明できない場合は、値を`unknown`（数値null）とし、物理位置を持つ警告を封筒に出す。対象ファイルと封筒は`partial`になるが、通常の終了コードは0であり、関数の範囲・`FUNCTION_LOC`、他ファイル、独立して確定した値は残る（ADR-006）。
 - 各診断は`severity`、`code`、`message`、`path`（解析したファイル）、`build_profile_id`（構成付き解析の診断ならそのID、そうでなければnull）、`source_range`（解析したファイル内の位置、なければnull）、`location`（Clangが報告した位置`{path, line, column}`。ヘッダー内の位置も含む。`path`は`--root`配下ならルート相対のPOSIX形式、それ以外は絶対パス。位置がなければnull）を持つ。
@@ -212,6 +214,18 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - `--group-by module`: `--config PATH`の`[[modules]]`（`id`、`paths`）でファイルをモジュールに分ける。`--config`はこのときだけ必須で、ほかの集計単位には付けられない（`invalid_report_option`）。`paths`はルート相対のPOSIX形式のglob（`*`・`?`・`**`だけ。ADR-023の補足と同じ）。1つのファイルが2つ以上のモジュールに当たる、`id`が重複する、`[[modules]]`がない、`id`・`paths`・glob・未知のキーの誤りは`invalid_config`（`details.key`が`modules`、`modules[0].paths[0]`のように指す）。どのモジュールにも当たらないファイルの値はどのモジュールのグループにも入れず、警告`module_unassigned_files`（`diagnostics`に1件。`path`は最初のパス、`message`に件数。`--format csv`ではstderr）を出す。行は`group.module`（モジュールの`id`）を持ち`group.path`はnull、モジュールの`id`の順に並ぶ。値の規則（どのentityの値が入るか、欠損、`evidence`、ビルド構成の行の分け方、`--worst-profile`）は`directory`と同じ。`lcm analyze`と`lcm gate`は`[[modules]]`を受け付けて使わない。
 - `--stats`は`sum`・`min`・`max`・`mean`・`median`・`p90`・`p95`（既定は`sum,min,max,mean`）。`median`・`p90`・`p95`は、対象集合の値を昇順に並べた最近順位（nearest-rank）の値で、`pN`は順位`ceil(N/100 × n)`、`median`は順位`ceil(n/2)`。実在する値の一つで、補間しない。`--stats`が効くのは関数・マクロ定義の分布の指標だけ（加算の指標は常に`sum`）。`count_above_threshold`・`top_n`は`unsupported_aggregation`。
 - 比率の指標（`PP_DIRECTIVE_DENSITY`、`M_SOURCE_EXPANSION_RATIO`、`MACRO_TRACE_COVERAGE`）: グループの値は`sum(分子) / sum(分母)`で、子の比率の平均ではない。`--stats`の指定にかかわらず、`stats`は`ratio`と`entity_count`だけ。`evidence`に対象集合の`numerator_sum`と`denominator_sum`が加わる（比率の指標以外の行にこの二つのキーはない）。分母の和が0、または対象集合が空なら`ratio`はnullで`availability`は`not_applicable`（0にしない）。分子・分母を保存していない比率の指標と、未実装の指標は`unsupported_aggregation`。
+
+### 2.10 CIでの使い方（ADR-045）
+
+PRやマージリクエストで「そのPRが足した違反だけで落とす」流れの例を`examples/ci/`に置く。例は参考であり、このリポジトリのCIは`lcm-pr-gate.sh`だけを実行する（GitHub・GitLabのファイルは動かさない）。
+
+| ファイル | 内容 |
+|---|---|
+| `examples/ci/lcm-pr-gate.sh` | POSIX shell。`lcm-pr-gate.sh BASE HEAD COMPILE_COMMANDS CONFIG DB SARIF`。`COMPILE_COMMANDS`が空文字ならsource-only（追跡している`*.c`すべて）。baseとheadを順にcheckoutして同じ`--db`へ`lcm analyze`し、各封筒の`result.snapshot_id`を読んで`lcm gate --snapshot HEAD --base BASE --format sarif`を実行し、その終了コードで終わる（30: 新しい・悪化した違反あり） |
+| `examples/ci/github-actions.yml` | リリースの`lcm`を版固定で取得、`SHA256SUMS`で検証、ビルド（置き場所だけ）、スクリプト、`github/codeql-action/upload-sarif` |
+| `examples/ci/gitlab-ci.yml` | 同じ流れで、SARIFはジョブの成果物 |
+
+流れ: (1) リリースの`lcm`を取得して`SHA256SUMS`で検証（ADR-042）、(2) プロジェクトをビルドして`compile_commands.json`を作る（利用者の手順。例では1行の置き場所）、(3) `lcm-pr-gate.sh`、(4) SARIFをCIの表示へ。ゲートの設定（`lcm.toml`の`[[gate.rules]]`）は利用者のリポジトリに置く（`lcm.toml.example`）。スクリプトが失敗した（10・32・40）ときは、SARIFのファイルにエラー封筒（§2.2）が入る。
 
 ## 3. Skill
 

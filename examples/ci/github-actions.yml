@@ -1,0 +1,45 @@
+# Fail a pull request only for the violations it adds (ADR-045, docs/agent-integration.md 2.10).
+# An example: copy it to .github/workflows/ and adapt the marked lines. This repository does not run it.
+name: lcm gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write # upload-sarif
+
+env:
+  LCM_VERSION: 0.1.0 # pinned: the release to use
+  LCM_HOST: linux-x86_64 # linux-x86_64, macos-arm64 or macos-x86_64 (match runs-on)
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the base commit must be present
+      - name: Get lcm and verify it
+        run: |
+          url=https://github.com/tya5/legacy-c-metrics/releases/download/v$LCM_VERSION
+          mkdir -p "$RUNNER_TEMP/lcm"
+          cd "$RUNNER_TEMP/lcm"
+          curl -fsSLO "$url/SHA256SUMS"
+          curl -fsSLO "$url/lcm-$LCM_VERSION-$LCM_HOST"
+          grep " lcm-$LCM_VERSION-$LCM_HOST\$" SHA256SUMS | sha256sum -c -
+          mv "lcm-$LCM_VERSION-$LCM_HOST" lcm
+          chmod +x lcm
+          echo "$RUNNER_TEMP/lcm" >> "$GITHUB_PATH"
+      - name: Build (your project; produces build/compile_commands.json)
+        run: echo "replace with your build, e.g. cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+      - name: Gate the new violations
+        run: |
+          sh examples/ci/lcm-pr-gate.sh \
+            "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" \
+            build/compile_commands.json lcm.toml "$RUNNER_TEMP/lcm.sqlite" lcm.sarif
+      - name: Show the result in code scanning
+        if: always() && hashFiles('lcm.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: lcm.sarif

@@ -54,7 +54,15 @@ fn analyze(root: &Path, args: &[&str], db: Option<&Path>) -> Output {
 /// Runs without `--db` (twice, at the default number of jobs), with a fresh
 /// database each, and with 1, 3 and 8
 /// jobs at once: all the stdout envelopes (and exit codes) are the same bytes.
-/// This also shows `--db` does not change the envelope (ADR-017).
+/// This also shows `--db` changes the envelope only by `result.snapshot_id` (ADR-017, ADR-045).
+/// The envelope with the stored snapshot's ID (a number with `--db`, null without) set to null.
+fn without_snapshot_id(stdout: &[u8]) -> String {
+    let text = String::from_utf8(stdout.to_vec()).unwrap();
+    let start = text.find("\"snapshot_id\":").unwrap() + "\"snapshot_id\":".len();
+    let end = start + text[start..].find(',').unwrap();
+    format!("{}null{}", &text[..start], &text[end..])
+}
+
 fn assert_reproducible(tree: &Fixture, root: &Path, args: &[&str]) -> Value {
     let with_jobs = |jobs: &'static str| [args, &["--jobs", jobs]].concat();
     let runs = [
@@ -73,7 +81,7 @@ fn assert_reproducible(tree: &Fixture, root: &Path, args: &[&str]) -> Value {
     for run in &runs[1..] {
         assert_eq!(run.status.code(), first.status.code());
         assert!(
-            run.stdout == first.stdout,
+            without_snapshot_id(&run.stdout) == without_snapshot_id(&first.stdout),
             "the envelope differs between runs"
         );
     }

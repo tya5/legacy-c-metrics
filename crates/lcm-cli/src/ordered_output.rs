@@ -105,6 +105,7 @@ struct ResultView<'a> {
     excluded_file_count: u64,
     files: StoredFiles<'a>,
     profiles: Array<'a, ProfileSnapshot>,
+    snapshot_id: Option<i64>,
     snapshot_schema_version: u32,
     tool: Ordered<'a, ToolInfo>,
 }
@@ -124,6 +125,7 @@ struct Envelope<'a> {
 pub(super) fn analyze<'a>(
     stored: &'a StoredSnapshot,
     header: &'a Header,
+    snapshot_id: Option<i64>,
     complete: bool,
 ) -> impl Serialize + 'a {
     Envelope {
@@ -136,6 +138,7 @@ pub(super) fn analyze<'a>(
             excluded_file_count: header.excluded_file_count,
             files: StoredFiles(stored),
             profiles: Array(&header.profiles),
+            snapshot_id,
             snapshot_schema_version: Snapshot::SCHEMA_VERSION,
             tool: Ordered(&header.tool),
         },

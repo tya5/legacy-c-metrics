@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Run examples/ci/lcm-pr-gate.sh (ADR-045) with the built `lcm` on a small git
+# repository: the base commit has one existing violation, the head commit keeps it
+# and adds a new one. The gate must exit 30 and the SARIF must fail for the new
+# violation only (the existing one is `unchanged`, level `note`).
+#
+# usage: tests/ci/check-pr-gate-example.sh LCM_BINARY   (from the repository root)
+set -euo pipefail
+
+repo=$PWD
+lcm=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+fixture=$repo/tests/fixtures/c/ci-example
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.invalid
+export GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.invalid
+
+project=$work/project
+mkdir "$project"
+cd "$project"
+git init -q .
+cp "$fixture"/base/*.c .
+git add . && git commit -q -m base
+base=$(git rev-parse HEAD)
+cp "$fixture"/head/*.c .
+git add . && git commit -q -m head
+head=$(git rev-parse HEAD)
+
+check_sarif() {
+  # `python3` is `python` on some hosts; a native Python needs a native path.
+  local py path=$1
+  py=$(command -v python3 || command -v python)
+  path=$(cygpath -m "$path" 2>/dev/null || echo "$path")
+  "$py" -I - "$path" <<'PY'
+import json, sys
+
+log = json.load(open(sys.argv[1], encoding="utf-8"))
+results = log["runs"][0]["results"]
+failing = [r for r in results if r["level"] == "error"]
+kept = [r for r in results if r["level"] != "error"]
+text = lambda r: r["message"]["text"]
+assert len(failing) == 1 and "new_fn" in text(failing[0]), failing
+assert failing[0]["baselineState"] == "new", failing
+assert len(kept) == 1 and "old_fn" in text(kept[0]), kept
+assert kept[0]["baselineState"] == "unchanged", kept
+assert log["runs"][0]["invocations"][0]["exitCode"] == 30
+PY
+}
+
+run_gate() {
+  local sarif=$1 compile_commands=$2 status=0
+  LCM=$lcm sh "$repo/examples/ci/lcm-pr-gate.sh" "$base" "$head" "$compile_commands" \
+    "$fixture/lcm.toml" "$work/$sarif.sqlite" "$work/$sarif.sarif" || status=$?
+  test "$status" -eq 30 || { echo "$sarif: expected exit 30, got $status" >&2; exit 1; }
+  check_sarif "$work/$sarif.sarif"
+  test "$(git rev-parse HEAD)" = "$head" || { echo "$sarif: the checkout was not restored" >&2; exit 1; }
+  echo "$sarif: exit 30, only new_fn fails"
+}
+
+# Source only.
+run_gate source-only ""
+
+# With a build profile: a compilation database of the tree (absolute paths, so
+# not on Windows, where the shell and the compiler spell paths differently).
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) echo "compile_commands run skipped on Windows" ;;
+  *)
+    {
+      echo "["
+      printf '{"directory": "%s", "file": "%s", "arguments": ["cc", "-c", "%s"]}\n' \
+        "$project" "$project/legacy.c" "$project/legacy.c"
+      echo "]"
+    } > "$work/compile_commands.json"
+    run_gate with-profile "$work/compile_commands.json"
+    ;;
+esac

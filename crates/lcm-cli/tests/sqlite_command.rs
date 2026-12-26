@@ -124,7 +124,7 @@ fn count(db: &Connection, sql: &str) -> i64 {
 
 /// ADR-017: `--db` stores exactly the snapshot that stdout shows (every value of
 /// files and functions, with NULL for the unknown one), in all three input modes,
-/// and does not change stdout.
+/// and changes stdout only by `result.snapshot_id`.
 #[test]
 fn the_database_holds_exactly_the_stdout_snapshot_in_every_input_mode() {
     let tree = tree();
@@ -152,8 +152,14 @@ fn the_database_holds_exactly_the_stdout_snapshot_in_every_input_mode() {
         let stored = analyze(&tree.0, &with_db);
         assert_eq!(stored.status.code(), Some(0), "{mode}: {stored:?}");
         let plain = analyze(&tree.0, args);
+        // `--db` adds the stored snapshot's ID to stdout, and nothing else (ADR-045).
+        let stored_text = String::from_utf8(stored.stdout.clone()).unwrap();
+        assert!(stored_text.contains("\"snapshot_id\":1,"), "{mode}");
         assert_eq!(
-            stored.stdout, plain.stdout,
+            stored_text
+                .replacen("\"snapshot_id\":1,", "\"snapshot_id\":null,", 1)
+                .into_bytes(),
+            plain.stdout,
             "{mode}: stdout differs with --db"
         );
 
