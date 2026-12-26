@@ -204,12 +204,21 @@ public:
       std::optional<Role> agreed;
       bool statementAnywhere = false;
       bool unproven = false;
-      for (auto &state : active) {
+      std::vector<size_t> dead;
+      for (size_t at = 0; at < active.size(); ++at) {
+        auto &state = active[at];
         Role role = Role::None;
         bool statement = false;
+        deadState = false;
         if (!step(state, token, role, statement)) {
           if (failure == ComplexityFailureKind::FrameLimit)
             return failed();
+          if (deadState) {
+            // No translation unit can read this combination of arms, so the
+            // range is not made of it (ADR-025 R2).
+            dead.push_back(at);
+            continue;
+          }
           unproven = true;
           if (role == Role::None)
             continue;
@@ -226,6 +235,14 @@ public:
       }
       if (unproven)
         return failed();
+      for (size_t at = dead.size(); at-- > 0;) {
+        held -= slots(active[dead[at]]);
+        active.erase(active.begin() + dead[at]);
+      }
+      if (active.empty()) {
+        failure = ComplexityFailureKind::UnprovenSyntax;
+        return failed();
+      }
       if (agreed)
         count(*agreed);
       if (statementAnywhere)
@@ -242,9 +259,14 @@ public:
       }
       ++i;
     }
-    if (!choices.empty() ||
-        std::any_of(active.begin(), active.end(),
-                    [](const State &state) { return !state.empty(); }))
+    // A state that is still open at the last `}` is a combination of arms
+    // that does not close the function here.
+    active.erase(std::remove_if(active.begin(), active.end(),
+                                [](const State &state) {
+                                  return !state.empty();
+                                }),
+                 active.end());
+    if (!choices.empty() || active.empty())
       return failed();
     BranchComplexity result;
     result.value = 1 + counts.branches + counts.loops + counts.conditions;
@@ -309,6 +331,14 @@ private:
 
   BranchComplexity failed() const {
     return {std::nullopt, ComplexityFailure{failure, current}};
+  }
+
+  // The token cannot continue the state's structure in any translation unit:
+  // `else` without an `if`, a closer that closes nothing. The state is a
+  // combination of arms that cannot exist.
+  bool deadEnd() {
+    deadState = true;
+    return false;
   }
 
   bool fail(ComplexityFailureKind reason) {
@@ -413,6 +443,7 @@ private:
       --held;
       return true;
     }
+    case DirectiveKind::Define:
     case DirectiveKind::Other:
       return true;
     }
@@ -437,6 +468,7 @@ private:
   size_t held = 0;
   SourceRange current{};
   ComplexityFailureKind failure = ComplexityFailureKind::UnprovenSyntax;
+  bool deadState = false;
 };
 
 bool Scanner::step(State &state, const SourceToken &token, Role &role,
@@ -516,7 +548,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
         return true;
       }
       if (word == "else")
-        return false; // no `if` to continue
+        return deadEnd(); // no `if` to continue
       if (kind == tok::raw_identifier && !controlWord(word) &&
           word != "return" && word != "sizeof" && word != "__extension__" &&
           !typeWord(word) && !qualifier(word)) {
@@ -534,7 +566,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
       continue;
     case Kind::OpenHeader:
       if (kind != tok::l_paren)
-        return false;
+        return deadEnd();
       frame.kind = Kind::Run;
       frame.expect = Expect::Start;
       if (frame.end == End::ForHeader)
@@ -554,18 +586,18 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
       continue;
     case Kind::DoBody:
       if (word != "while")
-        return false;
+        return deadEnd();
       role = Role::DoTail;
       frame = {Kind::DoSemi};
       return push(state, {Kind::OpenHeader, End::DoCondition});
     case Kind::DoSemi:
       if (kind != tok::semi)
-        return false;
+        return deadEnd();
       pop(state);
       return true;
     case Kind::LabelColon:
       if (kind != tok::colon)
-        return false;
+        return deadEnd();
       frame = {Kind::Statement};
       return true;
     case Kind::Run:
@@ -628,7 +660,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
       return opaque(state, token, role);
     }
   }
-  return false;
+  return deadEnd(); // the function's block is already closed
 }
 
 // Classifies the first clause of a `for` header from its leading tokens and
@@ -682,7 +714,7 @@ bool Scanner::opaque(State &state, const SourceToken &token, Role &role) {
     return true;
   }
   if (kind == tok::r_paren || kind == tok::r_square || kind == tok::r_brace)
-    return false;
+    return deadEnd(); // a closer that closes nothing here
 
   if (kind == tok::raw_identifier) {
     if (word == "default" && group && frame.end == End::Paren) {
@@ -755,7 +787,7 @@ bool Scanner::opaque(State &state, const SourceToken &token, Role &role) {
     return pushChild(state, {Kind::Group, End::Brace});
   case tok::semi:
     if (!group)
-      return false;
+      return deadEnd(); // a `;` inside a header or a `case`
     frame.expect = Expect::Start;
     return true;
   case tok::plusplus:

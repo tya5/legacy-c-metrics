@@ -240,12 +240,12 @@ fn braces_pair_across_arms_and_only_unentered_arms_are_ambiguous() {
     let expected: [(&str, &str, Vec<Function>); 6] = [
         (
             "pairs_do_while.c",
-            "partial",
+            "complete",
             vec![("guarded", 1, 11, json!([])), ("after", 12, 12, json!([]))],
         ),
         (
             "pairs_elif_blocks.c",
-            "partial",
+            "complete",
             vec![("pick", 1, 12, json!([])), ("after", 13, 13, json!([]))],
         ),
         (
@@ -628,7 +628,6 @@ fn pairs_that_cut_a_group_count_the_arms_they_pass_through() {
         })
         .collect();
     let known = |value: i64| (json!(value), Value::Null);
-    let unknown = (Value::Null, json!("unproven_source_structure"));
     assert_eq!(
         rows,
         [
@@ -657,9 +656,51 @@ fn pairs_that_cut_a_group_count_the_arms_they_pass_through() {
                 "unmatched".to_owned(),
                 json!({"start": [22, 1], "end": [31, 1]}),
                 known(10),
-                unknown.clone(),
-                unknown
+                known(2),
+                known(2)
             ),
+        ]
+    );
+}
+
+/// ADR-018 and ADR-025 R2, derived by hand in `functions/README.md`: a state
+/// that no translation unit can read is not a state of the range, and a
+/// `#define` in a body is not structure.
+#[test]
+fn combinations_of_arms_that_cannot_exist_do_not_make_s_unproven() {
+    let envelope = analyze(&["arms_closed.c", "arms_chain.c", "body_defines.c"]);
+    assert_eq!(envelope["status"], "complete");
+    let rows: Vec<_> = envelope["result"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(functions)
+        .map(|f| {
+            let metric = |id| function_metric(f, id)["value"].clone();
+            (
+                f["name"].as_str().unwrap().to_owned(),
+                metric("S_COMPLEXITY"),
+                metric("RETURN_COUNT"),
+                metric("NESTING_DEPTH"),
+                metric("STATEMENT_COUNT"),
+            )
+        })
+        .collect();
+    let row = |name: &str, s, returns, nesting, statements| {
+        (
+            name.to_owned(),
+            json!(s),
+            json!(returns),
+            json!(nesting),
+            json!(statements),
+        )
+    };
+    assert_eq!(
+        rows,
+        [
+            row("closed_by_arms", 2, 2, 1, 4),
+            row("chain", 2, 3, 1, 4),
+            row("defines", 1, 1, 0, 3),
         ]
     );
 }

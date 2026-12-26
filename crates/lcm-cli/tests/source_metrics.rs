@@ -450,19 +450,19 @@ fn cases() -> Vec<Case> {
         Case {
             path: "functions/pairs_do_while.c",
             functions: vec![
-                ("guarded", unknown_function(11, 1)),
+                ("guarded", known([11, 2, 0, 1, 0, 1, 1, 1])),
                 ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
             ],
-            file: [Int(2), unproven, unproven, unproven, Int(11), Real(6.0)],
+            file: [Int(2), Int(3), Int(2), Real(1.5), Int(11), Real(6.0)],
             density: (Real(4.0 / 12.0), 4, 12),
         },
         Case {
             path: "functions/pairs_elif_blocks.c",
             functions: vec![
-                ("pick", unknown_function(12, 1)),
+                ("pick", known([12, 4, 3, 0, 0, 1, 2, 1])),
                 ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
             ],
-            file: [Int(2), unproven, unproven, unproven, Int(12), Real(6.5)],
+            file: [Int(2), Int(5), Int(4), Real(2.5), Int(12), Real(6.5)],
             density: (Real(4.0 / 13.0), 4, 13),
         },
         Case {

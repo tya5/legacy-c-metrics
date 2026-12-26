@@ -166,16 +166,20 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   11 with nothing to close. Both are dropped; the other two (both arms or
   neither) agree. `guarded` is one function, [1,1]–[11,1] (LOC 11, one
   parameter), and every arm is entered by a combination that stays, so no
-  range is lost. Its S is `unproven_source_structure` (the scan of the range
-  has the block closed in only some arms); `after` is S 1. FUNCTION_COUNT 2,
-  S aggregates `unproven_source_structure`, MAX_FUNCTION_LOC 11, AVG 6.
-  Directives: 4 over 12 SLOC.
+  range is lost. The two combinations that are dropped for the pair are dropped
+  for S too (ADR-018, ADR-025 R2): the scan reads the range as both arms or
+  neither, and counts the `do` of line 4 once. S of `guarded` is 2 (the loop),
+  one return, nesting 1, four statements (`int i = 0;`, `do`, `i += n;`,
+  `return i;`); `after` is S 1. FUNCTION_COUNT 2, S total 3, MAX 2, AVG 1.5,
+  MAX_FUNCTION_LOC 11, AVG 6. Directives: 4 over 12 SLOC.
 - `pairs_elif_blocks.c` (pattern A'): each of the three arms opens the `if`
   block that line 10 closes; with none taken (no `#else`) line 10 would close
   the function and line 12 would close nothing, so that combination is dropped.
   `pick` is [1,1]–[12,1] (LOC 12), `after` S 1; the arms are all entered by
-  the remaining combinations. S of `pick` is unproven for the same reason.
-  FUNCTION_COUNT 2, MAX 12, AVG 6.5. Directives: 4 over 13 SLOC.
+  the remaining combinations. S of `pick` counts the three `if`s, one per arm,
+  and the two returns: S 4, nesting 1, five statements; the combination with
+  none taken is not a state of the range. FUNCTION_COUNT 2, S total 5, MAX 4,
+  AVG 2.5, MAX LOC 12, AVG 6.5. Directives: 4 over 13 SLOC.
 - `pairs_shared_tail.c` (pattern B): the head of `send_chk` and the end of
   `send` are inside the arm, and the `}` of line 8 closes whichever `{` is
   open. Three pairs, so three functions: `send` [1,1]–[4,1] (LOC 4, the ID's
@@ -218,10 +222,33 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   seven statements (`int used = p;`, `if (p)`, `used = 0;`, `return used + 1;`,
   `if (used)`, `used = 2;`, `return used;`; the compound statements add
   none). (8, 20), `output_opt` [7,1]–[20,1] (LOC 14, two parameters): the same
-  tokens after the `{`, so S 3 and seven statements. `unmatched` [22,1]–[31,1] (lines 22–31, LOC 10, one parameter): whether `A`
-  is set or not, the `{` of line 23 closes at line 31 (the `{` of line 25 closes
-  at line 29 only when it is), so one pair and every arm is counted. The scan
-  does not correlate the groups of lines 24 and 28: it also reads the arm of
-  line 25 with the `}` of line 29 not taken, which leaves a block open, so the
-  braces of the tokens do not nest and S and STATEMENT_COUNT are
-  `unknown/unproven_source_structure`. The file is partial.
+  tokens after the `{`, so S 3 and seven statements. `unmatched` [22,1]–[31,1]
+  (lines 22–31, LOC 10, one parameter): whether `A`
+  is set or not, the `{` of line 23 closes at line 31, so one pair and every
+  arm is counted. The two groups of lines 24 and 28 are not correlated by the
+  scan: the arm of line 25 taken with the `}` of line 29 not, and the reverse,
+  leave the block open or close the function on line 29, so they are not
+  states of the range and are dropped (below). S 2 (`if (x)`), one return,
+  nesting 1, two statements.
+
+- `arms_closed.c`, `arms_chain.c`, `body_defines.c` (ADR-018
+  and ADR-025 R2; one function each, in separate files because the arms of
+  one function would otherwise combine with those of another): a combination
+  of arms that no translation unit can read is not a state of the range. S
+  drops a state at the token that it cannot continue (an `else` without an
+  `if`, a `}` that closes nothing, a token after the function's block has
+  closed) and at the last `}` when it is still open;
+  the function is unproven only if no state is left. `arms_closed.c`
+  `closed_by_arms` [1,1]–[13,1] (LOC 13): the group of lines 3–7 opens the
+  `else` block that the group of lines 9–11 closes. The combinations (taken,
+  not taken) and (not taken, taken) leave the block open or close the function
+  on line 10, so they are dropped; both taken and both not taken agree. S 2
+  (`if (x)`), two returns, nesting 1, four statements (`if`, `return 1;`,
+  `x = 2;`, `return x;`). `arms_chain.c` `chain` [1,1]–[17,1] (LOC 17): the
+  `else` of line 9 follows the `if` block of lines 4–6 only when `A` is taken;
+  where it is not, the `else` has no `if` and that combination is dropped. S 2
+  (`if (x > 0)`; the `else` is not a point), three returns, nesting 1, four
+  statements (`if`, `return 1;`, `return 2;`, `return 0;`). `body_defines.c`
+  `defines` [1,1]–[10,1] (LOC 10): the two
+  `#define`s are not structure; S 1, one return, no nesting, three statements
+  (`x += STEP;`, `x += STEP2;`, `return x;`).
