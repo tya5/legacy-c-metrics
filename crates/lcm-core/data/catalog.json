@@ -669,14 +669,19 @@
       "id": "CONTINUATION_COUNT",
       "name": "継続制御数",
       "scopes": [
-        "S"
+        "S",
+        "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "return、break、continue、goto数",
+      "definition": "関数本体のreturn・break・continue・goto（計算型gotoも）の文の数。Sは展開前の字句、Eは構成ごとの展開後のAST（マクロ由来も数える）（ADR-043）",
       "formula_version": "CONTINUATION_COUNT/v1",
-      "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "aggregation_class": "function_distribution",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "POINTER_DEREFERENCE_COUNT",
@@ -1045,6 +1050,23 @@
       "phase": "P1",
       "definition": "その構成の関数のEのSTATEMENT_COUNTに数えた文のうち、最初のトークンのspelling locationが定義の置換リストの中にあるものの数（ADR-030）",
       "formula_version": "M_STATEMENT_CONTRIBUTION/v1",
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "macro"
+      ],
+      "build_profile_required": true
+    },
+    {
+      "id": "M_CONTINUATION_CONTRIBUTION",
+      "name": "継続制御寄与数",
+      "scopes": [
+        "M"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "その構成の関数のEのCONTINUATION_COUNTに数えた文のうち、キーワードのspelling locationが定義の置換リストの中にあるものの数（ADR-043）",
+      "formula_version": "M_CONTINUATION_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
       "entity_kinds": [

@@ -789,6 +789,7 @@ fn macro_generated_functions_are_effective_only_records() {
             "STATEMENT_COUNT",
             "COGNITIVE_COMPLEXITY",
             "NESTING_DEPTH",
+            "CONTINUATION_COUNT",
             "MACRO_TRACE_COVERAGE",
         ]);
         assert_eq!(ids, expected_ids, "E values only");
@@ -814,8 +815,9 @@ fn macro_generated_functions_are_effective_only_records() {
     }
 }
 
-/// The six E values of ADR-002 (STATEMENT_COUNT and COGNITIVE_COMPLEXITY are
-/// the contracts of `statement_count.rs` and `cognitive_complexity.rs`).
+/// The six E values of ADR-002 (STATEMENT_COUNT, COGNITIVE_COMPLEXITY and
+/// CONTINUATION_COUNT are the contracts of `statement_count.rs`,
+/// `cognitive_complexity.rs` and `continuation_count.rs`).
 fn values_of(function: &Value, profile: &str) -> Vec<Option<i64>> {
     function["values"]
         .as_array()

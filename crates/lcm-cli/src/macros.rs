@@ -45,6 +45,10 @@ struct DefinitionUse {
     expressions: i64,
     statements_dependent: bool,
     expressions_dependent: bool,
+    /// ADR-043: the return, break, continue and goto statements whose keyword
+    /// is spelled in its replacement list, and whether the units disagree.
+    continuations: i64,
+    continuations_dependent: bool,
     /// ADR-029: per source call position, the final tokens produced, the
     /// tokens written and the nesting depth.
     calls: BTreeMap<Position, Call>,
@@ -292,6 +296,7 @@ impl MacroLedger {
             definition.unresolved_points += point.unresolved;
             definition.statements += point.statements;
             definition.expressions += point.expressions;
+            definition.continuations += point.continuations;
         }
     }
 
@@ -303,6 +308,7 @@ impl MacroLedger {
             Part::Points => definition.dependent = true,
             Part::Statements => definition.statements_dependent = true,
             Part::Expressions => definition.expressions_dependent = true,
+            Part::Continuations => definition.continuations_dependent = true,
         }
     }
 
@@ -521,7 +527,7 @@ fn definition_values(
 }
 
 /// The per-profile metrics of a definition, in the order of [`readings`].
-const METRICS: [&str; 10] = [
+const METRICS: [&str; 11] = [
     "M_REFERENCE_COUNT",
     "M_UNRESOLVED_EXPANSION_COUNT",
     "MACRO_TRACE_COVERAGE",
@@ -532,12 +538,13 @@ const METRICS: [&str; 10] = [
     "M_STATEMENT_CONTRIBUTION",
     "M_EXPRESSION_CONTRIBUTION",
     "M_SIDE_EFFECT_COUNT",
+    "M_CONTINUATION_CONTRIBUTION",
 ];
 
 /// ADR-026/029/030/032: no unit read the file, a unit that read it failed (the
 /// first one's reason), every unit skipped the definition, or the counts.
-fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 10] {
-    let all = |availability, reason| [(); 10].map(|()| Reading::unavailable(availability, reason));
+fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 11] {
+    let all = |availability, reason| [(); 11].map(|()| Reading::unavailable(availability, reason));
     if !read.read {
         return all(
             Availability::NotAvailable,
@@ -606,6 +613,7 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 10] {
         contribution(used.statements_dependent, used.statements),
         contribution(used.expressions_dependent, used.expressions),
         side_effects,
+        contribution(used.continuations_dependent, used.continuations),
     ]
 }
 
@@ -626,12 +634,14 @@ fn ratio(numerator: i64, denominator: i64) -> Reading {
 
 /// What the units of one function may attribute differently to a definition,
 /// each on its own: the ADR-026 points, the ADR-030 statements, the ADR-030
-/// operator expressions.
+/// operator expressions, the ADR-043 return, break, continue and goto
+/// statements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     Points,
     Statements,
     Expressions,
+    Continuations,
 }
 
 /// The points of one header function as the units that compile it give them
@@ -655,12 +665,13 @@ pub(crate) fn agreed_points(
             points
                 .iter()
                 .find(|point| (point.file, point.definition) == key)
-                .map_or((0, 0, 0, 0), |point| {
+                .map_or((0, 0, 0, 0, 0), |point| {
                     (
                         point.resolved,
                         point.unresolved,
                         point.statements,
                         point.expressions,
+                        point.continuations,
                     )
                 })
         };
@@ -673,6 +684,7 @@ pub(crate) fn agreed_points(
             unresolved: first.1,
             statements: first.2,
             expressions: first.3,
+            continuations: first.4,
         };
         if given.iter().any(|p| (p.0, p.1) != (first.0, first.1)) {
             (point.resolved, point.unresolved) = (0, 0);
@@ -685,6 +697,10 @@ pub(crate) fn agreed_points(
         if given.iter().any(|p| p.3 != first.3) {
             point.expressions = 0;
             dependent.push((key.0, key.1, Part::Expressions));
+        }
+        if given.iter().any(|p| p.4 != first.4) {
+            point.continuations = 0;
+            dependent.push((key.0, key.1, Part::Continuations));
         }
         agreed.push(point);
     }

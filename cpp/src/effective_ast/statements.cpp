@@ -44,6 +44,21 @@ bool statementPosition(const Stmt &parent, const Stmt *child) {
   return false;
 }
 
+// ADR-043: the keyword of a statement that moves control out of its place.
+std::optional<SourceLocation> continuationKeyword(const Stmt &stmt) {
+  if (const auto *s = llvm::dyn_cast<ReturnStmt>(&stmt))
+    return s->getReturnLoc();
+  if (const auto *s = llvm::dyn_cast<BreakStmt>(&stmt))
+    return s->getBreakLoc();
+  if (const auto *s = llvm::dyn_cast<ContinueStmt>(&stmt))
+    return s->getContinueLoc();
+  if (const auto *s = llvm::dyn_cast<GotoStmt>(&stmt))
+    return s->getGotoLoc();
+  if (const auto *s = llvm::dyn_cast<IndirectGotoStmt>(&stmt))
+    return s->getGotoLoc();
+  return std::nullopt;
+}
+
 // ADR-030: the token that stands for an operator expression.
 std::optional<SourceLocation> operatorToken(const Stmt &stmt) {
   if (const auto *e = llvm::dyn_cast<UnaryOperator>(&stmt))
@@ -79,7 +94,8 @@ std::optional<SourceLocation> operatorToken(const Stmt &stmt) {
 
 void walkStatements(const FunctionDecl &fn,
                     llvm::function_ref<void(SourceLocation)> statement,
-                    llvm::function_ref<void(SourceLocation)> operation) {
+                    llvm::function_ref<void(SourceLocation)> operation,
+                    llvm::function_ref<void(SourceLocation)> continuation) {
   // (node, written where a statement goes)
   llvm::SmallVector<std::pair<const Stmt *, bool>, 32> pending{
       {fn.getBody(), true}};
@@ -91,6 +107,8 @@ void walkStatements(const FunctionDecl &fn,
       statement(stmt->getBeginLoc());
     if (const auto token = operatorToken(*stmt))
       operation(*token);
+    if (const auto keyword = continuationKeyword(*stmt))
+      continuation(*keyword);
     for (const auto *child : stmt->children())
       pending.push_back({child, statementPosition(*stmt, child)});
   }

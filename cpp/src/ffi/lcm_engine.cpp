@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 27;
+constexpr int64_t kResultVersion = 28;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -195,6 +195,7 @@ void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
     j.attribute("builtin_or_generated", counts.builtinOrGenerated);
     j.attribute("cognitive_complexity", counts.cognitive);
     j.attribute("conditional_active", counts.conditionalActive);
+    j.attribute("continuation_count", counts.continuations);
     j.attribute("macro_body", counts.macroBody);
     j.attributeBegin("macro_trace_coverage");
     macroTraceCoverage(j, counts);
@@ -247,6 +248,7 @@ void macroPointsAttribute(
   j.attributeArray("macro_points", [&] {
     for (const auto &c : contributions)
       j.object([&] {
+        j.attribute("continuations", c.continuations);
         j.attribute("definition", static_cast<int64_t>(c.definition));
         j.attribute("expressions", c.expressions);
         j.attribute("file", static_cast<int64_t>(c.file));
@@ -471,6 +473,8 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
       j.value(static_cast<int64_t>(function.armsBegin));
       j.value(static_cast<int64_t>(function.armsEnd));
     });
+    measurementAttribute(j, "continuation_count", metric.continuations,
+                         structure);
     j.attributeBegin("name");
     if (function.name)
       j.value(*function.name);

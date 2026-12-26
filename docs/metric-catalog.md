@@ -120,7 +120,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | STATE_MUTATION_COUNT | 状態変更数 | S/E | count | — | — | P2 | 代入・インクリメント・ポインタ更新数 |
 | RETURN_COUNT | return数 | S | count | function | false | P1 | 関数内return文数 |
 | EXIT_POINT_COUNT | 終了地点数 | S | count | — | — | P2 | return、break等を含む実効終了地点 |
-| CONTINUATION_COUNT | 継続制御数 | S | count | — | — | P2 | return、break、continue、goto数 |
+| CONTINUATION_COUNT | 継続制御数 | S/E | count | function | true | P2 | 関数本体のreturn・break・continue・goto（計算型gotoも）の文の数。Sは展開前の字句、Eは構成ごとの展開後のAST（マクロ由来も数える）（ADR-043） |
 | POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | S/E | count | — | — | P2 | 間接参照式数 |
 | FAN_OUT | ファンアウト | I | count | — | — | P2 | 呼び出し先関数・参照シンボル数 |
 | FAN_IN | ファンイン | I | count | — | — | P2 | 呼び出し元箇所数 |
@@ -149,6 +149,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | M_CONTROL_CONTRIBUTION | 制御寄与数 | M | count | macro | true | P1 | その構成の関数のE点のうち、起源がmacro_replacementでspelling locationが定義の置換リストの中にある点の数（ADR-029） |
 | M_EXPRESSION_CONTRIBUTION | 式寄与数 | M | count | macro | true | P1 | その構成の関数本体の演算子の式のうち、演算子のトークンのspelling locationが定義の置換リストの中にあるものの数（ADR-030） |
 | M_STATEMENT_CONTRIBUTION | 文寄与数 | M | count | macro | true | P1 | その構成の関数のEのSTATEMENT_COUNTに数えた文のうち、最初のトークンのspelling locationが定義の置換リストの中にあるものの数（ADR-030） |
+| M_CONTINUATION_CONTRIBUTION | 継続制御寄与数 | M | count | macro | true | P2 | その構成の関数のEのCONTINUATION_COUNTに数えた文のうち、キーワードのspelling locationが定義の置換リストの中にあるものの数（ADR-043） |
 | M_SOURCE_EXPANSION_RATIO | 展開比率 | M | ratio | macro | true | P1 | M_EXPANSION_TOKENS / 同じソース呼び出しの書かれたトークン数の和。ソース呼び出しがなければnull（ADR-029） |
 | M_UNRESOLVED_EXPANSION_COUNT | 未解決展開数 | M/E | count | file/macro | true | P1 | 展開元・展開先のソース位置対応を確定できないマクロ展開数 |
 | MACRO_TRACE_COVERAGE | マクロ起源追跡率 | M/E | ratio | function/macro | true | P1 | resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002） |
@@ -248,8 +249,8 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 
 | 集約分類 | 対象ID | 集約方法 |
 |---|---|---|
-| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, CONTINUATION_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
-| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, RETURN_COUNT, EXIT_POINT_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
+| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_CONTINUATION_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
+| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, RETURN_COUNT, CONTINUATION_COUNT, EXIT_POINT_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
 | type distribution | TYPE_MEMBER_COUNT | 対象record型の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |

@@ -21,21 +21,24 @@ fn fixtures() -> PathBuf {
 }
 
 /// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT, the
-/// ADR-030 contributions, COGNITIVE_COMPLEXITY and NESTING_DEPTH (ADR-041) are
-/// the contract of `crates/lcm-cli/tests/statement_count.rs`,
-/// `cognitive_complexity.rs` and `e_nesting.rs`, so they are cleared here.
+/// ADR-030 contributions, COGNITIVE_COMPLEXITY, NESTING_DEPTH (ADR-041) and
+/// CONTINUATION_COUNT (ADR-043) are the contract of
+/// `crates/lcm-cli/tests/statement_count.rs`, `cognitive_complexity.rs`,
+/// `e_nesting.rs` and `continuation_count.rs`, so they are cleared here.
 fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
     let mut effective = effective.clone();
     if let EffectiveMeasurement::Available {
         statements,
         cognitive_complexity,
         nesting,
+        continuation_count,
         ..
     } = &mut effective
     {
         *statements = 0;
         *cognitive_complexity = 0;
         *nesting = 0;
+        *continuation_count = 0;
     }
     effective
 }
@@ -48,6 +51,7 @@ fn adr026(points: &[MacroPoints]) -> Vec<MacroPoints> {
         .map(|point| MacroPoints {
             statements: 0,
             expressions: 0,
+            continuations: 0,
             ..*point
         })
         .collect()
@@ -70,6 +74,7 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
         statements: 0,
         cognitive_complexity: 0,
         nesting: 0,
+        continuation_count: 0,
     }
 }
 
@@ -102,6 +107,7 @@ fn in_main_body(definition: u32, resolved: i64) -> MacroPoints {
         unresolved: 0,
         statements: 0,
         expressions: 0,
+        continuations: 0,
     }
 }
 

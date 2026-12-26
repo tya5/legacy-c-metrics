@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 27
+      "const": 28
     },
     "values": {
       "type": "array",
@@ -108,6 +108,11 @@
               "type": "integer",
               "format": "int64"
             },
+            "continuation_count": {
+              "description": "ADR-043 CONTINUATION_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
             "macro_body": {
               "type": "integer",
               "format": "int64"
@@ -161,7 +166,8 @@
             "conditional_active",
             "statements",
             "cognitive_complexity",
-            "nesting"
+            "nesting",
+            "continuation_count"
           ]
         },
         {
@@ -306,6 +312,10 @@
           "maxItems": 2,
           "minItems": 2
         },
+        "continuation_count": {
+          "description": "ADR-043: the same reason as `s_complexity`.",
+          "$ref": "#/$defs/Measurement"
+        },
         "name": {
           "description": "ADR-025 R3: `None` when the heads that meet at the body's `{` name the\nfunction differently.",
           "type": [
@@ -374,6 +384,7 @@
         "return_count",
         "statement_count",
         "cognitive_complexity",
+        "continuation_count",
         "pp_branch_count",
         "pp_elif_count",
         "pp_depth",
@@ -603,6 +614,11 @@
       "description": "ADR-026: a function's points attributed to one macro definition, which is\nthe `definition`th of the file `file` (as in [`MacroUses`]).",
       "type": "object",
       "properties": {
+        "continuations": {
+          "description": "ADR-043: return, break, continue and goto statements whose keyword is\nspelled in its replacement list.",
+          "type": "integer",
+          "format": "int64"
+        },
         "definition": {
           "type": "integer",
           "format": "uint32",
@@ -641,7 +657,8 @@
         "resolved",
         "unresolved",
         "statements",
-        "expressions"
+        "expressions",
+        "continuations"
       ]
     },
     "MacroUses": {

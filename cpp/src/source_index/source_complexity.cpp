@@ -138,6 +138,7 @@ enum class Read : uint8_t {
   Nothing, // a join of two histories
   Arm,     // `at` is the arm (numbered in reading order) that it entered
   Statement,
+  Continuation, // a `return`, `break`, `continue` or `goto`
   Structure, // `value` is the depth of the control structure starting here
   Else,      // an `else` that does not continue into an `if`
   Operator   // `value` is the COGNITIVE_COMPLEXITY of an `&&` or `||`
@@ -347,6 +348,7 @@ public:
     result.returns = counts.returns;
     result.nesting = counts.nesting;
     result.statements = counts.statements;
+    result.continuations = counts.continuations;
     if (varying)
       result.cognitiveVaries = tokens[*varying].range;
     else
@@ -362,6 +364,7 @@ private:
     int64_t returns = 0;
     int64_t nesting = 0;
     int64_t statements = 0;
+    int64_t continuations = 0;
     int64_t cognitive = 0;
   };
 
@@ -471,6 +474,9 @@ private:
         break;
       case Read::Statement:
         ++counts.statements;
+        break;
+      case Read::Continuation:
+        ++counts.continuations;
         break;
       case Read::Structure:
         counts.nesting = std::max<int64_t>(counts.nesting, high.value);
@@ -746,7 +752,8 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
       if (word == "else")
         return deadEnd(); // no `if` to continue
       if (kind == tok::raw_identifier && !controlWord(word) &&
-          word != "return" && word != "sizeof" && word != "__extension__" &&
+          word != "return" && word != "break" && word != "continue" &&
+          word != "goto" && word != "sizeof" && word != "__extension__" &&
           !typeWord(word) && !qualifier(word)) {
         frame = {Kind::LabelOrRun};
         return true;
@@ -941,6 +948,10 @@ bool Scanner::opaque(State &state, const SourceToken &token, Role &role) {
     }
     if (controlWord(word) || word == "default")
       return false; // a control structure inside an opaque run
+    // ADR-043: one reading per keyword, like each statement it starts.
+    if (word == "return" || word == "break" || word == "continue" ||
+        word == "goto")
+      readings.push_back({Read::Continuation, tokenAt, 0});
     if (word == "return") {
       role = Role::Return;
       frame.expect = Expect::Operator;

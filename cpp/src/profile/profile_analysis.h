@@ -42,6 +42,7 @@ struct EffectiveCounts {
   int64_t statements;      // ADR-030 STATEMENT_COUNT.
   int64_t cognitive;       // ADR-039 COGNITIVE_COMPLEXITY.
   int64_t nesting;         // ADR-041 NESTING_DEPTH.
+  int64_t continuations;   // ADR-043 CONTINUATION_COUNT.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.
@@ -69,6 +70,8 @@ struct MacroContribution {
   // ADR-030: statements and operator expressions spelled in its list.
   int64_t statements;
   int64_t expressions;
+  // ADR-043: return, break, continue and goto statements.
+  int64_t continuations;
 };
 
 // Where a macro name token is written: (analyzed file as above, byte offset).

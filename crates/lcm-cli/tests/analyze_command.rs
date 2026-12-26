@@ -182,6 +182,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 ("PARAMETER_COUNT", "S"),
                 ("STATEMENT_COUNT", "S"),
                 ("COGNITIVE_COMPLEXITY", "S"),
+                ("CONTINUATION_COUNT", "S"),
                 ("PP_BRANCH_COUNT", "P"),
                 ("PP_ELIF_COUNT", "P"),
                 ("PP_DEPTH", "P"),
@@ -256,6 +257,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "M_STATEMENT_CONTRIBUTION",
         "M_EXPRESSION_CONTRIBUTION",
         "M_SIDE_EFFECT_COUNT",
+        "M_CONTINUATION_CONTRIBUTION",
     ];
     // Cross-profile statistics are output only on request (--profile-stats).
     let statistics = [
