@@ -994,3 +994,13 @@ int f(int a, int b) {
 ```
 
 - この決定に含めないもの: `goto`等の別カウンター、Dの認知複雑度、ファイル・マクロ定義のentityの値、外部製品の値との互換。
+
+## ADR-040: 集計G2（モジュール、median・p90・p95、比率の再計算）
+
+### 決定（2026-12-26、M3「profile別・module別グルーピング」「関数・ファイル・ディレクトリ・リポジトリ集計」、集計仕様 §3・§4.2・§4.3・§8、ADR-021のG2の残り）
+
+- モジュール: `lcm report --group-by module`は、`--config PATH`で指定した設定ファイル（`--group-by module`では必須。既定の場所を探さない）の`[[modules]]`でファイルをモジュールに分ける。キーは`id`（必須、空でない文字列、重複は`invalid_config`）と`paths`（必須、1つ以上、ルート相対のPOSIX形式のglob。書き方はADR-023の補足と同じ`*`・`?`・`**`だけ）。1つのファイルが2つ以上のモジュールに当たれば`invalid_config`（重複を許す設定は作らない）。どのモジュールにも当たらないファイルの値はどのモジュールのグループにも入れず、その件数を警告`module_unassigned_files`（件数と最初のパス）で出す。モジュールはディレクトリから推測しない（集計仕様 §3）。`lcm analyze`と`lcm gate`は`[[modules]]`を受け付けて使わない（ADR-023の未知キーの規則に、このキーを加える）。モジュールのグループの値の規則（どのentityの値が入るか、欠損、`evidence`、構成の行の分け方、`--worst-profile`）は`directory`と同じ（ADR-021・ADR-031）。
+- 分布の統計に`median`・`p90`・`p95`を加える（function distributionとmacro distributionの指標、`--stats`で指定）。値は対象集合の値を昇順に並べたときの最近順位（nearest-rank）とする: `pN`は順位`ceil(N/100 × n)`の値、`median`は`p50`と同じ（順位`ceil(n/2)`）。どれも実在する値の一つで、補間しない。欠損と空集合の規則はADR-021と同じ（空集合ならnull）。
+- 比率（集約分類ratios）: グループの値は`sum(分子) / sum(分母)`とし、子の比率の平均を使わない（集計仕様 §4.3）。分子・分母はスナップショットに保存したもの（ADR-017の`metric_value`の`numerator`・`denominator`）を使う。統計の名前は`ratio`で、ほかの統計は受け付けない（`--stats`の指定にかかわらず`ratio`だけを出す。additiveが常に`sum`なのと同じ）。`evidence`には、対象集合の分子の和`numerator_sum`と分母の和`denominator_sum`を加える。分母の和が0ならnull（`not_applicable`）。値に分子・分母が保存されていない比率の指標は、`unsupported_aggregation`のまま（推測で再計算しない）。
+- これにより、ADR-021とADR-031の「比率の再計算、median/p90/p95はG2で未対応のエラー」と「`module`はG2」は、この決定の範囲で解除する。CSV（ADR-038）の列は同じ規則で増える（`stats_median`・`stats_p90`・`stats_p95`・`stats_ratio`、`evidence_numerator_sum`・`evidence_denominator_sum`）。
+- この決定に含めないもの: `count_above_threshold`・`top_n`（ゲートと`--group-by function`の並べ替えで足りる）、重複を許すモジュール設定、モジュールのモジュール（入れ子）、ヘッダーの`translation_unit`ビュー（Issue #60）、モジュールの依存グラフ・循環（ADR-035の次）。
