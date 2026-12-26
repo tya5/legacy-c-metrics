@@ -37,6 +37,10 @@ struct FunctionEvaluation {
   static constexpr std::string_view formula = "LCM-BC-v1";
   std::vector<EvaluatedPoint> points;
   std::vector<EvaluationIssue> issues;
+  // ADR-041 NESTING_DEPTH: the deepest if/switch/while/do/for, counting the
+  // control statements around it in the evaluated AST (one directly in the
+  // body, an `else if` at the depth of its `if`); 0 without one.
+  int64_t nesting = 0;
   bool covered() const { return issues.empty(); }
 };
 

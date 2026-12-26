@@ -1,7 +1,7 @@
 # GNU statement expressions in E (ADR-019 supplement, Issue #76)
 
 One profile, `p`: `clang -c exprs.c`. The values are derived by hand from the
-ADR-019 supplement, ADR-030 and ADR-039, not taken from a run.
+ADR-019 supplement, ADR-030, ADR-039 and ADR-041, not taken from a run.
 
 Rules: the compound statement inside `({ … })` is evaluated like any
 statement, the expression itself is no point. Its control structures, `?:`,
@@ -11,6 +11,19 @@ statement too. For `COGNITIVE_COMPLEXITY` its structures are one level deeper
 than the statement that holds the expression (a `while` condition: the depth
 of the `while`'s body), and the inside is its own complete expression for the
 `&&`/`||` sequences, so the sequence around it resumes after it.
+
+`NESTING_DEPTH` (ADR-041) uses the same depths: a control structure that
+`COGNITIVE_COMPLEXITY` scores 1 + depth is at nesting depth 1 + depth, so the
+function's value is the greatest such increment, 0 without a control structure.
+
+| function | `NESTING_DEPTH` E |
+|---|---|
+| `inner` | `while` 1; the `if` in its condition is as deep as its body: **2** |
+| `biggest` | no control structure (`?:` is none): **0** |
+| `clamped` | the `if` is one deeper than the `return` that holds the expression: **2** |
+| `sequence` | **0** |
+| `deep` | `if (a)` 1; the expression statement in its body holds the statement expression, so its `for` is 3 and the `if` in the `for`'s body 4: **4** |
+| `plain` | **0** |
 
 | function | `E_COMPLEXITY` | `STATEMENT_COUNT` | `COGNITIVE_COMPLEXITY` |
 |---|---|---|---|

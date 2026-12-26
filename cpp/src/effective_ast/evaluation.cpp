@@ -8,6 +8,7 @@
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/SourceManager.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -73,9 +74,8 @@ bool ordinaryChildren(const Stmt &s) {
          llvm::isa<CompoundStmt, NullStmt, LabelStmt, IfStmt, SwitchStmt,
                    DefaultStmt, ForStmt, WhileStmt, DoStmt, GotoStmt,
                    // ADR-019: like goto; the target expression is a child.
-                   IndirectGotoStmt,
-                   ContinueStmt, BreakStmt, ReturnStmt, ImaginaryLiteral,
-                   ParenExpr, UnaryOperator, BinaryOperator,
+                   IndirectGotoStmt, ContinueStmt, BreakStmt, ReturnStmt,
+                   ImaginaryLiteral, ParenExpr, UnaryOperator, BinaryOperator,
                    AbstractConditionalOperator, OpaqueValueExpr,
                    ImplicitCastExpr, CallExpr, ArraySubscriptExpr, MemberExpr,
                    InitListExpr, ImplicitValueInitExpr, ConstantExpr,
@@ -90,6 +90,23 @@ bool ordinaryChildren(const Stmt &s) {
                    // evaluated like any statement; the expression itself
                    // is no point.
                    StmtExpr>(&s);
+}
+
+// ADR-041: whether `child` is a body of the control statement `control` (one
+// level deeper than it); its heading (initialisation, condition, increment)
+// is at its own level, so a statement expression there is as deep as the body.
+bool isBody(const Stmt &control, const Stmt &child) {
+  if (const auto *s = llvm::dyn_cast<IfStmt>(&control))
+    return &child == s->getThen() || &child == s->getElse();
+  if (const auto *s = llvm::dyn_cast<SwitchStmt>(&control))
+    return &child == s->getBody();
+  if (const auto *s = llvm::dyn_cast<WhileStmt>(&control))
+    return &child == s->getBody();
+  if (const auto *s = llvm::dyn_cast<DoStmt>(&control))
+    return &child == s->getBody();
+  if (const auto *s = llvm::dyn_cast<ForStmt>(&control))
+    return &child == s->getBody();
+  return false;
 }
 
 // A builtin call whose arguments Clang never evaluates (__builtin_constant_p,
@@ -128,13 +145,34 @@ public:
     }
     std::reverse(pending.begin() + first, pending.end());
     llvm::DenseSet<const Stmt *> visited;
+    // ADR-041: the level of each pending statement, the number of control
+    // statements around it, each statement expression counting as one (ADR-019
+    // supplement); absent is 0 (the body and the declarator's bounds). A
+    // control statement at level k has depth k + 1.
+    llvm::DenseMap<const Stmt *, int64_t> around;
     while (!pending.empty()) {
       const auto *stmt = pending.pop_back_val();
       if (!stmt || !visited.insert(stmt).second)
         continue;
       collectPoint(*stmt, result.points);
+      const auto level = around.lookup(stmt);
+      const bool control =
+          llvm::isa<IfStmt, SwitchStmt, WhileStmt, DoStmt, ForStmt>(stmt);
+      if (control)
+        result.nesting = std::max(result.nesting, level + 1);
       const auto firstChild = pending.size();
       appendEvaluatedChildren(*stmt, pending);
+      for (auto i = firstChild; i < pending.size(); ++i)
+        if (const auto *child = pending[i])
+          around.try_emplace(child, llvm::isa<StmtExpr>(stmt) ||
+                                            (control && isBody(*stmt, *child))
+                                        ? level + 1
+                                        : level);
+      // An `else if` continues the chain at the level of its `if`.
+      if (const auto *branch = llvm::dyn_cast<IfStmt>(stmt))
+        if (const auto *otherwise =
+                llvm::dyn_cast_or_null<IfStmt>(branch->getElse()))
+          around[otherwise] = level;
       std::reverse(pending.begin() + firstChild, pending.end());
     }
     return std::move(result);

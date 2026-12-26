@@ -104,21 +104,22 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
         for value in file["values"].as_array().unwrap() {
             // S/P do not depend on a profile; the unresolved expansions, the
             // selected arms, the undefined names, the redefinitions, the
-            // unused definitions and the include values are the profile's own
-            // (one record per profile).
-            if [
-                "M_UNRESOLVED_EXPANSION_COUNT",
-                "PP_ACTIVE_BRANCH_COUNT",
-                "PP_UNDEFINED_MACRO_COUNT",
-                "M_REDEFINITION_COUNT",
-                "M_UNUSED_COUNT",
-                "INCLUDE_COUNT",
-                "INCLUDE_FAN_OUT",
-                "RECURSIVE_INCLUDE_COUNT",
-                "INCLUDE_FAN_IN",
-                "CIRCULAR_INCLUDE_COUNT",
-            ]
-            .contains(&value["metric_id"].as_str().unwrap())
+            // unused definitions, the include values and FUNCTION_COUNT in E
+            // (ADR-041) are the profile's own (one record per profile).
+            if value["scope"] == "E"
+                || [
+                    "M_UNRESOLVED_EXPANSION_COUNT",
+                    "PP_ACTIVE_BRANCH_COUNT",
+                    "PP_UNDEFINED_MACRO_COUNT",
+                    "M_REDEFINITION_COUNT",
+                    "M_UNUSED_COUNT",
+                    "INCLUDE_COUNT",
+                    "INCLUDE_FAN_OUT",
+                    "RECURSIVE_INCLUDE_COUNT",
+                    "INCLUDE_FAN_IN",
+                    "CIRCULAR_INCLUDE_COUNT",
+                ]
+                .contains(&value["metric_id"].as_str().unwrap())
             {
                 assert!(value["build_profile_id"].is_string());
             } else {

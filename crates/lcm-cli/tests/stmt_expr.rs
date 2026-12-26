@@ -62,6 +62,7 @@ fn statement_expressions_are_evaluated_in_e() {
         "E_COMPLEXITY",
         "STATEMENT_COUNT",
         "COGNITIVE_COMPLEXITY",
+        "NESTING_DEPTH",
         "E_SOURCE",
         "E_MACRO_BODY",
     ];
@@ -74,13 +75,14 @@ fn statement_expressions_are_evaluated_in_e() {
         }
     }
     let expected: Vec<Vec<&str>> = vec![
-        // name, E_COMPLEXITY, STATEMENT_COUNT, COGNITIVE, E_SOURCE, E_MACRO_BODY
-        vec!["inner", "3", "7", "3", "3", "0"],
-        vec!["biggest", "2", "3", "0", "1", "1"],
-        vec!["clamped", "2", "5", "2", "1", "1"],
-        vec!["sequence", "3", "3", "2", "3", "0"],
-        vec!["deep", "4", "9", "9", "4", "0"],
-        vec!["plain", "1", "1", "0", "1", "0"],
+        // name, E_COMPLEXITY, STATEMENT_COUNT, COGNITIVE, NESTING (ADR-041),
+        // E_SOURCE, E_MACRO_BODY
+        vec!["inner", "3", "7", "3", "2", "3", "0"],
+        vec!["biggest", "2", "3", "0", "0", "1", "1"],
+        vec!["clamped", "2", "5", "2", "2", "1", "1"],
+        vec!["sequence", "3", "3", "2", "0", "3", "0"],
+        vec!["deep", "4", "9", "9", "4", "4", "0"],
+        vec!["plain", "1", "1", "0", "0", "1", "0"],
     ];
     assert_eq!(rows, expected);
 }

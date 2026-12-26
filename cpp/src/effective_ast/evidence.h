@@ -59,6 +59,8 @@ struct FunctionEvidence {
   int64_t statements;
   // ADR-039 COGNITIVE_COMPLEXITY.
   int64_t cognitive;
+  // ADR-041 NESTING_DEPTH.
+  int64_t nesting;
   std::map<MacroKey, MacroPoints> macros;
 };
 

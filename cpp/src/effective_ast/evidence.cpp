@@ -160,7 +160,8 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
         {fn,
          summarizeEffective(counts, conditionalActive, unresolvedMacro,
                             physicalIssues(sm, evaluation.issues)),
-         statements, cognitiveComplexity(*fn), std::move(macros)});
+         statements, cognitiveComplexity(*fn), evaluation.nesting,
+         std::move(macros)});
   }
   return result;
 }

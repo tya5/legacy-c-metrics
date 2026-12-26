@@ -70,7 +70,7 @@ MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric 
 | CLOC | コメント行数 | S | lines | file | false | P1 | コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004） |
 | SLOC | ソース行数 | S | lines | file | false | P1 | コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004） |
 | STATEMENT_COUNT | 文数 | S/E | count | function | true | P1 | 関数本体のCの文の数。宣言文・式文・if・switch・while・do・for・goto・continue・break・return・asmを数え、複合文・空文・ラベル・elseは数えない（ADR-030） |
-| FUNCTION_COUNT | 関数数 | S | count | file | false | P1 | 定義を検出した関数数 |
+| FUNCTION_COUNT | 関数数 | S/E | count | file | true | P1 | 定義を検出した関数数 |
 | AVG_FUNCTION_LOC | 平均関数LOC | S | lines | file | false | P1 | 関数LOC合計 / 関数数 |
 | MAX_FUNCTION_LOC | 最大関数LOC | S | lines | file | false | P1 | 最大関数LOC |
 | FUNCTION_LOC | 関数LOC | S | lines | function | false | P1 | 関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004） |
@@ -113,7 +113,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | ID | 指標 | スコープ | 単位 | entity | 構成必須 | フェーズ | 定義 |
 |---|---|---|---|---|---|---|---|
 | COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | function | true | P2 | `LCM-COG-v1`。制御構造は1+深さ、`else`は1、論理演算子（&&と論理OR）の列は1つの式ごとに最初と種類の変わり目で加算（ADR-039） |
-| NESTING_DEPTH | 最大ネスト深度 | S | depth | function | false | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
+| NESTING_DEPTH | 最大ネスト深度 | S/E | depth | function | true | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
 | PARAMETER_COUNT | 引数数 | S | count | function | false | P1 | 関数定義の仮引数数。`(void)`は0、`...`は数えない |
 | LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | — | — | P2 | スコープ内のローカル宣言数 |
 | GLOBAL_ACCESS_COUNT | グローバル参照数 | S/I | count | — | — | P2 | グローバルシンボル参照数 |

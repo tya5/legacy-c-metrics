@@ -788,6 +788,7 @@ fn macro_generated_functions_are_effective_only_records() {
         expected_ids.extend([
             "STATEMENT_COUNT",
             "COGNITIVE_COMPLEXITY",
+            "NESTING_DEPTH",
             "MACRO_TRACE_COVERAGE",
         ]);
         assert_eq!(ids, expected_ids, "E values only");

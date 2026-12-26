@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 26
+      "const": 27
     },
     "values": {
       "type": "array",
@@ -123,6 +123,11 @@
                 }
               ]
             },
+            "nesting": {
+              "description": "ADR-041 NESTING_DEPTH of the expanded AST.",
+              "type": "integer",
+              "format": "int64"
+            },
             "source": {
               "type": "integer",
               "format": "int64"
@@ -155,7 +160,8 @@
             "unresolved",
             "conditional_active",
             "statements",
-            "cognitive_complexity"
+            "cognitive_complexity",
+            "nesting"
           ]
         },
         {

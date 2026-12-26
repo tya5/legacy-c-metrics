@@ -1464,6 +1464,16 @@ fn project_source_with(
         &mut name_diagnostics,
         &mut dependent_diagnostics,
     )?);
+    for run in &runs {
+        values.push(build_metric(
+            "FUNCTION_COUNT",
+            Scope::E,
+            EntityKind::File,
+            &file_entity,
+            Some(run.id),
+            effective_function_count(run, &functions)?,
+        )?);
+    }
 
     // A function that several names are given to (ADR-025 R3) is measured as
     // any other: the warning does not make the file partial.
@@ -1703,6 +1713,7 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             macro_trace_coverage,
             statements,
             cognitive_complexity,
+            nesting,
         } => {
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
@@ -1713,7 +1724,8 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                  builtin_or_generated {builtin_or_generated}, unresolved {unresolved}), \
                  E_CONDITIONAL_ACTIVE_COUNT {conditional_active}, \
                  MACRO_TRACE_COVERAGE {coverage}, STATEMENT_COUNT {statements}, \
-                 COGNITIVE_COMPLEXITY {cognitive_complexity}"
+                 COGNITIVE_COMPLEXITY {cognitive_complexity}, \
+                 NESTING_DEPTH {nesting}"
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -1748,7 +1760,7 @@ fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String)
     }
 }
 
-/// The eight E values of one entity in one profile, and D when `s` is given
+/// The nine E values of one entity in one profile, and D when `s` is given
 /// (functions of the source). D needs both S and E (ADR-016): otherwise it is
 /// unavailable for the same reason as the operand that is.
 fn effective_values(
@@ -1782,6 +1794,7 @@ fn effective_values(
             macro_trace_coverage,
             statements,
             cognitive_complexity,
+            nesting,
         }) => (
             Some((
                 [
@@ -1793,6 +1806,7 @@ fn effective_values(
                     *conditional_active,
                     *statements,
                     *cognitive_complexity,
+                    *nesting,
                 ],
                 *macro_trace_coverage,
             )),
@@ -1813,6 +1827,8 @@ fn effective_values(
         "STATEMENT_COUNT",
         // ADR-039: the cognitive complexity of the function's expanded AST.
         "COGNITIVE_COMPLEXITY",
+        // ADR-041: the nesting of the function's expanded AST.
+        "NESTING_DEPTH",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {
@@ -2220,6 +2236,61 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
         })
         .map(Some)
         .ok_or_else(|| AnalyzeError::Analysis("engine withheld E without an error".into()))
+}
+
+/// ADR-041 `FUNCTION_COUNT` in E: the file's functions (source and
+/// `effective_only`) that the profile is known to compile, by their
+/// `E_COMPLEXITY`; a record of another profile only (ADR-016) has no value in
+/// this one. `missing_build_profile` where no unit of the profile is or reads
+/// the file. An error that withheld the profile's E withholds the count for the same reason;
+/// a function that may or may not be compiled leaves it unknown for its reason.
+fn effective_function_count(
+    run: &ProfileRun,
+    functions: &[FunctionSnapshot],
+) -> Result<Reading, AnalyzeError> {
+    let withheld = match &run.built {
+        Built::Missing => {
+            return Ok(Reading::unavailable(
+                Availability::NotAvailable,
+                UnavailableReason::MissingBuildProfile,
+            ));
+        }
+        Built::Unit { profile, .. } => withheld(profile)?,
+        Built::Header(header) => header.withheld.map(|(_, reason)| reason),
+    };
+    if let Some(reason) = withheld {
+        let (availability, reason) = unavailable(reason);
+        return Ok(Reading::unavailable(availability, reason));
+    }
+    let mut count = 0;
+    for function in functions {
+        let Some(value) = function.values.iter().find(|v| {
+            v.metric_id == "E_COMPLEXITY" && v.build_profile_id.as_deref() == Some(run.id)
+        }) else {
+            continue;
+        };
+        match (value.availability, value.unavailable_reason) {
+            (Availability::Available, _)
+            | (Availability::Unknown, Some(UnavailableReason::UnresolvedEffectiveStructure)) => {
+                count += 1
+            }
+            (Availability::NotApplicable, _)
+            | (Availability::NotAvailable, Some(UnavailableReason::MissingBuildProfile)) => {}
+            (
+                Availability::Unknown,
+                Some(
+                    reason @ (UnavailableReason::UnmatchedFunction
+                    | UnavailableReason::TranslationUnitDependent),
+                ),
+            ) => return Ok(Reading::unknown(reason)),
+            (availability, reason) => {
+                return Err(AnalyzeError::Analysis(format!(
+                    "a function of a complete analysis has E {availability:?} {reason:?}"
+                )));
+            }
+        }
+    }
+    Ok(reading_of(Outcome::Value(count)))
 }
 
 /// ADR-027: what the units of one profile selected and named in a file's

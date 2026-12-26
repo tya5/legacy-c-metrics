@@ -251,6 +251,8 @@ pub enum EffectiveMeasurement {
         statements: i64,
         /// ADR-039 COGNITIVE_COMPLEXITY.
         cognitive_complexity: i64,
+        /// ADR-041 NESTING_DEPTH of the expanded AST.
+        nesting: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,
