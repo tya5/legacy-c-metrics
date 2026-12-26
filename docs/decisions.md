@@ -956,3 +956,36 @@ expires = "2027-03-31"         # 必須。この日（UTC）を過ぎたら適�
   - `worst_profile`は統計ごとに`value`・`build_profile_id`・`availability`・`unavailable_reason`の4列とする（利用不可の理由を落とさないため）。`metric_id`・`stat`は行の`metric_id`と列名に既にあるので出さない。
   - gateの`exception`は`exception_reason`・`exception_expires`に展開する。
 - この決定に含めないもの: `lcm analyze`のCSV、HTML出力、BOM・区切り文字・改行の選択オプション、表計算ソフトの式として読まれる先頭文字（`=`・`+`・`-`・`@`）の書き換え（負の差分の`-`を壊すため。CSVはデータであり、表計算ソフトの安全化はしない）、gateの規則ごとの集計のCSV。
+
+## ADR-039: 認知複雑度（`COGNITIVE_COMPLEXITY`、`LCM-COG-v1`のSとE）
+
+### 決定（2026-12-26、ロードマップP2「認知複雑度」、FR-002、`LCM-COG-v1`）
+
+- `COGNITIVE_COMPLEXITY`は関数のentityだけに値を持ち、scopeはS（展開前の字句、全アーム）とE（構成ごと、展開後のAST）。集約分類はfunction distribution。式の版は`LCM-COG-v1`。D（E−S）は作らない。
+- 点（`LCM-COG-v1`をCの構造に当てはめる）:
+  - `if`、`for`、`while`、`do`、`switch`: それぞれ`1 + 深さ`。深さは、その構造を囲む制御構造の本体（`if`・`else`・`for`・`while`・`do`・`switch`の本体）の数で、関数本体の直下の構造は0。
+  - `else if`: `if`の部分に`1 + 深さ`。深さは連鎖の最初の`if`と同じで（`NESTING_DEPTH`の「else ifは同じ深さ」と同じ）、`else`の部分には点を付けない。連鎖の中の本体の中は、最初の`if`の本体と同じ深さとする。
+  - `else`（`else if`でないもの）: 1（深さを加えない）。
+  - 論理演算子: 一つの完全な式（制御構造の見出しの条件、`for`の見出しの各節、式文、`return`の式、初期化子など、`;`や見出しの`)`で終わる式）ごとに、`&&`・`||`をソースの順に並べ、最初の演算子に1、直前の演算子と種類が変わるたびに1を加える。括弧と`!`は列を切らない（`a && (b || c)`は2、`a && b && c`は1）。
+  - 点にしないもの: `case`・`default`、`?:`、`goto`・`break`・`continue`・`return`、ラベル、関数呼び出し、再帰。`goto`等の別カウンター（`LCM-COG-v1`）はこの決定では作らない。
+- S: 展開前の走査（ADR-018）の結果から数える。各アームを一度ずつ数え（ADR-001）、深さは走査の制御構造の入れ子による。`NAME(args) { … }`のブロックは点にならず深さも増やさない（ADR-018補足）。論理演算子の列の「直前の演算子」がアームの組合せで変わり、同じ演算子の点が組合せによって違えば、その関数のSは`unknown/unproven_source_structure`とする（推定しない）。`S_COMPLEXITY`が利用不可の関数は、同じ可用性と理由とする。
+- E: 構成ごとに、展開後のASTの関数本体から数える（`IfStmt`の`else`が`IfStmt`なら`else if`。論理演算子の列は`BinaryOperator`の`&&`・`||`を式の木の中順でたどった順で、`ParenExpr`と`!`は列を切らない）。マクロの本体から来た構造も数える（展開後の値）。`E_COMPLEXITY`が利用不可の関数は、同じ可用性と理由とする。ヘッダーの関数の翻訳単位間の扱いはADR-024による。
+- マクロも`#if`もない関数では、SとEの値は同じでなければならない（契約テストで確かめる。`STATEMENT_COUNT`と同じ）。
+- 規範例（手導出、マクロなし、S=E）:
+
+```c
+int f(int a, int b) {
+  if (a && b || a) {   /* if 1+0、&&と||で2 → 3 */
+    for (;;) {         /* 1+1 = 2 */
+      if (b) break;    /* 1+2 = 3 */
+    }
+  } else if (b) {      /* else if 1+0 = 1 */
+    return 1;
+  } else {             /* else 1 */
+    while (a) a--;     /* 1+1 = 2 */
+  }
+  return a ? 1 : 0;    /* ?: 0 */
+}                      /* 合計 12 */
+```
+
+- この決定に含めないもの: `goto`等の別カウンター、Dの認知複雑度、ファイル・マクロ定義のentityの値、外部製品の値との互換。
