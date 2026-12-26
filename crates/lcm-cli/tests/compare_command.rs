@@ -84,8 +84,10 @@ fn rows(envelope: &Value) -> &Vec<Value> {
     envelope["result"]["rows"].as_array().unwrap()
 }
 
-fn id(path: &str, line: u32, declaration: &str) -> String {
-    json!([path, [line, 1], declaration, []]).to_string()
+/// The ID of a function whose head starts on `line` with its `{` in column `open`, and
+/// whose `}` is the first character of line `end` (ADR-025).
+fn id(path: &str, line: u32, declaration: &str, open: u32, end: u32) -> String {
+    json!([path, [line, 1], declaration, [], [[line, open], [end, 1]]]).to_string()
 }
 
 /// 契約: ADR-033。値が変わったもの（modified）、可用性が変わったもの、片側にしかない
@@ -183,7 +185,20 @@ fn changed_added_removed_and_ambiguous_functions_are_the_rows() {
     // A modified value: both sides, the formula versions, the head's range.
     let grow = &rows[0];
     assert_eq!(grow["entity"], "function");
-    assert_eq!(grow["entity_id"], id("edit.c", 1, "int grow ( int a )"));
+    assert_eq!(
+        grow["entity_id"],
+        id("edit.c", 1, "int grow ( int a )", 17, 5)
+    );
+    // The added line moved the `}`, which is part of the ID, but not the head.
+    assert_eq!(
+        grow["base_entity_id"],
+        id("edit.c", 1, "int grow ( int a )", 17, 4)
+    );
+    assert_eq!(
+        grow["base_source_range"],
+        json!({"start": [1, 1], "end": [4, 1]})
+    );
+    assert!(grow.get("moved").is_none());
     assert_eq!(grow["metric_id"], "S_COMPLEXITY");
     assert_eq!(grow["scope"], "S");
     assert_eq!(grow["build_profile_id"], Value::Null);
@@ -205,8 +220,8 @@ fn changed_added_removed_and_ambiguous_functions_are_the_rows() {
     // A function of the same name whose signature changed is a removal and an
     // addition, each the other's candidate (nothing is matched by name alone).
     let (before, after) = (
-        id("move.c", 1, "int helper ( int x )"),
-        id("move.c", 2, "int helper ( int x , int y )"),
+        id("move.c", 1, "int helper ( int x )", 19, 3),
+        id("move.c", 2, "int helper ( int x , int y )", 26, 4),
     );
     assert_eq!(rows[2]["entity_id"], before);
     assert_eq!(rows[2]["candidates"], json!([after]));
@@ -417,7 +432,7 @@ fn different_versions_are_a_mismatch_unless_allowed() {
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         envelope["error"]["details"]["incompatibilities"],
-        json!([{"kind": "snapshot_schema_version", "metric_id": null, "base": "10", "head": "13"}])
+        json!([{"kind": "snapshot_schema_version", "metric_id": null, "base": "10", "head": "14"}])
     );
 }
 
@@ -498,10 +513,13 @@ fn entities_that_only_moved_are_matched_by_signature_and_name() {
         (json!(2), json!(3), json!(1))
     );
     assert_eq!(grow["moved"], true);
-    assert_eq!(grow["entity_id"], id("changed.c", 2, "int grow ( int a )"));
+    assert_eq!(
+        grow["entity_id"],
+        id("changed.c", 2, "int grow ( int a )", 17, 6)
+    );
     assert_eq!(
         grow["base_entity_id"],
-        id("changed.c", 1, "int grow ( int a )")
+        id("changed.c", 1, "int grow ( int a )", 17, 4)
     );
     assert_eq!(
         grow["source_range"],
@@ -566,8 +584,16 @@ fn entities_that_only_moved_are_matched_by_signature_and_name() {
             )
         })
         .collect();
+    // Each `pick` is three lines, its `{` in column 17.
     let arm = |line: u32, condition: u32| {
-        json!(["arms.c", [line, 1], "int pick ( int x )", [[condition, 1]]]).to_string()
+        json!([
+            "arms.c",
+            [line, 1],
+            "int pick ( int x )",
+            [[condition, 1]],
+            [[line, 17], [line + 2, 1]]
+        ])
+        .to_string()
     };
     assert_eq!(
         short,
@@ -583,15 +609,135 @@ fn entities_that_only_moved_are_matched_by_signature_and_name() {
     assert_eq!(rows.len(), 1 + 2 + 4);
 }
 
+/// The compared values of `file` in `compare-moved/`: (symbol, metric, delta type, base
+/// value, head value, moved, base ID), one per row.
+fn matched(file: &str, metrics: &str) -> Vec<(String, String, String, Value, Value, bool, Value)> {
+    let tree = Fixture::new();
+    let db = tree.0.join("matched.sqlite");
+    for side in ["base", "head"] {
+        analyze(&moved_fixture(side), &db, &[file], &[]);
+    }
+    let envelope = compare(&db, &["--base", "1", "--head", "2", "--metric", metrics]);
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    rows_of(&envelope, file)
+        .into_iter()
+        .map(|row| {
+            assert!(row.get("ambiguous").is_none(), "{row}");
+            (
+                text(&row["symbol"]),
+                text(&row["metric_id"]),
+                text(&row["delta_type"]),
+                row["base_value"].clone(),
+                row["head_value"].clone(),
+                row.get("moved").is_some(),
+                row["base_entity_id"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// 契約: ADR-033の補足（E23）。本体の行数が変わってIDが変わった関数は、IDから波括弧の位置を除いた
+/// 部分で先に対応し、残った関数が署名で対応する。同じ署名の2つの`pick`の1つ目に1行足すと、
+/// 1つ目は`modified`で`base_entity_id`を持ち`moved`はない。2つ目は対応して、変わらないので行がない。
+#[test]
+fn an_edited_body_is_matched_by_the_id_without_its_braces() {
+    let base_id = json!([
+        "edited.c",
+        [2, 1],
+        "int pick ( int x )",
+        [[1, 1]],
+        [[2, 17], [5, 1]]
+    ])
+    .to_string();
+    assert_eq!(
+        matched("edited.c", "FUNCTION_LOC,S_COMPLEXITY"),
+        [(
+            "pick".to_owned(),
+            "FUNCTION_LOC".to_owned(),
+            "modified".to_owned(),
+            json!(4),
+            json!(5),
+            false,
+            json!(base_id)
+        )]
+    );
+}
+
+/// 契約: ADR-025 + ADR-033の補足（Issue #72）。1つの`{`に2つの`}`がある`pick`の、長いほうだけの
+/// 本体が変わる。短いほうはIDが同じで行がなく、長いほうは波括弧を除いた部分で対応する。
+#[test]
+fn one_of_two_functions_that_share_a_head_is_edited() {
+    let base_id = |line: u32, name: &str| id("two_ends.c", line, name, 17, 11);
+    let changed = |symbol: &str, base: u32, head: u32, base_id: String| {
+        (
+            symbol.to_owned(),
+            "FUNCTION_LOC".to_owned(),
+            "modified".to_owned(),
+            json!(base),
+            json!(head),
+            false,
+            json!(base_id),
+        )
+    };
+    assert_eq!(
+        matched("two_ends.c", "FUNCTION_LOC"),
+        [
+            changed("pick", 11, 12, base_id(1, "int pick ( int x )")),
+            changed("tail", 4, 5, base_id(8, "int tail ( int x )")),
+        ]
+    );
+}
+
+/// 契約: ADR-033。マクロが生成した関数（`effective_only`）には署名がないので、名前の違う関数と
+/// 対応させない。
+#[test]
+fn generated_functions_of_different_names_are_not_matched() {
+    let tree = Fixture::new();
+    let mut sides = Vec::new();
+    for side in ["base", "head"] {
+        let root = moved_fixture(side);
+        let database = tree.write(
+            &format!("{side}.json"),
+            json!([{
+                "directory": root.to_str().unwrap(),
+                "file": "generated.c",
+                "arguments": ["clang", "-c", "generated.c"],
+            }])
+            .to_string()
+            .as_bytes(),
+        );
+        sides.push((root, format!("p={}", database.to_str().unwrap())));
+    }
+    let db = tree.0.join("generated.sqlite");
+    for (root, profile) in &sides {
+        analyze(root, &db, &[], &["--compile-commands", profile]);
+    }
+    let envelope = compare(
+        &db,
+        &["--base", "1", "--head", "2", "--metric", "E_COMPLEXITY"],
+    );
+    let short: Vec<_> = rows(&envelope)
+        .iter()
+        .map(|row| {
+            (
+                row["symbol"].as_str().unwrap(),
+                row["delta_type"].as_str().unwrap(),
+                row.get("base_entity_id").is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(short, [("one", "removed", false), ("two", "added", false)]);
+}
+
 fn csv(db: &Path, args: &[&str]) -> Output {
     let mut all = args.to_vec();
     all.extend(["--format", "csv"]);
     compare_output(db, &all)
 }
 
-/// `[path,[line,1],declaration,[]]` as one CSV field: quoted, the quotes doubled.
-fn quoted_id(path: &str, line: u32, declaration: &str) -> String {
-    format!("\"[\"\"{path}\"\",[{line},1],\"\"{declaration}\"\",[]]\"")
+/// `id` as one CSV field: quoted, the quotes doubled.
+fn quoted_id(path: &str, line: u32, declaration: &str, open: u32, end: u32) -> String {
+    format!("\"[\"\"{path}\"\",[{line},1],\"\"{declaration}\"\",[],[[{line},{open}],[{end},1]]]\"")
 }
 
 /// 契約: ADR-038。`--format csv`は見出しの行と、JSONと同じ行を同じ順で出す（列はスキーマの
@@ -614,27 +760,28 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         head_unavailable_reason,head_value,metric_id,moved,scope,source,\
         source_range_start_line,source_range_start_column,source_range_end_line,\
         source_range_end_column,symbol";
-    let helper_before = quoted_id("move.c", 1, "int helper ( int x )");
-    let helper_after = quoted_id("move.c", 2, "int helper ( int x , int y )");
+    let helper_before = quoted_id("move.c", 1, "int helper ( int x )", 19, 3);
+    let helper_after = quoted_id("move.c", 2, "int helper ( int x , int y )", 26, 4);
     // `candidates` is the JSON text of the array of the other function's ID (itself a
     // JSON string), and the whole field is quoted with its quotes doubled.
     let after_candidates =
-        r##""[""[\""move.c\"",[2,1],\""int helper ( int x , int y )\"",[]]""]""##;
-    let before_candidates = r##""[""[\""move.c\"",[1,1],\""int helper ( int x )\"",[]]""]""##;
+        r##""[""[\""move.c\"",[2,1],\""int helper ( int x , int y )\"",[],[[2,26],[4,1]]]""]""##;
+    let before_candidates =
+        r##""[""[\""move.c\"",[1,1],\""int helper ( int x )\"",[],[[1,19],[3,1]]]""]""##;
     // 30 fields per row, in the order of the header.
     let line = |fields: [&str; 30]| fields.join(",");
     let expected = [
         header.to_owned(),
-        // edit.c: grow 2 -> 3, lines 1-5.
+        // edit.c: grow 2 -> 3, lines 1-4 -> 1-5: the `}` moved, not the head.
         line([
             "",
             "available",
-            "",
+            &quoted_id("edit.c", 1, "int grow ( int a )", 17, 4),
             "LCM-BC-v1",
-            "",
-            "",
-            "",
-            "",
+            "1",
+            "1",
+            "4",
+            "1",
             "",
             "2",
             "",
@@ -643,7 +790,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "1",
             "modified",
             "function",
-            &quoted_id("edit.c", 1, "int grow ( int a )"),
+            &quoted_id("edit.c", 1, "int grow ( int a )", 17, 5),
             "available",
             "LCM-BC-v1",
             "",
@@ -676,7 +823,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "removed",
             "function",
-            &quoted_id("gone.c", 1, "int old ( int a )"),
+            &quoted_id("gone.c", 1, "int old ( int a )", 16, 3),
             "",
             "",
             "",
@@ -775,7 +922,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "added",
             "function",
-            &quoted_id("new.c", 1, "int fresh ( int a )"),
+            &quoted_id("new.c", 1, "int fresh ( int a )", 18, 4),
             "available",
             "LCM-BC-v1",
             "",
@@ -808,7 +955,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "availability_changed",
             "function",
-            &quoted_id("status.c", 1, "void settle ( int x )"),
+            &quoted_id("status.c", 1, "void settle ( int x )", 20, 3),
             "available",
             "LCM-BC-v1",
             "",
@@ -867,8 +1014,8 @@ fn csv_without_rows_is_the_header_only() {
     assert_eq!(out.stdout.iter().filter(|&&b| b == b'\n').count(), 1);
 }
 
-/// 契約: ADR-038 + ADR-033の補足。位置だけが違うエンティティの行は`moved`と`base_entity_id`・
-/// `base_source_range`の列が埋まり、それ以外の行では空。
+/// 契約: ADR-038 + ADR-033の補足。開始位置が違うエンティティの行は`moved`と`base_entity_id`・
+/// `base_source_range`の列が埋まり、対応しなかった行では空。
 #[test]
 fn csv_has_the_moved_columns_only_on_moved_rows() {
     let tree = Fixture::new();
@@ -890,9 +1037,12 @@ fn csv_has_the_moved_columns_only_on_moved_rows() {
     assert_eq!(field("moved"), "true");
     assert_eq!(
         field("base_entity_id"),
-        id("changed.c", 1, "int grow ( int a )")
+        id("changed.c", 1, "int grow ( int a )", 17, 4)
     );
-    assert_eq!(field("entity_id"), id("changed.c", 2, "int grow ( int a )"));
+    assert_eq!(
+        field("entity_id"),
+        id("changed.c", 2, "int grow ( int a )", 17, 6)
+    );
     let range = |prefix: &str| {
         ["start_line", "start_column", "end_line", "end_column"]
             .map(|part| field(&format!("{prefix}_{part}")))

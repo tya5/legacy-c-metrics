@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 24;
+constexpr int64_t kResultVersion = 25;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -89,6 +89,13 @@ void rangeAttribute(OStream &j, llvm::StringRef key,
   j.attributeObject(key, [&] {
     positionAttribute(j, "end", r.end);
     positionAttribute(j, "start", r.start);
+  });
+}
+
+void braces(OStream &j, const lcm::WrittenBraces &b) {
+  j.object([&] {
+    positionAttribute(j, "close", b.close);
+    positionAttribute(j, "open", b.open);
   });
 }
 
@@ -294,10 +301,7 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
       j.object([&] {
         j.attributeBegin("braces");
         if (const auto &b = function.braces)
-          j.object([&] {
-            positionAttribute(j, "close", b->close);
-            positionAttribute(j, "open", b->open);
-          });
+          braces(j, *b);
         else
           j.value(nullptr);
         j.attributeEnd();
@@ -446,6 +450,9 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
   // Same directive scan as the file's P metrics, over the function's range.
   const auto &fp = function.pp;
   j.object([&] {
+    j.attributeBegin("braces");
+    braces(j, function.braces);
+    j.attributeEnd();
     j.attributeArray("condition_path", [&] {
       for (auto arm : function.conditionPath)
         position(j, arm);

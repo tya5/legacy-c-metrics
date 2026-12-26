@@ -30,7 +30,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 13;
+    pub const SCHEMA_VERSION: u32 = 14;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -114,6 +114,8 @@ pub struct FileProfile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct FunctionSnapshot {
+    /// ファイルの中で一意。source関数は（ルート相対パス、頭の開始[行,列]、署名、閉じる`}`の
+    /// 条件分岐の経路、本体の[`{`の[行,列], `}`の[行,列]]）の圧縮JSON配列（ADR-025）。
     pub id: String,
     /// ファイル上の名前。アームごとに頭が違い名前も違う関数ではnull（ADR-025 R3）。
     pub name: Option<String>,

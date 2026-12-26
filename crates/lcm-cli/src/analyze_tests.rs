@@ -52,13 +52,13 @@ fn source_projection_of_bom_crlf_arms() {
             &functions[0],
             [2, 1],
             [2, 45],
-            r#"["proj/arms.c",[2,1],"int both ( void )",[[1,4]]]"#,
+            r#"["proj/arms.c",[2,1],"int both ( void )",[[1,4]],[[2,16],[2,45]]]"#,
         ),
         (
             &functions[1],
             [4, 1],
             [4, 38],
-            r#"["proj/arms.c",[4,1],"int both ( void )",[[3,1]]]"#,
+            r#"["proj/arms.c",[4,1],"int both ( void )",[[3,1]],[[4,16],[4,38]]]"#,
         ),
     ] {
         assert_eq!(function["id"], id);

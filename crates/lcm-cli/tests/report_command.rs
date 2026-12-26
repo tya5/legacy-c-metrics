@@ -200,6 +200,76 @@ fn database(tree: &Fixture, name: &str, dir: &Path, entries: &[(&str, &[&str])])
     .to_owned()
 }
 
+/// 契約: ADR-025（Issue #72）。1つの`{`に2つの`}`がある2つの`pick`は別の関数で、行も
+/// `--worst-profile`も別々に出る。構成pでは6行目の`}`で終わる`pick`だけ（E 1）、qでは11行目の
+/// `}`で終わる`pick`だけ（`if`があるのでE 2）がコンパイルされる（`functions/README.md`）。
+#[test]
+fn functions_that_share_a_head_are_separate_groups() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("functions");
+    let p = database(
+        &tree,
+        "p",
+        &dir,
+        &[("two_ends.c", &["clang", "-c", "two_ends.c"])],
+    );
+    let q = database(
+        &tree,
+        "q",
+        &dir,
+        &[("two_ends.c", &["clang", "-DA=1", "-c", "two_ends.c"])],
+    );
+    let db = tree.0.join("ends.sqlite");
+    analyze(
+        &dir,
+        &db,
+        &[
+            "--compile-commands",
+            &format!("p={p}"),
+            "--compile-commands",
+            &format!("q={q}"),
+        ],
+    );
+    let result = report(
+        &db,
+        &[
+            "--group-by",
+            "function",
+            "--metric",
+            "E_COMPLEXITY",
+            "--stats",
+            "max",
+            "--worst-profile",
+        ],
+    );
+    let short: Vec<_> = rows(&result, "E_COMPLEXITY")
+        .into_iter()
+        .filter(|row| row["group"]["function"]["name"] == "pick")
+        .map(|row| {
+            let id: Value =
+                serde_json::from_str(row["group"]["function"]["id"].as_str().unwrap()).unwrap();
+            let worst = &row["worst_profile"][0];
+            (
+                id[4][1][0].clone(),
+                row["group"]["build_profile_id"].clone(),
+                row["stats"]["max"].clone(),
+                worst["build_profile_id"].clone(),
+                worst["value"].clone(),
+            )
+        })
+        .collect();
+    let null = Value::Null;
+    assert_eq!(
+        short,
+        [
+            (json!(6), json!("p"), json!(1), json!("p"), json!(1)),
+            (json!(6), json!("q"), null.clone(), json!("p"), json!(1)),
+            (json!(11), json!("p"), null, json!("q"), json!(2)),
+            (json!(11), json!("q"), json!(2), json!("q"), json!(2)),
+        ]
+    );
+}
+
 /// 契約: aggregation.md §5、ADR-021。E/Dは構成ごとの行に分かれ、S/Pは構成の数だけ
 /// 重複して加算しない。`--worst-profile`は統計ごとに値が最大の構成で、同値なら指定順で先。
 /// 値（fixtures/c/profiles/README.md）: update E 3と3（S 4）、check E 3と2（S 2）。

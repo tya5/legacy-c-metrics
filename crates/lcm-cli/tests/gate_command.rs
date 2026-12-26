@@ -275,7 +275,14 @@ fn violations_exceptions_and_unchecked_values_in_absolute_mode() {
     assert_eq!(rows[1]["max"], 3);
     assert_eq!(
         rows[1]["entity_id"],
-        json!(["funcs.c", [10, 1], "int grew ( int x )", []]).to_string()
+        json!([
+            "funcs.c",
+            [10, 1],
+            "int grew ( int x )",
+            [],
+            [[11, 1], [18, 1]]
+        ])
+        .to_string()
     );
     // The output does not depend on the run: the rows and the warnings are the same.
     let again = parsed(&gate(&db, &[]), 30);
@@ -387,6 +394,49 @@ fn only_new_and_worsened_violations_fail_against_a_base() {
         [0, 0, 0]
     );
     assert_eq!(violations(&same).len(), 8);
+}
+
+/// 契約: ADR-036 `--base` + ADR-033の補足（E23）。同じ署名の2つの`pick`（S 2、規則は1まで）の
+/// 1つ目の本体に1行足しても、両方の違反は`existing`のままで、終了0。
+#[test]
+fn an_edited_body_does_not_make_an_existing_violation_new() {
+    let tree = Fixture::new();
+    let db = tree.0.join("edited.sqlite");
+    for side in ["base", "head"] {
+        let root = fixture().join("../compare-moved").join(side);
+        let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+            .args(["analyze", "--root", root.to_str().unwrap()])
+            .args(["--db", db.to_str().unwrap(), "edited.c"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    let rules = tree.write(
+        "lcm.toml",
+        b"[[gate.rules]]\nmetric = \"S_COMPLEXITY\"\nentity = \"function\"\nmax = 1\n",
+    );
+    let out = lcm(&[
+        "gate",
+        "--db",
+        db.to_str().unwrap(),
+        "--config",
+        rules.to_str().unwrap(),
+        "--base",
+        "1",
+    ]);
+    let pick = || {
+        short(
+            "edited.c",
+            Some("pick"),
+            "S_COMPLEXITY",
+            2,
+            Some(2),
+            Some("existing"),
+            None,
+        )
+    };
+    assert_eq!(violations(&parsed(&out, 0)), [pick(), pick()]);
 }
 
 /// 契約: ADR-036 SARIF。規則は`METRIC/entity`、場所はSRCROOT相対のパスと展開前の元ソースの範囲
@@ -758,9 +808,13 @@ fn a_base_of_another_version_is_a_mismatch_unless_allowed() {
     assert_eq!(parsed(&out, 10)["error"]["code"], "snapshot_not_found");
 }
 
-/// `[path,[line,1],declaration,[]]` as one CSV field: quoted, the quotes doubled.
-fn quoted_id(path: &str, line: u32, declaration: &str) -> String {
-    format!("\"[\"\"{path}\"\",[{line},1],\"\"{declaration}\"\",[]]\"")
+/// The ID of a function of the fixture as one CSV field: quoted, the quotes doubled. Its
+/// `{` is alone on the line after the head, and its `}` alone on line `end`.
+fn quoted_id(path: &str, line: u32, declaration: &str, end: u32) -> String {
+    format!(
+        "\"[\"\"{path}\"\",[{line},1],\"\"{declaration}\"\",[],[[{},1],[{end},1]]]\"",
+        line + 1
+    )
 }
 
 /// 契約: ADR-038。`--format csv`は見出しの行と違反の行だけを出す（規則ごとの集計は出さない）。
@@ -822,7 +876,7 @@ fn csv_is_the_violations_of_the_absolute_check() {
         // The IDs are ordered as text: line 10 before line 2.
         function(
             "funcs.c",
-            quoted_id("funcs.c", 10, "int grew ( int x )"),
+            quoted_id("funcs.c", 10, "int grew ( int x )", 18),
             ["10", "1", "18", "1"],
             "6",
             "grew",
@@ -830,7 +884,7 @@ fn csv_is_the_violations_of_the_absolute_check() {
         ),
         function(
             "funcs.c",
-            quoted_id("funcs.c", 2, "int steady ( int x )"),
+            quoted_id("funcs.c", 2, "int steady ( int x )", 8),
             ["2", "1", "8", "1"],
             "4",
             "steady",
@@ -838,7 +892,7 @@ fn csv_is_the_violations_of_the_absolute_check() {
         ),
         function(
             "funcs.c",
-            quoted_id("funcs.c", 20, "int shrunk ( int x )"),
+            quoted_id("funcs.c", 20, "int shrunk ( int x )", 26),
             ["20", "1", "26", "1"],
             "4",
             "shrunk",
@@ -846,7 +900,7 @@ fn csv_is_the_violations_of_the_absolute_check() {
         ),
         function(
             "funcs.c",
-            quoted_id("funcs.c", 33, "int crossed ( int x )"),
+            quoted_id("funcs.c", 33, "int crossed ( int x )", 39),
             ["33", "1", "39", "1"],
             "4",
             "crossed",
@@ -855,7 +909,7 @@ fn csv_is_the_violations_of_the_absolute_check() {
         // parser.c: parse_line (5) is excused by the exception in force; old_exc (4) is not.
         function(
             "legacy/parser.c",
-            quoted_id("legacy/parser.c", 1, "int parse_line ( int x )"),
+            quoted_id("legacy/parser.c", 1, "int parse_line ( int x )", 8),
             ["1", "1", "8", "1"],
             "5",
             "parse_line",
@@ -863,7 +917,7 @@ fn csv_is_the_violations_of_the_absolute_check() {
         ),
         function(
             "legacy/parser.c",
-            quoted_id("legacy/parser.c", 10, "int old_exc ( int x )"),
+            quoted_id("legacy/parser.c", 10, "int old_exc ( int x )", 16),
             ["10", "1", "16", "1"],
             "4",
             "old_exc",

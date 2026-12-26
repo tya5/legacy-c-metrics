@@ -205,6 +205,50 @@ fn partial_results_preserve_independent_functions_and_files() {
     }
 }
 
+/// ADR-025 (Issue #72), derived by hand in `functions/README.md`: the functions of one
+/// `{` with two `}` have distinct IDs, also when nothing but the `}` tells them apart.
+#[test]
+fn functions_that_share_a_head_have_distinct_ids() {
+    let envelope = analyze(&["two_ends.c", "ambiguous.c"]);
+    let files = envelope["result"]["files"].as_array().unwrap();
+    let ids = |file: &Value, count: usize| -> Vec<Value> {
+        functions(file)[..count]
+            .iter()
+            .map(|f| serde_json::from_str(f["id"].as_str().unwrap()).unwrap())
+            .collect()
+    };
+    let pick = |close: u32| {
+        json!([
+            "two_ends.c",
+            [1, 1],
+            "int pick ( int x )",
+            [],
+            [[1, 17], [close, 1]]
+        ])
+    };
+    let tail = json!([
+        "two_ends.c",
+        [8, 1],
+        "int tail ( int x )",
+        [],
+        [[8, 17], [11, 1]]
+    ]);
+    assert_eq!(ids(&files[0], 3), [pick(6), pick(11), tail]);
+    let different_end = |arm: u32, close: u32| {
+        json!([
+            "ambiguous.c",
+            [1, 1],
+            "int different_end ( void )",
+            [[arm, 1]],
+            [[1, 25], [close, 13]]
+        ])
+    };
+    assert_eq!(
+        ids(&files[1], 2),
+        [different_end(2, 3), different_end(4, 5)]
+    );
+}
+
 /// Name, first and last line, and the condition path of the ID.
 type Function = (&'static str, i64, i64, Value);
 
@@ -415,7 +459,7 @@ fn equivalent_headers_and_balanced_recovery_preserve_later_definitions() {
     assert_eq!(
         functions(&files[0])[0]["id"],
         json!(
-            r#"["equivalent_headers.c",[1,1],"int const const const const const const const const const const const const const const f ( void )",[]]"#
+            r#"["equivalent_headers.c",[1,1],"int const const const const const const const const const const const const const const f ( void )",[],[[37,9],[37,21]]]"#
         )
     );
     assert_eq!(files[1]["analysis_status"], "partial");

@@ -42,7 +42,7 @@ fn database(dir: &Dir, name: Option<&str>) -> PathBuf {
         availability: Availability::Available,
         unavailable_reason: None,
     };
-    let id = r#"["src/legacy/parser.c",[3,5],"int parse_line ( void )",[]]"#;
+    let id = r#"["src/legacy/parser.c",[3,5],"int parse_line ( void )",[],[[3,26],[9,1]]]"#;
     let file = FileSnapshot {
         path: "src/legacy/parser.c".into(),
         input_hash: "sha256:0".into(),

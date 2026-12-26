@@ -64,15 +64,16 @@ pub struct CompareRow {
     /// headの範囲。`removed`ならbaseの範囲。ファイルではnull。
     pub source_range: Option<SourceRange>,
     pub cache_status: CacheStatus,
-    /// 位置だけが違うエンティティ（ADR-033の補足）。IDで対応しなかった関数・マクロ定義のうち、
-    /// 同じファイルで関数はIDの署名、マクロ定義は名前が、baseとheadにちょうど一つずつあるもの。
-    /// `entity_id`と`source_range`はheadのもの（それ以外は出さない）。
+    /// `base_entity_id`がある行で、開始位置（関数は頭の開始位置、マクロ定義は名前の位置）がbaseと
+    /// headで違うとき`true`（それ以外は出さない）。本体を編集しただけの関数には付かない（ADR-033の補足）。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub moved: bool,
-    /// `moved`のとき、baseでのID。
+    /// IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで
+    /// baseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、
+    /// 次に署名。マクロ定義は名前。`entity_id`と`source_range`はheadのもの。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_entity_id: Option<String>,
-    /// `moved`のとき、baseでの範囲。
+    /// `base_entity_id`があるとき、baseでの範囲（それ以外は出さない）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_source_range: Option<SourceRange>,
     /// 同じファイルに同じ名前の`added`と`removed`の関数があるとき`true`（それ以外は出さない）。

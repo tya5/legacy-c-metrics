@@ -315,7 +315,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -336,7 +336,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 9,
+            supported: 10,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -538,7 +538,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -567,6 +567,83 @@ fn a_version_1_file_is_migrated_in_place() {
     assert_eq!(newer.path, "newer.c");
     assert_eq!(newer.values[0].value, Some(9.into()));
     assert!(newer.functions.is_empty());
+}
+
+/// 契約: ADR-025（Issue #72）。1つのファイルの2つの関数、または2つのマクロ定義が同じIDを持つ
+/// スナップショットは書けず、何も残らない。別のファイルの同じIDは妨げない。
+#[test]
+fn two_entities_of_a_file_with_one_id_are_refused() {
+    let definition = MacroSnapshot {
+        id: "m-id".into(),
+        name: "M".into(),
+        kind: MacroKind::ObjectLike,
+        source_range: SourceRange {
+            start: [1, 1],
+            end: [1, 11],
+        },
+        values: vec![],
+    };
+    let mut distinct = snapshot();
+    let function = distinct.files[0].functions[0].clone();
+    distinct.files[1].functions.push(function.clone());
+    distinct.files[0].macros.push(definition.clone());
+    distinct.files[1].macros.push(definition.clone());
+    let temp = TempDb::new();
+    save_snapshot(&temp.0, &distinct).unwrap();
+
+    let mut functions = distinct.clone();
+    functions.files[0].functions.push(function);
+    let mut macros = distinct;
+    macros.files[0].macros.push(definition);
+    for (broken, repeated) in [(functions, "f-id"), (macros, "m-id")] {
+        match save_snapshot(&temp.0, &broken) {
+            Err(Error::DuplicateEntity { path, id }) => {
+                assert_eq!((path.as_str(), id.as_str()), ("a.c", repeated));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let snapshots: i64 = temp
+        .open()
+        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(snapshots, 1);
+}
+
+/// 契約: ADR-017 + ADR-025。版9のファイルにはIDの重複した関数があり得る（Issue #72）。移行はそれを
+/// 残し、その後に書くスナップショットでは重複を拒否する。
+#[test]
+fn a_version_9_file_keeps_its_repeated_ids() {
+    let temp = TempDb::new();
+    save_snapshot(&temp.0, &snapshot()).unwrap();
+    // Version 9 is version 10 without the two indexes.
+    temp.open()
+        .execute_batch(
+            "DROP INDEX function_record_identity;
+             DROP INDEX macro_definition_identity;
+             INSERT INTO function_record (source_file_id, ordinal, function_id, name, start_line,
+                 start_column, end_line, end_column)
+             SELECT source_file_id, 1, function_id, name, 3, 1, 12, 2 FROM function_record;
+             PRAGMA user_version = 9;",
+        )
+        .unwrap();
+    assert_eq!(save_snapshot(&temp.0, &snapshot()).unwrap(), 2);
+    let ids: Vec<_> = StoredSnapshot::open(&temp.0, Some(1))
+        .unwrap()
+        .read_file(0)
+        .unwrap()
+        .functions
+        .into_iter()
+        .map(|f| (f.id, f.source_range.end))
+        .collect();
+    assert_eq!(ids, [("f-id".into(), [9, 2]), ("f-id".into(), [12, 2])]);
+    let mut broken = snapshot();
+    let function = broken.files[0].functions[0].clone();
+    broken.files[0].functions.push(function);
+    assert!(matches!(
+        save_snapshot(&temp.0, &broken),
+        Err(Error::DuplicateEntity { .. })
+    ));
 }
 
 fn with_diagnostic(file: FileSnapshot, code: &str) -> (FileSnapshot, Vec<Diagnostic>) {
@@ -840,7 +917,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 9
+            supported: 10
         })
     ));
     let version: i64 = temp

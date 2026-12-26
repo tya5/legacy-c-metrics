@@ -74,6 +74,12 @@ struct DefinitionAnchors {
   std::size_t bodyOpen;
   std::size_t bodyClose;
 };
+// ADR-022: where the body braces are written in the file; the pair identifies
+// a function.
+struct WrittenBraces {
+  Position open;
+  Position close;
+};
 
 // ADR-025 R2: what a profile must select for a (`{`, `}`) pair to be a function
 // of it. A formula over the file's `arms`, stored as nodes whose operands have
@@ -97,6 +103,7 @@ struct SourceFunction {
   std::string signature;
   std::vector<Position> conditionPath;
   SourceRange range;
+  WrittenBraces braces;
   BranchComplexity complexity;
   // PARAMETER_COUNT: `(void)` and `()` are 0 and `...` is not counted. Unknown
   // when the heads that meet at the `{` give different lists, or a conditional

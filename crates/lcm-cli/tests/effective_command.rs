@@ -531,7 +531,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 13);
+    assert_eq!(json["result"]["snapshot_schema_version"], 14);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()

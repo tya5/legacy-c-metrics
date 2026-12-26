@@ -1306,6 +1306,7 @@ private:
                body.signature,
                std::move(conditionPath),
                range(body.start, close),
+               {tokens[body.open].range.start, tokens[close].range.start},
                complexityOf(body.open, close, pairConditions.at({index, close})),
                body.parameters,
                {tokens[body.start].physicalStart,

@@ -16,8 +16,9 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
 - `ambiguous.c` (ADR-025 R2: a function is a (`{`, `}`) pair): the `{` of line
   1 is closed by the `}` of line 3 in one arm and by the one of line 5 in the
   other, so `different_end` is two functions, [1,1]–[3,13] (LOC 3) and
-  [1,1]–[5,13] (LOC 5), whose IDs differ in the condition path of their `}`
-  (`#if` of line 2, `#else` of line 4). Lines 9–14 have an opening `{` and head
+  [1,1]–[5,13] (LOC 5), whose IDs differ in their `}` ([3,13] and [5,13]) and
+  in its condition path (`#if` of line 2, `#else` of line 4); both have the `{`
+  of [1,25]. Lines 9–14 have an opening `{` and head
   in each arm and a common `}`: two functions, [9,1]–[14,1] (LOC 6, no
   parameter) and [11,1]–[14,1] (LOC 4, one parameter), both with the path of
   the `}` (none). Lines 16–22 split one header over two arms of a group
@@ -191,6 +192,17 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   none, `{ return p ; }`; `send_chk` the tokens after the `{` of line 5 (the
   `#endif` is ignored). S is 1 and STATEMENT_COUNT 1 for each. FUNCTION_COUNT 4,
   S total 4, MAX 1, AVG 1; MAX LOC 8, AVG LOC 17/4. Directives: 2 over 9 SLOC.
+- `two_ends.c` (Issue #72, the shape of lwIP `lcp_resetci`): the `{` of line 1
+  ends at line 6 when the arm of line 2 is not taken (the arm of line 7 then
+  opens `tail`), and at line 11 when it is (line 6 closes its `if`, and `tail`
+  is not there). Neither `}` is in an arm, so `pick` [1,1]–[6,1] (LOC 6) and
+  `pick` [1,1]–[11,1] (LOC 11) have the same head, signature, path (none) and
+  `{` ([1,17]); only the `}` ([6,1] and [11,1]) tells their IDs apart. The third
+  function is `tail` [8,1]–[11,1] (LOC 4, braces [8,17] and [11,1]). An ID is
+  `["PATH",[line,column] of the head,"signature",[condition path],[[line,column]
+  of the {,[line,column] of the }]]` (ADR-025). Without `-DA` (profile p) the
+  first `pick` is compiled, with no branch (E 1); with it (profile q) the second,
+  with the `if` of line 3 (E 2); each is `not_applicable` in the other profile.
 - `pairs_dead_arm.c` (pattern Z): the `#if 0` arm opens an `if` block no `}`
   of the arm closes. The combination that takes it leaves the function open at
   the end of the file and is dropped (`#if 0` is not evaluated); `check` is

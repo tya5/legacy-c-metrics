@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 10;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,6 +32,10 @@ pub enum Error {
     /// `PRAGMA user_version`が0: このツールが作ったファイルではない。
     #[error("the file is not a database written by this tool")]
     NotOurDatabase,
+    /// 1つのファイルの2つの関数、または2つのマクロ定義が同じIDを持つ（ADR-025）。
+    /// IDを作る側の欠陥で、入力の誤りではない。
+    #[error("internal error: two entities of {path} have the ID {id}")]
+    DuplicateEntity { path: String, id: String },
     /// 保存された値がこのツールの型として読めない。
     #[error("stored value cannot be read back: {0}")]
     Corrupt(String),
@@ -181,7 +185,8 @@ impl SnapshotWriter {
                     range.start[1],
                     range.end[0],
                     range.end[1],
-                ])?;
+                ])
+                .map_err(|err| duplicate(err, &file.path, &function.id))?;
             let function_id = connection.last_insert_rowid();
             insert_values(
                 connection,
@@ -209,7 +214,8 @@ impl SnapshotWriter {
                     range.start[1],
                     range.end[0],
                     range.end[1],
-                ])?;
+                ])
+                .map_err(|err| duplicate(err, &file.path, &definition.id))?;
             let macro_id = connection.last_insert_rowid();
             insert_values(
                 connection,
@@ -402,6 +408,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 9 {
         migrate_to_9(connection)?;
+    }
+    if found < 10 {
+        migrate_to_10(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -678,6 +687,42 @@ fn migrate_to_9(connection: &Connection) -> Result<(), Error> {
         ",
     )?;
     Ok(())
+}
+
+/// ADR-025 版10: 1つのファイルの中で関数のID、マクロ定義のIDは一意。版9までのIDは
+/// 本体の波括弧の位置を持たず、重複した行があり得る（Issue #72）。その行は変えずに残し、
+/// 制約は移行後に書く行に掛ける（`id`は増えるだけ）。
+fn migrate_to_10(connection: &Connection) -> Result<(), Error> {
+    for (table, column) in [
+        ("function_record", "function_id"),
+        ("macro_definition", "macro_id"),
+    ] {
+        let last: i64 = connection.query_row(
+            &format!("SELECT coalesce(max(id), 0) FROM {table}"),
+            [],
+            |row| row.get(0),
+        )?;
+        connection.execute_batch(&format!(
+            "CREATE UNIQUE INDEX {table}_identity ON {table} (source_file_id, {column}) \
+             WHERE id > {last};"
+        ))?;
+    }
+    connection.execute_batch("PRAGMA user_version = 10;")?;
+    Ok(())
+}
+
+/// The failure to insert an entity record. Its order key is unique by
+/// construction, so a violated uniqueness is the ID's.
+fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
+    match err.sqlite_error() {
+        Some(cause) if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => {
+            Error::DuplicateEntity {
+                path: path.to_owned(),
+                id: id.to_owned(),
+            }
+        }
+        _ => err.into(),
+    }
 }
 
 fn insert_includes(

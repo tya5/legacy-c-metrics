@@ -17,7 +17,7 @@ fn analyze(root: &Path, paths: &[&str]) -> Value {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(envelope["lcm_output_version"], 1);
-    assert_eq!(envelope["result"]["snapshot_schema_version"], 13);
+    assert_eq!(envelope["result"]["snapshot_schema_version"], 14);
     assert_eq!(envelope["error"], Value::Null);
     envelope
 }

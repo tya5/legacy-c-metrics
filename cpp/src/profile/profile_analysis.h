@@ -151,17 +151,11 @@ struct SourceEffect {
   std::vector<MacroContribution> macros;
 };
 
-// ADR-022: where the body braces are written in the analyzed file (the main
-// file or a header), positions as in that file's S index. Absent when either comes from a macro expansion; such a
-// definition is not identified across profiles.
-struct WrittenBraces {
-  Position open;
-  Position close;
-};
-
 struct EffectiveOnlyFunction {
   std::string name;
   SourceRange range; // In the analyzed file, positions as in its S index.
+  // Absent when either brace comes from a macro expansion; such a definition is
+  // not identified across profiles.
   std::optional<WrittenBraces> braces;
   EffectiveValue value;
   std::vector<MacroContribution> macros;

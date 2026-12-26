@@ -36,7 +36,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 13
+      "const": 14
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -233,6 +233,7 @@
           ]
         },
         "id": {
+          "description": "ファイルの中で一意。source関数は（ルート相対パス、頭の開始[行,列]、署名、閉じる`}`の\n条件分岐の経路、本体の[`{`の[行,列], `}`の[行,列]]）の圧縮JSON配列（ADR-025）。",
           "type": "string"
         },
         "name": {

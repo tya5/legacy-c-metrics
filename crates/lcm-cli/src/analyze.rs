@@ -1251,6 +1251,7 @@ fn project_source_with(
                 range.start,
                 &function.signature,
                 &function.condition_path,
+                [function.braces.open, function.braces.close],
             ))
             .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
             let loc = Measurement::Available {

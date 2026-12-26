@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 24;
+const RESULT_VERSION: u32 = 25;
 
 #[repr(C)]
 struct LcmStatus {
@@ -139,6 +139,8 @@ pub struct EngineFunction {
     pub signature: String,
     pub condition_path: Vec<[u32; 2]>,
     pub source_range: SourceRange,
+    /// Where the body's braces are written; part of the function's ID (ADR-025).
+    pub braces: WrittenBraces,
     /// PARAMETER_COUNT is proven by the declarator, not by the body scan; it is
     /// unknown when the heads give different lists (ADR-025 R3).
     pub parameter_count: Measurement,

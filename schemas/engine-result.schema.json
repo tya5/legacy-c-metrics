@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 24
+      "const": 25
     },
     "values": {
       "type": "array",
@@ -261,6 +261,10 @@
     "EngineFunction": {
       "type": "object",
       "properties": {
+        "braces": {
+          "description": "Where the body's braces are written; part of the function's ID (ADR-025).",
+          "$ref": "#/$defs/WrittenBraces"
+        },
         "condition_path": {
           "type": "array",
           "items": {
@@ -343,6 +347,7 @@
         "signature",
         "condition_path",
         "source_range",
+        "braces",
         "parameter_count",
         "s_complexity",
         "s_branch_count",

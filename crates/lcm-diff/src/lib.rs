@@ -1,8 +1,8 @@
 //! base/headのメトリクス照合（ADR-033、`docs/diff-analysis.md` §6）。
 //!
 //! 二つのスナップショットのファイルを、パスごとに[`compare_file`]へ渡す。entityはIDで、
-//! IDで対応しなかった関数・マクロ定義は、位置だけが違うものを同じファイルの中で対応させる
-//! （関数はIDの署名、マクロ定義は名前が、両側にちょうど一つずつ）。値は（entityの種類、ID、
+//! IDで対応しなかった関数・マクロ定義は、同じファイルの中で、両側にちょうど一つずつあるものを
+//! 対応させる（関数は、IDから本体の波括弧の位置を除いた部分、次に署名。マクロ定義は名前）。値は（entityの種類、ID、
 //! metric、scope、ビルド構成）で対応させ、変わった値と追加・削除だけを行にする。
 //! ファイルをまたぐ状態は持たない。
 
@@ -10,8 +10,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
-    Availability, CacheStatus, CompareRow, DeltaType, EntityKind, FileSnapshot, Incompatibility,
-    IncompatibilityKind, MetricValue, Scope, SourceRange,
+    Availability, CacheStatus, CompareRow, DeltaType, EntityKind, FileSnapshot, FunctionOrigin,
+    FunctionSnapshot, Incompatibility, IncompatibilityKind, MacroSnapshot, MetricValue, Scope,
+    SourceRange,
 };
 use serde_json::Number;
 
@@ -62,7 +63,7 @@ fn join(versions: &BTreeSet<String>) -> String {
 struct Item<'a> {
     value: &'a MetricValue,
     /// The entity ID the sides are matched by: the head's ID for a function or
-    /// macro definition that only moved.
+    /// macro definition matched under another ID.
     id: &'a str,
     /// A base macro definition whose ID is the head's ID of another definition (an
     /// inserted line moved that one onto this position): not the same entity.
@@ -96,145 +97,169 @@ fn scope_rank(scope: Scope) -> u8 {
     scope as u8
 }
 
-/// A function or macro definition that only moved: the head's ID is the key of both
-/// sides.
-struct Move {
+/// A function or macro definition whose ID differs between the sides: the head's ID
+/// is the key of both.
+struct Match {
     base_id: String,
     base_range: SourceRange,
     head_range: SourceRange,
+    /// Its start (a function's head, a macro definition's name) is at another position.
+    moved: bool,
 }
 
-/// The entities of one file that only moved, by kind.
+/// The entities of one file matched under different IDs, by kind.
 #[derive(Default)]
-struct Moves {
+struct Matches {
     /// base ID -> head ID.
     head_id_of: BTreeMap<EntityKind2, BTreeMap<String, String>>,
-    /// head ID -> the move.
-    by_head: BTreeMap<EntityKind2, BTreeMap<String, Move>>,
+    /// head ID -> the match.
+    by_head: BTreeMap<EntityKind2, BTreeMap<String, Match>>,
     /// IDs of base definitions that the head's definition of that ID is not the same as.
     reused_ids: BTreeSet<String>,
 }
 
-/// The kinds that can move; `EntityKind` is not ordered.
+/// The kinds whose IDs hold positions; `EntityKind` is not ordered.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum EntityKind2 {
     Function,
     Macro,
 }
 
-/// One function or macro definition of a side, for pairing: its ID, the key that
-/// makes it the same entity at another position, and its range.
+/// One function or macro definition of a side, for pairing.
 struct Candidate<'a> {
     id: &'a str,
     /// What makes two IDs the same entity: the ID for a function (it holds the
     /// signature), the ID and the name for a macro definition (the ID is only a
     /// position, which another definition can take).
     same: String,
-    key: Option<String>,
+    /// What makes it the same entity under another ID, the strictest key first.
+    keys: Vec<String>,
     range: SourceRange,
 }
 
-/// The IDs of one side that the other side does not have, paired with the other
-/// side's when the key (function signature, macro name) is the same and each side
-/// has exactly one of it (ADR-033: no rename guessing).
-fn pair_moves(kind: EntityKind2, base: &[Candidate], head: &[Candidate], moves: &mut Moves) {
+/// Pairs the entities of one side that the other side does not have by ID, one kind
+/// of key after the other: those left with the same key are the same entity when each
+/// side has exactly one of it (ADR-033: no rename guessing).
+fn pair(kind: EntityKind2, base: &[Candidate], head: &[Candidate], matches: &mut Matches) {
     let sames =
         |side: &[Candidate]| -> BTreeSet<String> { side.iter().map(|c| c.same.clone()).collect() };
     let (base_ids, head_ids) = (sames(base), sames(head));
-    let only =
-        |side: &'_ [Candidate<'_>], other: &BTreeSet<String>| -> BTreeMap<String, Vec<usize>> {
-            let mut by_key: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-            for (index, candidate) in side.iter().enumerate() {
-                if let (false, Some(key)) = (other.contains(&candidate.same), &candidate.key) {
-                    by_key.entry(key.clone()).or_default().push(index);
-                }
+    let mut removed: Vec<&Candidate> = base
+        .iter()
+        .filter(|c| !head_ids.contains(&c.same))
+        .collect();
+    let mut added: Vec<&Candidate> = head
+        .iter()
+        .filter(|c| !base_ids.contains(&c.same))
+        .collect();
+    let head_id_of = matches.head_id_of.entry(kind).or_default();
+    let by_head = matches.by_head.entry(kind).or_default();
+    let stages = removed.iter().map(|c| c.keys.len()).max().unwrap_or(0);
+    for stage in 0..stages {
+        let (base_of, head_of) = (by_key(&removed, stage), by_key(&added, stage));
+        for (key, bases) in &base_of {
+            if let (&[b], Some(&[h])) = (bases.as_slice(), head_of.get(key).map(Vec::as_slice)) {
+                head_id_of.insert(b.id.to_owned(), h.id.to_owned());
+                by_head.insert(
+                    h.id.to_owned(),
+                    Match {
+                        base_id: b.id.to_owned(),
+                        base_range: b.range,
+                        head_range: h.range,
+                        // A macro definition's ID is the position of its name.
+                        moved: kind == EntityKind2::Macro || b.range.start != h.range.start,
+                    },
+                );
             }
-            by_key
-        };
-    let (removed, added) = (only(base, &head_ids), only(head, &base_ids));
-    for (key, base_at) in &removed {
-        if let (&[b], Some(&[h])) = (base_at.as_slice(), added.get(key).map(Vec::as_slice)) {
-            let (b, h) = (&base[b], &head[h]);
-            moves
-                .head_id_of
-                .entry(kind)
-                .or_default()
-                .insert(b.id.to_owned(), h.id.to_owned());
-            moves.by_head.entry(kind).or_default().insert(
-                h.id.to_owned(),
-                Move {
-                    base_id: b.id.to_owned(),
-                    base_range: b.range,
-                    head_range: h.range,
-                },
-            );
         }
+        removed.retain(|c| !head_id_of.contains_key(c.id));
+        added.retain(|c| !by_head.contains_key(c.id));
     }
     // A base definition that is not matched, whose ID the head gives to another one.
     let head_positions: BTreeSet<&str> = head.iter().map(|c| c.id).collect();
-    for candidate in base {
-        let moved = moves
-            .head_id_of
-            .get(&kind)
-            .is_some_and(|ids| ids.contains_key(candidate.id));
-        if !head_ids.contains(&candidate.same) && !moved && head_positions.contains(candidate.id) {
-            moves.reused_ids.insert(candidate.id.to_owned());
+    matches.reused_ids.extend(
+        removed
+            .iter()
+            .filter(|c| head_positions.contains(c.id))
+            .map(|c| c.id.to_owned()),
+    );
+}
+
+fn by_key<'a, 'b>(
+    side: &[&'a Candidate<'b>],
+    stage: usize,
+) -> BTreeMap<&'a str, Vec<&'a Candidate<'b>>> {
+    let mut by_key: BTreeMap<&str, Vec<&Candidate>> = BTreeMap::new();
+    for candidate in side {
+        if let Some(key) = candidate.keys.get(stage) {
+            by_key.entry(key).or_default().push(candidate);
         }
     }
+    by_key
 }
 
-/// The signature of a function ID: its token sequence, the third element of
-/// `["path",[line,column],"signature",[condition path]]`. The rest of the ID is a
-/// position, which an inserted line moves.
-fn signature(function_id: &str) -> Option<String> {
-    let id: serde_json::Value = serde_json::from_str(function_id).ok()?;
-    id.get(2)?.as_str().map(str::to_owned)
+/// The parts of a source function's ID, `["path",[line,column] of the head,
+/// "signature",[condition path],[[line,column] of `{`, [line,column] of `}`]]`
+/// (ADR-025), that match it under another ID: all but the braces, which an edit of
+/// the body moves, then the signature alone, which an inserted line leaves. An
+/// `effective_only` function has no signature and is matched by its ID only.
+fn function_candidate(function: &FunctionSnapshot) -> Candidate<'_> {
+    let parts: Vec<serde_json::Value> = match function.origin {
+        FunctionOrigin::Source => serde_json::from_str(&function.id).unwrap_or_default(),
+        FunctionOrigin::EffectiveOnly => Vec::new(),
+    };
+    Candidate {
+        id: &function.id,
+        same: function.id.clone(),
+        keys: match parts.as_slice() {
+            [_, _, signature, _, ..] => vec![
+                serde_json::Value::from(&parts[..4]).to_string(),
+                signature.to_string(),
+            ],
+            _ => Vec::new(),
+        },
+        range: function.source_range,
+    }
 }
 
-fn function_candidates(file: &FileSnapshot) -> Vec<Candidate<'_>> {
-    file.functions
-        .iter()
-        .map(|f| Candidate {
-            id: &f.id,
-            same: f.id.clone(),
-            key: signature(&f.id),
-            range: f.source_range,
-        })
-        .collect()
+/// A macro definition's ID is `["path",[line,column] of the name]`: a position only.
+fn macro_candidate(definition: &MacroSnapshot) -> Candidate<'_> {
+    Candidate {
+        id: &definition.id,
+        same: format!("{}\0{}", definition.id, definition.name),
+        keys: vec![definition.name.clone()],
+        range: definition.source_range,
+    }
 }
 
-fn macro_candidates(file: &FileSnapshot) -> Vec<Candidate<'_>> {
-    file.macros
-        .iter()
-        .map(|m| Candidate {
-            id: &m.id,
-            same: format!("{}\0{}", m.id, m.name),
-            key: Some(m.name.clone()),
-            range: m.source_range,
-        })
-        .collect()
-}
-
-fn moves_of(base: Option<&FileSnapshot>, head: Option<&FileSnapshot>) -> Moves {
-    let mut moves = Moves::default();
+fn matches_of(base: Option<&FileSnapshot>, head: Option<&FileSnapshot>) -> Matches {
+    let mut matches = Matches::default();
     if let (Some(base), Some(head)) = (base, head) {
-        pair_moves(
+        pair(
             EntityKind2::Function,
-            &function_candidates(base),
-            &function_candidates(head),
-            &mut moves,
+            &base
+                .functions
+                .iter()
+                .map(function_candidate)
+                .collect::<Vec<_>>(),
+            &head
+                .functions
+                .iter()
+                .map(function_candidate)
+                .collect::<Vec<_>>(),
+            &mut matches,
         );
-        pair_moves(
+        pair(
             EntityKind2::Macro,
-            &macro_candidates(base),
-            &macro_candidates(head),
-            &mut moves,
+            &base.macros.iter().map(macro_candidate).collect::<Vec<_>>(),
+            &head.macros.iter().map(macro_candidate).collect::<Vec<_>>(),
+            &mut matches,
         );
     }
-    moves
+    matches
 }
 
-impl Moves {
+impl Matches {
     fn kind_of(kind: EntityKind) -> Option<EntityKind2> {
         match kind {
             EntityKind::File => None,
@@ -243,29 +268,30 @@ impl Moves {
         }
     }
 
-    /// The ID a base entity is matched by: the head's when it only moved.
+    /// The ID a base entity is matched by: the head's when it is matched
+    /// under another ID.
     /// And whether the base ID is taken by another definition of the head.
     fn matched_id<'a>(&'a self, kind: EntityKind, base_id: &'a str) -> (&'a str, bool) {
-        let moved = Self::kind_of(kind)
+        let matched = Self::kind_of(kind)
             .and_then(|kind| self.head_id_of.get(&kind))
             .and_then(|ids| ids.get(base_id));
-        match moved {
+        match matched {
             Some(head_id) => (head_id.as_str(), false),
             None => (base_id, self.reused_ids.contains(base_id)),
         }
     }
 
-    fn moved(&self, kind: EntityKind, head_id: &str) -> Option<&Move> {
+    fn under_other_id(&self, kind: EntityKind, head_id: &str) -> Option<&Match> {
         self.by_head.get(&Self::kind_of(kind)?)?.get(head_id)
     }
 
-    fn is_moved_base(&self, base_id: &str) -> bool {
+    fn is_matched_base(&self, base_id: &str) -> bool {
         self.head_id_of
             .get(&EntityKind2::Function)
             .is_some_and(|ids| ids.contains_key(base_id))
     }
 
-    fn is_moved_head(&self, head_id: &str) -> bool {
+    fn is_matched_head(&self, head_id: &str) -> bool {
         self.by_head
             .get(&EntityKind2::Function)
             .is_some_and(|ids| ids.contains_key(head_id))
@@ -273,15 +299,16 @@ impl Moves {
 }
 
 /// The values of one file, in key order, restricted to `metrics` when it is not
-/// empty. A function or macro definition of the base that only moved has the head's ID.
+/// empty. A function or macro definition of the base that is matched under
+/// another ID has the head's ID.
 fn items<'a>(
     file: &'a FileSnapshot,
     metrics: &[String],
-    base_moves: Option<&'a Moves>,
+    matches: Option<&'a Matches>,
 ) -> Vec<Item<'a>> {
     let wanted = |value: &MetricValue| metrics.is_empty() || metrics.contains(&value.metric_id);
-    let id_of = |value: &'a MetricValue| match base_moves {
-        Some(moves) => moves.matched_id(value.entity_kind, &value.entity_id),
+    let id_of = |value: &'a MetricValue| match matches {
+        Some(matches) => matches.matched_id(value.entity_kind, &value.entity_id),
         None => (value.entity_id.as_str(), false),
     };
     let mut items = Vec::new();
@@ -326,13 +353,13 @@ fn items<'a>(
     items
 }
 
-/// The functions that only one side has, by ID and not matched as moved, with the
+/// The functions that only one side has, by ID and not matched under another ID, with the
 /// IDs of the other side's such functions of the same name (ADR-033: a rename is
 /// not guessed).
 fn ambiguous_candidates(
     base: Option<&FileSnapshot>,
     head: Option<&FileSnapshot>,
-    moves: &Moves,
+    matches: &Matches,
 ) -> BTreeMap<String, Vec<String>> {
     let ids = |file: Option<&FileSnapshot>| -> BTreeSet<String> {
         file.map(|f| f.functions.iter().map(|x| x.id.clone()).collect())
@@ -341,13 +368,13 @@ fn ambiguous_candidates(
     let (base_ids, head_ids) = (ids(base), ids(head));
     // name -> IDs, for the functions the other side does not have.
     let only =
-        |file: Option<&FileSnapshot>, other: &BTreeSet<String>, moved: &dyn Fn(&str) -> bool| {
+        |file: Option<&FileSnapshot>, other: &BTreeSet<String>, matched: &dyn Fn(&str) -> bool| {
             let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             for function in file.map(|f| f.functions.as_slice()).unwrap_or_default() {
                 // A function without a name (ADR-025 R3) has no same-named other.
                 if let Some(name) = &function.name
                     && !other.contains(&function.id)
-                    && !moved(&function.id)
+                    && !matched(&function.id)
                 {
                     by_name
                         .entry(name.clone())
@@ -357,8 +384,8 @@ fn ambiguous_candidates(
             }
             by_name
         };
-    let removed = only(base, &head_ids, &|id| moves.is_moved_base(id));
-    let added = only(head, &base_ids, &|id| moves.is_moved_head(id));
+    let removed = only(base, &head_ids, &|id| matches.is_matched_base(id));
+    let added = only(head, &base_ids, &|id| matches.is_matched_head(id));
     let mut candidates = BTreeMap::new();
     for (name, removed_ids) in &removed {
         if let Some(added_ids) = added.get(name) {
@@ -407,10 +434,10 @@ pub fn compare_file(
         .or(base)
         .map(|file| file.path.as_str())
         .unwrap_or_default();
-    let moves = moves_of(base, head);
-    let candidates = ambiguous_candidates(base, head, &moves);
+    let matches = matches_of(base, head);
+    let candidates = ambiguous_candidates(base, head, &matches);
     let base_items = base
-        .map(|file| items(file, metrics, Some(&moves)))
+        .map(|file| items(file, metrics, Some(&matches)))
         .unwrap_or_default();
     let head_items = head
         .map(|file| items(file, metrics, None))
@@ -418,7 +445,7 @@ pub fn compare_file(
 
     let mut rows = Vec::new();
     merge(&base_items, &head_items, |base, head| {
-        if let Some(mut row) = row(path, &moves, base, head) {
+        if let Some(mut row) = row(path, &matches, base, head) {
             if row.entity == EntityKind::Function
                 && let Some(ids) = candidates.get(&row.entity_id)
                 && matches!(row.delta_type, DeltaType::Added | DeltaType::Removed)
@@ -433,8 +460,7 @@ pub fn compare_file(
 }
 
 /// A value of the head with the value of the same entity in the base: the entity is
-/// matched as `compare_file` does (ID, and a function or macro definition that only
-/// moved), and the value by (metric, scope, build profile).
+/// matched as `compare_file` does (by ID, or under another ID), and the value by (metric, scope, build profile).
 pub struct HeadValue<'a> {
     pub value: &'a MetricValue,
     /// None when the base has no such entity or value.
@@ -454,9 +480,9 @@ pub fn head_values(
     metrics: &[String],
     mut visit: impl FnMut(HeadValue<'_>),
 ) {
-    let moves = moves_of(base, Some(head));
+    let matches = matches_of(base, Some(head));
     let base_items = base
-        .map(|file| items(file, metrics, Some(&moves)))
+        .map(|file| items(file, metrics, Some(&matches)))
         .unwrap_or_default();
     let head_items = items(head, metrics, None);
     merge(&base_items, &head_items, |base, head| {
@@ -472,7 +498,12 @@ pub fn head_values(
 }
 
 /// The row of a pair of values, none when nothing changed.
-fn row(path: &str, moves: &Moves, base: Option<&Item>, head: Option<&Item>) -> Option<CompareRow> {
+fn row(
+    path: &str,
+    matches: &Matches,
+    base: Option<&Item>,
+    head: Option<&Item>,
+) -> Option<CompareRow> {
     let (delta, delta_type) = match (base, head) {
         (Some(base), Some(head)) => {
             let (b, h) = (base.value, head.value);
@@ -497,7 +528,7 @@ fn row(path: &str, moves: &Moves, base: Option<&Item>, head: Option<&Item>) -> O
     let shown = head.or(base).expect("one side at least");
     let value = shown.value;
     let number = |item: Option<&Item>| item.and_then(|i| i.value.value.clone());
-    let moved = moves.moved(value.entity_kind, shown.id);
+    let matched = matches.under_other_id(value.entity_kind, shown.id);
     Some(CompareRow {
         metric_id: value.metric_id.clone(),
         scope: value.scope,
@@ -516,11 +547,11 @@ fn row(path: &str, moves: &Moves, base: Option<&Item>, head: Option<&Item>) -> O
         head_unavailable_reason: head.and_then(|i| i.value.unavailable_reason),
         base_formula_version: base.map(|i| i.value.formula_version.clone()),
         head_formula_version: head.map(|i| i.value.formula_version.clone()),
-        source_range: moved.map_or(shown.range, |m| Some(m.head_range)),
+        source_range: matched.map_or(shown.range, |m| Some(m.head_range)),
         cache_status: CacheStatus::None,
-        moved: moved.is_some(),
-        base_entity_id: moved.map(|m| m.base_id.clone()),
-        base_source_range: moved.map(|m| m.base_range),
+        moved: matched.is_some_and(|m| m.moved),
+        base_entity_id: matched.map(|m| m.base_id.clone()),
+        base_source_range: matched.map(|m| m.base_range),
         ambiguous: false,
         candidates: Vec::new(),
     })

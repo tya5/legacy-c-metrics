@@ -70,7 +70,7 @@
           ]
         },
         "base_entity_id": {
-          "description": "`moved`のとき、baseでのID。",
+          "description": "IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで\nbaseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、\n次に署名。マクロ定義は名前。`entity_id`と`source_range`はheadのもの。",
           "type": [
             "string",
             "null"
@@ -83,7 +83,7 @@
           ]
         },
         "base_source_range": {
-          "description": "`moved`のとき、baseでの範囲。",
+          "description": "`base_entity_id`があるとき、baseでの範囲（それ以外は出さない）。",
           "anyOf": [
             {
               "$ref": "#/$defs/SourceRange"
@@ -180,7 +180,7 @@
           "type": "string"
         },
         "moved": {
-          "description": "位置だけが違うエンティティ（ADR-033の補足）。IDで対応しなかった関数・マクロ定義のうち、\n同じファイルで関数はIDの署名、マクロ定義は名前が、baseとheadにちょうど一つずつあるもの。\n`entity_id`と`source_range`はheadのもの（それ以外は出さない）。",
+          "description": "`base_entity_id`がある行で、開始位置（関数は頭の開始位置、マクロ定義は名前の位置）がbaseと\nheadで違うとき`true`（それ以外は出さない）。本体を編集しただけの関数には付かない（ADR-033の補足）。",
           "type": "boolean"
         },
         "scope": {
