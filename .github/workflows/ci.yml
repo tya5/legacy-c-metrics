@@ -88,6 +88,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # THIRD_PARTY_LICENSES and the SBOMs of a release (ADR-042).
+      - name: Release tooling tests
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       # The native contract tests (testing.md §5, C++ unit layer); the same
       # compilers as the engine build (MSVC on Windows, as cmake-rs selects).
       - name: Native contract tests
@@ -114,117 +118,10 @@ jobs:
           path: fixture-snapshot/
           if-no-files-found: error
 
-  # ADR-037: the release `lcm` of each host — LLVM/Clang built statically from
-  # the llvm.org source (tests/ci/build-release-llvm.sh, cached), the engine and
-  # the C++ runtime linked into one executable that needs only the OS. Built and
-  # tested here; the binary is never uploaded or published.
+  # ADR-037: the release `lcm` of each host, built and tested on every change
+  # (release-build.yml, which release.yml builds the published files with).
   release:
-    name: release ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    # Linux builds LLVM and `lcm` with glibc 2.28, the oldest the release
-    # supports (ADR-037): the manylinux_2_28 image (AlmaLinux 8, gcc-toolset).
-    # As the runner's user, like every other host: the tests of unreadable
-    # files cannot fail for root.
-    container: ${{ matrix.container }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            container:
-              image: quay.io/pypa/manylinux_2_28_x86_64:2026.12.26-1
-              options: --user 1001
-          - os: windows-latest
-          - os: macos-15-intel
-          - os: macos-15
-    steps:
-      - uses: actions/checkout@v5
-      - name: Set up the container
-        if: matrix.container
-        run: |
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup toolchain install
-      - name: Install CMake and Ninja
-        uses: mamba-org/setup-micromamba@v2
-        with:
-          environment-name: lcm-build
-          create-args: >-
-            cmake
-            ninja
-          condarc: |
-            channels:
-              - conda-forge
-            channel_priority: strict
-          cache-environment: true
-      - name: Set up MSVC for Ninja
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-      - name: Select the MSVC linker for Rust
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # Git for Windows also ships a link.exe, which is not a linker.
-          $linker = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/link.exe'
-          if (-not (Test-Path -LiteralPath $linker -PathType Leaf)) {
-            throw "MSVC linker not found: $linker"
-          }
-          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" >> $env:GITHUB_ENV
-          # ADR-037: the static C runtime, as the release LLVM is built.
-          "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
-      # The oldest macOS the release supports, for the LLVM build, the engine
-      # and Rust alike, so that the recorded minimum is the real one.
-      - name: Set the oldest macOS
-        if: runner.os == 'macOS'
-        shell: bash
-        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-      - name: Point CMake at the release LLVM
-        shell: bash
-        run: |
-          tools="$MAMBA_ROOT_PREFIX/envs/lcm-build"
-          llvm="$GITHUB_WORKSPACE/.release-llvm"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            tools="$(cygpath -m "$tools")/Library"
-            llvm="$(cygpath -m "$llvm")"
-          fi
-          echo "$tools/bin" >> "$GITHUB_PATH"
-          echo "CMAKE_PREFIX_PATH=$llvm" >> "$GITHUB_ENV"
-      - name: Restore the release LLVM
-        id: llvm
-        uses: actions/cache/restore@v4
-        with:
-          # Relative to the workspace: in a container, the runner.temp and
-          # github.workspace expressions name the host's paths.
-          path: .release-llvm
-          key: release-llvm-${{ matrix.os }}-${{ matrix.container.image }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tests/ci/build-release-llvm.sh') }}
-      - name: Build the release LLVM
-        if: steps.llvm.outputs.cache-hit != 'true'
-        shell: bash
-        run: bash tests/ci/build-release-llvm.sh "$RUNNER_TEMP/llvm-build" "$CMAKE_PREFIX_PATH"
-      - name: Keep the release LLVM
-        if: steps.llvm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .release-llvm
-          key: ${{ steps.llvm.outputs.cache-primary-key }}
-      - name: Test the release build
-        run: cargo test --release --workspace --locked
-      # The production feature set, as the check job's Windows step.
-      - name: Build the release lcm
-        run: cargo build --release -p lcm-cli --bin lcm --locked
-      - name: Check that lcm needs only the OS
-        shell: bash
-        run: bash tests/ci/check-release-dependencies.sh "target/release/lcm${{ runner.os == 'Windows' && '.exe' || '' }}"
-      - name: Analyze the fixtures source-only
-        shell: bash
-        run: bash tests/ci/analyze-fixtures.sh target/release/lcm fixture-snapshot
-      - name: Keep the fixture envelope
-        uses: actions/upload-artifact@v5
-        with:
-          name: fixture-snapshot-release-${{ matrix.os }}
-          path: fixture-snapshot/
-          if-no-files-found: error
+    uses: ./.github/workflows/release-build.yml
 
   # Compares the hosts with each other, never with a stored copy: the four
   # check builds and the four release builds.

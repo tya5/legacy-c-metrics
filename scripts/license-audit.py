@@ -6,7 +6,9 @@ registry (run `cargo fetch --locked` first on a clean machine).
 
     python3 scripts/license-audit.py > rust-dependencies.md
 
-Where a crate ends up, for each of the four release hosts (ADR-005):
+Where a crate ends up, for each of the four release hosts (ADR-005), is
+decided by scripts/rust_deps.py, which scripts/third_party.py (THIRD_PARTY_LICENSES
+and the SBOMs, ADR-042) uses as well:
   binary   linked into `lcm` (normal dependency, not through a proc-macro)
   build    runs at build time only: proc-macros and build-script dependencies
   dev      used by tests only
@@ -17,84 +19,14 @@ its `license-file`); the license files are those found in the crate's source.
 """
 
 import collections
-import json
 import pathlib
-import re
-import subprocess
-import sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-TRIPLES = [
-    "x86_64-pc-windows-msvc",
-    "x86_64-unknown-linux-gnu",
-    "x86_64-apple-darwin",
-    "aarch64-apple-darwin",
-]
-LICENSE_FILE = re.compile(r"^(licen[sc]e|copying|notice|unlicense|copyright)", re.I)
-
-
-def run(*args):
-    done = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
-    if done.returncode != 0:
-        sys.exit(f"{' '.join(args)}\n{done.stderr}")
-    return done.stdout
-
-
-def tree(triple, edges, *extra):
-    """The (name, version) pairs of `cargo tree`; those reached through a
-    proc-macro are returned separately."""
-    out = run(
-        "cargo", "tree", "--locked", "--no-dedupe", "--prefix", "depth",
-        "-e", edges, "--target", triple, "--format", "{p}", *extra,
-    )
-    reached, behind_macro = set(), set()
-    macro_depth = None  # depth of the proc-macro whose subtree we are in
-    for line in out.splitlines():
-        m = re.match(r"(\d+)(\S+) v(\S+)(.*)", line)
-        if not m:
-            continue
-        depth, name, version, rest = int(m[1]), m[2], m[3], m[4]
-        if macro_depth is not None and depth <= macro_depth:
-            macro_depth = None
-        key = (name, version)
-        if macro_depth is not None:
-            behind_macro.add(key)
-            continue
-        if "(proc-macro)" in rest:
-            # A proc-macro runs in the compiler; it and its dependencies are
-            # not linked into the binary.
-            behind_macro.add(key)
-            macro_depth = depth
-            continue
-        reached.add(key)
-    return reached, behind_macro
+import rust_deps
+from rust_deps import TRIPLES
 
 
 def main():
-    meta = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1"))
-    packages = {(p["name"], p["version"]): p for p in meta["packages"]}
-    members = {
-        (p["name"], p["version"]) for p in meta["packages"] if p["source"] is None
-    }
-
-    where = collections.defaultdict(dict)  # key -> {triple: class}
-    for triple in TRIPLES:
-        binary, behind = tree(triple, "normal", "-p", "lcm-cli")
-        # Build-script dependencies and everything a proc-macro uses.
-        with_build, _ = tree(triple, "normal,build", "--workspace")
-        everything, _ = tree(triple, "normal,build,dev", "--workspace")
-        for key in packages:
-            if key in members:
-                continue
-            if key in binary:
-                cls = "binary"
-            elif key in with_build or key in behind:
-                cls = "build"
-            elif key in everything:
-                cls = "dev"
-            else:
-                cls = "other"
-            where[key][triple] = cls
+    packages, members, where = rust_deps.classify()
 
     rows = []
     for key in sorted(packages):
@@ -104,10 +36,7 @@ def main():
         classes = {c for c in where[key].values()}
         cls = next(c for c in ("binary", "build", "dev", "other") if c in classes)
         hosts = [t for t, c in where[key].items() if c == cls]
-        source = pathlib.Path(package["manifest_path"]).parent
-        files = sorted(
-            f.name for f in source.iterdir() if f.is_file() and LICENSE_FILE.match(f.name)
-        )
+        files = rust_deps.license_files(package)
         license_ = package["license"] or (
             f"(license-file: {package['license_file']})" if package["license_file"] else "(none)"
         )

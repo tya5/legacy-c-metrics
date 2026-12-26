@@ -1,0 +1,132 @@
+name: Release
+
+# ADR-042. A tag `vX.Y.Z` builds the release `lcm` of the four hosts (the same build
+# as CI's release job, tests/ci/check-release-dependencies.sh included), generates
+# THIRD_PARTY_LICENSES and the SBOMs from the same inputs, and publishes them with
+# LICENSE and SHA256SUMS as a GitHub Release. Nothing built by hand is published.
+#
+# A manual run is a dry run: it builds and generates the same files and keeps them
+# as the workflow artifact `release-files`, and creates no Release.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: version and notes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        shell: bash
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "the tag $GITHUB_REF_NAME is not the version $version of Cargo.toml" >&2
+            exit 1
+          fi
+          if [ ! -f "release-notes/v$version.md" ]; then
+            echo "release-notes/v$version.md is missing" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build
+    needs: prepare
+    uses: ./.github/workflows/release-build.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      keep-binary: true
+
+  package:
+    name: the files of the release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: release-binary-*
+          merge-multiple: true
+          path: release-files
+      - uses: actions/download-artifact@v5
+        with:
+          name: release-clang-headers
+          path: clang-headers
+      - name: Fetch the license of the LLVM source
+        run: bash tests/ci/fetch-llvm-license.sh llvm-license.txt
+      - name: Generate THIRD_PARTY_LICENSES and the SBOMs
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          created=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
+          python3 scripts/third_party.py --version "$VERSION" --created "$created" \
+            --llvm-license llvm-license.txt --clang-headers clang-headers --out release-files
+      - name: Add LICENSE and SHA256SUMS, and check the list
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cp LICENSE release-files/LICENSE
+          cd release-files
+          expected=$(printf '%s\n' \
+            LICENSE \
+            THIRD_PARTY_LICENSES \
+            "lcm-$VERSION-linux-x86_64" \
+            "lcm-$VERSION-linux-x86_64.sbom.spdx.json" \
+            "lcm-$VERSION-macos-arm64" \
+            "lcm-$VERSION-macos-arm64.sbom.spdx.json" \
+            "lcm-$VERSION-macos-x86_64" \
+            "lcm-$VERSION-macos-x86_64.sbom.spdx.json" \
+            "lcm-$VERSION-windows-x86_64.exe" \
+            "lcm-$VERSION-windows-x86_64.sbom.spdx.json" | LC_ALL=C sort)
+          actual=$(ls | LC_ALL=C sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "the files of the release are not the expected ones" >&2
+            diff <(echo "$expected") <(echo "$actual") >&2 || true
+            exit 1
+          fi
+          # SHA256SUMS names the files by their names, in the order of the list.
+          sha256sum $actual > SHA256SUMS
+          ls -l
+          cat SHA256SUMS
+      - name: Keep the files of the release
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-files
+          path: release-files/
+          if-no-files-found: error
+
+  # Only a tag publishes. The Release is created from the files of the run above.
+  publish:
+    name: publish the release
+    if: github.ref_type == 'tag'
+    needs: [prepare, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: release-files
+          path: release-files
+      - name: Create the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-files/* \
+            --verify-tag \
+            --title "lcm $VERSION" \
+            --notes-file "release-notes/v$VERSION.md"

@@ -4,3 +4,4 @@ build/
 *.sqlite
 *.sqlite3
 *.log
+__pycache__/
