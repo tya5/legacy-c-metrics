@@ -934,3 +934,15 @@ expires = "2027-03-31"         # 必須。この日（UTC）を過ぎたら適�
 - 静的なLLVMの入手: まずconda-forgeの`llvmdev`/`clangdev`の静的ライブラリで足りるかをホストごとに確かめ、足りないホスト（少なくとも静的CRTが要るWindows）だけ、CIで無改変のLLVM 18.1.8をビルドしてキャッシュする。ADR-012の「入手はconda-forge」は、リリースのビルドについてこの範囲で改める。
 - SBOM: SPDX 2.3（JSON）を配布物ごとに1つ（監査§6-3）。載せるのは配布物に実際に入るものだけで、ビルド時だけのクレート（proc-macro・build script）、テストの依存、CMake・Ninja・コンパイラ等の開発ツールは載せない。`THIRD_PARTY_LICENSES`も同じ範囲とする。
 - 監査の残り（§6-4の二重ライセンスの選択の記録、§6-6の更新の運用）と、リリース・タグの作成は、引き続きプロダクトオーナーの承認による。
+
+## ADR-038: CSV出力（`lcm report`・`lcm compare`・`lcm gate`の`--format csv`）
+
+### 決定（2026-12-26、M3「CSV/SARIF/HTML」、FR-008、FR-032）
+
+- CSVを出すのは、行の表を結果に持つ三つのコマンド: `lcm report`・`lcm compare`は`--format json|csv`、`lcm gate`は`--format json|sarif|csv`（既定はどれもjson）。`lcm analyze`はCSVを出さない（スナップショットは入れ子の文書で、関数・ファイル・マクロ定義ごとの値の表は`lcm report --group-by function|file|macro`で出せるため）。
+- 1行はJSONの行1つに対応する（reportはグループ・metric・scope・構成ごとの行、compareは差分の行、gateは違反の行）。行の順・値・決定性（バイト単位で同じ出力）・逐次の書き出し（全体をメモリに持たない、ADR-015）はJSONと同じ。gateのCSVは違反の行だけで、規則ごとの集計（`checked`・`unchecked`など）はJSON・SARIFで見る。
+- 形式: RFC 4180。区切りはカンマ、改行はCRLF、文字コードはUTF-8でBOMなし。カンマ・二重引用符・CR・LFを含むフィールドだけを二重引用符で囲み、中の二重引用符は二つ重ねる。先頭に見出しの行を1行置く。
+- 列: コマンドとオプションで決まり、データでは変わらない（行がなくても見出しの行は出す）。一部の行にしかないキー（compareの`moved`・`base_entity_id`・`base_source_range`・`ambiguous`・`candidates`など）も常に列を持ち、ない行では空にする。入れ子のオブジェクトは`_`で名前をつないだ列に展開する（例: `source_range`は`source_range_start_line`・`source_range_start_column`・`source_range_end_line`・`source_range_end_column`、reportの`group`・`evidence`・`stats`も同じ）。reportの`stats`は要求した統計の列だけを出す。`worst_profile`（`--worst-profile`のときだけ）は統計ごとに`worst_profile_<stat>_value`・`worst_profile_<stat>_build_profile_id`の列とする。値が数の並びでない配列（compareの`candidates`）は、その配列のJSONテキストを1つのフィールドにする。列の名前と順は、各コマンドのJSONスキーマのキーから上の規則で決め、`docs/agent-integration.md`に一覧で書く。
+- 値: nullは空のフィールド。数はJSONの出力と同じ文字列（整数は整数、比率はJSONと同じ数の表記）、真偽値は`true`・`false`。利用不可の値は空にし、`availability`・`unavailable_reason`の列で状態と理由を示す（0に置き換えない、基本設計 §6）。
+- 封筒と診断: CSVには封筒がない。`status`（complete・partial）は各行の`availability`と終了コードで判断する。警告（`diagnostics`、`incompatible_base`など）はstderrに人間向けに出し（機械処理の対象にしない、§2.1）、CSVには入れない。終了コードはJSONと同じ。エラー（終了10・32・40）は`--format`にかかわらずstdoutにFR-036のエラー封筒を出す（SARIFと同じ）。
+- この決定に含めないもの: `lcm analyze`のCSV、HTML出力、BOM・区切り文字・改行の選択オプション、表計算ソフトの式として読まれる先頭文字（`=`・`+`・`-`・`@`）の書き換え（負の差分の`-`を壊すため。CSVはデータであり、表計算ソフトの安全化はしない）、gateの規則ごとの集計のCSV。
