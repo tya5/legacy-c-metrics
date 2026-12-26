@@ -1088,3 +1088,11 @@ int f(int a, int b) {
   - `FAN_IN`: その構成で解析したすべての関数から、この関数への呼び出しの数（呼び出し箇所の数）。外部リンケージの関数は、その構成のどれかの翻訳単位の解析が完全でなければ、呼び出しを見落とし得るので`unknown/incomplete_call_graph`とする。`static`の関数は、定義のある翻訳単位の解析が完全なら利用可能（他の翻訳単位からは呼べない）。ヘッダーの`static`関数は、それを含むすべての翻訳単位が完全なときだけ利用可能。
 - カタログ: `FAN_OUT`・`FAN_IN`のscopeは`I`、entityは`function`、構成必須true。定義をこの決定の文にする。集計はfunction distribution。
 - この決定に含めないもの: 関数ポインタの呼び出し先の推定、コールチェーンの深さ（`CALL_CHAIN_DEPTH`、P4）、再帰の検出、モジュールの依存グラフ、変数の参照の辺（データ結合）。
+
+### 補足（2026-12-27、E26の質問への回答）
+
+- 辺の呼び出し先の種類は4つ: `function`（解析した関数のレコード）、`external`（名前だけの外部ノード）、`ambiguous`（同じ構成に外部リンケージの定義が2つ以上ある名前）、`indirect`（呼び出し先なし。関数・構成ごとに1本で、間接呼び出しの数を持つ）。JSON（関数の`calls`）とSQLiteの表は同じ形にする。`FAN_OUT`は`function`・`external`・`ambiguous`の異なるノードを数え、`indirect`は数えない。`FAN_IN`は`function`の辺だけから数える。
+- `ambiguous`の辺は名前を持ち、呼び出し元の`FAN_OUT`では1つのノードとして数える。その名前のどの定義の`FAN_IN`にも足さず、それらの`FAN_IN`は`unknown/ambiguous_call_target`。
+- `FAN_IN`の可用性はこの順で決める。(1) その関数・構成の`E_COMPLEXITY`が`not_applicable`、`not_available/missing_build_profile`、`unknown/unmatched_function`なら、`FAN_IN`も同じ可用性と理由（その構成でコンパイルされた定義だと言えないため）。(2) `ambiguous`なら`unknown/ambiguous_call_target`。(3) 呼び出し元の側の完全性（上の規則）が欠ければ`unknown/incomplete_call_graph`。`static`の関数で定義のある翻訳単位が不完全なときも、その翻訳単位の理由ではなくこの理由にする。(4) それ以外は利用可能。`E_COMPLEXITY`が`unknown/translation_unit_dependent`・`unknown/unresolved_effective_structure`であることは`FAN_IN`を妨げない。
+- 呼び出し元の`E_COMPLEXITY`が`unknown/unresolved_effective_structure`でも、未対応の式の子はたどるので、その関数の辺は記録し、呼び出し先の`FAN_IN`を`unknown`にしない（呼び出し元の`FAN_OUT`は上の規則どおり`E_COMPLEXITY`と同じ`unknown`）。
+- 呼び出し先が`function`になるのは、同じ構成で外部リンケージを持ち、その構成でコンパイルされた（`E_COMPLEXITY`が`not_applicable`・`not_available/missing_build_profile`でない）解析した関数のレコードと、Clangの名前が一致するとき（`static`は定義のファイルと名前）。解析の対象外のファイル（システムヘッダーの`static inline`など）に定義がある呼び出し先は、`external`のノード（名前だけ）にする。
