@@ -55,3 +55,7 @@ not counted; `TWO` is checked; `THREE` is a violation (`existing` under `--base`
 Both runs exit 30. The violations come in the order of the paths, and in a file by
 entity kind (file, function, macro) and ID (the ID is compared as text, so line 10
 comes before line 2).
+
+In SARIF a region has only the lines of the `source_range` (`startLine`, `endLine`; no
+columns, ADR-036 supplement): `grew` is lines 10-18, `THREE` is line 3. A file has no
+region.

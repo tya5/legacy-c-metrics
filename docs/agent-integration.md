@@ -183,7 +183,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 `--format sarif`（SARIF 2.1.0。`result`の封筒ではなく、ログそのものを出す）:
 
 - `runs[0].tool.driver.name`は`lcm`。`rules`は規則のmetricとentityごとに一つ（`id`は`S_COMPLEXITY/function`のような`METRIC/entity`。構成だけが違う規則は同じ`id`を共有する）。
-- 違反ごとに`result`を出す。`ruleId`・`ruleIndex`、`message.text`（metric、symbol、値、`max`、構成）、`locations[0].physicalLocation`は`artifactLocation`（`uriBaseId: "SRCROOT"`、ルート相対のパスをURIとして）と`region`（`source_range`から。`endColumn`はSARIFの規則で最後の文字の次の列なので`source_range`の終了列+1。列はバイト位置で、ASCIIでない行ではSARIFの`columnKind`の単位と一致しない。ファイルのentityは`region`なし）。
+- 違反ごとに`result`を出す。`ruleId`・`ruleIndex`、`message.text`（metric、symbol、値、`max`、構成）、`locations[0].physicalLocation`は`artifactLocation`（`uriBaseId: "SRCROOT"`、ルート相対のパスをURIとして）と`region`（`source_range`の開始行・終了行だけ`startLine`・`endLine`に。列は出さない: 値の列はバイト位置（ADR-004）で、SARIFにバイトの列種別がなく、ASCIIでない行で別の位置を指すため。ファイルのentityは`region`なし）。
 - 失敗に数える違反の`level`は`error`、それ以外は`note`。除外した違反は`suppressions`（`kind: "external"`、`justification`は`reason`）を持つ。`--base`のときだけ`baselineState`を付け、`new`→`new`、`worsened`→`updated`、`existing`→`unchanged`とする。
 - `runs[0].invocations[0]`は`executionSuccessful: true`と終了コード`exitCode`を持ち、警告（`diagnostics`と同じもの）は`toolExecutionNotifications`に出す。
 - エラー（終了10・32・40）は`--format`にかかわらず§2.2のエラー封筒で、SARIFではない。

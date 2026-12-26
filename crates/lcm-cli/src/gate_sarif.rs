@@ -133,11 +133,10 @@ fn result(ids: &[String], violation: &Violation, failing: bool, has_base: bool) 
         "artifactLocation": {"uri": uri(&violation.source), "uriBaseId": "SRCROOT"},
     });
     if let Some(range) = violation.source_range {
-        // SARIF's end column is the one after the last character; ours is the last.
+        // Lines only: our columns are byte positions (ADR-004) and SARIF has no
+        // byte column kind, so a column would point elsewhere on a non-ASCII line.
         physical["region"] = json!({
-            "endColumn": range.end[1] + 1,
             "endLine": range.end[0],
-            "startColumn": range.start[1],
             "startLine": range.start[0],
         });
     }

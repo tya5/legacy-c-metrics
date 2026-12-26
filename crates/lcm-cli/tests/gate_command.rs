@@ -527,7 +527,7 @@ fn sarif_log_of_the_same_check() {
     }
     // The excused violation says it is suppressed from outside the source.
     assert_eq!(results[5]["suppressions"][0]["kind"], "external");
-    // A file has no region; a function has its range, the end column one past the last.
+    // A file has no region; a function has its lines (no columns).
     let location = |at: usize| &results[at]["locations"][0]["physicalLocation"];
     assert_eq!(
         location(0),
@@ -535,13 +535,10 @@ fn sarif_log_of_the_same_check() {
     );
     assert_eq!(
         location(1)["region"],
-        json!({"startLine": 10, "startColumn": 1, "endLine": 18, "endColumn": 2})
+        json!({"startLine": 10, "endLine": 18})
     );
     assert_eq!(location(5)["artifactLocation"]["uri"], "legacy/parser.c");
-    assert_eq!(
-        location(7)["region"],
-        json!({"startLine": 3, "startColumn": 1, "endLine": 3, "endColumn": 41})
-    );
+    assert_eq!(location(7)["region"], json!({"startLine": 3, "endLine": 3}));
 
     // Without a base there is no baselineState.
     let absolute = gate(&db, &["--format", "sarif"]);
