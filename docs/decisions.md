@@ -1020,3 +1020,15 @@ int f(int a, int b) {
 - `FUNCTION_COUNT`のE: ファイルごと・ビルド構成ごとに、その構成でEの値を持つそのファイルの関数レコード（source関数と`effective_only`関数）の数とする。その構成で無効なアームの中の定義は数えない。スナップショットの関数レコードから決まる数なので、`lcm report`で関数の行を数えた数と一致する。そのファイルのその構成の解析が完全でなければ（`analysis_status`が`complete`でない）、値は数えず、そのファイルの関数のEと同じ可用性と理由とする（足りないヘッダーが定義を隠すことがあるので、見えた分だけの数を出さない）。値はその構成のファイルの記録（ADR-016の`file_profile`）があるファイルだけに出し、記録があって関数がなければ0とする。記録のない構成には値を出さない。
 - 補足（2026-12-26、E24の質問から）: 「その構成でEの値を持つ」は、その構成でコンパイルされたことが分かる関数とする。`E_COMPLEXITY`が`available`か`unknown/unresolved_effective_structure`（コンパイルされ対応もついたが値が正確でない）の関数を数え、`not_applicable`と`not_available/missing_build_profile`の関数は数えない。`unknown/unmatched_function`（コンパイルされたか分からない）か`unknown/translation_unit_dependent`（翻訳単位によって有効・無効が違い得る）の関数が1つでもあれば数は決まらないので、`FUNCTION_COUNT`のEは`unknown`とし、理由はファイルの関数の順で最初のその関数の理由とする。`lcm report`との一致は、値が利用可能なとき、その構成で`not_applicable`でない関数の行の数と比べる。
 - この決定に含めないもの: 翻訳単位ごとのヘッダーの見方（Issue #60）、Eの`FUNCTION_COUNT`のモジュール等への新しい集計規則（既存のunique-source additiveのまま、構成ごとに分ける）。
+
+## ADR-042: ライセンス監査の承認と、最初の配布（技術プレビュー）
+
+### 決定（2026-12-27、プロダクトオーナー。ライセンス監査`docs/license-audit.md`の残り§6-4・§6-6と、リリースの承認）
+
+- 監査§6-4: `MIT OR Apache-2.0`のクレートはMITを選ぶ。zstdは`BSD-3-Clause`、memchrは`MIT`を選ぶ。この選択を`THIRD_PARTY_LICENSES`に書く。
+- 監査§6-6: 依存を足す・更新する変更では、`scripts/license-audit.py`の出力で監査の§3.1を更新し、C++側の表の版を確かめる。`THIRD_PARTY_LICENSES`とSBOMは同じ入力から生成するので、生成物の差分で依存の変化が見える。
+- これで監査の§6はすべて決まり、ADR-005・ADR-013の「監査の承認までバイナリを配布しない」は、この決定の範囲で解除する。
+- 配布の形（ADR-037のとおり）: ホストごとに`lcm`の実行ファイル1つ（Linux x86_64、Windows x86_64、macOS x86_64・arm64）と、`LICENSE`、`THIRD_PARTY_LICENSES`、SPDX 2.3のSBOM（配布物ごとに1つ）、SHA-256の一覧。置き場所は`tya5/legacy-c-metrics`のGitHub Releases。
+- リリースはタグ`vX.Y.Z`をきっかけにCIで作る。CIのリリースのビルド（E22）と同じ手順で4ホストを作り、依存の検査（`tests/ci/check-release-dependencies.sh`）に通ったものだけを、生成した`THIRD_PARTY_LICENSES`・SBOM・SHA-256の一覧と一緒にReleaseへ置く。手元でビルドしたものは置かない。
+- 最初の版は`v0.1.0`（技術プレビュー、製品化マイルストーン§11）とし、スキーマ・式・CLIは互換性を約束しない。リリースノートに、対応ホスト、既知の制限（実装済みの指標、未着手の差分入力など）、署名していないこと（macOSでは初回に利用者の許可が要る）を書く。
+- タグを作る前に、置く物の一覧をプロダクトオーナーに示して確認する。コード署名・公証（有償の証明書が要る）は、この決定に含めない（M6）。
