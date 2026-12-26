@@ -1052,3 +1052,14 @@ int f(int a, int b) {
   - マクロの中で閉じたループ・`switch`の中の`break`・`continue`（`do { … break; … } while (0)`の中の`break`など）も数える。呼び出し元へ作用するものだけに絞る判定は、この決定に含めない。
 - 集計: `CONTINUATION_COUNT`はfunction distribution、`M_CONTINUATION_CONTRIBUTION`は`M_STATEMENT_CONTRIBUTION`と同じ分類。
 - この決定に含めないもの: `EXIT_POINT_COUNT`（実効終了地点の定義は別に決める）、マクロごとの呼び出し元関数の一覧。
+
+## ADR-044: 関数の状態変更・ポインタ間接参照・グローバル参照（展開後、P2）
+
+### 決定（2026-12-27）
+
+- 3つとも関数の指標で、構成ごとに展開後のAST（`E_COMPLEXITY`と同じ評価の木、文式を含む。ADR-019）から数える。scopeは`E`だけとし、カタログの`S/E`・`S/I`を`E`に直す。展開前（S）は、`*`が乗算か間接参照か、識別子が変数かマクロかを字句だけでは決められないので作らない（推定しない）。可用性と理由は、同じ関数・構成の`E_COMPLEXITY`と同じ。マクロの展開から来た式も数える。ヘッダーの関数はADR-024のまとめ方。`sizeof`・`_Alignof`・`typeof`の中など、言語の規則で評価しない式（ADR-004）は数えない。
+- `STATE_MUTATION_COUNT`: 代入演算子（`=`と複合代入`+=`等）と、前置・後置の`++`・`--`の数。初期化子つきの宣言は数えない（宣言であって変更ではない）。
+- `POINTER_DEREFERENCE_COUNT`: 単項`*`、`->`、ポインタ型の値への添字（`p[i]`。配列型への添字は数えない）の数。関数ポインタの呼び出しは数えない。
+- `GLOBAL_ACCESS_COUNT`: ファイルスコープの変数（`extern`宣言されたものと、ファイルスコープの`static`を含む。関数内の`static`変数は含めない）を参照する式（`DeclRefExpr`）の出現の数。読み書きを区別しない。関数やenumの定数は含めない。
+- 集計: function distribution（カタログの`entity`は`function`）。ファイルの値は作らない。
+- この決定に含めないもの: 異なるグローバル変数の数、グローバルへの書き込みだけの数、データ結合（`DATA_COUPLING`）、マクロごとの寄与。
