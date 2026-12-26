@@ -945,4 +945,9 @@ expires = "2027-03-31"         # 必須。この日（UTC）を過ぎたら適�
 - 列: コマンドとオプションで決まり、データでは変わらない（行がなくても見出しの行は出す）。一部の行にしかないキー（compareの`moved`・`base_entity_id`・`base_source_range`・`ambiguous`・`candidates`など）も常に列を持ち、ない行では空にする。入れ子のオブジェクトは`_`で名前をつないだ列に展開する（例: `source_range`は`source_range_start_line`・`source_range_start_column`・`source_range_end_line`・`source_range_end_column`、reportの`group`・`evidence`・`stats`も同じ）。reportの`stats`は要求した統計の列だけを出す。`worst_profile`（`--worst-profile`のときだけ）は統計ごとに`worst_profile_<stat>_value`・`worst_profile_<stat>_build_profile_id`の列とする。値が数の並びでない配列（compareの`candidates`）は、その配列のJSONテキストを1つのフィールドにする。列の名前と順は、各コマンドのJSONスキーマのキーから上の規則で決め、`docs/agent-integration.md`に一覧で書く。
 - 値: nullは空のフィールド。数はJSONの出力と同じ文字列（整数は整数、比率はJSONと同じ数の表記）、真偽値は`true`・`false`。利用不可の値は空にし、`availability`・`unavailable_reason`の列で状態と理由を示す（0に置き換えない、基本設計 §6）。
 - 封筒と診断: CSVには封筒がない。`status`（complete・partial）は各行の`availability`と終了コードで判断する。警告（`diagnostics`、`incompatible_base`など）はstderrに人間向けに出し（機械処理の対象にしない、§2.1）、CSVには入れない。終了コードはJSONと同じ。エラー（終了10・32・40）は`--format`にかかわらずstdoutにFR-036のエラー封筒を出す（SARIFと同じ）。
+- 補足（2026-12-26、C19の質問への回答）:
+  - 列の順は行のJSONのキーの順（名前順）とし、入れ子のオブジェクトはその位置で展開する。位置（`source_range`・`base_source_range`）だけは`start_line`・`start_column`・`end_line`・`end_column`の順とする。
+  - reportの`stats_entity_count`（集計した値の件数）はどの行にもあるので常に列を出す。統計の列は名前順で、要求していない統計やその指標の集約分類が持たない統計は空とする。
+  - `worst_profile`は統計ごとに`value`・`build_profile_id`・`availability`・`unavailable_reason`の4列とする（利用不可の理由を落とさないため）。`metric_id`・`stat`は行の`metric_id`と列名に既にあるので出さない。
+  - gateの`exception`は`exception_reason`・`exception_expires`に展開する。
 - この決定に含めないもの: `lcm analyze`のCSV、HTML出力、BOM・区切り文字・改行の選択オプション、表計算ソフトの式として読まれる先頭文字（`=`・`+`・`-`・`@`）の書き換え（負の差分の`-`を壊すため。CSVはデータであり、表計算ソフトの安全化はしない）、gateの規則ごとの集計のCSV。
