@@ -11,7 +11,7 @@ lcm=$1
 echo "size: $(wc -c < "$lcm") bytes"
 status=0
 reject() {
-  echo "NOT PART OF THE OS: $1" >&2
+  echo "FAIL: $1" >&2
   status=1
 }
 
@@ -22,13 +22,20 @@ case "${RUNNER_OS:-$(uname -s)}" in
     while read -r library _; do
       case "$library" in
         /usr/lib/* | /System/Library/*) ;;
-        *) reject "$library" ;;
+        *) reject "not part of the OS: $library" ;;
       esac
     done < <(otool -L "$lcm" | tail -n +2)
-    # The oldest macOS it runs on (x86_64 records it in the older command).
+    # The oldest macOS it runs on must be the one it is built for
+    # (MACOSX_DEPLOYMENT_TARGET); an older one records it in the older command.
     otool -l "$lcm" | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX'
+    minimum=$(otool -l "$lcm" | awk '
+      /cmd LC_BUILD_VERSION|cmd LC_VERSION_MIN_MACOSX/ { found = 1 }
+      found && ($1 == "minos" || $1 == "version") { print $2; exit }')
+    if [ "$minimum" != "${MACOSX_DEPLOYMENT_TARGET:?the release sets the oldest macOS}" ]; then
+      reject "oldest macOS ${minimum:-unrecorded}, built for $MACOSX_DEPLOYMENT_TARGET"
+    fi
     if otool -l "$lcm" | grep -q LC_RPATH; then
-      reject "an rpath"
+      reject "has an rpath"
     fi
     ;;
   Linux)
@@ -39,11 +46,11 @@ case "${RUNNER_OS:-$(uname -s)}" in
         # linux-gnu (it unwinds panics) and glibc itself loads.
         libc.so.6 | libm.so.6 | libpthread.so.0 | libdl.so.2 | librt.so.1 | \
           ld-linux-x86-64.so.2 | libgcc_s.so.1) ;;
-        *) reject "$library" ;;
+        *) reject "not part of the OS: $library" ;;
       esac
     done < <(readelf -d "$lcm" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
     if readelf -d "$lcm" | grep -qE '\((RPATH|RUNPATH)\)'; then
-      reject "an rpath"
+      reject "has an rpath"
     fi
     echo "newest glibc symbol version (the oldest glibc that runs it):" \
       "$(objdump -T "$lcm" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
@@ -56,9 +63,9 @@ case "${RUNNER_OS:-$(uname -s)}" in
       case "$lower" in
         # The C runtime is linked statically (/MT, crt-static), so none of
         # its DLLs may appear, even though the runner has them in System32.
-        vcruntime* | msvcp* | ucrtbase* | api-ms-win-crt-*) reject "$library" ;;
+        vcruntime* | msvcp* | ucrtbase* | api-ms-win-crt-*) reject "dynamic C runtime: $library" ;;
         api-ms-win-*) ;;
-        *) [ -f "$system/$library" ] || reject "$library" ;;
+        *) [ -f "$system/$library" ] || reject "not part of the OS: $library" ;;
       esac
     done < <(dumpbin -nologo -dependents "$lcm" | tr -d '\r' | sed -n 's/^ *\([^ ]*\.[dD][lL][lL]\)$/\1/p')
     ;;

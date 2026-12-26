@@ -162,6 +162,12 @@ jobs:
           "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" >> $env:GITHUB_ENV
           # ADR-037: the static C runtime, as the release LLVM is built.
           "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
+      # The oldest macOS the release supports, for the LLVM build, the engine
+      # and Rust alike, so that the recorded minimum is the real one.
+      - name: Set the oldest macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
       - name: Point CMake at the release LLVM
         shell: bash
         run: |
@@ -178,7 +184,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/release-llvm
-          key: release-llvm-${{ matrix.os }}-${{ hashFiles('tests/ci/build-release-llvm.sh') }}
+          key: release-llvm-${{ matrix.os }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tests/ci/build-release-llvm.sh') }}
       - name: Build the release LLVM
         if: steps.llvm.outputs.cache-hit != 'true'
         shell: bash
