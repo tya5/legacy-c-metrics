@@ -42,6 +42,9 @@ struct EffectiveCounts {
   int64_t statements;      // ADR-030 STATEMENT_COUNT.
   int64_t cognitive;       // ADR-039 COGNITIVE_COMPLEXITY.
   int64_t nesting;         // ADR-041 NESTING_DEPTH.
+  int64_t mutations;       // ADR-044 STATE_MUTATION_COUNT.
+  int64_t dereferences;    // ADR-044 POINTER_DEREFERENCE_COUNT.
+  int64_t globalAccesses;  // ADR-044 GLOBAL_ACCESS_COUNT.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.

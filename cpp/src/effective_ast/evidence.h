@@ -61,6 +61,11 @@ struct FunctionEvidence {
   int64_t cognitive;
   // ADR-041 NESTING_DEPTH.
   int64_t nesting;
+  // ADR-044 STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT,
+  // GLOBAL_ACCESS_COUNT.
+  int64_t mutations;
+  int64_t dereferences;
+  int64_t globalAccesses;
   std::map<MacroKey, MacroPoints> macros;
 };
 

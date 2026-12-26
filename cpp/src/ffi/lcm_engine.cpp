@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 27;
+constexpr int64_t kResultVersion = 28;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -195,10 +195,13 @@ void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
     j.attribute("builtin_or_generated", counts.builtinOrGenerated);
     j.attribute("cognitive_complexity", counts.cognitive);
     j.attribute("conditional_active", counts.conditionalActive);
+    j.attribute("dereferences", counts.dereferences);
+    j.attribute("global_accesses", counts.globalAccesses);
     j.attribute("macro_body", counts.macroBody);
     j.attributeBegin("macro_trace_coverage");
     macroTraceCoverage(j, counts);
     j.attributeEnd();
+    j.attribute("mutations", counts.mutations);
     j.attribute("nesting", counts.nesting);
     j.attribute("source", counts.source);
     j.attribute("statements", counts.statements);

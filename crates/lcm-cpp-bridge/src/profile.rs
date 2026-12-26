@@ -253,6 +253,12 @@ pub enum EffectiveMeasurement {
         cognitive_complexity: i64,
         /// ADR-041 NESTING_DEPTH of the expanded AST.
         nesting: i64,
+        /// ADR-044 STATE_MUTATION_COUNT.
+        mutations: i64,
+        /// ADR-044 POINTER_DEREFERENCE_COUNT.
+        dereferences: i64,
+        /// ADR-044 GLOBAL_ACCESS_COUNT.
+        global_accesses: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,

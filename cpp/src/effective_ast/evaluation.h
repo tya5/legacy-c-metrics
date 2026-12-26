@@ -41,6 +41,14 @@ struct FunctionEvaluation {
   // control statements around it in the evaluated AST (one directly in the
   // body, an `else if` at the depth of its `if`); 0 without one.
   int64_t nesting = 0;
+  // ADR-044, over the evaluated expressions: STATE_MUTATION_COUNT (`=`,
+  // compound assignments, prefix and postfix `++`/`--`),
+  // POINTER_DEREFERENCE_COUNT (unary `*` on an object pointer, `->`, a
+  // subscript of a pointer value) and GLOBAL_ACCESS_COUNT (references to
+  // variables of file scope, `extern` ones included, local `static` excluded).
+  int64_t mutations = 0;
+  int64_t dereferences = 0;
+  int64_t globalAccesses = 0;
   bool covered() const { return issues.empty(); }
 };
 

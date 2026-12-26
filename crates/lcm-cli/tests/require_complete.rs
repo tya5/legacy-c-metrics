@@ -139,15 +139,16 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     assert_eq!(envelope["result"], Value::Null);
     assert_eq!(envelope["error"]["code"], "incomplete_result");
     // missing.c's one function: six E values, the statements, the cognitive
-    // complexity, the nesting (ADR-041), D, the coverage and the selected
-    // arms; plus the file's unresolved expansion count, selected arms,
-    // undefined names, redefinitions, unused definitions, five include values
-    // and its FUNCTION_COUNT in E (ADR-041) — twenty-three values; and
+    // complexity, the nesting (ADR-041), the mutations, dereferences and
+    // global accesses (ADR-044), D, the coverage and the selected arms; plus
+    // the file's unresolved expansion count, selected arms, undefined names,
+    // redefinitions, unused definitions, five include values and its
+    // FUNCTION_COUNT in E (ADR-041) — twenty-six values; and
     // update.c's three include values that use the profile's graph (ADR-035)
     // — all not_available (missing_header).
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 26, "unknown": 0, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 29, "unknown": 0, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

@@ -116,12 +116,12 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | NESTING_DEPTH | 最大ネスト深度 | S/E | depth | function | true | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
 | PARAMETER_COUNT | 引数数 | S | count | function | false | P1 | 関数定義の仮引数数。`(void)`は0、`...`は数えない |
 | LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | — | — | P2 | スコープ内のローカル宣言数 |
-| GLOBAL_ACCESS_COUNT | グローバル参照数 | S/I | count | — | — | P2 | グローバルシンボル参照数 |
-| STATE_MUTATION_COUNT | 状態変更数 | S/E | count | — | — | P2 | 代入・インクリメント・ポインタ更新数 |
+| GLOBAL_ACCESS_COUNT | グローバル参照数 | E | count | function | true | P2 | ファイルスコープの変数（externとファイルスコープのstaticを含み、関数内のstaticを除く）を参照する式の出現数。読み書きを区別しない（ADR-044） |
+| STATE_MUTATION_COUNT | 状態変更数 | E | count | function | true | P2 | 代入演算子（=と複合代入）と前置・後置の++・--の数。初期化子つきの宣言は数えない（ADR-044） |
 | RETURN_COUNT | return数 | S | count | function | false | P1 | 関数内return文数 |
 | EXIT_POINT_COUNT | 終了地点数 | S | count | — | — | P2 | return、break等を含む実効終了地点 |
 | CONTINUATION_COUNT | 継続制御数 | S | count | — | — | P2 | return、break、continue、goto数 |
-| POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | S/E | count | — | — | P2 | 間接参照式数 |
+| POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | E | count | function | true | P2 | 単項*（関数を指すポインタへのものを除く）、->、ポインタ型の値への添字の数。配列型への添字と関数ポインタの呼び出しは数えない（ADR-044） |
 | FAN_OUT | ファンアウト | I | count | — | — | P2 | 呼び出し先関数・参照シンボル数 |
 | FAN_IN | ファンイン | I | count | — | — | P2 | 呼び出し元箇所数 |
 | HALSTEAD_VOLUME | Halstead量 | S | score | — | — | P2 | ISO Cトークンから標準volume式。集約時は基礎カウントから再計算 |
@@ -248,8 +248,8 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 
 | 集約分類 | 対象ID | 集約方法 |
 |---|---|---|
-| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, CONTINUATION_COUNT, STATE_MUTATION_COUNT, POINTER_DEREFERENCE_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
-| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, RETURN_COUNT, EXIT_POINT_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
+| unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, CONTINUATION_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
+| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, STATE_MUTATION_COUNT, RETURN_COUNT, EXIT_POINT_COUNT, POINTER_DEREFERENCE_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
 | type distribution | TYPE_MEMBER_COUNT | 対象record型の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
