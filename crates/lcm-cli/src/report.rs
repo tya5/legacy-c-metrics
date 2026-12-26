@@ -1,7 +1,9 @@
-//! `lcm report` (ADR-021): aggregate a stored snapshot without analyzing again.
+//! `lcm report` (ADR-021, ADR-040): aggregate a stored snapshot without analyzing again.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use lcm_aggregate::{Aggregator, Request, Stat, rows_finish_per_file};
 use lcm_core::{GroupLevel, ReportRow};
@@ -19,9 +21,12 @@ pub(crate) struct Prepared {
     level: GroupLevel,
     files: Vec<(String, usize)>,
     aggregators: RefCell<Vec<Aggregator>>,
-    /// The requested statistics by name, sorted (the columns of `--format csv`).
+    /// The statistics a row can carry, by name, sorted: the requested ones and the
+    /// ones its metric always gives (`sum`, `ratio`, ...). The columns of `--format csv`.
     stats: Vec<&'static str>,
     worst_profile: bool,
+    /// `--group-by module`: how many files belong to no module, and the first of them.
+    unassigned: Option<(usize, String)>,
 }
 
 /// Validate the options and open the snapshot. Nothing is aggregated yet.
@@ -32,15 +37,40 @@ pub(crate) fn prepare(
     metrics: &[String],
     stats: &[String],
     worst_profile: bool,
+    config: Option<&Path>,
 ) -> Result<Prepared, Failure> {
-    let request = Request {
-        level: level(group_by)?,
+    let level = level(group_by)?;
+    let modules = match (level, config) {
+        (GroupLevel::Module, Some(config)) => Some(
+            crate::config::load(Some(config), None)?
+                .expect("a given configuration file is loaded")
+                .modules,
+        ),
+        (GroupLevel::Module, None) => {
+            return Err(Failure::input(
+                "invalid_report_option",
+                "--group-by module needs --config PATH (the file with [[modules]])",
+                json!({"option": "config", "value": null}),
+            ));
+        }
+        (_, Some(config)) => {
+            return Err(Failure::input(
+                "invalid_report_option",
+                "--config is only used with --group-by module",
+                json!({"option": "config", "value": config.to_string_lossy()}),
+            ));
+        }
+        (_, None) => None,
+    };
+    let mut request = Request {
+        level,
         metrics: metrics.to_vec(),
         stats: stats
             .iter()
             .map(|stat| stat_of(stat))
             .collect::<Result<_, _>>()?,
         worst_profile,
+        modules: None,
     };
     let unreadable = |err: lcm_storage::Error| match err {
         lcm_storage::Error::SnapshotNotFound(requested) => Failure::input(
@@ -55,29 +85,130 @@ pub(crate) fn prepare(
     };
     let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
     let profiles = stored.profiles().map_err(unreadable)?;
+    let files = stored.files_by_path().map_err(unreadable)?;
+    let mut unassigned = None;
+    if let (Some(modules), Some(config)) = (modules, config) {
+        let assigned = assign(&modules, &files, config)?;
+        unassigned = assigned.unassigned;
+        request.modules = Some(Arc::new(assigned.modules));
+    }
     let aggregators =
         Aggregator::for_request(&request, &profiles).map_err(|e| aggregation_failure(e, db))?;
     let mut names: Vec<&'static str> = request.stats.iter().map(|stat| stat.name()).collect();
+    names.extend(aggregators.iter().flat_map(Aggregator::stat_names));
     names.sort_unstable();
     names.dedup();
     Ok(Prepared {
         level: request.level,
         stats: names,
         worst_profile,
-        files: stored.files_by_path().map_err(unreadable)?,
+        unassigned,
+        files,
         aggregators: RefCell::new(aggregators),
         stored,
     })
 }
 
+/// The module of each file and the files that belong to none (ADR-040).
+struct Assigned {
+    modules: BTreeMap<String, String>,
+    unassigned: Option<(usize, String)>,
+}
+
+/// Assign every file of the snapshot to the one module whose globs match it. A
+/// file that matches two modules is an `invalid_config`: no overlap is allowed.
+fn assign(
+    modules: &[crate::config::ConfigModule],
+    files: &[(String, usize)],
+    config: &Path,
+) -> Result<Assigned, Failure> {
+    if modules.is_empty() {
+        return Err(Failure::invalid_config(
+            config,
+            Some("modules"),
+            format!(
+                "{}: modules: --group-by module needs at least one [[modules]]",
+                config.display()
+            ),
+        ));
+    }
+    let mut assigned = BTreeMap::new();
+    let mut count = 0;
+    let mut first = None;
+    for (path, _) in files {
+        let mut matching = modules.iter().filter(|module| module.contains(path));
+        match (matching.next(), matching.next()) {
+            (Some(module), None) => {
+                assigned.insert(path.clone(), module.id.clone());
+            }
+            (Some(one), Some(other)) => {
+                return Err(Failure::invalid_config(
+                    config,
+                    Some("modules"),
+                    format!(
+                        "{}: modules: {path} is in the modules `{}` and `{}`; a file may be in one module only",
+                        config.display(),
+                        one.id,
+                        other.id
+                    ),
+                ));
+            }
+            (None, _) => {
+                count += 1;
+                first.get_or_insert_with(|| path.clone());
+            }
+        }
+    }
+    Ok(Assigned {
+        modules: assigned,
+        unassigned: first.map(|path| (count, path)),
+    })
+}
+
 impl Prepared {
+    /// The warnings: `(code, message, path)`.
+    fn warnings(&self) -> Vec<(&'static str, String, String)> {
+        match &self.unassigned {
+            Some((count, first)) => vec![(
+                "module_unassigned_files",
+                format!(
+                    "{count} files belong to no module and are in no group; the first is {first}"
+                ),
+                first.clone(),
+            )],
+            None => Vec::new(),
+        }
+    }
+
+    /// The warnings as the lines of stderr under `--format csv`.
+    pub(crate) fn stderr_warnings(&self) -> Vec<String> {
+        self.warnings()
+            .into_iter()
+            .map(|(_, message, _)| message)
+            .collect()
+    }
+
     /// The `report` envelope. The rows are written as they become final, so a
     /// failure while aggregating or reading the snapshot ends the output like a
     /// write failure: exit 40 and no second envelope (ADR-015).
     pub(crate) fn envelope(&self) -> impl Serialize + '_ {
         Envelope {
             command: "report",
-            diagnostics: [],
+            diagnostics: self
+                .warnings()
+                .into_iter()
+                .map(|(code, message, path)| {
+                    json!({
+                        "build_profile_id": null,
+                        "code": code,
+                        "location": null,
+                        "message": message,
+                        "path": path,
+                        "severity": "warning",
+                        "source_range": null,
+                    })
+                })
+                .collect(),
             error: None,
             lcm_output_version: 1,
             result: ResultView {
@@ -94,7 +225,7 @@ impl Prepared {
 #[derive(Serialize)]
 struct Envelope<'a> {
     command: &'static str,
-    diagnostics: [(); 0],
+    diagnostics: Vec<Value>,
     error: Option<()>,
     lcm_output_version: u32,
     result: ResultView<'a>,
@@ -173,13 +304,15 @@ impl Prepared {
     }
 }
 
-/// The columns for the requested statistics (sorted by name) and `--worst-profile`.
+/// The columns for the statistics the rows can carry (sorted by name) and `--worst-profile`.
 pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
     let mut columns = keys(&[
         &["availability"],
+        &["evidence", "denominator_sum"],
         &["evidence", "excluded_count"],
         &["evidence", "measured_count"],
         &["evidence", "not_available_count"],
+        &["evidence", "numerator_sum"],
         &["evidence", "unknown_count"],
         &["group", "build_profile_id"],
         &["group", "entity"],
@@ -187,6 +320,7 @@ pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
         &["group", "function", "name"],
         &["group", "macro", "id"],
         &["group", "macro", "name"],
+        &["group", "module"],
         &["group", "path"],
         &["group", "scope"],
         &["metric_id"],
@@ -261,8 +395,7 @@ fn level(group_by: &str) -> Result<GroupLevel, Failure> {
         "file" => Ok(GroupLevel::File),
         "directory" => Ok(GroupLevel::Directory),
         "repository" => Ok(GroupLevel::Repository),
-        // G2: needs lcm.toml.
-        "module" => Err(unsupported("group-by", group_by)),
+        "module" => Ok(GroupLevel::Module),
         other => Err(invalid("group-by", other)),
     }
 }
@@ -273,10 +406,11 @@ fn stat_of(stat: &str) -> Result<Stat, Failure> {
         "min" => Ok(Stat::Min),
         "max" => Ok(Stat::Max),
         "mean" => Ok(Stat::Mean),
-        // G2: median, quantiles and top-N.
-        "median" | "p90" | "p95" | "count_above_threshold" | "top_n" => {
-            Err(unsupported("stats", stat))
-        }
+        "median" => Ok(Stat::Median),
+        "p90" => Ok(Stat::P90),
+        "p95" => Ok(Stat::P95),
+        // Not built (ADR-040): the gate and `--group-by function` do the work.
+        "count_above_threshold" | "top_n" => Err(unsupported("stats", stat)),
         other => Err(invalid("stats", other)),
     }
 }

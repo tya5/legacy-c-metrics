@@ -449,7 +449,7 @@ fn macro_groups_are_one_row_per_definition() {
 /// 契約: ADR-031。定義の値と関数・ファイルの値の両方がある指標
 /// （`M_UNRESOLVED_EXPANSION_COUNT`）は、file・directory・repositoryでは関数・ファイルの値だけを
 /// 使い、定義の値は`macro`のグループにだけ出る（二重に数えない）。比率の指標は
-/// 未対応のまま。
+/// 分子・分母の和から計算する（ADR-040）。
 #[test]
 fn definition_values_are_not_counted_with_the_file_values() {
     let tree = Fixture::new();
@@ -486,18 +486,48 @@ fn definition_values_are_not_counted_with_the_file_values() {
         json!(1)
     );
 
-    // Ratios are recomputed from their numerators and denominators (G2).
-    for level in ["macro", "repository"] {
-        for metric in ["M_SOURCE_EXPANSION_RATIO", "MACRO_TRACE_COVERAGE"] {
-            let out = report_output(&db, &["--group-by", level, "--metric", metric]);
-            assert_eq!(out.status.code(), Some(10), "{level} {metric}: {out:?}");
-            let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(envelope["error"]["code"], "unsupported_aggregation");
-            assert_eq!(
-                envelope["error"]["details"],
-                json!({"option": "metric", "value": metric})
-            );
-        }
+    // A ratio is recomputed from the sums of the counts (ADR-040, README): in `q`
+    // the definitions with a ratio are ONE 1/1, CHECK 16/10 and SIZE 9/1, so
+    // (1+16+9)/(1+10+1) = 26/12 over 3 values (the mean of the ratios would be
+    // 3.87). The other 18 of the 21 definitions have none or are not in `q`.
+    let ratios = report(
+        &db,
+        &[
+            "--group-by",
+            "repository",
+            "--metric",
+            "M_SOURCE_EXPANSION_RATIO",
+        ],
+    );
+    let q = row(&ratios, None, None, "q");
+    assert_eq!(q["stats"], json!({"ratio": 26.0 / 12.0, "entity_count": 3}));
+    assert_evidence(q, (3, 0, 0, 18));
+    assert_eq!(
+        (
+            &q["evidence"]["numerator_sum"],
+            &q["evidence"]["denominator_sum"]
+        ),
+        (&json!(26), &json!(12))
+    );
+    // In `e.h`, `p`: TEST 7/4 and WRAP 9/4; NOTHING and LAST have no ratio.
+    let by_file = report(
+        &db,
+        &["--group-by", "file", "--metric", "M_SOURCE_EXPANSION_RATIO"],
+    );
+    let header = row(&by_file, Some("include/e.h"), None, "p");
+    assert_eq!(header["stats"], json!({"ratio": 2.0, "entity_count": 2}));
+    assert_eq!(header["evidence"]["numerator_sum"], 16);
+    assert_eq!(header["evidence"]["denominator_sum"], 8);
+    // CHECK's trace coverage, per definition: 3/3 in `p`, 2/2 in `q`.
+    let coverage = report(
+        &db,
+        &["--group-by", "macro", "--metric", "MACRO_TRACE_COVERAGE"],
+    );
+    for (profile, counts) in [("p", 3), ("q", 2)] {
+        let check = row(&coverage, Some("include/m.h"), Some("CHECK"), profile);
+        assert_eq!(check["stats"]["ratio"], json!(1.0), "{profile}");
+        assert_eq!(check["evidence"]["numerator_sum"], counts, "{profile}");
+        assert_eq!(check["evidence"]["denominator_sum"], counts, "{profile}");
     }
 }
 

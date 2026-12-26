@@ -699,6 +699,26 @@ fn analyze_accepts_the_gate_keys_and_ignores_them() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
 }
 
+/// 契約: ADR-040。`lcm gate`は`[[modules]]`を受け付けて使わない。
+#[test]
+fn gate_accepts_modules_and_ignores_them() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let mut text = std::fs::read_to_string(config()).unwrap();
+    text.push_str("\n[[modules]]\nid = \"all\"\npaths = [\"**\"]\n");
+    let with_modules = tree.write("with-modules.toml", text.as_bytes());
+    let out = lcm(&[
+        "gate",
+        "--db",
+        db.to_str().unwrap(),
+        "--config",
+        with_modules.to_str().unwrap(),
+    ]);
+    // The same verdict as without the modules: failing violations, exit 30.
+    assert_eq!(out.status.code(), Some(30), "{out:?}");
+    assert_eq!(out.stdout, gate(&db, &[]).stdout);
+}
+
 /// 契約: ADR-036・FR-024。`--base`の版の照合は`lcm compare`と同じで、規則のmetricの式の版だけを
 /// 見る。違えば`base_snapshot_mismatch`（終了32）、`--allow-incompatible`では`incompatible_base`
 /// 警告を付けて検査する。

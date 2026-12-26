@@ -66,19 +66,23 @@ enum Command {
         /// 集計するスナップショットID（省略時はDBで最後に公開したもの）
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// 集計単位（function、macro、file、directory、repositoryのどれか1つ）。
+        /// 集計単位（function、macro、file、directory、module、repositoryのどれか1つ）。
         /// 各行は常にscopeとビルド構成で分かれる
         #[arg(long, required = true, value_name = "LEVEL")]
         group_by: String,
         /// 集計するmetric ID
         #[arg(long, value_delimiter = ',', required = true, value_name = "ID[,...]")]
         metric: Vec<String>,
-        /// 統計（sum、min、max、mean）
+        /// 統計（sum、min、max、mean、median、p90、p95。median・p90・p95は最近順位）。
+        /// 比率の指標は常にratio（分子の和/分母の和）だけを出す
         #[arg(long, value_delimiter = ',', default_value = "sum,min,max,mean")]
         stats: Vec<String>,
         /// ビルド構成ごとの値を持つ指標に、統計ごとの最大の構成を付ける
         #[arg(long)]
         worst_profile: bool,
+        /// `[[modules]]`を持つlcm.toml（`--group-by module`のときだけ、必須）
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
         /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr）
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
@@ -215,13 +219,24 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             metric,
             stats,
             worst_profile,
+            config,
             format,
         } => {
-            let report = report::prepare(&db, snapshot, &group_by, &metric, &stats, worst_profile)?;
+            let report = report::prepare(
+                &db,
+                snapshot,
+                &group_by,
+                &metric,
+                &stats,
+                worst_profile,
+                config.as_deref(),
+            )?;
             Ok(match format {
                 csv::TableFormat::Json => write_envelope(&report.envelope(), 0),
                 csv::TableFormat::Csv => {
-                    write_csv(&report.columns(), &[], 0, |visit| report.each_row(visit))
+                    write_csv(&report.columns(), &report.stderr_warnings(), 0, |visit| {
+                        report.each_row(visit)
+                    })
                 }
             })
         }

@@ -1,0 +1,7 @@
+[[modules]]
+id = "hal"
+paths = ["src/hal/**"]
+
+[[modules]]
+id = "boot"
+paths = ["src/boot/**"]

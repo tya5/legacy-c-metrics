@@ -217,7 +217,7 @@ fn exclude_applies_to_every_input_mode_and_is_counted() {
 /// details: path、key）で拒否する。構文エラーと、`--config`が読めないときはkeyがnull。
 #[test]
 fn unknown_keys_and_wrong_types_are_invalid_config() {
-    let cases: [(&str, Option<&str>); 9] = [
+    let cases: [(&str, Option<&str>); 10] = [
         ("[bogus]\nx = 1\n", Some("bogus")),
         ("[analysis]\nfoo = 1\n", Some("analysis.foo")),
         (
@@ -243,6 +243,10 @@ fn unknown_keys_and_wrong_types_are_invalid_config() {
         (
             "[[profiles]]\nname = \"a\"\ncompile_commands = \"x.json\"\nsystem_include = \"d\"\n",
             Some("profiles[0].system_include"),
+        ),
+        (
+            "[[modules]]\nid = \"m\"\npaths = [\"a/**\"]\nbogus = 1\n",
+            Some("modules[0].bogus"),
         ),
         ("[analysis\n", None),
     ];
@@ -469,4 +473,13 @@ compile_commands = "build/wide/compile_commands.json"
         envelope["error"]["details"],
         json!({"path": tree.0.join("lcm.toml").to_str().unwrap(), "key": "profiles[1].name"})
     );
+}
+
+/// 契約: ADR-040。`lcm analyze`は`[[modules]]`を受け付けて使わない（キーの検査は`lcm report`と同じ）。
+#[test]
+fn analyze_accepts_modules_and_ignores_them() {
+    let tree = project("[[modules]]\nid = \"all\"\npaths = [\"**\"]\n");
+    let json = ok(lcm(&tree.0, &["--root", tree.0.to_str().unwrap(), "a.c"]));
+    assert_eq!(json["status"], "complete");
+    assert_eq!(json["result"]["excluded_file_count"], 0);
 }

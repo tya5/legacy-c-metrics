@@ -1,8 +1,8 @@
-//! 保存済みスナップショットの集計（G1、ADR-021、`docs/aggregation.md`）。
+//! 保存済みスナップショットの集計（G1・G2、ADR-021、ADR-040、`docs/aggregation.md`）。
 //!
 //! 扱う集約分類は`unique-source additive`、`function distribution`、
-//! `macro distribution`、`defined max/mean`、`extrema`の5つだけで、ほかは
-//! [`Error::Unsupported`]とする（ADR-021、ADR-031）。
+//! `macro distribution`、`defined max/mean`、`extrema`、`ratio`の6つだけで、ほかは
+//! [`Error::Unsupported`]とする（ADR-021、ADR-031、ADR-040）。
 //!
 //! ファイルを一つずつ[`Aggregator::add_file`]へ渡して流し込む。保持するのは
 //! （グループ、scope、ビルド構成）ごとの途中の統計だけで、スナップショット全体は
@@ -15,6 +15,7 @@
 //! マクロ定義の値は、マクロ定義だけが持つ指標のときだけ入る。
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use lcm_core::{
     AggregationClass, Availability, CatalogStatus, EntityKind, Evidence, FileSnapshot, Group,
@@ -29,6 +30,12 @@ pub enum Stat {
     Min,
     Max,
     Mean,
+    /// 最近順位（nearest-rank）の値。`median`は順位`ceil(n/2)`、`pN`は順位`ceil(N/100 × n)`（ADR-040）。
+    Median,
+    P90,
+    P95,
+    /// `sum(分子) / sum(分母)`。比率の指標だけが出す統計で、`--stats`では指定できない（ADR-040）。
+    Ratio,
 }
 
 impl Stat {
@@ -38,8 +45,30 @@ impl Stat {
             Self::Min => "min",
             Self::Max => "max",
             Self::Mean => "mean",
+            Self::Median => "median",
+            Self::P90 => "p90",
+            Self::P95 => "p95",
+            Self::Ratio => "ratio",
         }
     }
+
+    /// The nearest-rank percentile of this statistic, if it is one.
+    fn percentile(self) -> Option<u64> {
+        match self {
+            Self::Median => Some(50),
+            Self::P90 => Some(90),
+            Self::P95 => Some(95),
+            _ => None,
+        }
+    }
+}
+
+/// The nearest-rank value of `percentile` (a percent) in `sorted`, which is not
+/// empty: the value at rank `ceil(percentile / 100 × n)`, never interpolated.
+fn nearest_rank(sorted: &[i64], percentile: u64) -> i64 {
+    let n = sorted.len() as u64;
+    let rank = (percentile * n).div_ceil(100).max(1);
+    sorted[rank as usize - 1]
 }
 
 pub struct Request {
@@ -48,13 +77,16 @@ pub struct Request {
     /// 度数分布の指標に出す統計。加算指標は`sum`、`defined max/mean`は定義の統計を常に出す。
     pub stats: Vec<Stat>,
     pub worst_profile: bool,
+    /// The module of each file by its path, for `--group-by module` (ADR-040). A
+    /// file that is not in it belongs to no module group.
+    pub modules: Option<Arc<BTreeMap<String, String>>>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
     #[error("{0} is not a metric of the catalog")]
     UnknownMetric(String),
-    #[error("{metric_id} cannot be aggregated in G1 ({reason})")]
+    #[error("{metric_id} cannot be aggregated ({reason})")]
     Unsupported { metric_id: String, reason: String },
     #[error("{0}")]
     Corrupt(String),
@@ -86,6 +118,15 @@ struct Plan {
 /// ADR-030, ADR-032). The others that also have macro values (`M_UNRESOLVED_EXPANSION_COUNT`,
 /// `MACRO_TRACE_COVERAGE`) keep their file and function values at file level and
 /// above (ADR-031).
+/// The ratio metrics whose stored values keep their numerator and denominator
+/// (ADR-040). A ratio metric without them is not aggregated: the counts are not
+/// guessed from the ratio.
+const RATIO_WITH_COUNTS: [&str; 3] = [
+    "PP_DIRECTIVE_DENSITY",
+    "M_SOURCE_EXPANSION_RATIO",
+    "MACRO_TRACE_COVERAGE",
+];
+
 const MACRO_ONLY: [&str; 10] = [
     "M_REFERENCE_COUNT",
     "M_PARAMETER_COUNT",
@@ -97,6 +138,17 @@ const MACRO_ONLY: [&str; 10] = [
     "M_EXPRESSION_CONTRIBUTION",
     "M_SIDE_EFFECT_COUNT",
     "M_MULTIPLE_EVALUATION_COUNT",
+];
+
+/// The statistics of a distribution (ADR-021, ADR-040), in the order of the rows.
+const DISTRIBUTION: [Stat; 7] = [
+    Stat::Sum,
+    Stat::Min,
+    Stat::Max,
+    Stat::Mean,
+    Stat::Median,
+    Stat::P90,
+    Stat::P95,
 ];
 
 fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
@@ -135,13 +187,27 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
         AggregationClass::MacroDistribution => Ok(Plan {
             source: metric_id.to_owned(),
             entities: Source::Macros,
-            stats: requested_of(&[Stat::Sum, Stat::Min, Stat::Max, Stat::Mean]),
+            stats: requested_of(&DISTRIBUTION),
         }),
         AggregationClass::FunctionDistribution => Ok(Plan {
             source: metric_id.to_owned(),
             entities: Source::Functions,
-            stats: requested_of(&[Stat::Sum, Stat::Min, Stat::Max, Stat::Mean]),
+            stats: requested_of(&DISTRIBUTION),
         }),
+        // The group's ratio is recomputed from the sums of the counts, never the
+        // mean of the ratios of its entities (aggregation.md §4.3). Only `ratio`.
+        AggregationClass::Ratio => {
+            if !RATIO_WITH_COUNTS.contains(&metric_id) {
+                return Err(unsupported(
+                    "its values do not keep a numerator and a denominator".into(),
+                ));
+            }
+            Ok(Plan {
+                source: metric_id.to_owned(),
+                entities: source,
+                stats: vec![Stat::Ratio],
+            })
+        }
         // The maximum is always there (as the sum is for an additive metric);
         // the minimum when asked for.
         AggregationClass::Extrema => Ok(Plan {
@@ -171,6 +237,24 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
     }
 }
 
+impl Plan {
+    fn track(&self) -> Track {
+        Track {
+            values: self.stats.iter().any(|stat| stat.percentile().is_some()),
+            ratio: self.stats.contains(&Stat::Ratio),
+        }
+    }
+}
+
+/// What a cell keeps besides the sums every metric needs.
+#[derive(Debug, Clone, Copy)]
+struct Track {
+    /// The measured values themselves, for the nearest-rank statistics.
+    values: bool,
+    /// The sums of the numerators and denominators of a ratio.
+    ratio: bool,
+}
+
 /// Where a value lies in its file.
 struct Feed<'a> {
     value: &'a MetricValue,
@@ -184,6 +268,8 @@ struct Feed<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
     Repository,
+    /// By module id (ADR-040).
+    Module(String),
     Directory(String),
     File(String),
     Function(String, usize),
@@ -209,10 +295,17 @@ struct Acc {
     /// Whether a measured value was not a whole number.
     not_whole: bool,
     overflow: bool,
+    track: Track,
+    /// The measured values, when a nearest-rank statistic is asked for.
+    values: Vec<i64>,
+    /// A ratio's sums over the measured values; whether a measured value had no counts.
+    numerator_sum: i64,
+    denominator_sum: i64,
+    missing_counts: bool,
 }
 
 impl Acc {
-    fn new(function: Option<GroupFunction>, definition: Option<GroupMacro>) -> Self {
+    fn new(function: Option<GroupFunction>, definition: Option<GroupMacro>, track: Track) -> Self {
         Self {
             function,
             definition,
@@ -226,6 +319,11 @@ impl Acc {
             max: i64::MIN,
             not_whole: false,
             overflow: false,
+            track,
+            values: Vec::new(),
+            numerator_sum: 0,
+            denominator_sum: 0,
+            missing_counts: false,
         }
     }
 
@@ -239,6 +337,24 @@ impl Acc {
             return;
         }
         match value.availability {
+            Availability::Available if self.track.ratio => {
+                self.measured += 1;
+                match (value.numerator, value.denominator) {
+                    (Some(numerator), Some(denominator)) => {
+                        match (
+                            self.numerator_sum.checked_add(numerator),
+                            self.denominator_sum.checked_add(denominator),
+                        ) {
+                            (Some(n), Some(d)) => {
+                                self.numerator_sum = n;
+                                self.denominator_sum = d;
+                            }
+                            _ => self.overflow = true,
+                        }
+                    }
+                    _ => self.missing_counts = true,
+                }
+            }
             Availability::Available => {
                 self.measured += 1;
                 match value.value.as_ref().and_then(Number::as_i64) {
@@ -249,6 +365,9 @@ impl Acc {
                         }
                         self.min = self.min.min(n);
                         self.max = self.max.max(n);
+                        if self.track.values {
+                            self.values.push(n);
+                        }
                     }
                     None => self.not_whole = true,
                 }
@@ -295,6 +414,7 @@ pub struct Aggregator {
     plan: Plan,
     cells: BTreeMap<(Key, usize, usize), Acc>,
     scopes: BTreeMap<usize, Scope>,
+    modules: Option<Arc<BTreeMap<String, String>>>,
 }
 
 impl Aggregator {
@@ -319,9 +439,16 @@ impl Aggregator {
                     plan: plan(metric_id, &request.stats)?,
                     cells: BTreeMap::new(),
                     scopes: BTreeMap::new(),
+                    modules: request.modules.clone(),
                 })
             })
             .collect()
+    }
+
+    /// The statistics of this metric's rows (besides `entity_count`): the requested
+    /// ones its class has, or the ones it always gives (ADR-021, ADR-040).
+    pub fn stat_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.plan.stats.iter().map(|stat| stat.name())
     }
 
     /// Adds one file's values to the running statistics.
@@ -344,10 +471,13 @@ impl Aggregator {
                 }
             };
             self.scopes.insert(scope as usize, scope);
-            for (key, function, definition) in keys(self.level, file, &feed) {
+            let track = self.plan.track();
+            for (key, function, definition) in
+                keys(self.level, file, &feed, self.modules.as_deref())
+            {
                 self.cells
                     .entry((key, scope as usize, profile))
-                    .or_insert_with(|| Acc::new(function, definition))
+                    .or_insert_with(|| Acc::new(function, definition, track))
                     .add(feed.value);
             }
         }
@@ -432,25 +562,27 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
     match level {
         GroupLevel::Function => functions(&mut feeds),
         GroupLevel::Macro => macros(&mut feeds),
-        GroupLevel::File | GroupLevel::Directory | GroupLevel::Repository => match plan.entities {
-            Source::Functions => functions(&mut feeds),
-            Source::Macros => macros(&mut feeds),
-            // The file's own values, else its functions' (ADR-021): never both.
-            Source::Coarsest => {
-                for value in &file.values {
-                    if value.metric_id == plan.source {
-                        feeds.push(Feed {
-                            value,
-                            function: None,
-                            definition: None,
-                        });
+        GroupLevel::File | GroupLevel::Module | GroupLevel::Directory | GroupLevel::Repository => {
+            match plan.entities {
+                Source::Functions => functions(&mut feeds),
+                Source::Macros => macros(&mut feeds),
+                // The file's own values, else its functions' (ADR-021): never both.
+                Source::Coarsest => {
+                    for value in &file.values {
+                        if value.metric_id == plan.source {
+                            feeds.push(Feed {
+                                value,
+                                function: None,
+                                definition: None,
+                            });
+                        }
+                    }
+                    if feeds.is_empty() {
+                        functions(&mut feeds);
                     }
                 }
-                if feeds.is_empty() {
-                    functions(&mut feeds);
-                }
             }
-        },
+        }
     }
     feeds
 }
@@ -460,7 +592,12 @@ type KeyedGroup = (Key, Option<GroupFunction>, Option<GroupMacro>);
 
 /// The groups a value belongs to at a level. A value belongs to no group of a
 /// finer level than its own entity (a file's value is in no function group).
-fn keys(level: GroupLevel, file: &FileSnapshot, feed: &Feed) -> Vec<KeyedGroup> {
+fn keys(
+    level: GroupLevel,
+    file: &FileSnapshot,
+    feed: &Feed,
+    modules: Option<&BTreeMap<String, String>>,
+) -> Vec<KeyedGroup> {
     let path = &file.path;
     match level {
         GroupLevel::Function => feed
@@ -490,6 +627,11 @@ fn keys(level: GroupLevel, file: &FileSnapshot, feed: &Feed) -> Vec<KeyedGroup> 
             })
             .unwrap_or_default(),
         GroupLevel::File => vec![(Key::File(path.clone()), None, None)],
+        // A file of no module is in no group (ADR-040).
+        GroupLevel::Module => modules
+            .and_then(|modules| modules.get(path))
+            .map(|module| vec![(Key::Module(module.clone()), None, None)])
+            .unwrap_or_default(),
         GroupLevel::Directory => {
             // Every directory above the file, the root last ("." ).
             let mut directories = Vec::new();
@@ -517,11 +659,15 @@ fn row(
     let group = Group {
         entity: level,
         path: match key {
-            Key::Repository => None,
+            Key::Repository | Key::Module(_) => None,
             Key::Directory(path)
             | Key::File(path)
             | Key::Function(path, _)
             | Key::Macro(path, _) => Some(path.clone()),
+        },
+        module: match key {
+            Key::Module(module) => Some(module.clone()),
+            _ => None,
         },
         function: acc.function.clone(),
         macro_definition: acc.definition.clone(),
@@ -533,6 +679,8 @@ fn row(
         unknown_count: acc.unknown,
         not_available_count: acc.not_available,
         excluded_count: acc.excluded,
+        numerator_sum: acc.track.ratio.then_some(acc.numerator_sum),
+        denominator_sum: acc.track.ratio.then_some(acc.denominator_sum),
     };
     let mut stats: BTreeMap<String, Option<Number>> = plan
         .stats
@@ -556,22 +704,44 @@ fn row(
                 "{metric_id}: a value is not a whole number"
             )));
         }
+        if acc.missing_counts {
+            return Err(Error::Corrupt(format!(
+                "{metric_id}: a value has no numerator and denominator"
+            )));
+        }
         if acc.overflow {
             return Err(Error::Corrupt(format!("{metric_id}: the sum overflows")));
         }
-        for stat in &plan.stats {
-            let value = match stat {
-                Stat::Sum => Number::from(acc.sum),
-                Stat::Min => Number::from(acc.min),
-                Stat::Max => Number::from(acc.max),
-                Stat::Mean => {
-                    Number::from_f64(acc.sum as f64 / acc.measured as f64).expect("a finite mean")
-                }
-            };
-            stats.insert(stat.name().to_owned(), Some(value));
+        if acc.track.ratio && acc.denominator_sum == 0 {
+            // No denominator: null, never 0 (aggregation.md §4.3).
+            (
+                Availability::NotApplicable,
+                Some(UnavailableReason::NotApplicable),
+            )
+        } else {
+            let mut sorted = acc.values.clone();
+            sorted.sort_unstable();
+            for stat in &plan.stats {
+                let value = match stat {
+                    Stat::Sum => Number::from(acc.sum),
+                    Stat::Min => Number::from(acc.min),
+                    Stat::Max => Number::from(acc.max),
+                    Stat::Mean => Number::from_f64(acc.sum as f64 / acc.measured as f64)
+                        .expect("a finite mean"),
+                    Stat::Ratio => {
+                        Number::from_f64(acc.numerator_sum as f64 / acc.denominator_sum as f64)
+                            .expect("a finite ratio")
+                    }
+                    percentile => Number::from(nearest_rank(
+                        &sorted,
+                        percentile.percentile().expect("a nearest-rank statistic"),
+                    )),
+                };
+                stats.insert(stat.name().to_owned(), Some(value));
+            }
+            stats.insert("entity_count".to_owned(), Some(Number::from(acc.measured)));
+            (Availability::Available, None)
         }
-        stats.insert("entity_count".to_owned(), Some(Number::from(acc.measured)));
-        (Availability::Available, None)
     };
     Ok(ReportRow {
         group,

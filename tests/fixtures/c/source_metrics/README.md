@@ -93,3 +93,13 @@ S_AVERAGE are unknown with `unproven_source_structure` (an unproven input is
 not skipped). FUNCTION_LOC is 7, 11, 9, 1, 1, 1, 1, 1, 1: MAX 11, AVG
 33/9. Lines 8, 20, 30 are blank: SLOC 33. Directives: lines 2, 4 (2);
 10, 12, 14, 15, 17 (5); 22, 24, 26 (3) = 10: density 10/33.
+
+## `lcm report` of `PP_DIRECTIVE_DENSITY` (ADR-040)
+
+`a_ratio_group_is_recomputed_from_the_sums_not_averaged` groups `arms.c` (3/15),
+`comment_only.c` (0/0: not applicable, out of the set), `control.c` (0/31) and
+`zero_functions.c` (2/4). The repository's ratio is the sums over the sums:
+(3 + 0 + 2) / (15 + 31 + 4) = 5/50 = 0.1, with `entity_count` 3, `excluded_count` 1,
+`numerator_sum` 5 and `denominator_sum` 50. The mean of the ratios, (0.2 + 0 + 0.5) / 3,
+would be 0.2333… and is not used. By file the ratios are 0.2, null (`not_applicable`,
+sums 0 and 0), 0.0 and 0.5.

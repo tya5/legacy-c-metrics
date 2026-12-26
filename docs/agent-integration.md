@@ -83,12 +83,12 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
 | `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
 | `invalid_system_include` | 10 | `path` | `--system-include`のDIRが存在するディレクトリでない |
-| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
+| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。スナップショットは保存も出力もしない（ADR-006） |
-| `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`、`lcm compare`の`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある） |
-| `unsupported_aggregation` | 10 | `option`, `value` | G1が扱わない要求（`--group-by module`、median/p90/p95/top-N、G1の3分類以外または未実装のmetric。ADR-021） |
+| `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`、`lcm compare`の`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある。`--stats ratio`も不正）。`--group-by module`に`--config`がない、またはほかの集計単位に`--config`がある（`option`は`config`、`value`は指定したパスまたは`null`。ADR-040） |
+| `unsupported_aggregation` | 10 | `option`, `value` | 扱わない要求（`--stats count_above_threshold`・`top_n`、集約分類が未対応または未実装のmetric、値に分子・分母を保存していない比率のmetric。ADR-021、ADR-040） |
 | `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、および`lcm gate --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`）、`metric_id`（式の版のとき。それ以外は`null`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
@@ -200,9 +200,18 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 
 列の一覧（この順）:
 
-- `lcm report`: `availability`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_path`、`group_scope`、`metric_id`、`stats_<stat>`（`--stats`で要求した統計と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`--worst-profile`のときは続けて、要求した統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
+- `lcm report`: `availability`、`evidence_denominator_sum`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_scope`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
 - `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`cache_status`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
 - `lcm gate`: `base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
+
+### 2.9 `report --db PATH --group-by LEVEL --metric ID[,...] [--stats STAT[,...]] [--worst-profile] [--config PATH] [--snapshot ID] [--format json|csv]`
+
+保存済みのスナップショット（既定はDBで最後のもの）を集計する（ADR-021、ADR-031、ADR-040）。解析は再実行しない。`result`は`schemas/report.schema.json`。`--format csv`は§2.8。
+
+- `--group-by`は`function`・`macro`・`file`・`directory`・`module`・`repository`のどれか1つ。各行は常にscopeとビルド構成で分かれる。
+- `--group-by module`: `--config PATH`の`[[modules]]`（`id`、`paths`）でファイルをモジュールに分ける。`--config`はこのときだけ必須で、ほかの集計単位には付けられない（`invalid_report_option`）。`paths`はルート相対のPOSIX形式のglob（`*`・`?`・`**`だけ。ADR-023の補足と同じ）。1つのファイルが2つ以上のモジュールに当たる、`id`が重複する、`[[modules]]`がない、`id`・`paths`・glob・未知のキーの誤りは`invalid_config`（`details.key`が`modules`、`modules[0].paths[0]`のように指す）。どのモジュールにも当たらないファイルの値はどのモジュールのグループにも入れず、警告`module_unassigned_files`（`diagnostics`に1件。`path`は最初のパス、`message`に件数。`--format csv`ではstderr）を出す。行は`group.module`（モジュールの`id`）を持ち`group.path`はnull、モジュールの`id`の順に並ぶ。値の規則（どのentityの値が入るか、欠損、`evidence`、ビルド構成の行の分け方、`--worst-profile`）は`directory`と同じ。`lcm analyze`と`lcm gate`は`[[modules]]`を受け付けて使わない。
+- `--stats`は`sum`・`min`・`max`・`mean`・`median`・`p90`・`p95`（既定は`sum,min,max,mean`）。`median`・`p90`・`p95`は、対象集合の値を昇順に並べた最近順位（nearest-rank）の値で、`pN`は順位`ceil(N/100 × n)`、`median`は順位`ceil(n/2)`。実在する値の一つで、補間しない。`--stats`が効くのは関数・マクロ定義の分布の指標だけ（加算の指標は常に`sum`）。`count_above_threshold`・`top_n`は`unsupported_aggregation`。
+- 比率の指標（`PP_DIRECTIVE_DENSITY`、`M_SOURCE_EXPANSION_RATIO`、`MACRO_TRACE_COVERAGE`）: グループの値は`sum(分子) / sum(分母)`で、子の比率の平均ではない。`--stats`の指定にかかわらず、`stats`は`ratio`と`entity_count`だけ。`evidence`に対象集合の`numerator_sum`と`denominator_sum`が加わる（比率の指標以外の行にこの二つのキーはない）。分母の和が0、または対象集合が空なら`ratio`はnullで`availability`は`not_applicable`（0にしない）。分子・分母を保存していない比率の指標と、未実装の指標は`unsupported_aggregation`。
 
 ## 3. Skill
 

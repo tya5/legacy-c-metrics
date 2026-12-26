@@ -159,3 +159,9 @@ definitions are `not_applicable`): `ADD` 2, `CAT` 2, `STR`, `PAIR`, `NEG`,
 `M_UNRESOLVED_EXPANSION_COUNT` has values on the four files and on the
 definitions; the file, directory and repository groups use the files' values
 only: repository `p` 4 values, `q` 2 values (and 2 excluded), all 0.
+
+Ratios in `lcm report` (ADR-040: the sum of the numerators over the sum of the
+denominators). `M_SOURCE_EXPANSION_RATIO`, repository `q`: the definitions with a ratio are
+`ONE` 1/1, `CHECK` 16/10 and `SIZE` 9/1, so 26/12 over 3 values (18 excluded); the mean
+of the three ratios, about 3.87, is not used. File `include/e.h`, `p`: `TEST` 7/4 and
+`WRAP` 9/4, so 16/8 = 2.0 over 2. `MACRO_TRACE_COVERAGE` of `CHECK`: 3/3 (`p`), 2/2 (`q`).

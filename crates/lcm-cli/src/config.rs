@@ -122,6 +122,19 @@ pub(crate) struct ConfigProfile {
     pub(crate) system_include: Vec<String>,
 }
 
+/// `[[modules]]` (ADR-040): the files of a module are those that match any of its globs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfigModule {
+    pub(crate) id: String,
+    pub(crate) paths: Vec<Glob>,
+}
+
+impl ConfigModule {
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        self.paths.iter().any(|glob| glob.matches(path))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Config {
     /// Where it is recorded in the snapshot: root-relative POSIX under the
@@ -133,6 +146,9 @@ pub(crate) struct Config {
     /// `analysis.require_complete`; false when absent.
     pub(crate) require_complete: bool,
     pub(crate) profiles: Vec<ConfigProfile>,
+    /// `[[modules]]`; `lcm report --group-by module` only (`lcm analyze` and
+    /// `lcm gate` accept them and do not use them).
+    pub(crate) modules: Vec<ConfigModule>,
     /// `[[gate.rules]]` and `[[gate.exceptions]]` (ADR-036); `lcm gate` only.
     pub(crate) gate: crate::gate_config::GateConfig,
 }
@@ -208,13 +224,19 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
             format!("{}: {key}: {message}", path.display()),
         )
     };
-    unknown_keys(table, &["analysis", "gate", "profiles"], "", &bad)?;
+    unknown_keys(
+        table,
+        &["analysis", "gate", "modules", "profiles"],
+        "",
+        &bad,
+    )?;
     let mut config = Config {
         display: String::new(),
         sha256: String::new(),
         exclude: Vec::new(),
         require_complete: false,
         profiles: Vec::new(),
+        modules: Vec::new(),
         gate: crate::gate_config::GateConfig::default(),
     };
     if let Some(gate) = table.get("gate") {
@@ -290,6 +312,54 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                 recorded: written.to_owned(),
                 compile_commands,
                 system_include,
+            });
+        }
+    }
+    if let Some(modules) = table.get("modules") {
+        let modules = modules
+            .as_array()
+            .ok_or_else(|| bad("modules", "must be an array of tables ([[modules]])"))?;
+        for (index, module) in modules.iter().enumerate() {
+            let at = |key: &str| format!("modules[{index}].{key}");
+            let module = module
+                .as_table()
+                .ok_or_else(|| bad(&format!("modules[{index}]"), "must be a table"))?;
+            unknown_keys(
+                module,
+                &["id", "paths"],
+                &format!("modules[{index}]."),
+                &bad,
+            )?;
+            let id = module
+                .get("id")
+                .ok_or_else(|| bad(&at("id"), "is required"))?
+                .as_str()
+                .ok_or_else(|| bad(&at("id"), "must be a string"))?;
+            if id.is_empty() {
+                return Err(bad(&at("id"), "must not be empty"));
+            }
+            if config.modules.iter().any(|other| other.id == id) {
+                return Err(bad(&at("id"), "is used by an earlier module"));
+            }
+            let patterns = strings(
+                module
+                    .get("paths")
+                    .ok_or_else(|| bad(&at("paths"), "is required"))?,
+            )
+            .ok_or_else(|| bad(&at("paths"), "must be an array of strings"))?;
+            if patterns.is_empty() {
+                return Err(bad(&at("paths"), "needs at least one glob"));
+            }
+            let mut paths = Vec::new();
+            for (position, pattern) in patterns.iter().enumerate() {
+                paths
+                    .push(Glob::parse(pattern).map_err(|message| {
+                        bad(&format!("{}[{position}]", at("paths")), message)
+                    })?);
+            }
+            config.modules.push(ConfigModule {
+                id: id.to_owned(),
+                paths,
             });
         }
     }

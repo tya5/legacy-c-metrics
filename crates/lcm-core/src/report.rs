@@ -16,7 +16,7 @@ pub struct Report {
     pub rows: Vec<ReportRow>,
 }
 
-/// 集計単位（ADR-021、ADR-031。`module`はG2）。
+/// 集計単位（ADR-021、ADR-031、ADR-040）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupLevel {
@@ -26,6 +26,8 @@ pub enum GroupLevel {
     Repository,
     // ADR-031: 行は定義一つ。
     Macro,
+    /// ADR-040: `lcm.toml`の`[[modules]]`で分けたファイルの集まり。
+    Module,
 }
 
 /// 1つのグループ・metric・scope・ビルド構成の集計値。
@@ -33,7 +35,7 @@ pub enum GroupLevel {
 pub struct ReportRow {
     pub group: Group,
     pub metric_id: String,
-    /// 統計名 -> 値。値が確定できないとき（`availability`が`available`でないとき）は
+    /// 統計名 -> 値。比率の指標（ADR-040）は`ratio`だけ（`entity_count`のほか）。値が確定できないとき（`availability`が`available`でないとき）は
     /// すべてnull。`entity_count`は集計した値の件数。
     pub stats: BTreeMap<String, Option<serde_json::Number>>,
     pub availability: Availability,
@@ -49,6 +51,9 @@ pub struct Group {
     /// ファイル・ディレクトリのルート相対パス（POSIX）。ルートのディレクトリは`.`。
     /// 関数ではその関数のあるファイル。repositoryではnull。
     pub path: Option<String>,
+    /// モジュールグループのモジュールID（`[[modules]]`の`id`、ADR-040）。ほかのグループでは出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     /// 関数グループの関数（スナップショットの関数IDと名前）。
     pub function: Option<GroupFunction>,
     /// マクログループの定義（スナップショットのマクロIDと名前）。ほかのグループでは出さない。
@@ -81,6 +86,12 @@ pub struct Evidence {
     pub not_available_count: u64,
     /// 対象集合から外した値の件数。
     pub excluded_count: u64,
+    /// 比率の指標（ADR-040）で、対象集合の分子の和。ほかの指標では出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numerator_sum: Option<i64>,
+    /// 比率の指標で、対象集合の分母の和。ほかの指標では出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denominator_sum: Option<i64>,
 }
 
 /// 統計ごとに、構成をまたいで値が最大のビルド構成（ADR-021）。

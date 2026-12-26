@@ -12,6 +12,9 @@
 #
 # `lcm gate --db PATH --config PATH` reads `[[gate.rules]]` and `[[gate.exceptions]]`
 # (at the end of this file); `lcm analyze` accepts them and does not use them.
+#
+# `lcm report --group-by module --config PATH` reads `[[modules]]` (below `[[profiles]]`);
+# `lcm analyze` and `lcm gate` accept them and do not use them.
 
 [analysis]
 # Files left out of the analysis, for every input mode (FILE arguments,
@@ -40,6 +43,18 @@ compile_commands = "build/compile_commands.json"
 # Directories searched for system headers for this profile only, like
 # `--system-include NAME=DIR`; relative paths are relative to this file's directory.
 system_include = ["/opt/sdk/include"]
+
+# One table per module: the files whose root-relative path matches any of `paths`
+# (the same globs as `exclude`: `*`, `?` and `**` only). A file in two modules is
+# `invalid_config`; a file in none is in no module group (warning
+# `module_unassigned_files`). `id` is unique and not empty.
+[[modules]]
+id = "hal"
+paths = ["src/hal/**", "include/hal/**"]
+
+[[modules]]
+id = "bootloader"
+paths = ["src/boot/**"]
 
 # `lcm gate` checks the values of a stored snapshot against these rules; it exits
 # 30 when a violation counts as failing. With `--base ID` only the violations that

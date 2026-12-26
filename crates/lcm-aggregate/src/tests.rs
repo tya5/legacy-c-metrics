@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use lcm_core::{
-    AnalysisStatus, Availability, EntityKind, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    GroupLevel, MetricValue, ProfileSnapshot, ReportRow, Scope, Snapshot, SourceRange, ToolInfo,
-    UnavailableReason,
+    AggregationClass, AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot,
+    FunctionOrigin, FunctionSnapshot, GroupLevel, MetricValue, ProfileSnapshot, ReportRow, Scope,
+    Snapshot, SourceRange, ToolInfo, UnavailableReason, catalog,
 };
 
 use super::{Aggregator, Error, Request, Stat};
@@ -94,6 +97,7 @@ fn request(metric: &str) -> Request {
         metrics: vec![metric.into()],
         stats: vec![Stat::Sum, Stat::Max],
         worst_profile: true,
+        modules: None,
     }
 }
 
@@ -186,10 +190,296 @@ fn excluded_values_are_counted_and_unsupported_metrics_are_refused() {
     }
     let refused =
         |metric: &str| aggregate(&snapshot([known(1), known(1)]), &request(metric)).unwrap_err();
+    // A ratio that is not implemented has no counts to recompute from.
     assert!(matches!(
-        refused("PP_DIRECTIVE_DENSITY"),
+        refused("COVERAGE_LINES"),
         Error::Unsupported { .. }
     ));
     assert!(matches!(refused("E_MAX"), Error::Unsupported { .. }));
     assert_eq!(refused("NO_SUCH"), Error::UnknownMetric("NO_SUCH".into()));
+}
+
+fn value(metric: &str, scope: Scope, kind: EntityKind, entity_id: &str, n: i64) -> MetricValue {
+    MetricValue {
+        metric_id: metric.into(),
+        scope,
+        entity_kind: kind,
+        entity_id: entity_id.into(),
+        build_profile_id: None,
+        value: Some(n.into()),
+        numerator: None,
+        denominator: None,
+        formula_version: "LCM-BC-v1".into(),
+        availability: Availability::Available,
+        unavailable_reason: None,
+    }
+}
+
+/// The files `(path, function values)`; every value is that function's `metric`.
+fn files(metric: &str, scope: Scope, files: &[(&str, Vec<MetricValue>)]) -> Snapshot {
+    let mut snapshot = snapshot([known(1), known(1)]);
+    snapshot.files = files
+        .iter()
+        .map(|(path, values)| {
+            let mut file = snapshot_file(path);
+            file.functions = values
+                .iter()
+                .enumerate()
+                .map(|(at, value)| {
+                    assert_eq!((value.metric_id.as_str(), value.scope), (metric, scope));
+                    FunctionSnapshot {
+                        id: format!("{path}:{at}"),
+                        name: Some(format!("f{at}")),
+                        effective_name: None,
+                        origin: FunctionOrigin::Source,
+                        source_range: SourceRange {
+                            start: [1, 1],
+                            end: [2, 1],
+                        },
+                        values: vec![value.clone()],
+                    }
+                })
+                .collect();
+            file
+        })
+        .collect();
+    snapshot
+}
+
+fn snapshot_file(path: &str) -> FileSnapshot {
+    let mut file = snapshot([known(1), known(1)]).files.remove(0);
+    file.path = path.into();
+    file.functions.clear();
+    file
+}
+
+fn complexities(values: &[i64]) -> Snapshot {
+    let values: Vec<_> = values
+        .iter()
+        .map(|&n| value("S_COMPLEXITY", Scope::S, EntityKind::Function, "f", n))
+        .collect();
+    files("S_COMPLEXITY", Scope::S, &[("x.c", values)])
+}
+
+fn stat(row: &ReportRow, name: &str) -> Option<i64> {
+    row.stats[name].as_ref().and_then(|n| n.as_i64())
+}
+
+/// 契約: ADR-040、集計仕様 §4.2。`median`・`p90`・`p95`は昇順に並べた対象集合の最近順位
+/// （`pN`は順位`ceil(N/100 × n)`、`median`は順位`ceil(n/2)`）の値で、実在する値の一つ。補間しない。
+/// n=5（同値あり）、n=10（同値の途中に順位が来る）、n=1、n=2。
+#[test]
+fn nearest_rank_statistics_pick_an_existing_value() {
+    // (values in the order stored, median, p90, p95), derived by hand:
+    // n=5, sorted 1 3 3 7 9: ranks 3, 5, 5.
+    // n=10, sorted 2 2 4 5 5 5 8 8 10 20: ranks 5, 9, 10.
+    // n=1: rank 1 for all; n=2, sorted 4 6: ranks 1, 2, 2.
+    let cases: [(&[i64], i64, i64, i64); 4] = [
+        (&[9, 3, 1, 7, 3], 3, 9, 9),
+        (&[8, 2, 5, 20, 5, 4, 10, 2, 5, 8], 5, 10, 20),
+        (&[6], 6, 6, 6),
+        (&[6, 4], 4, 6, 6),
+    ];
+    for (values, median, p90, p95) in cases {
+        let rows = aggregate(
+            &complexities(values),
+            &Request {
+                level: GroupLevel::Repository,
+                metrics: vec!["S_COMPLEXITY".into()],
+                stats: vec![Stat::Median, Stat::P90, Stat::P95, Stat::Sum],
+                worst_profile: false,
+                modules: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1, "{values:?}");
+        let row = &rows[0];
+        assert_eq!(
+            (
+                stat(row, "median"),
+                stat(row, "p90"),
+                stat(row, "p95"),
+                stat(row, "sum")
+            ),
+            (
+                Some(median),
+                Some(p90),
+                Some(p95),
+                Some(values.iter().sum())
+            ),
+            "{values:?}"
+        );
+    }
+}
+
+/// 契約: ADR-040。ratioの指標は`sum(分子)/sum(分母)`で、子の比率の平均ではない
+/// （集計仕様 §12: `1/2`と`1/8`は`2/10 = 0.2`で、平均`0.3125`ではない）。`--stats`の指定にかかわらず
+/// `ratio`だけを出し、`evidence`に分子・分母の和を加える。分母がない集合はnull（not_applicable）。
+/// 分子・分母を持たない値と、未実装の比率の指標は集計しない。
+#[test]
+fn a_ratio_is_recomputed_from_the_sums_of_its_counts() {
+    let coverage = |numerator: i64, denominator: i64| MetricValue {
+        value: Some(serde_json::Number::from_f64(numerator as f64 / denominator as f64).unwrap()),
+        numerator: Some(numerator),
+        denominator: Some(denominator),
+        ..value(
+            "MACRO_TRACE_COVERAGE",
+            Scope::E,
+            EntityKind::Function,
+            "f",
+            0,
+        )
+    };
+    let group = |values: Vec<MetricValue>, level: GroupLevel| {
+        aggregate(
+            &files("MACRO_TRACE_COVERAGE", Scope::E, &[("x.c", values)]),
+            &Request {
+                level,
+                metrics: vec!["MACRO_TRACE_COVERAGE".into()],
+                stats: vec![Stat::Sum, Stat::Max],
+                worst_profile: false,
+                modules: None,
+            },
+        )
+    };
+    let rows = group(vec![coverage(1, 2), coverage(1, 8)], GroupLevel::File).unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.availability, Availability::Available);
+    assert_eq!(
+        row.stats.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["entity_count", "ratio"]
+    );
+    assert_eq!(row.stats["ratio"].as_ref().unwrap().as_f64(), Some(0.2));
+    assert_eq!(stat(row, "entity_count"), Some(2));
+    assert_eq!(
+        (row.evidence.numerator_sum, row.evidence.denominator_sum),
+        (Some(2), Some(10))
+    );
+
+    // A function without a denominator is `not_applicable`: out of the set, so the
+    // group still has its ratio from the others; alone, it has none.
+    let none = MetricValue {
+        value: None,
+        numerator: None,
+        denominator: None,
+        availability: Availability::NotApplicable,
+        unavailable_reason: Some(UnavailableReason::NotApplicable),
+        ..coverage(0, 1)
+    };
+    let rows = group(vec![coverage(3, 4), none.clone()], GroupLevel::File).unwrap();
+    assert_eq!(
+        rows[0].stats["ratio"].as_ref().unwrap().as_f64(),
+        Some(0.75)
+    );
+    assert_eq!(rows[0].evidence.excluded_count, 1);
+    let rows = group(vec![none], GroupLevel::File).unwrap();
+    assert_eq!(rows[0].availability, Availability::NotApplicable);
+    assert_eq!(rows[0].stats["ratio"], None);
+    assert_eq!(
+        (
+            rows[0].evidence.numerator_sum,
+            rows[0].evidence.denominator_sum
+        ),
+        (Some(0), Some(0))
+    );
+    // Measured values whose denominators add up to 0 have no ratio either.
+    let zero = MetricValue {
+        value: Some(0.into()),
+        numerator: Some(0),
+        denominator: Some(0),
+        ..coverage(1, 2)
+    };
+    let rows = group(vec![zero], GroupLevel::File);
+    assert!(matches!(&rows, Ok(rows) if rows[0].availability == Availability::NotApplicable));
+
+    // A measured value without its counts is an inconsistent snapshot.
+    let bare = MetricValue {
+        numerator: None,
+        denominator: None,
+        ..coverage(1, 2)
+    };
+    assert!(matches!(
+        group(vec![bare], GroupLevel::File),
+        Err(Error::Corrupt(_))
+    ));
+}
+
+/// 契約: ADR-040。比率の指標のうち値が分子・分母を持つものだけを集計する。実装済みの比率の指標が
+/// 増えたら、ここで分子・分母を持つかを決める。
+#[test]
+fn every_implemented_ratio_metric_keeps_its_counts() {
+    let implemented: Vec<&str> = catalog()
+        .metrics
+        .iter()
+        .filter(|metric| {
+            metric.aggregation_class == AggregationClass::Ratio
+                && metric.catalog_status == CatalogStatus::Implemented
+        })
+        .map(|metric| metric.id.as_str())
+        .collect();
+    assert_eq!(
+        implemented,
+        [
+            "PP_DIRECTIVE_DENSITY",
+            "M_SOURCE_EXPANSION_RATIO",
+            "MACRO_TRACE_COVERAGE"
+        ]
+    );
+}
+
+/// 契約: ADR-040。モジュールのグループは、どれか一つのモジュールに割り当てたファイルの値だけを
+/// 集め（ディレクトリと同じ規則）、どのモジュールにも割り当てないファイルの値はどのグループにも入れない。
+/// 行はモジュールIDの順で、`group.path`はnull。
+#[test]
+fn a_module_collects_the_values_of_its_files_and_unassigned_files_are_in_no_group() {
+    let values = |ns: &[i64]| -> Vec<MetricValue> {
+        ns.iter()
+            .map(|&n| value("S_COMPLEXITY", Scope::S, EntityKind::Function, "f", n))
+            .collect()
+    };
+    let snapshot = files(
+        "S_COMPLEXITY",
+        Scope::S,
+        &[
+            ("a/x.c", values(&[1, 4])),
+            ("a/y.c", values(&[9])),
+            ("b/z.c", values(&[2])),
+            ("c/w.c", values(&[100])),
+        ],
+    );
+    let modules: BTreeMap<String, String> = [("a/x.c", "hal"), ("a/y.c", "hal"), ("b/z.c", "boot")]
+        .into_iter()
+        .map(|(path, module)| (path.to_owned(), module.to_owned()))
+        .collect();
+    let rows = aggregate(
+        &snapshot,
+        &Request {
+            level: GroupLevel::Module,
+            metrics: vec!["S_COMPLEXITY".into()],
+            stats: vec![Stat::Sum, Stat::Max],
+            worst_profile: false,
+            modules: Some(Arc::new(modules)),
+        },
+    )
+    .unwrap();
+    let short: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.group.module.as_deref(),
+                row.group.path.as_deref(),
+                stat(row, "sum"),
+                stat(row, "max"),
+                stat(row, "entity_count"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        short,
+        [
+            (Some("boot"), None, Some(2), Some(2), Some(1)),
+            (Some("hal"), None, Some(14), Some(9), Some(3)),
+        ]
+    );
 }

@@ -502,8 +502,9 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
 
 fn report_to_sink(db: &std::path::Path, level: &str, sink: &mut Sink) -> (ExitCode, Vec<u8>) {
     let metrics = ["E_COMPLEXITY".to_owned(), "S_COMPLEXITY".to_owned()];
-    let prepared = crate::report::prepare(db, None, level, &metrics, &["sum".to_owned()], true)
-        .unwrap_or_else(|failure| panic!("{}", failure.message));
+    let prepared =
+        crate::report::prepare(db, None, level, &metrics, &["sum".to_owned()], true, None)
+            .unwrap_or_else(|failure| panic!("{}", failure.message));
     let mut stderr = Vec::new();
     let exit = emit_envelope(&mut *sink, &mut stderr, &prepared.envelope(), 0);
     (exit, stderr)

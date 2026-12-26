@@ -452,7 +452,7 @@ fn file_and_function_values_of_a_metric_are_not_added_together() {
     assert_eq!(depths, [json!(1), json!(0)]);
 }
 
-/// 契約: ADR-021 / agent-integration §2.3。G1が扱わない要求は未対応エラー、不正な値は
+/// 契約: ADR-021・ADR-040 / agent-integration §2.3。未対応の要求は未対応エラー、不正な値は
 /// 不正オプション、存在しないスナップショットは`snapshot_not_found`（すべて終了10）。
 #[test]
 fn unsupported_and_invalid_requests_are_error_envelopes() {
@@ -463,11 +463,23 @@ fn unsupported_and_invalid_requests_are_error_envelopes() {
     analyze(&root, &db, &["a.c"]);
     let db = db.to_str().unwrap();
     // (args after `report --db`, error code, details)
-    let cases: [(&[&str], &str, Value); 9] = [
+    let cases: [(&[&str], &str, Value); 11] = [
         (
             &["--group-by", "module", "--metric", "S_COMPLEXITY"],
-            "unsupported_aggregation",
-            json!({"option": "group-by", "value": "module"}),
+            "invalid_report_option",
+            json!({"option": "config", "value": null}),
+        ),
+        (
+            &[
+                "--group-by",
+                "file",
+                "--metric",
+                "S_COMPLEXITY",
+                "--config",
+                "lcm.toml",
+            ],
+            "invalid_report_option",
+            json!({"option": "config", "value": "lcm.toml"}),
         ),
         (
             &[
@@ -476,15 +488,29 @@ fn unsupported_and_invalid_requests_are_error_envelopes() {
                 "--metric",
                 "S_COMPLEXITY",
                 "--stats",
-                "p95",
+                "top_n",
             ],
             "unsupported_aggregation",
-            json!({"option": "stats", "value": "p95"}),
+            json!({"option": "stats", "value": "top_n"}),
         ),
+        // `ratio` is what a ratio metric gives, not a statistic to ask for.
         (
-            &["--group-by", "file", "--metric", "PP_DIRECTIVE_DENSITY"],
+            &[
+                "--group-by",
+                "file",
+                "--metric",
+                "S_COMPLEXITY",
+                "--stats",
+                "ratio",
+            ],
+            "invalid_report_option",
+            json!({"option": "stats", "value": "ratio"}),
+        ),
+        // A ratio that is not implemented has no counts to recompute from.
+        (
+            &["--group-by", "file", "--metric", "COVERAGE_LINES"],
             "unsupported_aggregation",
-            json!({"option": "metric", "value": "PP_DIRECTIVE_DENSITY"}),
+            json!({"option": "metric", "value": "COVERAGE_LINES"}),
         ),
         (
             &["--group-by", "file", "--metric", "NO_SUCH_METRIC"],
@@ -568,17 +594,20 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     let out = report_csv(&db, &args);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
-    // 18 fields per row, in the order of the header.
-    let line = |fields: [&str; 18]| fields.join(",");
+    // 21 fields per row, in the order of the header.
+    let line = |fields: [&str; 21]| fields.join(",");
     let directory = |path: &str, count: &str, max: &str, sum: &str| {
         line([
             "available",
+            "",
             "0",
             count,
             "0",
+            "",
             "0",
             "",
             "directory",
+            "",
             "",
             "",
             "",
@@ -593,11 +622,11 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         ])
     };
     let expected = [
-        "availability,evidence_excluded_count,evidence_measured_count,\
-         evidence_not_available_count,evidence_unknown_count,group_build_profile_id,\
-         group_entity,group_function_id,group_function_name,group_macro_id,group_macro_name,\
-         group_path,group_scope,metric_id,stats_entity_count,stats_max,stats_sum,\
-         unavailable_reason"
+        "availability,evidence_denominator_sum,evidence_excluded_count,\
+         evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
+         evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
+         group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
+         group_scope,metric_id,stats_entity_count,stats_max,stats_sum,unavailable_reason"
             .to_owned(),
         directory(".", "4", "9", "16"),
         directory("a", "1", "2", "2"),
@@ -650,7 +679,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         .stdout,
     );
     assert_eq!(
-        functions.header[14..],
+        functions.header[17..],
         ["stats_entity_count", "stats_min", "unavailable_reason"]
     );
     assert_eq!(functions.rows.len(), 4);
@@ -713,7 +742,7 @@ fn csv_worst_profile_has_four_columns_per_requested_statistic() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let table = csv_table::parse(&out.stdout);
     assert_eq!(
-        table.header[17..],
+        table.header[20..],
         [
             "unavailable_reason",
             "worst_profile_max_value",
@@ -828,4 +857,464 @@ fn errors_stay_the_json_envelope_under_csv() {
         envelope["error"]["details"],
         json!({"option": "group-by", "value": "nowhere"})
     );
+}
+
+const MODULE_FILES: [&str; 5] = [
+    "src/hal/spi.c",
+    "src/hal/uart.c",
+    "src/boot/start.c",
+    "src/misc/util.c",
+    "src/misc/zz.c",
+];
+
+/// The module fixture (`tests/fixtures/c/modules/README.md`), analyzed source only.
+fn module_database(tree: &Fixture) -> PathBuf {
+    let db = tree.0.join("m.sqlite");
+    analyze(&fixture_dir("modules"), &db, &MODULE_FILES);
+    db
+}
+
+fn module_config(name: &str) -> String {
+    fixture_dir("modules")
+        .join(name)
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn module_report(db: &Path, config: &str, extra: &[&str]) -> Output {
+    let mut all = vec!["report", "--db", db.to_str().unwrap()];
+    all.extend(["--group-by", "module", "--config", config]);
+    all.extend(extra);
+    lcm(&all)
+}
+
+/// 契約: ADR-040。`--group-by module`は`[[modules]]`に当たるファイルの値をモジュールごとに集め
+/// （ディレクトリと同じ規則）、どのモジュールにも当たらないファイルの値はどのグループにも入れない。
+/// その件数と最初のパスは警告`module_unassigned_files`で出す。行はモジュールIDの順で`group.path`はnull。
+/// 値は`tests/fixtures/c/modules/README.md`から手で導いた（hal: [2, 3, 1]、boot: [2]）。
+#[test]
+fn a_module_group_holds_the_values_of_its_files() {
+    let tree = Fixture::new();
+    let db = module_database(&tree);
+    let out = module_report(
+        &db,
+        &module_config("lcm.toml"),
+        &[
+            "--metric",
+            "S_COMPLEXITY,S_TOTAL",
+            "--stats",
+            "sum,min,max,mean,median,p90,p95",
+        ],
+    );
+    let envelope = ok(out);
+    assert_eq!(envelope["result"]["group_by"], "module");
+    assert_eq!(
+        envelope["diagnostics"],
+        json!([{
+            "build_profile_id": null,
+            "code": "module_unassigned_files",
+            "location": null,
+            "message": "2 files belong to no module and are in no group; the first is src/misc/util.c",
+            "path": "src/misc/util.c",
+            "severity": "warning",
+            "source_range": null,
+        }])
+    );
+    let rows = envelope["result"]["rows"].as_array().unwrap();
+    let short: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["metric_id"].as_str().unwrap(),
+                row["group"]["module"].as_str().unwrap(),
+                row["group"]["entity"].as_str().unwrap(),
+                row["group"]["path"].clone(),
+                row["stats"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        short,
+        [
+            (
+                "S_COMPLEXITY",
+                "boot",
+                "module",
+                Value::Null,
+                json!({"entity_count": 1, "max": 2, "mean": 2.0, "median": 2, "min": 2,
+                       "p90": 2, "p95": 2, "sum": 2})
+            ),
+            (
+                "S_COMPLEXITY",
+                "hal",
+                "module",
+                Value::Null,
+                json!({"entity_count": 3, "max": 3, "mean": 2.0, "median": 2, "min": 1,
+                       "p90": 3, "p95": 3, "sum": 6})
+            ),
+            (
+                "S_TOTAL",
+                "boot",
+                "module",
+                Value::Null,
+                json!({"entity_count": 1, "sum": 2})
+            ),
+            (
+                "S_TOTAL",
+                "hal",
+                "module",
+                Value::Null,
+                json!({"entity_count": 2, "sum": 6})
+            ),
+        ]
+    );
+    assert_eq!(rows[1]["evidence"]["measured_count"], 3);
+    assert_eq!(rows[1]["group"]["scope"], "S");
+    assert_eq!(rows[1]["availability"], "available");
+    // The same bytes every time.
+    let args = [
+        "--metric",
+        "S_COMPLEXITY,S_TOTAL",
+        "--stats",
+        "sum,min,max,mean,median,p90,p95",
+    ];
+    let first = module_report(&db, &module_config("lcm.toml"), &args);
+    let second = module_report(&db, &module_config("lcm.toml"), &args);
+    assert_eq!(first.stdout, second.stdout);
+}
+
+/// 契約: ADR-040。モジュールの指定の誤りは、どの指標でも`invalid_config`（終了10）。1つのファイルが
+/// 2つのモジュールに当たる、`[[modules]]`がない、`id`・`paths`の誤り・未知のキー。`--group-by module`には
+/// `--config`が要り、ほかの集計単位に`--config`は付けられない（`invalid_report_option`）。
+#[test]
+fn a_wrong_module_configuration_is_invalid_config() {
+    let tree = Fixture::new();
+    let db = module_database(&tree);
+    let overlap = module_config("overlap.toml");
+    let out = module_report(&db, &overlap, &["--metric", "LOC"]);
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "invalid_config");
+    assert_eq!(
+        envelope["error"]["details"],
+        json!({"path": overlap, "key": "modules"})
+    );
+    let message = envelope["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("src/boot/start.c")
+            && message.contains("`hal`")
+            && message.contains("`boot`"),
+        "{message}"
+    );
+    assert_eq!(envelope["result"], Value::Null);
+
+    // (the file, the key of the error); the file has no gate or analysis keys.
+    let cases: [(&str, &str); 7] = [
+        ("[analysis]\nrequire_complete = false\n", "modules"),
+        ("[[modules]]\npaths = [\"a/**\"]\n", "modules[0].id"),
+        (
+            "[[modules]]\nid = \"\"\npaths = [\"a/**\"]\n",
+            "modules[0].id",
+        ),
+        ("[[modules]]\nid = \"m\"\n", "modules[0].paths"),
+        ("[[modules]]\nid = \"m\"\npaths = []\n", "modules[0].paths"),
+        (
+            "[[modules]]\nid = \"m\"\npaths = [\"a/[x]\"]\n",
+            "modules[0].paths[0]",
+        ),
+        (
+            "[[modules]]\nid = \"m\"\npaths = [\"a/**\"]\nname = \"m\"\n",
+            "modules[0].name",
+        ),
+    ];
+    for (text, key) in cases {
+        let config = tree.write("bad.toml", text.as_bytes());
+        let out = module_report(&db, config.to_str().unwrap(), &["--metric", "LOC"]);
+        assert_eq!(out.status.code(), Some(10), "{text:?}: {out:?}");
+        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(envelope["error"]["code"], "invalid_config", "{text:?}");
+        assert_eq!(envelope["error"]["details"]["key"], key, "{text:?}");
+    }
+    let twice = tree.write(
+        "twice.toml",
+        b"[[modules]]\nid = \"m\"\npaths = [\"a/**\"]\n[[modules]]\nid = \"m\"\npaths = [\"b/**\"]\n",
+    );
+    let out = module_report(&db, twice.to_str().unwrap(), &["--metric", "LOC"]);
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["error"]["details"]["key"], "modules[1].id");
+}
+
+/// 契約: ADR-040。`--format csv`でも、モジュールの行は`group_module`が入り`group_path`は空、
+/// 警告は stderr の1行でCSVには入れない。比率の列（`evidence_*_sum`・`stats_ratio`）は、比率の指標が
+/// ないとき空。
+#[test]
+fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
+    let tree = Fixture::new();
+    let db = module_database(&tree);
+    let out = module_report(
+        &db,
+        &module_config("lcm.toml"),
+        &[
+            "--metric",
+            "S_COMPLEXITY",
+            "--stats",
+            "sum,median",
+            "--format",
+            "csv",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr.clone()).unwrap(),
+        "lcm: warning: 2 files belong to no module and are in no group; the first is \
+         src/misc/util.c\n"
+    );
+    let header = "availability,evidence_denominator_sum,evidence_excluded_count,\
+        evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
+        evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
+        group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
+        group_scope,metric_id,stats_entity_count,stats_median,stats_sum,unavailable_reason";
+    // 21 fields per row, in the order of the header.
+    let line = |fields: [&str; 21]| fields.join(",");
+    let expected = [
+        header.to_owned(),
+        line([
+            "available",
+            "",
+            "0",
+            "1",
+            "0",
+            "",
+            "0",
+            "",
+            "module",
+            "",
+            "",
+            "",
+            "",
+            "boot",
+            "",
+            "S",
+            "S_COMPLEXITY",
+            "1",
+            "2",
+            "2",
+            "",
+        ]),
+        line([
+            "available",
+            "",
+            "0",
+            "3",
+            "0",
+            "",
+            "0",
+            "",
+            "module",
+            "",
+            "",
+            "",
+            "",
+            "hal",
+            "",
+            "S",
+            "S_COMPLEXITY",
+            "3",
+            "2",
+            "6",
+            "",
+        ]),
+    ]
+    .join("\r\n")
+        + "\r\n";
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
+/// 契約: ADR-040、集計仕様 §12。`median`・`p90`・`p95`は最近順位の値。関数の値 lib = [1, 4, 9]
+/// （n=3: 順位2、3、3）、deep = [2]、全体 [1, 2, 4, 9]（n=4: 順位2、4、4）。
+#[test]
+fn percentiles_are_nearest_rank_values() {
+    let tree = Fixture::new();
+    tree.write("root/lib/one.c", function("one", 0).as_bytes()); // S = 1
+    tree.write("root/lib/four.c", function("four", 3).as_bytes()); // S = 4
+    tree.write("root/lib/nine.c", function("nine", 8).as_bytes()); // S = 9
+    tree.write("root/a/deep.c", function("deep", 1).as_bytes()); // S = 2
+    let root = tree.0.join("root");
+    let db = tree.0.join("p.sqlite");
+    analyze(
+        &root,
+        &db,
+        &["lib/one.c", "lib/four.c", "lib/nine.c", "a/deep.c"],
+    );
+    let result = report(
+        &db,
+        &[
+            "--group-by",
+            "directory",
+            "--metric",
+            "S_COMPLEXITY",
+            "--stats",
+            "median,p90,p95",
+        ],
+    );
+    let by_path: Vec<_> = rows(&result, "S_COMPLEXITY")
+        .iter()
+        .map(|row| {
+            (
+                row["group"]["path"].as_str().unwrap().to_owned(),
+                row["stats"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        by_path,
+        [
+            (
+                ".".to_owned(),
+                json!({"entity_count": 4, "median": 2, "p90": 9, "p95": 9})
+            ),
+            (
+                "a".to_owned(),
+                json!({"entity_count": 1, "median": 2, "p90": 2, "p95": 2})
+            ),
+            (
+                "lib".to_owned(),
+                json!({"entity_count": 3, "median": 4, "p90": 9, "p95": 9})
+            ),
+        ]
+    );
+    // A function group is one value: every percentile of it is the value.
+    let function_rows = report(
+        &db,
+        &[
+            "--group-by",
+            "function",
+            "--metric",
+            "S_COMPLEXITY",
+            "--stats",
+            "p95",
+        ],
+    );
+    let values: Vec<_> = rows(&function_rows, "S_COMPLEXITY")
+        .iter()
+        .map(|row| row["stats"]["p95"].clone())
+        .collect();
+    assert_eq!(values, [json!(2), json!(4), json!(9), json!(1)]);
+}
+
+/// 契約: ADR-040、集計仕様 §4.3・§12。比率の指標は`sum(分子)/sum(分母)`で、子の比率の平均ではない。
+/// `tests/fixtures/c/source_metrics/README.md`の`PP_DIRECTIVE_DENSITY`: arms.c 3/15、
+/// control.c 0/31、zero_functions.c 2/4、comment_only.c は分母0（not_applicable）。全体は
+/// (3+0+2)/(15+31+4) = 5/50 = 0.1（比率の平均は(0.2+0+0.5)/3 = 0.2333…で採らない）。
+/// `--stats`の指定にかかわらず`ratio`だけを出し、`evidence`に分子・分母の和を加える。
+#[test]
+fn a_ratio_group_is_recomputed_from_the_sums_not_averaged() {
+    let tree = Fixture::new();
+    let db = tree.0.join("r.sqlite");
+    analyze(
+        &fixture_dir("source_metrics"),
+        &db,
+        &["arms.c", "comment_only.c", "control.c", "zero_functions.c"],
+    );
+    let result = report(
+        &db,
+        &[
+            "--group-by",
+            "repository",
+            "--metric",
+            "PP_DIRECTIVE_DENSITY",
+            "--stats",
+            "sum,max",
+        ],
+    );
+    let all = &result["result"]["rows"][0];
+    assert_eq!(all["stats"], json!({"entity_count": 3, "ratio": 0.1}));
+    assert_eq!(all["availability"], "available");
+    assert_eq!(
+        all["evidence"],
+        json!({
+            "measured_count": 3, "unknown_count": 0, "not_available_count": 0,
+            "excluded_count": 1, "numerator_sum": 5, "denominator_sum": 50
+        })
+    );
+    // Per file: the ratio of one value is the value; a zero denominator is no ratio,
+    // not 0 (the file is out of the set, so the group is empty).
+    let files = report(
+        &db,
+        &["--group-by", "file", "--metric", "PP_DIRECTIVE_DENSITY"],
+    );
+    let per_file: Vec<_> = rows(&files, "PP_DIRECTIVE_DENSITY")
+        .iter()
+        .map(|row| {
+            (
+                row["group"]["path"].as_str().unwrap().to_owned(),
+                row["stats"]["ratio"].clone(),
+                row["availability"].as_str().unwrap().to_owned(),
+                row["evidence"]["numerator_sum"].clone(),
+                row["evidence"]["denominator_sum"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        per_file,
+        [
+            (
+                "arms.c".to_owned(),
+                json!(0.2),
+                "available".to_owned(),
+                json!(3),
+                json!(15)
+            ),
+            (
+                "comment_only.c".to_owned(),
+                Value::Null,
+                "not_applicable".to_owned(),
+                json!(0),
+                json!(0)
+            ),
+            (
+                "control.c".to_owned(),
+                json!(0.0),
+                "available".to_owned(),
+                json!(0),
+                json!(31)
+            ),
+            (
+                "zero_functions.c".to_owned(),
+                json!(0.5),
+                "available".to_owned(),
+                json!(2),
+                json!(4)
+            ),
+        ]
+    );
+    // A metric that is not a ratio has no sums in its evidence.
+    let plain = report(
+        &db,
+        &["--group-by", "repository", "--metric", "FUNCTION_COUNT"],
+    );
+    assert!(
+        rows(&plain, "FUNCTION_COUNT")[0]["evidence"]
+            .get("numerator_sum")
+            .is_none()
+    );
+
+    // CSV: `stats_ratio` and the two sums are columns; the sums are empty for other metrics.
+    let csv = report_csv(
+        &db,
+        &[
+            "--group-by",
+            "repository",
+            "--metric",
+            "PP_DIRECTIVE_DENSITY,FUNCTION_COUNT",
+            "--stats",
+            "sum",
+        ],
+    );
+    let table = csv_table::parse(&csv.stdout);
+    assert_eq!(table.column("stats_ratio"), ["0.1", ""]);
+    assert_eq!(table.column("stats_sum"), ["", "5"]);
+    assert_eq!(table.column("evidence_numerator_sum"), ["5", ""]);
+    assert_eq!(table.column("evidence_denominator_sum"), ["50", ""]);
 }

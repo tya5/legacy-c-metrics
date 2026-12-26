@@ -72,6 +72,8 @@ top_n
 
 `mean`は対象件数と一緒に返す。空集合の平均は0ではなく`null`とする。
 
+`median`・`p90`・`p95`は昇順に並べた対象集合の最近順位の値（ADR-040）。`count_above_threshold`と`top_n`は作らない（ゲートと`--group-by function`の並べ替えで足りる）。
+
 ### 4.3 比率・密度
 
 比率を子要素比率の単純平均で集約しない。
@@ -205,7 +207,7 @@ paths = ["src/boot/**"]
 }
 ```
 
-G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`macro`/`file`/`directory`/`repository`。moduleはG2。`macro`はADR-031）だけを書く。
+G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`macro`/`file`/`directory`/`repository`。`module`はADR-040（`--config`の`[[modules]]`）。`macro`はADR-031）だけを書く。
 
 ## 10. 増分差分との統合
 
