@@ -85,7 +85,11 @@ bool ordinaryChildren(const Stmt &s) {
                    GCCAsmStmt, MSAsmStmt, AddrLabelExpr,
                    // ADR-020: attributes have no point; the attributed
                    // statement is the only child.
-                   AttributedStmt>(&s);
+                   AttributedStmt,
+                   // ADR-019 (Issue #76): the compound statement inside is
+                   // evaluated like any statement; the expression itself
+                   // is no point.
+                   StmtExpr>(&s);
 }
 
 // A builtin call whose arguments Clang never evaluates (__builtin_constant_p,
@@ -282,7 +286,7 @@ private:
       } else if (const auto *arg = llvm::dyn_cast<VAArgExpr>(stmt)) {
         inspectType(arg->getWrittenTypeInfo(), arg->getBuiltinLoc(),
                     TypeUse::OptionalSizeofOperand, pending);
-      } else if (!ordinaryChildren(*stmt) && !llvm::isa<StmtExpr>(stmt)) {
+      } else if (!ordinaryChildren(*stmt)) {
         // Unhandled forms may carry TypeLocs outside their expression children.
         note(EvaluationUncertainty::UnsupportedExpression, stmt->getBeginLoc());
         continue;

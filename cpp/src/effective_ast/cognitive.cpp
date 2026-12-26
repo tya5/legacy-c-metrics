@@ -90,6 +90,12 @@ int64_t cognitiveComplexity(const FunctionDecl &fn) {
         visit(binary.getLHS(), depth, true);
         continue;
       }
+      if (const auto *inner = llvm::dyn_cast<StmtExpr>(&stmt)) {
+        // ADR-019: the statements inside are a small body of the statement
+        // that holds the expression, one level deeper.
+        visit(inner->getSubStmt(), depth + 1, false);
+        continue;
+      }
       visitChildren(stmt, depth, true);
       continue;
     }
