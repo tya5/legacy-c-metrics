@@ -52,8 +52,13 @@ case "${RUNNER_OS:-$(uname -s)}" in
     if readelf -d "$lcm" | grep -qE '\((RPATH|RUNPATH)\)'; then
       reject "has an rpath"
     fi
-    echo "newest glibc symbol version (the oldest glibc that runs it):" \
-      "$(objdump -T "$lcm" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+    # The oldest glibc the release supports (ADR-037): no newer symbol
+    # version may be needed.
+    newest=$(objdump -T "$lcm" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
+    echo "newest glibc symbol version (the oldest glibc that runs it): $newest"
+    if [ "$(printf '%s\n' "$newest" 2.28 | sort -V | tail -1)" != 2.28 ]; then
+      reject "needs glibc $newest, newer than 2.28"
+    fi
     ;;
   Windows)
     dumpbin -nologo -dependents "$lcm"

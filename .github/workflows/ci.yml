@@ -121,18 +121,29 @@ jobs:
   release:
     name: release ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    # Linux builds LLVM and `lcm` with glibc 2.28, the oldest the release
+    # supports (ADR-037): the manylinux_2_28 image (AlmaLinux 8, gcc-toolset).
+    # As the runner's user, like every other host: the tests of unreadable
+    # files cannot fail for root.
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          # GCC 13: LLVM 18.1.8 does not compile with GCC 15 (ubuntu-latest is
-          # 26.04). Its glibc is the oldest the release `lcm` needs.
-          - ubuntu-24.04
-          - windows-latest
-          - macos-15-intel
-          - macos-15
+        include:
+          - os: ubuntu-latest
+            container:
+              image: quay.io/pypa/manylinux_2_28_x86_64:2026.12.26-1
+              options: --user 1001
+          - os: windows-latest
+          - os: macos-15-intel
+          - os: macos-15
     steps:
       - uses: actions/checkout@v5
+      - name: Set up the container
+        if: matrix.container
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - name: Install CMake and Ninja
@@ -172,7 +183,7 @@ jobs:
         shell: bash
         run: |
           tools="$MAMBA_ROOT_PREFIX/envs/lcm-build"
-          llvm="$RUNNER_TEMP/release-llvm"
+          llvm="$GITHUB_WORKSPACE/.release-llvm"
           if [ "$RUNNER_OS" = "Windows" ]; then
             tools="$(cygpath -m "$tools")/Library"
             llvm="$(cygpath -m "$llvm")"
@@ -183,8 +194,10 @@ jobs:
         id: llvm
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/release-llvm
-          key: release-llvm-${{ matrix.os }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tests/ci/build-release-llvm.sh') }}
+          # Relative to the workspace: in a container, the runner.temp and
+          # github.workspace expressions name the host's paths.
+          path: .release-llvm
+          key: release-llvm-${{ matrix.os }}-${{ matrix.container.image }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('tests/ci/build-release-llvm.sh') }}
       - name: Build the release LLVM
         if: steps.llvm.outputs.cache-hit != 'true'
         shell: bash
@@ -193,7 +206,7 @@ jobs:
         if: steps.llvm.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/release-llvm
+          path: .release-llvm
           key: ${{ steps.llvm.outputs.cache-primary-key }}
       - name: Test the release build
         run: cargo test --release --workspace --locked
