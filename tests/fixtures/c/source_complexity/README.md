@@ -20,9 +20,17 @@ are for unexpanded GNU C17 tokens, not compiled configurations.
   The two `same` records have distinct ranges and condition paths and values
   **1**, **2** respectively.
 - `unknown.c`: the shared `while` is either a standalone loop or the do tail;
-  the `case` has no provable switch on some independently scanned paths; the
-  shared `&&` is binary or a GNU label address. All three are unknown even
-  though #12 establishes each function's range. Typedef-name declarations
+  the shared `&&` is binary or a GNU label address. Both are unknown even
+  though #12 establishes each function's range. `varying_case` (lines 9–19)
+  is **3** (ADR-018): the `case` of line 16 is in a `switch` only when `A` is
+  taken at line 10. The combination (not `A` at line 10, `A` at line 15) has a
+  `case` in the body of the `if`, outside any `switch`; no translation unit
+  reads it, so it is not a state of the range and is dropped. The three that
+  remain (`switch` with the `case`, `switch` without it, `if`) enter every
+  arm, so every arm is counted once: `if` (line 13) and `case` (line 16) → S
+  **3**, one return, nesting 1, three statements (`switch`, `if`, `return;`).
+  The shared `while` of `varying_while` stays unknown: with and without the
+  `do` both are combinations that exist. Typedef-name declarations
   and complex declarators are opaque runs (ADR-018) and give **2**
   (`typedef_decl`, `complex_declarator`); typedef casts, statement
   expressions and an incomplete `do` are still unknown; `kept` remains **1**. The first function spans

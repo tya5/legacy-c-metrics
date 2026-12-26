@@ -180,12 +180,12 @@ fn cases() -> Vec<Case> {
             ],
             density: (NotApplicable, 0, 0),
         },
-        // README: unknown propagation; FUNCTION_LOC 7, 11, 9, 1 x 6.
+        // README: unknown propagation; the unknown functions have FUNCTION_LOC 7, 9, 1, 1, 1; varying_case is S 3.
         Case {
             path: "source_complexity/unknown.c",
             functions: vec![
                 ("varying_while", unknown_function(7, 1)),
-                ("varying_case", unknown_function(11, 1)),
+                ("varying_case", known([11, 3, 2, 0, 0, 1, 1, 1])),
                 ("varying_and", unknown_function(9, 1)),
                 ("typedef_decl", known([1, 2, 0, 0, 1, 0, 0, 1])),
                 ("typedef_cast", unknown_function(1, 0)),

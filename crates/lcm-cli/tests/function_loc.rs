@@ -668,7 +668,12 @@ fn pairs_that_cut_a_group_count_the_arms_they_pass_through() {
 /// `#define` in a body is not structure.
 #[test]
 fn combinations_of_arms_that_cannot_exist_do_not_make_s_unproven() {
-    let envelope = analyze(&["arms_closed.c", "arms_chain.c", "body_defines.c"]);
+    let envelope = analyze(&[
+        "arms_closed.c",
+        "arms_chain.c",
+        "body_defines.c",
+        "macro_blocks.c",
+    ]);
     assert_eq!(envelope["status"], "complete");
     let rows: Vec<_> = envelope["result"]["files"]
         .as_array()
@@ -701,6 +706,28 @@ fn combinations_of_arms_that_cannot_exist_do_not_make_s_unproven() {
             row("closed_by_arms", 2, 2, 1, 4),
             row("chain", 2, 3, 1, 4),
             row("defines", 1, 1, 0, 3),
+            row("each", 3, 3, 1, 5),
+            row("other", 1, 1, 0, 3),
+            row("nested", 3, 2, 2, 4),
         ]
     );
+}
+
+/// ADR-018: dropping the combinations that cannot exist never drops an arm. An
+/// arm whose every combination was dropped is not counted, so S is unproven;
+/// the function's range and LOC stay.
+#[test]
+fn an_arm_that_no_remaining_combination_reads_makes_s_unproven() {
+    let envelope = analyze(&["arms_unread.c"]);
+    assert_eq!(envelope["status"], "partial");
+    let function = &functions(&envelope["result"]["files"][0])[0];
+    assert_eq!(function["name"], "unread");
+    assert_eq!(
+        function["source_range"],
+        json!({"start": [1, 1], "end": [13, 1]})
+    );
+    assert_eq!(function_metric(function, "FUNCTION_LOC")["value"], 13);
+    let s = function_metric(function, "S_COMPLEXITY");
+    assert_eq!(s["availability"], "unknown");
+    assert_eq!(s["unavailable_reason"], "unproven_source_structure");
 }

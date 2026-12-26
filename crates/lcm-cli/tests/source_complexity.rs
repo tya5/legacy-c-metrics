@@ -76,11 +76,13 @@ fn unproven_source_is_partial_without_erasing_independent_values() {
     let functions = affected["functions"].as_array().unwrap();
     assert_eq!(functions.len(), 9);
     let warnings = envelope["diagnostics"].as_array().unwrap();
-    assert_eq!(warnings.len(), 6);
+    assert_eq!(warnings.len(), 5);
     let mut warned = 0;
     for (i, (name, start, end, at)) in [
         ("varying_while", [1, 1], [7, 1], Some([6, 5])),
-        ("varying_case", [9, 1], [19, 1], Some([16, 9])),
+        // ADR-018: `case` outside a `switch` is a combination of arms that
+        // cannot exist, so S is the two arms read together (README).
+        ("varying_case", [9, 1], [19, 1], None),
         ("varying_and", [21, 1], [29, 1], Some([27, 5])),
         // ADR-018: a typedef-name declaration is an opaque run.
         ("typedef_decl", [31, 1], [31, 42], None),
@@ -104,7 +106,11 @@ fn unproven_source_is_partial_without_erasing_independent_values() {
             "available"
         );
         let Some(at) = at else {
-            assert_s(function, json!(2), None);
+            assert_s(
+                function,
+                json!(if name == "varying_case" { 3 } else { 2 }),
+                None,
+            );
             continue;
         };
         assert_s(function, Value::Null, Some("unproven_source_structure"));

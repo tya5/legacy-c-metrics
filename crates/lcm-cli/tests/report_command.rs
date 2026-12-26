@@ -336,7 +336,7 @@ fn e_and_d_split_by_profile_and_s_is_not_duplicated() {
 /// 0ではなくnull（not_applicable）。
 #[test]
 fn unknown_makes_a_group_unavailable_and_an_empty_set_is_null() {
-    // tests/fixtures/c/source_complexity/README.md: unknown.c has nine functions, six
+    // tests/fixtures/c/source_complexity/README.md: unknown.c has nine functions, five
     // of which cannot be proven (S unknown); choices.c's `update` is S = 4.
     let tree = Fixture::new();
     let root = fixture_dir("source_complexity");
@@ -354,7 +354,7 @@ fn unknown_makes_a_group_unavailable_and_an_empty_set_is_null() {
     }
     assert_eq!(
         dot["evidence"],
-        json!({"measured_count": 4, "unknown_count": 6, "not_available_count": 0, "excluded_count": 0})
+        json!({"measured_count": 5, "unknown_count": 5, "not_available_count": 0, "excluded_count": 0})
     );
 
     // arms.c with TARGET_A: the second `pick` is in the skipped arm (not_applicable).

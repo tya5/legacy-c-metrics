@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <iterator>
 #include <utility>
 
 namespace lcm {
@@ -30,8 +31,7 @@ enum class Role {
   Or,
   Return,
   DoTail,
-  LabelAddress,
-  UnownedLabel
+  LabelAddress
 };
 
 // ADR-018: only control structure is proven. Every other statement is an
@@ -42,6 +42,9 @@ enum class Kind {
   // A control structure's body is a persistent frame so that the nesting
   // depth is a pure function of the frame stack (dedup then stays exact).
   MaybeElse,
+  // The block after `NAME(args)`: a compound statement that no `if` owns,
+  // but a following `else` still attaches to it. It adds no nesting.
+  MacroBlock,
   ElseBody,
   LoopBody,
   SwitchBody,
@@ -93,6 +96,11 @@ enum class ForInit : uint8_t {
   Done
 };
 
+// A statement that starts with a name and a balanced `( ... )`. A `{` right
+// after it is a block that follows a macro call (ADR-018): nothing but a
+// macro can be written that way.
+enum class Head : uint8_t { None, Name, Open, Closed };
+
 struct Frame {
   Kind kind;
   End end = End::Semi;
@@ -103,21 +111,38 @@ struct Frame {
   bool flag = false;
   bool typeSeen = false;
   ForInit forInit = ForInit::Done;
+  // Statement-level Run only: how much of `NAME ( ... )` has been seen.
+  Head head = Head::None;
 
   bool operator==(const Frame &b) const {
     return kind == b.kind && end == b.end && expect == b.expect &&
            questions == b.questions && flag == b.flag &&
-           typeSeen == b.typeSeen && forInit == b.forInit;
+           typeSeen == b.typeSeen && forInit == b.forInit && head == b.head;
   }
 };
 
-using State = std::vector<Frame>;
+// The `#if` arms (numbered in reading order) that this combination of arms
+// has entered. Equal states are merged, so a merged state has entered the
+// arms of all of them.
+struct State : std::vector<Frame> {
+  using std::vector<Frame>::vector;
+  std::vector<uint32_t> arms;
+
+  void enter(uint32_t arm) { arms.push_back(arm); }
+  void join(const State &other) {
+    std::vector<uint32_t> all;
+    std::set_union(arms.begin(), arms.end(), other.arms.begin(),
+                   other.arms.end(), std::back_inserter(all));
+    arms = std::move(all);
+  }
+};
 using States = std::vector<State>;
 
 struct Choice {
   States entry;
   States exits;
   bool hasElse = false;
+  uint32_t arm = 0;
 };
 
 bool typeWord(llvm::StringRef word) {
@@ -201,6 +226,8 @@ public:
         i += pp->tokens.size();
         continue;
       }
+      for (const auto &choice : choices)
+        armHasTokens[choice.arm] = true;
       std::optional<Role> agreed;
       bool statementAnywhere = false;
       bool unproven = false;
@@ -250,6 +277,7 @@ public:
       for (size_t j = 0; j < active.size(); ++j) {
         for (size_t k = j + 1; k < active.size();) {
           if (active[j] == active[k]) {
+            active[j].join(active[k]);
             held -= slots(active[k]);
             active.erase(active.begin() + k);
           } else {
@@ -268,6 +296,18 @@ public:
                  active.end());
     if (!choices.empty() || active.empty())
       return failed();
+    // Dropping combinations must not drop arms: an arm that no remaining
+    // combination entered was not read, and a value would not count it
+    // (ADR-001, ADR-018).
+    std::vector<bool> entered(armHasTokens.size(), false);
+    for (const auto &state : active)
+      for (const auto arm : state.arms)
+        entered[arm] = true;
+    for (size_t arm = 0; arm < entered.size(); ++arm)
+      if (armHasTokens[arm] && !entered[arm]) {
+        failure = ComplexityFailureKind::UnprovenSyntax;
+        return failed();
+      }
     BranchComplexity result;
     result.value = 1 + counts.branches + counts.loops + counts.conditions;
     result.branches = counts.branches;
@@ -395,7 +435,9 @@ private:
 
   bool merge(States &dest, States &src) {
     for (auto &state : src) {
-      if (std::find(dest.begin(), dest.end(), state) != dest.end()) {
+      if (const auto same = std::find(dest.begin(), dest.end(), state);
+          same != dest.end()) {
+        same->join(state);
         held -= slots(state);
       } else {
         if (dest.size() == kStateLimit)
@@ -407,6 +449,14 @@ private:
     return true;
   }
 
+  // The states that read the arm that starts here have entered it.
+  void enterArm(Choice &choice) {
+    choice.arm = static_cast<uint32_t>(armHasTokens.size());
+    armHasTokens.push_back(false);
+    for (auto &state : active)
+      state.enter(choice.arm);
+  }
+
   bool directive(DirectiveKind kind) {
     switch (kind) {
     case DirectiveKind::If:
@@ -415,7 +465,10 @@ private:
       if (!reserve(1))
         return false;
       choices.emplace_back();
-      return copy(choices.back().entry, active);
+      if (!copy(choices.back().entry, active))
+        return false;
+      enterArm(choices.back());
+      return true;
     case DirectiveKind::Elif:
     case DirectiveKind::ElifDefined:
     case DirectiveKind::Else:
@@ -429,7 +482,10 @@ private:
         return false;
       if (kind != DirectiveKind::Endif) {
         choice.hasElse = kind == DirectiveKind::Else;
-        return copy(active, choice.entry);
+        if (!copy(active, choice.entry))
+          return false;
+        enterArm(choice);
+        return true;
       }
       if (!choice.hasElse) {
         if (!merge(choice.exits, choice.entry))
@@ -469,6 +525,7 @@ private:
   SourceRange current{};
   ComplexityFailureKind failure = ComplexityFailureKind::UnprovenSyntax;
   bool deadState = false;
+  std::vector<bool> armHasTokens;
 };
 
 bool Scanner::step(State &state, const SourceToken &token, Role &role,
@@ -534,10 +591,8 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
                                                   : End::Condition});
       }
       if (word == "case" || word == "default") {
-        if (!hasSwitch(state)) {
-          role = Role::UnownedLabel;
-          return false;
-        }
+        if (!hasSwitch(state))
+          return deadEnd(); // no `switch` to own the label
         if (word == "case") {
           role = Role::Case;
           frame = {Kind::Run, End::Case};
@@ -563,6 +618,8 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
         return true;
       }
       frame = {Kind::Run, End::Semi, Expect::Value};
+      if (kind == tok::l_paren)
+        frame.head = Head::Name;
       continue;
     case Kind::OpenHeader:
       if (kind != tok::l_paren)
@@ -573,6 +630,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
         frame.forInit = ForInit::Start;
       return true;
     case Kind::MaybeElse:
+    case Kind::MacroBlock:
       if (word == "else") {
         frame = {Kind::ElseBody};
         return push(state, {Kind::Statement});
@@ -614,6 +672,14 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
             state[state.size() - 2].kind == Kind::Block) {
           // The last statement of a block may lack its `;` (a macro call).
           pop(state);
+          continue;
+        }
+        if (kind == tok::l_brace && frame.head == Head::Closed) {
+          // `NAME(args) { ... }`: the macro is opaque, the block is a
+          // compound statement whose structure is counted.
+          frame = {Kind::MacroBlock};
+          if (!push(state, {Kind::Statement}))
+            return false;
           continue;
         }
         break;
@@ -701,6 +767,11 @@ bool Scanner::opaque(State &state, const SourceToken &token, Role &role) {
   const bool group = frame.kind == Kind::Group;
   const bool done = operandDone(frame.expect);
 
+  if (!group && frame.head != Head::None)
+    frame.head = frame.head == Head::Name && kind == tok::l_paren
+                     ? Head::Open
+                     : Head::None;
+
   if (group && kind == closerOf(frame.end)) {
     Expect result = Expect::Value;
     if (frame.end == End::Paren) {
@@ -711,6 +782,8 @@ bool Scanner::opaque(State &state, const SourceToken &token, Role &role) {
     }
     pop(state);
     state.back().expect = result;
+    if (state.back().head == Head::Open)
+      state.back().head = Head::Closed;
     return true;
   }
   if (kind == tok::r_paren || kind == tok::r_square || kind == tok::r_brace)

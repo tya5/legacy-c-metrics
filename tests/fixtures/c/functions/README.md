@@ -252,3 +252,30 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   `defines` [1,1]–[10,1] (LOC 10): the two
   `#define`s are not structure; S 1, one return, no nesting, three statements
   (`x += STEP;`, `x += STEP2;`, `return x;`).
+
+- `arms_unread.c` `unread` [1,1]–[13,1] (LOC 13; ADR-018): the `if` of line 4
+  has a macro as its header (`unlikely(x)` without parentheses around the
+  condition), so in the arm of lines 3–7 no combination can continue at line 4
+  and all of its states are dropped; the `#else` arm of lines 8–10 alone would
+  give S 2. The arm of lines 4–6 would not be counted, so S is unproven (the
+  function's range and LOC stay). Dropping combinations never drops an arm:
+  every arm that has tokens must be entered by a combination that is left.
+  Every other fixture of this file that drops combinations
+  (`arms_closed.c`, `arms_chain.c`, `pairs_do_while.c` `guarded`,
+  `pairs_elif_blocks.c` `pick`, `cut_groups.c` `unmatched`) keeps each arm in
+  a combination that is left, so they are proven.
+
+- `macro_blocks.c` (ADR-018; three functions): a statement `NAME(args)` followed
+  by `{` is a macro call and a compound statement: the macro is opaque and not
+  a point, no nesting is added, and a following `else` attaches to the block.
+  `each` [1,1]–[12,1] (LOC 12): the block of lines 3–7 holds an `if` and a
+  return; then another `if` with a return and `return 0;`. S 3 (two `if`s),
+  three returns, nesting 1 (the macro adds none), five statements (the two
+  `if`s and three returns). `other` [14,1]–[22,1] (LOC 9): `CHECKED(x) { … }
+  else { … }`: the `else` is not a point and the macro is not one either: S 1,
+  one return, no nesting, three statements (`x = 1;`, `x = 2;`, `return x;`).
+  `nested` [24,1]–[34,1] (LOC 11): an `if` that holds a macro block that holds
+  an `if`: S 3, two returns, nesting 2 (the inner `if` is in the outer `if`;
+  the macro adds none), four statements (two `if`s, two returns). The
+  textual S can be lower and NESTING_DEPTH can be smaller than E's, because
+  the macro may hide a loop (ADR-018).
