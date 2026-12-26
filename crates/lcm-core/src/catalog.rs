@@ -76,8 +76,6 @@ pub enum CatalogStatus {
 }
 
 /// カタログの1メトリクス。
-///
-/// `build_profile_required` はデータファイルに持たず、`scopes` から導出する。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MetricSpec {
@@ -95,8 +93,10 @@ pub struct MetricSpec {
     /// これに含まれるものだけである。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity_kinds: Option<Vec<EntityKind>>,
-    #[serde(skip_deserializing)]
-    pub build_profile_required: bool,
+    /// その指標の値を測るのに、ビルド構成が要るか（「値が`build_profile_id`を持つ」ではない:
+    /// 構成横断の統計はIDを持たないがtrue）。実装済みの指標だけが持つ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_profile_required: Option<bool>,
 }
 
 /// `lcm catalog` の出力、およびデータファイルと同形のカタログ全体。
@@ -113,14 +113,6 @@ pub struct Catalog {
 pub fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        let mut catalog: Catalog =
-            serde_json::from_str(CATALOG_JSON).expect("embedded catalog.json must be valid");
-        for metric in &mut catalog.metrics {
-            metric.build_profile_required = metric
-                .scopes
-                .iter()
-                .any(|scope| matches!(scope, Scope::E | Scope::D));
-        }
-        catalog
+        serde_json::from_str(CATALOG_JSON).expect("embedded catalog.json must be valid")
     })
 }

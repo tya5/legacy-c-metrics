@@ -1,6 +1,6 @@
-//! The `entity_kinds` of the catalog (metric-catalog §1) are proven by the fixtures:
-//! analyzing every fixture project produces exactly the (metric, entity) pairs the
-//! catalog declares for its implemented metrics.
+//! What the catalog claims about its implemented metrics (metric-catalog §1) is
+//! proven by analyzing every fixture project: `entity_kinds`, `scopes` and
+//! `build_profile_required` agree with the values the analyses produce.
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
@@ -8,8 +8,10 @@ mod capture_fixture;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use capture_fixture::Fixture;
+use lcm_core::{AggregationClass, CatalogStatus};
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {
@@ -43,26 +45,142 @@ fn sources(root: &Path, dir: &Path, found: &mut Vec<String>) {
     }
 }
 
-/// The (metric, entity kind) of every value of every file, function and macro
-/// definition of an analysis.
-fn pairs_of(snapshot: &Value, found: &mut BTreeSet<(String, String)>) {
-    let mut add = |values: &Value| {
-        for value in values.as_array().unwrap() {
-            found.insert((
-                value["metric_id"].as_str().unwrap().to_owned(),
-                value["entity_kind"].as_str().unwrap().to_owned(),
-            ));
-        }
-    };
+/// Every value of every file, function and macro definition of an analysis.
+fn values_of(snapshot: &Value) -> Vec<&Value> {
+    let mut found = Vec::new();
     for file in snapshot["result"]["files"].as_array().unwrap() {
-        add(&file["values"]);
-        for function in file["functions"].as_array().unwrap() {
-            add(&function["values"]);
-        }
-        for definition in file["macros"].as_array().unwrap() {
-            add(&definition["values"]);
+        let entities = [file]
+            .into_iter()
+            .chain(file["functions"].as_array().unwrap())
+            .chain(file["macros"].as_array().unwrap());
+        for entity in entities {
+            found.extend(entity["values"].as_array().unwrap());
         }
     }
+    found
+}
+
+fn analyze(root: &Path, args: &[String]) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .args(["analyze", "--root", root.to_str().unwrap()])
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}: {out:?}", root.display());
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// The analyses of every fixture project, three ways.
+struct Analyses {
+    /// With one build profile that lists every file, and `--profile-stats`.
+    profile: Vec<Value>,
+    /// Without a build profile.
+    source_only: Vec<Value>,
+    /// With one build profile whose database lists none of the files.
+    unlisted: Vec<Value>,
+}
+
+fn analyses() -> &'static Analyses {
+    static ANALYSES: OnceLock<Analyses> = OnceLock::new();
+    ANALYSES.get_or_init(|| {
+        let tree = Fixture::new();
+        let mut analyses = Analyses {
+            profile: Vec::new(),
+            source_only: Vec::new(),
+            unlisted: Vec::new(),
+        };
+        let mut projects: Vec<_> = std::fs::read_dir(fixtures())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
+            .collect();
+        projects.sort();
+        for (index, project) in projects.iter().enumerate() {
+            let mut files = Vec::new();
+            sources(project, project, &mut files);
+            if files.is_empty() {
+                continue;
+            }
+            let paths: Vec<String> = files
+                .iter()
+                .map(|file| project.join(file).to_str().unwrap().to_owned())
+                .collect();
+            let database = |name: &str, listed: &[String]| {
+                let entries: Vec<Value> = listed
+                    .iter()
+                    .map(|file| {
+                        json!({
+                            "directory": project.to_str().unwrap(),
+                            "file": file,
+                            "arguments": ["clang", "-I.", "-Iinclude", "-c", file],
+                        })
+                    })
+                    .collect();
+                let path = tree.write(
+                    &format!("{index}/{name}/compile_commands.json"),
+                    serde_json::to_string(&entries).unwrap().as_bytes(),
+                );
+                vec![
+                    "--compile-commands".to_owned(),
+                    format!("p={}", path.display()),
+                ]
+            };
+            let mut args = database("all", &files);
+            args.push("--profile-stats".to_owned());
+            analyses.profile.push(analyze(project, &args));
+            analyses.source_only.push(analyze(project, &paths));
+            let mut args = database("none", &["unlisted.c".to_owned()]);
+            args.extend(paths);
+            analyses.unlisted.push(analyze(project, &args));
+        }
+        analyses
+    })
+}
+
+fn name<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_value(value)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap()
+}
+
+/// The (metric, `key`) pairs of the values of the analyses.
+fn pairs<'a>(
+    snapshots: impl IntoIterator<Item = &'a Value>,
+    key: &str,
+) -> BTreeSet<(String, String)> {
+    snapshots
+        .into_iter()
+        .flat_map(values_of)
+        .map(|value| {
+            (
+                text(value, "metric_id").to_owned(),
+                text(value, key).to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn assert_same_pairs(
+    found: &BTreeSet<(String, String)>,
+    declared: &BTreeSet<(String, String)>,
+    what: &str,
+) {
+    assert_eq!(
+        found.difference(declared).collect::<Vec<_>>(),
+        Vec::<&(String, String)>::new(),
+        "values of {what} the catalog does not declare"
+    );
+    assert_eq!(
+        declared.difference(found).collect::<Vec<_>>(),
+        Vec::<&(String, String)>::new(),
+        "declared {what} no fixture produces"
+    );
 }
 
 /// 契約: metric-catalog §1の`entity_kinds`。fixtureの各プロジェクトを一つのビルド構成で
@@ -71,62 +189,117 @@ fn pairs_of(snapshot: &Value, found: &mut BTreeSet<(String, String)>) {
 /// 宣言が多すぎる（どのfixtureも証明しない）。
 #[test]
 fn analyzed_pairs_are_the_declared_entity_kinds() {
-    let tree = Fixture::new();
-    let mut found = BTreeSet::new();
-    let mut projects: Vec<_> = std::fs::read_dir(fixtures())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.is_dir())
-        .collect();
-    projects.sort();
-    for (index, project) in projects.iter().enumerate() {
-        let mut files = Vec::new();
-        sources(project, project, &mut files);
-        if files.is_empty() {
-            continue;
-        }
-        let entries: Vec<Value> = files
-            .iter()
-            .map(|file| {
-                json!({
-                    "directory": project.to_str().unwrap(),
-                    "file": file,
-                    "arguments": ["clang", "-I.", "-Iinclude", "-c", file],
-                })
-            })
-            .collect();
-        let database = tree.write(
-            &format!("{index}/compile_commands.json"),
-            serde_json::to_string(&entries).unwrap().as_bytes(),
-        );
-        let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-            .args(["analyze", "--root", project.to_str().unwrap()])
-            .args(["--compile-commands", &format!("p={}", database.display())])
-            .arg("--profile-stats")
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(0), "{}: {out:?}", project.display());
-        pairs_of(&serde_json::from_slice(&out.stdout).unwrap(), &mut found);
-    }
-
-    let declared: BTreeSet<(String, String)> = lcm_core::catalog()
+    let declared = lcm_core::catalog()
         .metrics
         .iter()
         .flat_map(|metric| {
-            metric.entity_kinds.iter().flatten().map(|kind| {
-                let kind = serde_json::to_value(kind).unwrap();
-                (metric.id.clone(), kind.as_str().unwrap().to_owned())
-            })
+            metric
+                .entity_kinds
+                .iter()
+                .flatten()
+                .map(|kind| (metric.id.clone(), name(kind)))
         })
         .collect();
-    assert_eq!(
-        found.difference(&declared).collect::<Vec<_>>(),
-        Vec::<&(String, String)>::new(),
-        "values of an entity the catalog does not declare"
+    assert_same_pairs(
+        &pairs(&analyses().profile, "entity_kind"),
+        &declared,
+        "an entity",
     );
-    assert_eq!(
-        declared.difference(&found).collect::<Vec<_>>(),
-        Vec::<&(String, String)>::new(),
-        "declared entities no fixture produces"
+}
+
+/// 契約: metric-catalog §1の`scopes`（Issue #75）。実装済みのmetricに宣言したscopeは、
+/// fixtureの値のscopeと一致する。値を出さないscopeは宣言しない。
+#[test]
+fn analyzed_scopes_are_the_declared_scopes() {
+    let analyses = analyses();
+    let declared = lcm_core::catalog()
+        .metrics
+        .iter()
+        .filter(|metric| metric.catalog_status == CatalogStatus::Implemented)
+        .flat_map(|metric| {
+            metric
+                .scopes
+                .iter()
+                .map(|scope| (metric.id.clone(), name(scope)))
+        })
+        .collect();
+    let all = analyses.profile.iter().chain(&analyses.source_only);
+    assert_same_pairs(&pairs(all, "scope"), &declared, "a scope");
+}
+
+/// 契約: metric-catalog §1の`build_profile_required`（Issue #73）。「その指標の値を測るのに
+/// ビルド構成が要る」。trueなのは、構成ごとの値（`build_profile_id`つき）を持つmetricと、
+/// IDを持たないが構成がないと測れない構成横断の統計である。構成で測るscopeの値は、
+/// 構成を指定しない解析には出ない。どのdatabaseにもないファイルの構成ごとの値は
+/// `not_available/missing_build_profile`。
+#[test]
+fn build_profile_required_matches_the_values() {
+    let analyses = analyses();
+    let implemented = || {
+        lcm_core::catalog()
+            .metrics
+            .iter()
+            .filter(|metric| metric.catalog_status == CatalogStatus::Implemented)
+    };
+    let with_id: Vec<&Value> = analyses
+        .profile
+        .iter()
+        .flat_map(values_of)
+        .filter(|value| !value["build_profile_id"].is_null())
+        .collect();
+    let source_only: Vec<&Value> = analyses.source_only.iter().flat_map(values_of).collect();
+    assert!(
+        source_only.iter().all(|v| v["build_profile_id"].is_null()),
+        "a source-only analysis has no build profile"
     );
+
+    for metric in implemented() {
+        let id = metric.id.as_str();
+        let of_metric = |value: &&&Value| value["metric_id"] == id;
+        let measured: BTreeSet<&str> = with_id
+            .iter()
+            .filter(of_metric)
+            .map(|v| text(v, "scope"))
+            .collect();
+        let statistic = metric.aggregation_class == AggregationClass::ProfileStatistic;
+        assert_eq!(
+            metric.build_profile_required,
+            Some(statistic || !measured.is_empty()),
+            "{id}: build_profile_required"
+        );
+        let without_profile: BTreeSet<&str> = source_only
+            .iter()
+            .filter(of_metric)
+            .map(|v| text(v, "scope"))
+            .collect();
+        if statistic {
+            assert!(measured.is_empty(), "{id}: a statistic has no profile");
+            assert!(without_profile.is_empty(), "{id}: needs a profile");
+        }
+        assert!(
+            measured.is_disjoint(&without_profile),
+            "{id}: {without_profile:?} without a profile, {measured:?} with one"
+        );
+    }
+
+    let mut missing = BTreeSet::new();
+    for value in analyses.unlisted.iter().flat_map(values_of) {
+        if value["build_profile_id"].is_null() {
+            continue;
+        }
+        assert_eq!(
+            (&value["availability"], &value["unavailable_reason"]),
+            (&json!("not_available"), &json!("missing_build_profile")),
+            "{value}"
+        );
+        missing.insert(text(value, "metric_id"));
+    }
+    let per_profile: BTreeSet<&str> = implemented()
+        .filter(|metric| {
+            metric.build_profile_required == Some(true)
+                && metric.aggregation_class != AggregationClass::ProfileStatistic
+        })
+        .map(|metric| metric.id.as_str())
+        .collect();
+    assert_eq!(missing, per_profile);
 }

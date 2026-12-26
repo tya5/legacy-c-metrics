@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use lcm_core::{Scope, catalog};
+use lcm_core::catalog;
 use serde::Serialize;
 
 fn repo_file(relative: &str) -> PathBuf {
@@ -35,6 +35,8 @@ struct DocMetric {
     unit: String,
     /// `file/function/macro`をそのまま。予定の指標は`—`。
     entity_kinds: String,
+    /// `true`か`false`。予定の指標は`—`。
+    build_profile_required: String,
     phase: String,
     definition: String,
     aggregation_class: String,
@@ -105,7 +107,7 @@ fn parse_doc() -> Vec<DocMetric> {
         if !is_metric_id(cells[0]) {
             continue;
         }
-        assert_eq!(cells.len(), 7, "unexpected column count in `{line}`");
+        assert_eq!(cells.len(), 8, "unexpected column count in `{line}`");
         let aggregation_class = class_of
             .remove(cells[0])
             .unwrap_or_else(|| panic!("{} has no aggregation row", cells[0]));
@@ -119,8 +121,9 @@ fn parse_doc() -> Vec<DocMetric> {
             }
             .to_string(),
             entity_kinds: cells[4].to_string(),
-            phase: cells[5].to_string(),
-            definition: cells[6].to_string(),
+            build_profile_required: cells[5].to_string(),
+            phase: cells[6].to_string(),
+            definition: cells[7].to_string(),
             aggregation_class: aggregation_class.to_string(),
         });
     }
@@ -133,7 +136,8 @@ fn parse_doc() -> Vec<DocMetric> {
 }
 
 /// 契約: 文書同期（docs/testing.md §5）。catalog.jsonはdocs/metric-catalog.md §3-§9と§11の
-/// 表と、ID集合・順序・name/scopes/unit/entity_kinds/phase/definition/aggregation_classまで一致する。
+/// 表と、ID集合・順序・name/scopes/unit/entity_kinds/
+/// build_profile_required/phase/definition/aggregation_classまで一致する。
 #[test]
 fn catalog_matches_metric_catalog_doc() {
     let doc = parse_doc();
@@ -162,6 +166,12 @@ fn catalog_matches_metric_catalog_doc() {
                     .join("/")),
             doc.entity_kinds,
             "{id}: entity_kinds"
+        );
+        assert_eq!(
+            data.build_profile_required
+                .map_or("—".to_string(), |required| required.to_string()),
+            doc.build_profile_required,
+            "{id}: build_profile_required"
         );
         assert_eq!(json_name(&data.phase), doc.phase, "{id}: phase");
         assert_eq!(data.definition, doc.definition, "{id}: definition");
@@ -196,9 +206,9 @@ fn expected_formula_version(id: &str) -> String {
     }
 }
 
-/// 契約: metric-catalog §1。formula_versionの命名規則と`build_profile_required`のscope導出。
+/// 契約: metric-catalog §1。formula_versionの命名規則。
 #[test]
-fn formula_versions_and_derived_fields() {
+fn formula_versions() {
     for metric in &catalog().metrics {
         assert_eq!(
             metric.formula_version,
@@ -206,22 +216,13 @@ fn formula_versions_and_derived_fields() {
             "{}",
             metric.id
         );
-        assert_eq!(
-            metric.build_profile_required,
-            metric
-                .scopes
-                .iter()
-                .any(|s| matches!(s, Scope::E | Scope::D)),
-            "{}",
-            metric.id
-        );
     }
 }
 
-/// 契約: metric-catalog §1。`entity_kinds`は実装済みの指標だけが持ち（予定の指標のentityは未決）、
-/// `file`、`function`、`macro`の順に重複なく並べる。
+/// 契約: metric-catalog §1。`entity_kinds`と`build_profile_required`は実装済みの指標だけが持つ
+/// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`の順に重複なく並べる。
 #[test]
-fn entity_kinds_are_declared_for_implemented_metrics_only() {
+fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
     use lcm_core::{CatalogStatus, EntityKind};
     let rank = |kind: &EntityKind| match kind {
         EntityKind::File => 0,
@@ -229,6 +230,12 @@ fn entity_kinds_are_declared_for_implemented_metrics_only() {
         EntityKind::Macro => 2,
     };
     for metric in &catalog().metrics {
+        assert_eq!(
+            metric.build_profile_required.is_some(),
+            metric.catalog_status == CatalogStatus::Implemented,
+            "{}: build_profile_required",
+            metric.id
+        );
         match (&metric.catalog_status, &metric.entity_kinds) {
             (CatalogStatus::Implemented, Some(kinds)) => {
                 assert!(

@@ -15,7 +15,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "BLOC",
@@ -31,7 +32,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "CLOC",
@@ -47,7 +49,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "SLOC",
@@ -63,7 +66,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "STATEMENT_COUNT",
@@ -80,14 +84,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "FUNCTION_COUNT",
       "name": "関数数",
       "scopes": [
-        "S",
-        "E"
+        "S"
       ],
       "unit": "count",
       "phase": "P1",
@@ -97,7 +101,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "AVG_FUNCTION_LOC",
@@ -113,7 +118,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "MAX_FUNCTION_LOC",
@@ -129,7 +135,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "FUNCTION_LOC",
@@ -145,7 +152,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "S_COMPLEXITY",
@@ -161,7 +169,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "S_MAX",
@@ -177,7 +186,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "S_AVERAGE",
@@ -193,7 +203,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "S_TOTAL",
@@ -209,7 +220,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "S_BRANCH_COUNT",
@@ -225,7 +237,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "S_LOOP_COUNT",
@@ -241,7 +254,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "S_CONDITION_COUNT",
@@ -257,7 +271,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "E_COMPLEXITY",
@@ -273,7 +288,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_SOURCE",
@@ -289,14 +305,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_MACRO_BODY",
       "name": "マクロ置換リスト由来分岐",
       "scopes": [
-        "E",
-        "M"
+        "E"
       ],
       "unit": "points",
       "phase": "P1",
@@ -306,7 +322,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_BUILTIN_OR_GENERATED",
@@ -322,7 +339,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_UNRESOLVED",
@@ -338,14 +356,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_CONDITIONAL_ACTIVE_COUNT",
       "name": "条件アーム内の実効分岐",
       "scopes": [
-        "E",
-        "P"
+        "E"
       ],
       "unit": "count",
       "phase": "P1",
@@ -355,7 +373,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_MAX",
@@ -371,7 +390,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_MIN",
@@ -387,7 +407,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_AVERAGE",
@@ -403,7 +424,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_RANGE",
@@ -419,7 +441,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "E_CONFIG_COUNT",
@@ -435,7 +458,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "D_COMPLEXITY",
@@ -451,7 +475,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "D_POSITIVE_COUNT",
@@ -467,7 +492,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "D_NEGATIVE_COUNT",
@@ -483,7 +509,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "D_MACRO_SHARE",
@@ -531,8 +558,7 @@
       "id": "NESTING_DEPTH",
       "name": "最大ネスト深度",
       "scopes": [
-        "S",
-        "E"
+        "S"
       ],
       "unit": "depth",
       "phase": "P1",
@@ -542,7 +568,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "PARAMETER_COUNT",
@@ -558,7 +585,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "LOCAL_VARIABLE_COUNT",
@@ -615,7 +643,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "EXIT_POINT_COUNT",
@@ -724,7 +753,8 @@
       "entity_kinds": [
         "file",
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "PP_BRANCH_COUNT",
@@ -741,7 +771,8 @@
       "entity_kinds": [
         "file",
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "PP_ELIF_COUNT",
@@ -758,24 +789,25 @@
       "entity_kinds": [
         "file",
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "PP_DEPENDENCY_COUNT",
       "name": "条件依存マクロ数",
       "scopes": [
-        "P",
-        "M"
+        "P"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く",
+      "definition": "ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く（条件が依存するマクロ）",
       "formula_version": "PP_DEPENDENCY_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "PP_DEPTH",
@@ -792,25 +824,26 @@
       "entity_kinds": [
         "file",
         "function"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "PP_ACTIVE_BRANCH_COUNT",
       "name": "有効分岐数",
       "scopes": [
-        "P",
         "E"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "特定構成で選択された分岐数",
+      "definition": "特定構成で選択されたプリプロセッサの分岐数",
       "formula_version": "PP_ACTIVE_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
       "entity_kinds": [
         "file",
         "function"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "PP_VARIANT_COUNT",
@@ -830,18 +863,18 @@
       "id": "PP_UNDEFINED_MACRO_COUNT",
       "name": "未定義参照数",
       "scopes": [
-        "P",
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "展開または条件式で未解決となるマクロ数",
+      "definition": "展開またはプリプロセッサの条件式で未解決となるマクロ数",
       "formula_version": "PP_UNDEFINED_MACRO_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "PP_DIRECTIVE_DENSITY",
@@ -857,7 +890,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "M_REFERENCE_COUNT",
@@ -873,7 +907,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_DEFINITION_COUNT",
@@ -889,7 +924,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "M_REDEFINITION_COUNT",
@@ -905,7 +941,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_PARAMETER_COUNT",
@@ -921,14 +958,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "M_EXPANSION_TOKENS",
       "name": "展開トークン数",
       "scopes": [
-        "M",
-        "E"
+        "M"
       ],
       "unit": "count",
       "phase": "P1",
@@ -938,14 +975,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_EXPANSION_DEPTH",
       "name": "展開ネスト深度",
       "scopes": [
-        "M",
-        "E"
+        "M"
       ],
       "unit": "depth",
       "phase": "P1",
@@ -955,14 +992,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_CONTROL_CONTRIBUTION",
       "name": "制御寄与数",
       "scopes": [
-        "M",
-        "E"
+        "M"
       ],
       "unit": "count",
       "phase": "P1",
@@ -972,14 +1009,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_EXPRESSION_CONTRIBUTION",
       "name": "式寄与数",
       "scopes": [
-        "M",
-        "E"
+        "M"
       ],
       "unit": "count",
       "phase": "P1",
@@ -989,14 +1026,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_STATEMENT_CONTRIBUTION",
       "name": "文寄与数",
       "scopes": [
-        "M",
-        "E"
+        "M"
       ],
       "unit": "count",
       "phase": "P1",
@@ -1006,14 +1043,14 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_SOURCE_EXPANSION_RATIO",
       "name": "展開比率",
       "scopes": [
-        "M",
-        "E"
+        "M"
       ],
       "unit": "ratio",
       "phase": "P1",
@@ -1023,7 +1060,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_UNRESOLVED_EXPANSION_COUNT",
@@ -1041,7 +1079,8 @@
       "entity_kinds": [
         "file",
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "MACRO_TRACE_COVERAGE",
@@ -1059,7 +1098,8 @@
       "entity_kinds": [
         "function",
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_UNUSED_COUNT",
@@ -1075,7 +1115,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_SIDE_EFFECT_COUNT",
@@ -1091,7 +1132,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "M_MULTIPLE_EVALUATION_COUNT",
@@ -1107,7 +1149,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "macro"
-      ]
+      ],
+      "build_profile_required": false
     },
     {
       "id": "PP_CONDITIONAL_RATIO",
@@ -1136,7 +1179,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "RECURSIVE_INCLUDE_COUNT",
@@ -1152,7 +1196,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "INCLUDE_FAN_OUT",
@@ -1168,7 +1213,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "INCLUDE_FAN_IN",
@@ -1184,7 +1230,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "EXTERNAL_SYMBOL_COUNT",
@@ -1266,7 +1313,8 @@
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
-      ]
+      ],
+      "build_profile_required": true
     },
     {
       "id": "CIRCULAR_DEPENDENCY_COUNT",

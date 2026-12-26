@@ -67,16 +67,18 @@
       ]
     },
     "MetricSpec": {
-      "description": "カタログの1メトリクス。\n\n`build_profile_required` はデータファイルに持たず、`scopes` から導出する。",
+      "description": "カタログの1メトリクス。",
       "type": "object",
       "properties": {
         "aggregation_class": {
           "$ref": "#/$defs/AggregationClass"
         },
         "build_profile_required": {
-          "type": "boolean",
-          "default": false,
-          "readOnly": true
+          "description": "その指標の値を測るのに、ビルド構成が要るか（「値が`build_profile_id`を持つ」ではない:\n構成横断の統計はIDを持たないがtrue）。実装済みの指標だけが持つ。",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "catalog_status": {
           "$ref": "#/$defs/CatalogStatus"
@@ -126,8 +128,7 @@
         "definition",
         "formula_version",
         "aggregation_class",
-        "catalog_status",
-        "build_profile_required"
+        "catalog_status"
       ]
     },
     "Phase": {
