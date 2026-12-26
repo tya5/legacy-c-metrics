@@ -69,7 +69,7 @@ MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric 
 | BLOC | 空行を除く行数 | S | lines | file | false | P1 | 空白文字だけで、かつトークンに覆われない行を除く物理行数（ADR-004） |
 | CLOC | コメント行数 | S | lines | file | false | P1 | コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004） |
 | SLOC | ソース行数 | S | lines | file | false | P1 | コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004） |
-| STATEMENT_COUNT | 文数 | S/E | count | function | true | P1 | 解析対象スコープの文数 |
+| STATEMENT_COUNT | 文数 | S/E | count | function | true | P1 | 関数本体のCの文の数。宣言文・式文・if・switch・while・do・for・goto・continue・break・return・asmを数え、複合文・空文・ラベル・elseは数えない（ADR-030） |
 | FUNCTION_COUNT | 関数数 | S | count | file | false | P1 | 定義を検出した関数数 |
 | AVG_FUNCTION_LOC | 平均関数LOC | S | lines | file | false | P1 | 関数LOC合計 / 関数数 |
 | MAX_FUNCTION_LOC | 最大関数LOC | S | lines | file | false | P1 | 最大関数LOC |
@@ -133,23 +133,23 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 |---|---|---|---|---|---|---|---|
 | P_COMPLEXITY | プリプロセッサ複雑度 | P | points | file/function | false | P1 | `LCM-PC-v1`で条件ディレクティブと論理演算子を算出 |
 | PP_BRANCH_COUNT | プリプロセッサ分岐数 | P | count | file/function | false | P1 | if/ifdef/ifndef数 |
-| PP_ELIF_COUNT | elif数 | P | count | file/function | false | P1 | #elifディレクティブ数 |
-| PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P | count | file | false | P1 | ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く（条件が依存するマクロ） |
-| PP_DEPTH | プリプロセッサネスト深度 | P | depth | file/function | false | P1 | 最大ネスト |
-| PP_ACTIVE_BRANCH_COUNT | 有効分岐数 | E | count | file/function | true | P1 | 特定構成で選択されたプリプロセッサの分岐数 |
+| PP_ELIF_COUNT | elif数 | P | count | file/function | false | P1 | #elif・#elifdef・#elifndefディレクティブ数（ADR-034） |
+| PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P | count | file | false | P1 | ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndef/#elifdef/#elifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く（条件が依存するマクロ） |
+| PP_DEPTH | プリプロセッサネスト深度 | P | depth | file/function | false | P1 | 条件グループの最大入れ子数。関数の値は関数の範囲内で始まったグループだけを数える |
+| PP_ACTIVE_BRANCH_COUNT | 有効分岐数 | E | count | file/function | true | P1 | その構成のどれかの翻訳単位で選ばれた条件アーム（#if/#ifdef/#ifndef/#elif/#elifdef/#elifndef/#elseが始める範囲）の異なる数（ADR-027） |
 | PP_VARIANT_COUNT | プリプロセッサバリアント数 | P/E | count | — | — | P2 | 定義集合から生成可能な有効バリアント数 |
-| PP_UNDEFINED_MACRO_COUNT | 未定義参照数 | M | count | file | true | P1 | 展開またはプリプロセッサの条件式で未解決となるマクロ数 |
+| PP_UNDEFINED_MACRO_COUNT | 未定義参照数 | M | count | file | true | P1 | その構成で評価された#if/#elifの式に現れ、評価の時点でマクロとして定義されていなかった識別子の、異なる名前の数。definedの被演算子と__has_で始まる組み込み演算子は除く（ADR-027） |
 | PP_DIRECTIVE_DENSITY | ディレクティブ密度 | P | ratio | file | false | P1 | ディレクティブ数 / SLOC |
-| M_REFERENCE_COUNT | マクロ参照数 | M | count | macro | true | P1 | 展開前呼び出し回数 |
+| M_REFERENCE_COUNT | マクロ参照数 | M | count | macro | true | P1 | その構成でClangがこの定義を展開した呼び出しのうち、名前トークンが解析対象ファイルに書かれている位置の異なる数（ADR-026） |
 | M_DEFINITION_COUNT | マクロ定義数 | M | count | file | false | P1 | ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない |
 | M_REDEFINITION_COUNT | 再定義数 | M | count | file | true | P2 | ファイル内の#defineのうち、構成のどれかの翻訳単位で処理された時点で同名の別の定義が有効で、置換リストが同一でなかったものの数（-Wmacro-redefinedの対象） |
-| M_PARAMETER_COUNT | マクロ引数数 | M | count | macro | false | P1 | function-likeマクロ引数数 |
-| M_EXPANSION_TOKENS | 展開トークン数 | M | count | macro | true | P1 | 展開後トークン数 |
-| M_EXPANSION_DEPTH | 展開ネスト深度 | M | depth | macro | true | P1 | 最大マクロ展開ネスト |
-| M_CONTROL_CONTRIBUTION | 制御寄与数 | M | count | macro | true | P1 | 展開後に生成された制御構造数 |
-| M_EXPRESSION_CONTRIBUTION | 式寄与数 | M | count | macro | true | P1 | 展開後式・演算子数 |
-| M_STATEMENT_CONTRIBUTION | 文寄与数 | M | count | macro | true | P1 | 展開後文数 |
-| M_SOURCE_EXPANSION_RATIO | 展開比率 | M | ratio | macro | true | P1 | 展開後トークン数 / 展開前トークン数 |
+| M_PARAMETER_COUNT | マクロ引数数 | M | count | macro | false | P1 | function-likeマクロの仮引数の数。...とname...は1つと数える。object-likeはnot_applicable（ADR-026） |
+| M_EXPANSION_TOKENS | 展開トークン数 | M | count | macro | true | P1 | 定義のソース呼び出しごとに、その呼び出しが最終的に生成したトークン数の和（ADR-029） |
+| M_EXPANSION_DEPTH | 展開ネスト深度 | M | depth | macro | true | P1 | 定義のソース呼び出しの展開ネストの最大。定義の展開を1とする（ADR-029） |
+| M_CONTROL_CONTRIBUTION | 制御寄与数 | M | count | macro | true | P1 | その構成の関数のE点のうち、起源がmacro_replacementでspelling locationが定義の置換リストの中にある点の数（ADR-029） |
+| M_EXPRESSION_CONTRIBUTION | 式寄与数 | M | count | macro | true | P1 | その構成の関数本体の演算子の式のうち、演算子のトークンのspelling locationが定義の置換リストの中にあるものの数（ADR-030） |
+| M_STATEMENT_CONTRIBUTION | 文寄与数 | M | count | macro | true | P1 | その構成の関数のEのSTATEMENT_COUNTに数えた文のうち、最初のトークンのspelling locationが定義の置換リストの中にあるものの数（ADR-030） |
+| M_SOURCE_EXPANSION_RATIO | 展開比率 | M | ratio | macro | true | P1 | M_EXPANSION_TOKENS / 同じソース呼び出しの書かれたトークン数の和。ソース呼び出しがなければnull（ADR-029） |
 | M_UNRESOLVED_EXPANSION_COUNT | 未解決展開数 | M/E | count | file/macro | true | P1 | 展開元・展開先のソース位置対応を確定できないマクロ展開数 |
 | MACRO_TRACE_COVERAGE | マクロ起源追跡率 | M/E | ratio | function/macro | true | P1 | resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002） |
 | M_UNUSED_COUNT | 未使用マクロ数 | M | count | file | true | P2 | ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数 |
