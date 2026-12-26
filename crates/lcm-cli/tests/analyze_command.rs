@@ -181,6 +181,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 ("RETURN_COUNT", "S"),
                 ("PARAMETER_COUNT", "S"),
                 ("STATEMENT_COUNT", "S"),
+                ("COGNITIVE_COMPLEXITY", "S"),
                 ("PP_BRANCH_COUNT", "P"),
                 ("PP_ELIF_COUNT", "P"),
                 ("PP_DEPTH", "P"),

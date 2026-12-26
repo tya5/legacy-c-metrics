@@ -654,7 +654,7 @@ fn a_rule_or_exception_that_cannot_be_used_is_invalid_config() {
         ),
         (
             "metric not implemented",
-            rule.replace("S_COMPLEXITY", "COGNITIVE_COMPLEXITY"),
+            rule.replace("S_COMPLEXITY", "D_CONDITION_SHARE"),
             "gate.rules[0].metric",
         ),
         (

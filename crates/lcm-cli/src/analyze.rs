@@ -1271,6 +1271,11 @@ fn project_source_with(
                 (Scope::S, "RETURN_COUNT", function.return_count),
                 (Scope::S, "PARAMETER_COUNT", function.parameter_count),
                 (Scope::S, "STATEMENT_COUNT", function.statement_count),
+                (
+                    Scope::S,
+                    "COGNITIVE_COMPLEXITY",
+                    function.cognitive_complexity,
+                ),
                 (Scope::P, "PP_BRANCH_COUNT", function.pp_branch_count),
                 (Scope::P, "PP_ELIF_COUNT", function.pp_elif_count),
                 (Scope::P, "PP_DEPTH", function.pp_depth),
@@ -1697,6 +1702,7 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             conditional_active,
             macro_trace_coverage,
             statements,
+            cognitive_complexity,
         } => {
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
@@ -1706,7 +1712,8 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                 "E_COMPLEXITY {total} (source {source}, macro_body {macro_body}, \
                  builtin_or_generated {builtin_or_generated}, unresolved {unresolved}), \
                  E_CONDITIONAL_ACTIVE_COUNT {conditional_active}, \
-                 MACRO_TRACE_COVERAGE {coverage}, STATEMENT_COUNT {statements}"
+                 MACRO_TRACE_COVERAGE {coverage}, STATEMENT_COUNT {statements}, \
+                 COGNITIVE_COMPLEXITY {cognitive_complexity}"
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -1741,7 +1748,7 @@ fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String)
     }
 }
 
-/// The seven E values of one entity in one profile, and D when `s` is given
+/// The eight E values of one entity in one profile, and D when `s` is given
 /// (functions of the source). D needs both S and E (ADR-016): otherwise it is
 /// unavailable for the same reason as the operand that is.
 fn effective_values(
@@ -1774,6 +1781,7 @@ fn effective_values(
             conditional_active,
             macro_trace_coverage,
             statements,
+            cognitive_complexity,
         }) => (
             Some((
                 [
@@ -1784,6 +1792,7 @@ fn effective_values(
                     *unresolved,
                     *conditional_active,
                     *statements,
+                    *cognitive_complexity,
                 ],
                 *macro_trace_coverage,
             )),
@@ -1802,6 +1811,8 @@ fn effective_values(
         "E_CONDITIONAL_ACTIVE_COUNT",
         // ADR-030: the statements of the function's expanded AST.
         "STATEMENT_COUNT",
+        // ADR-039: the cognitive complexity of the function's expanded AST.
+        "COGNITIVE_COMPLEXITY",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {

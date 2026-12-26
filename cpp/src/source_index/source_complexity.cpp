@@ -101,6 +101,11 @@ enum class ForInit : uint8_t {
 // macro can be written that way.
 enum class Head : uint8_t { None, Name, Open, Closed };
 
+// ADR-039: the last `&&` or `||` of the complete expression a Run holds. A
+// sequence of the same operator is one point; each change of operator is one
+// more.
+enum class Logical : uint8_t { None, And, Or };
+
 struct Frame {
   Kind kind;
   End end = End::Semi;
@@ -113,11 +118,14 @@ struct Frame {
   ForInit forInit = ForInit::Done;
   // Statement-level Run only: how much of `NAME ( ... )` has been seen.
   Head head = Head::None;
+  // Run only: the last logical operator of its complete expression.
+  Logical last = Logical::None;
 
   bool operator==(const Frame &b) const {
     return kind == b.kind && end == b.end && expect == b.expect &&
            questions == b.questions && flag == b.flag &&
-           typeSeen == b.typeSeen && forInit == b.forInit && head == b.head;
+           typeSeen == b.typeSeen && forInit == b.forInit && head == b.head &&
+           last == b.last;
   }
 };
 
@@ -229,6 +237,8 @@ public:
       for (const auto &choice : choices)
         armHasTokens[choice.arm] = true;
       std::optional<Role> agreed;
+      std::optional<int64_t> agreedPoints;
+      bool pointsVary = false;
       bool statementAnywhere = false;
       bool unproven = false;
       std::vector<size_t> dead;
@@ -237,6 +247,7 @@ public:
         Role role = Role::None;
         bool statement = false;
         deadState = false;
+        points = 0;
         if (!step(state, token, role, statement)) {
           if (failure == ComplexityFailureKind::FrameLimit)
             return failed();
@@ -255,6 +266,9 @@ public:
           return failed();
         }
         agreed = role;
+        // ADR-039: the points of a token must not depend on the combination.
+        pointsVary |= agreedPoints && *agreedPoints != points;
+        agreedPoints = points;
         // ADR-030: a token that ends a statement in some arm is one
         // statement, however the other arms read it. Unlike a role, it never
         // changes what another point is, so it does not need to agree.
@@ -269,6 +283,12 @@ public:
       if (active.empty()) {
         failure = ComplexityFailureKind::UnprovenSyntax;
         return failed();
+      }
+      if (pointsVary) {
+        if (!cognitiveVaries)
+          cognitiveVaries = current;
+      } else if (agreedPoints) {
+        counts.cognitive += *agreedPoints;
       }
       if (agreed)
         count(*agreed);
@@ -316,6 +336,10 @@ public:
     result.returns = counts.returns;
     result.nesting = counts.nesting;
     result.statements = counts.statements;
+    if (cognitiveVaries)
+      result.cognitiveVaries = *cognitiveVaries;
+    else
+      result.cognitive = counts.cognitive;
     return result;
   }
 
@@ -327,6 +351,7 @@ private:
     int64_t returns = 0;
     int64_t nesting = 0;
     int64_t statements = 0;
+    int64_t cognitive = 0;
   };
 
   // Each role is a distinct textual occurrence: tokens at which several
@@ -359,7 +384,9 @@ private:
   // Depth of a control structure that starts at the top Statement frame:
   // 1 + the control bodies enclosing it. An `else if` is not enclosed by the
   // else of the `if` it continues.
-  void structureStarts(const State &state) {
+  // ADR-039: that depth is also the structure's points, 1 + the control
+  // bodies that enclose it.
+  int64_t structureStarts(const State &state) {
     int64_t depth = 1;
     for (const auto &f : state)
       if (f.kind == Kind::MaybeElse || f.kind == Kind::ElseBody ||
@@ -367,6 +394,18 @@ private:
           f.kind == Kind::DoBody)
         ++depth;
     counts.nesting = std::max(counts.nesting, depth);
+    return depth;
+  }
+
+  // ADR-039: an `&&` or `||` is a point unless it continues a sequence of
+  // the same operator in its complete expression, the nearest Run.
+  void logical(State &state, Logical op) {
+    auto run = std::find_if(state.rbegin(), state.rend(), [](const Frame &f) {
+      return f.kind != Kind::Group;
+    });
+    if (run->last != op)
+      ++points;
+    run->last = op;
   }
 
   BranchComplexity failed() const {
@@ -525,6 +564,9 @@ private:
   SourceRange current{};
   ComplexityFailureKind failure = ComplexityFailureKind::UnprovenSyntax;
   bool deadState = false;
+  // ADR-039: the points of the token for the state being stepped.
+  int64_t points = 0;
+  std::optional<SourceRange> cognitiveVaries;
   std::vector<bool> armHasTokens;
 };
 
@@ -565,13 +607,15 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
         if (word == "if" && state.size() >= 2 &&
             state[state.size() - 2].kind == Kind::ElseBody) {
           // `else if` continues the chain at the same depth: the else is
-          // not a body enclosing the if. Restart on the same token.
+          // not a body enclosing the if. Restart on the same token. The
+          // `else` was a point; the `if` takes its place (ADR-039).
+          --points;
           state[state.size() - 2] = state.back();
           state.pop_back();
           --held;
           continue;
         }
-        structureStarts(state);
+        points += structureStarts(state);
         statement = true;
         if (word == "do") {
           role = Role::Do;
@@ -632,6 +676,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
     case Kind::MaybeElse:
     case Kind::MacroBlock:
       if (word == "else") {
+        ++points; // ADR-039: taken back at an `if` that follows
         frame = {Kind::ElseBody};
         return push(state, {Kind::Statement});
       }
@@ -704,6 +749,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
             statement = frame.forInit == ForInit::Declaration;
             frame.forInit = ForInit::Done;
             frame.expect = Expect::Start;
+            frame.last = Logical::None; // the clause is a complete expression
             return true;
           }
           classifyForInit(frame, token);
@@ -715,6 +761,7 @@ bool Scanner::step(State &state, const SourceToken &token, Role &role,
         }
         if (kind == tok::semi && frame.end == End::ForHeader) {
           frame.expect = Expect::Start;
+          frame.last = Logical::None;
           return true;
         }
         break;
@@ -832,10 +879,13 @@ bool Scanner::opaque(State &state, const SourceToken &token, Role &role) {
     if (frame.expect == Expect::MaybeCast)
       return false; // `(T) &&label` or `(x) && y`: no proof which
     role = done ? Role::And : Role::LabelAddress;
+    if (role == Role::And)
+      logical(state, Logical::And);
     frame.expect = Expect::Operator;
     return true;
   case tok::pipepipe:
     role = Role::Or;
+    logical(state, Logical::Or);
     frame.expect = Expect::Operator;
     return true;
   case tok::question:

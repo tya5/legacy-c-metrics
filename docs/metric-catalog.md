@@ -112,7 +112,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 
 | ID | 指標 | スコープ | 単位 | entity | 構成必須 | フェーズ | 定義 |
 |---|---|---|---|---|---|---|---|
-| COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | — | — | P2 | `LCM-COG-v1`。制御ネストと論理演算列を加味 |
+| COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | function | true | P2 | `LCM-COG-v1`。制御構造は1+深さ、`else`は1、論理演算子（&&と論理OR）の列は1つの式ごとに最初と種類の変わり目で加算（ADR-039） |
 | NESTING_DEPTH | 最大ネスト深度 | S | depth | function | false | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
 | PARAMETER_COUNT | 引数数 | S | count | function | false | P1 | 関数定義の仮引数数。`(void)`は0、`...`は数えない |
 | LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | — | — | P2 | スコープ内のローカル宣言数 |

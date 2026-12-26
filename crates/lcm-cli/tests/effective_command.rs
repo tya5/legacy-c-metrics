@@ -785,7 +785,11 @@ fn macro_generated_functions_are_effective_only_records() {
             .map(|v| v["metric_id"].as_str().unwrap())
             .collect();
         let mut expected_ids = METRICS[..6].to_vec();
-        expected_ids.extend(["STATEMENT_COUNT", "MACRO_TRACE_COVERAGE"]);
+        expected_ids.extend([
+            "STATEMENT_COUNT",
+            "COGNITIVE_COMPLEXITY",
+            "MACRO_TRACE_COVERAGE",
+        ]);
         assert_eq!(ids, expected_ids, "E values only");
         assert!(
             function["id"]
@@ -809,8 +813,8 @@ fn macro_generated_functions_are_effective_only_records() {
     }
 }
 
-/// The six E values of ADR-002 (STATEMENT_COUNT is the contract of
-/// `statement_count.rs`).
+/// The six E values of ADR-002 (STATEMENT_COUNT and COGNITIVE_COMPLEXITY are
+/// the contracts of `statement_count.rs` and `cognitive_complexity.rs`).
 fn values_of(function: &Value, profile: &str) -> Vec<Option<i64>> {
     function["values"]
         .as_array()

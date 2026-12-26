@@ -545,11 +545,16 @@ fn source_metric_values_match_the_hand_derivation() {
                 .collect();
             // The function-level P values follow the S values (their numbers are
             // owned by function_p_metrics.rs).
-            // STATEMENT_COUNT follows PARAMETER_COUNT (its numbers are owned by
-            // statement_count.rs).
-            let (s_ids, p_ids) = ids.split_at(FUNCTION_METRICS.len() + 1);
+            // STATEMENT_COUNT and COGNITIVE_COMPLEXITY follow PARAMETER_COUNT (their
+            // numbers are owned by statement_count.rs and cognitive_complexity.rs).
+            let (s_ids, p_ids) = ids.split_at(FUNCTION_METRICS.len() + 2);
             assert_eq!(s_ids[..FUNCTION_METRICS.len()], FUNCTION_METRICS, "{name}");
             assert_eq!(s_ids[FUNCTION_METRICS.len()], "STATEMENT_COUNT", "{name}");
+            assert_eq!(
+                s_ids[FUNCTION_METRICS.len() + 1],
+                "COGNITIVE_COMPLEXITY",
+                "{name}"
+            );
             assert_eq!(
                 p_ids,
                 [

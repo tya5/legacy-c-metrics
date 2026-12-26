@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 25;
+const RESULT_VERSION: u32 = 26;
 
 #[repr(C)]
 struct LcmStatus {
@@ -152,6 +152,9 @@ pub struct EngineFunction {
     pub nesting_depth: Measurement,
     pub return_count: Measurement,
     pub statement_count: Measurement,
+    /// ADR-039: the same reason as `s_complexity`, or unknown when one token's
+    /// points vary between the arms that read it.
+    pub cognitive_complexity: Measurement,
     /// The conditional directives physically inside the function's range
     /// (ADR-004); the same scan as the file's P metrics.
     pub pp_branch_count: Measurement,
@@ -182,6 +185,7 @@ pub enum DiagnosticCode {
     SourceComplexityVaryingRole,
     SourceComplexityStateLimit,
     SourceComplexityFrameLimit,
+    SourceCognitiveVaryingPoints,
     MalformedPpConditional,
 }
 

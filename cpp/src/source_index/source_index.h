@@ -65,6 +65,11 @@ struct BranchComplexity {
   int64_t nesting = 0;
   // ADR-030 STATEMENT_COUNT.
   int64_t statements = 0;
+  // ADR-039 COGNITIVE_COMPLEXITY; valid only when `value` is set. Unknown
+  // (`cognitiveVaries` holds the first token) when a token's points differ
+  // between the combinations of arms that read it.
+  int64_t cognitive = 0;
+  std::optional<SourceRange> cognitiveVaries;
 };
 // Zero-based starts of physical tokens, never presumed locations or the
 // inclusive ends of the corresponding SourceRange.

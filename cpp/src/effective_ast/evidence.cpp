@@ -1,4 +1,5 @@
 #include "effective_ast/evidence.h"
+#include "effective_ast/cognitive.h"
 #include "effective_ast/evaluation.h"
 #include "effective_ast/statements.h"
 
@@ -159,7 +160,7 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
         {fn,
          summarizeEffective(counts, conditionalActive, unresolvedMacro,
                             physicalIssues(sm, evaluation.issues)),
-         statements, std::move(macros)});
+         statements, cognitiveComplexity(*fn), std::move(macros)});
   }
   return result;
 }

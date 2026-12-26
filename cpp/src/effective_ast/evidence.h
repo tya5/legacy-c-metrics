@@ -57,6 +57,8 @@ struct FunctionEvidence {
   EffectiveComplexity complexity;
   // ADR-030 STATEMENT_COUNT.
   int64_t statements;
+  // ADR-039 COGNITIVE_COMPLEXITY.
+  int64_t cognitive;
   std::map<MacroKey, MacroPoints> macros;
 };
 

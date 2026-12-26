@@ -249,6 +249,8 @@ pub enum EffectiveMeasurement {
         macro_trace_coverage: Option<Ratio>,
         /// ADR-030 STATEMENT_COUNT.
         statements: i64,
+        /// ADR-039 COGNITIVE_COMPLEXITY.
+        cognitive_complexity: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,

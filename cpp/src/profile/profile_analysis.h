@@ -40,6 +40,7 @@ struct EffectiveCounts {
   int64_t conditionalActive;
   int64_t unresolvedMacro; // Unresolved points located in a macro expansion.
   int64_t statements;      // ADR-030 STATEMENT_COUNT.
+  int64_t cognitive;       // ADR-039 COGNITIVE_COMPLEXITY.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.

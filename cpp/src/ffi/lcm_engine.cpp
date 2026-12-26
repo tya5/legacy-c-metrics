@@ -24,7 +24,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 25;
+constexpr int64_t kResultVersion = 26;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -193,6 +193,7 @@ void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
     }
     const auto &counts = std::get<lcm::EffectiveCounts>(value);
     j.attribute("builtin_or_generated", counts.builtinOrGenerated);
+    j.attribute("cognitive_complexity", counts.cognitive);
     j.attribute("conditional_active", counts.conditionalActive);
     j.attribute("macro_body", counts.macroBody);
     j.attributeBegin("macro_trace_coverage");
@@ -449,10 +450,17 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
   const auto &metric = function.complexity;
   // Same directive scan as the file's P metrics, over the function's range.
   const auto &fp = function.pp;
+  // ADR-039: the same reason as S_COMPLEXITY, or the points of one token
+  // vary between the arms that read it.
+  const char *cognitive =
+      structure ? structure
+      : metric.cognitiveVaries ? "unproven_source_structure"
+                               : nullptr;
   j.object([&] {
     j.attributeBegin("braces");
     braces(j, function.braces);
     j.attributeEnd();
+    measurementAttribute(j, "cognitive_complexity", metric.cognitive, cognitive);
     j.attributeArray("condition_path", [&] {
       for (auto arm : function.conditionPath)
         position(j, arm);
@@ -542,10 +550,17 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
   // PP and AST status: the index's, then one per function whose S structure
   // is unknown. Keep the existing source order (including ties).
   auto diagnostics = source.diagnostics;
-  for (const auto &function : source.functions)
+  for (const auto &function : source.functions) {
     if (const auto failure = structureFailure(function.complexity))
       diagnostics.push_back({failure->code, failure->message,
                              function.complexity.failure->range});
+    else if (const auto &varies = function.complexity.cognitiveVaries)
+      diagnostics.push_back(
+          {"source_cognitive_varying_points",
+           "A token's points for COGNITIVE_COMPLEXITY vary across conditional "
+           "arms",
+           *varies});
+  }
   std::stable_sort(diagnostics.begin(), diagnostics.end(),
                    [](const auto &a, const auto &b) {
                      return a.range.start < b.range.start;

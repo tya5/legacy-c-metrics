@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 25
+      "const": 26
     },
     "values": {
       "type": "array",
@@ -84,6 +84,7 @@
         "source_complexity_varying_role",
         "source_complexity_state_limit",
         "source_complexity_frame_limit",
+        "source_cognitive_varying_points",
         "malformed_pp_conditional"
       ]
     },
@@ -95,6 +96,11 @@
           "type": "object",
           "properties": {
             "builtin_or_generated": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "cognitive_complexity": {
+              "description": "ADR-039 COGNITIVE_COMPLEXITY.",
               "type": "integer",
               "format": "int64"
             },
@@ -148,7 +154,8 @@
             "builtin_or_generated",
             "unresolved",
             "conditional_active",
-            "statements"
+            "statements",
+            "cognitive_complexity"
           ]
         },
         {
@@ -265,6 +272,10 @@
           "description": "Where the body's braces are written; part of the function's ID (ADR-025).",
           "$ref": "#/$defs/WrittenBraces"
         },
+        "cognitive_complexity": {
+          "description": "ADR-039: the same reason as `s_complexity`, or unknown when one token's\npoints vary between the arms that read it.",
+          "$ref": "#/$defs/Measurement"
+        },
         "condition_path": {
           "type": "array",
           "items": {
@@ -356,6 +367,7 @@
         "nesting_depth",
         "return_count",
         "statement_count",
+        "cognitive_complexity",
         "pp_branch_count",
         "pp_elif_count",
         "pp_depth",

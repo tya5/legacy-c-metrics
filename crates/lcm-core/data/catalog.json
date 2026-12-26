@@ -549,10 +549,14 @@
       ],
       "unit": "points",
       "phase": "P2",
-      "definition": "`LCM-COG-v1`。制御ネストと論理演算列を加味",
+      "definition": "`LCM-COG-v1`。制御構造は1+深さ、`else`は1、論理演算子（&&と論理OR）の列は1つの式ごとに最初と種類の変わり目で加算（ADR-039）",
       "formula_version": "LCM-COG-v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "NESTING_DEPTH",

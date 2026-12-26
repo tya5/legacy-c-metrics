@@ -20,13 +20,20 @@ fn fixtures() -> PathBuf {
         .join("profiles")
 }
 
-/// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT and the
-/// ADR-030 contributions are the contract of
-/// `crates/lcm-cli/tests/statement_count.rs`, so they are cleared here.
+/// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT, the
+/// ADR-030 contributions and COGNITIVE_COMPLEXITY are the contract of
+/// `crates/lcm-cli/tests/statement_count.rs` and `cognitive_complexity.rs`,
+/// so they are cleared here.
 fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
     let mut effective = effective.clone();
-    if let EffectiveMeasurement::Available { statements, .. } = &mut effective {
+    if let EffectiveMeasurement::Available {
+        statements,
+        cognitive_complexity,
+        ..
+    } = &mut effective
+    {
         *statements = 0;
+        *cognitive_complexity = 0;
     }
     effective
 }
@@ -59,6 +66,7 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
             denominator,
         }),
         statements: 0,
+        cognitive_complexity: 0,
     }
 }
 
