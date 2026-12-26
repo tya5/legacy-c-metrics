@@ -939,6 +939,11 @@ expires = "2027-03-31"         # 必須。この日（UTC）を過ぎたら適�
 - 静的なLLVMの入手: まずconda-forgeの`llvmdev`/`clangdev`の静的ライブラリで足りるかをホストごとに確かめ、足りないホスト（少なくとも静的CRTが要るWindows）だけ、CIで無改変のLLVM 18.1.8をビルドしてキャッシュする。ADR-012の「入手はconda-forge」は、リリースのビルドについてこの範囲で改める。
 - SBOM: SPDX 2.3（JSON）を配布物ごとに1つ（監査§6-3）。載せるのは配布物に実際に入るものだけで、ビルド時だけのクレート（proc-macro・build script）、テストの依存、CMake・Ninja・コンパイラ等の開発ツールは載せない。`THIRD_PARTY_LICENSES`も同じ範囲とする。
 - 監査の残り（§6-4の二重ライセンスの選択の記録、§6-6の更新の運用）と、リリース・タグの作成は、引き続きプロダクトオーナーの承認による。
+- 補足（2026-12-26、E22の実装による。glibcはプロダクトオーナーの決定）:
+  - Linuxの`libgcc_s.so.1`は動的のままとする。Rustの標準ライブラリがlinux-gnuでパニックの巻き戻しのために動的にリンクし、外すにはglibcごと静的にするしかないため。glibcのあるシステムには必ずある。`libstdc++`は静的にリンクする。
+  - 対応する最も古いglibcは2.28とする（RHEL 8以降、Ubuntu 20.04以降、Debian 10以降）。Linuxのリリースは、glibc 2.28の環境（コンテナ）でLLVMと`lcm`をビルドし、依存の確認でglibcのシンボル版の最大が2.28以下であることを確かめる。
+  - macOSの最低版は11.0とする（arm64・x86_64とも）。LLVMと`lcm`のビルドの両方に`MACOSX_DEPLOYMENT_TARGET=11.0`を与え、記録される最低版と実際にビルドした最低版を一致させる。
+  - 静的なLLVMの入手: conda-forgeの`llvmdev`/`clangdev`は、4ホストとも条件を満たさない（linux/osxは`libLLVM`の共有ライブラリが前提で、4ホストともzlib・zstd・libxml2が必須。Windowsは`/MD`）。そのため、4ホストともCIで無改変のLLVM 18.1.8をビルドしてキャッシュする（`tests/ci/build-release-llvm.sh`）。開発とCIのテストは従来どおりconda-forge・Homebrewを使い、そのLLVMが共有の`libLLVM`のときだけ、その場所へのrpathが開発のビルドに付く（リリースにはない）。
 
 ## ADR-038: CSV出力（`lcm report`・`lcm compare`・`lcm gate`の`--format csv`）
 
