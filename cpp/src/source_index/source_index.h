@@ -65,6 +65,8 @@ struct BranchComplexity {
   int64_t nesting = 0;
   // ADR-030 STATEMENT_COUNT.
   int64_t statements = 0;
+  // ADR-043 CONTINUATION_COUNT.
+  int64_t continuations = 0;
   // ADR-039 COGNITIVE_COMPLEXITY; valid only when `value` is set. Unknown
   // (`cognitiveVaries` holds the first token) when a token's points differ
   // between the combinations of arms that read it.

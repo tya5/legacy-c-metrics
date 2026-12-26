@@ -699,7 +699,8 @@ EffectiveValue effectiveValue(const FunctionEvidence &fn) {
                                fn.nesting,
                                fn.mutations,
                                fn.dereferences,
-                               fn.globalAccesses};
+                               fn.globalAccesses,
+                               fn.continuations};
   // ADR-002: E_TOTAL = E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED +
   // E_UNRESOLVED; E_CONDITIONAL_ACTIVE_COUNT is never added.
   if (counts.total != counts.source + counts.macroBody +
@@ -766,7 +767,8 @@ std::vector<MacroContribution> contributions(const FunctionEvidence &fn) {
   std::vector<MacroContribution> result;
   for (const auto &[key, points] : fn.macros)
     result.push_back({key.first, key.second, points.resolved, points.unresolved,
-                      points.statements, points.expressions});
+                      points.statements, points.expressions,
+                      points.continuations});
   return result;
 }
 

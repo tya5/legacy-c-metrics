@@ -167,6 +167,9 @@ pub struct MacroPoints {
     /// ADR-030: operator expressions whose operator token is spelled in its
     /// replacement list.
     pub expressions: i64,
+    /// ADR-043: return, break, continue and goto statements whose keyword is
+    /// spelled in its replacement list.
+    pub continuations: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -259,6 +262,8 @@ pub enum EffectiveMeasurement {
         dereferences: i64,
         /// ADR-044 GLOBAL_ACCESS_COUNT.
         global_accesses: i64,
+        /// ADR-043 CONTINUATION_COUNT.
+        continuation_count: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,

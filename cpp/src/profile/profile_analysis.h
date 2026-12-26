@@ -45,6 +45,7 @@ struct EffectiveCounts {
   int64_t mutations;       // ADR-044 STATE_MUTATION_COUNT.
   int64_t dereferences;    // ADR-044 POINTER_DEREFERENCE_COUNT.
   int64_t globalAccesses;  // ADR-044 GLOBAL_ACCESS_COUNT.
+  int64_t continuations;   // ADR-043 CONTINUATION_COUNT.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.
@@ -72,6 +73,8 @@ struct MacroContribution {
   // ADR-030: statements and operator expressions spelled in its list.
   int64_t statements;
   int64_t expressions;
+  // ADR-043: return, break, continue and goto statements.
+  int64_t continuations;
 };
 
 // Where a macro name token is written: (analyzed file as above, byte offset).

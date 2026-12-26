@@ -1276,6 +1276,7 @@ fn project_source_with(
                     "COGNITIVE_COMPLEXITY",
                     function.cognitive_complexity,
                 ),
+                (Scope::S, "CONTINUATION_COUNT", function.continuation_count),
                 (Scope::P, "PP_BRANCH_COUNT", function.pp_branch_count),
                 (Scope::P, "PP_ELIF_COUNT", function.pp_elif_count),
                 (Scope::P, "PP_DEPTH", function.pp_depth),
@@ -1717,6 +1718,7 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             mutations,
             dereferences,
             global_accesses,
+            continuation_count,
         } => {
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
@@ -1730,7 +1732,8 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                  COGNITIVE_COMPLEXITY {cognitive_complexity}, \
                  NESTING_DEPTH {nesting}, STATE_MUTATION_COUNT {mutations}, \
                  POINTER_DEREFERENCE_COUNT {dereferences}, \
-                 GLOBAL_ACCESS_COUNT {global_accesses}"
+                 GLOBAL_ACCESS_COUNT {global_accesses}, \
+                 CONTINUATION_COUNT {continuation_count}"
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -1803,6 +1806,7 @@ fn effective_values(
             mutations,
             dereferences,
             global_accesses,
+            continuation_count,
         }) => (
             Some((
                 [
@@ -1818,6 +1822,7 @@ fn effective_values(
                     *mutations,
                     *dereferences,
                     *global_accesses,
+                    *continuation_count,
                 ],
                 *macro_trace_coverage,
             )),
@@ -1845,6 +1850,8 @@ fn effective_values(
         "STATE_MUTATION_COUNT",
         "POINTER_DEREFERENCE_COUNT",
         "GLOBAL_ACCESS_COUNT",
+        // ADR-043: the return, break, continue and goto statements.
+        "CONTINUATION_COUNT",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {

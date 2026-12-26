@@ -42,6 +42,9 @@ struct MacroPoints {
   int64_t unresolved = 0;
   int64_t statements = 0;
   int64_t expressions = 0;
+  // ADR-043: the return, break, continue and goto statements whose keyword
+  // is spelled in its replacement list.
+  int64_t continuations = 0;
 };
 
 // How points are attributed to the macro definitions of the analyzed files.
@@ -57,6 +60,8 @@ struct FunctionEvidence {
   EffectiveComplexity complexity;
   // ADR-030 STATEMENT_COUNT.
   int64_t statements;
+  // ADR-043 CONTINUATION_COUNT.
+  int64_t continuations;
   // ADR-039 COGNITIVE_COMPLEXITY.
   int64_t cognitive;
   // ADR-041 NESTING_DEPTH.
