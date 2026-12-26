@@ -611,29 +611,35 @@
       "id": "GLOBAL_ACCESS_COUNT",
       "name": "グローバル参照数",
       "scopes": [
-        "S",
-        "I"
+        "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "グローバルシンボル参照数",
+      "definition": "ファイルスコープの変数（externとファイルスコープのstaticを含み、関数内のstaticを除く）を参照する式の出現数。読み書きを区別しない（ADR-044）",
       "formula_version": "GLOBAL_ACCESS_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "STATE_MUTATION_COUNT",
       "name": "状態変更数",
       "scopes": [
-        "S",
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "代入・インクリメント・ポインタ更新数",
+      "definition": "代入演算子（=と複合代入）と前置・後置の++・--の数。初期化子つきの宣言は数えない（ADR-044）",
       "formula_version": "STATE_MUTATION_COUNT/v1",
-      "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "aggregation_class": "function_distribution",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "RETURN_COUNT",
@@ -682,15 +688,18 @@
       "id": "POINTER_DEREFERENCE_COUNT",
       "name": "ポインタ間接参照数",
       "scopes": [
-        "S",
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "間接参照式数",
+      "definition": "単項*（関数を指すポインタへのものを除く）、->、ポインタ型の値への添字の数。配列型への添字と関数ポインタの呼び出しは数えない（ADR-044）",
       "formula_version": "POINTER_DEREFERENCE_COUNT/v1",
-      "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "aggregation_class": "function_distribution",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "FAN_OUT",

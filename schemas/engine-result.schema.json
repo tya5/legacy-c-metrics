@@ -51,7 +51,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 27
+      "const": 28
     },
     "values": {
       "type": "array",
@@ -108,6 +108,16 @@
               "type": "integer",
               "format": "int64"
             },
+            "dereferences": {
+              "description": "ADR-044 POINTER_DEREFERENCE_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
+            "global_accesses": {
+              "description": "ADR-044 GLOBAL_ACCESS_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
             "macro_body": {
               "type": "integer",
               "format": "int64"
@@ -122,6 +132,11 @@
                   "type": "null"
                 }
               ]
+            },
+            "mutations": {
+              "description": "ADR-044 STATE_MUTATION_COUNT.",
+              "type": "integer",
+              "format": "int64"
             },
             "nesting": {
               "description": "ADR-041 NESTING_DEPTH of the expanded AST.",
@@ -161,7 +176,10 @@
             "conditional_active",
             "statements",
             "cognitive_complexity",
-            "nesting"
+            "nesting",
+            "mutations",
+            "dereferences",
+            "global_accesses"
           ]
         },
         {

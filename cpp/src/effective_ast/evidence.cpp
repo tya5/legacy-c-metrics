@@ -161,7 +161,8 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
          summarizeEffective(counts, conditionalActive, unresolvedMacro,
                             physicalIssues(sm, evaluation.issues)),
          statements, cognitiveComplexity(*fn), evaluation.nesting,
-         std::move(macros)});
+         evaluation.mutations, evaluation.dereferences,
+         evaluation.globalAccesses, std::move(macros)});
   }
   return result;
 }

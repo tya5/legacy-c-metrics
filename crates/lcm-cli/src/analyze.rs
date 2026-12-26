@@ -1714,6 +1714,9 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             statements,
             cognitive_complexity,
             nesting,
+            mutations,
+            dereferences,
+            global_accesses,
         } => {
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
@@ -1725,7 +1728,9 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                  E_CONDITIONAL_ACTIVE_COUNT {conditional_active}, \
                  MACRO_TRACE_COVERAGE {coverage}, STATEMENT_COUNT {statements}, \
                  COGNITIVE_COMPLEXITY {cognitive_complexity}, \
-                 NESTING_DEPTH {nesting}"
+                 NESTING_DEPTH {nesting}, STATE_MUTATION_COUNT {mutations}, \
+                 POINTER_DEREFERENCE_COUNT {dereferences}, \
+                 GLOBAL_ACCESS_COUNT {global_accesses}"
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -1760,7 +1765,7 @@ fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String)
     }
 }
 
-/// The nine E values of one entity in one profile, and D when `s` is given
+/// The twelve E values of one entity in one profile, and D when `s` is given
 /// (functions of the source). D needs both S and E (ADR-016): otherwise it is
 /// unavailable for the same reason as the operand that is.
 fn effective_values(
@@ -1795,6 +1800,9 @@ fn effective_values(
             statements,
             cognitive_complexity,
             nesting,
+            mutations,
+            dereferences,
+            global_accesses,
         }) => (
             Some((
                 [
@@ -1807,6 +1815,9 @@ fn effective_values(
                     *statements,
                     *cognitive_complexity,
                     *nesting,
+                    *mutations,
+                    *dereferences,
+                    *global_accesses,
                 ],
                 *macro_trace_coverage,
             )),
@@ -1829,6 +1840,11 @@ fn effective_values(
         "COGNITIVE_COMPLEXITY",
         // ADR-041: the nesting of the function's expanded AST.
         "NESTING_DEPTH",
+        // ADR-044: the assignments, `++`/`--`, dereferences and references to
+        // variables of file scope in the function's expanded AST.
+        "STATE_MUTATION_COUNT",
+        "POINTER_DEREFERENCE_COUNT",
+        "GLOBAL_ACCESS_COUNT",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {

@@ -21,21 +21,28 @@ fn fixtures() -> PathBuf {
 }
 
 /// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT, the
-/// ADR-030 contributions, COGNITIVE_COMPLEXITY and NESTING_DEPTH (ADR-041) are
-/// the contract of `crates/lcm-cli/tests/statement_count.rs`,
-/// `cognitive_complexity.rs` and `e_nesting.rs`, so they are cleared here.
+/// ADR-030 contributions, COGNITIVE_COMPLEXITY, NESTING_DEPTH (ADR-041) and the
+/// ADR-044 counts are the contract of `crates/lcm-cli/tests/statement_count.rs`,
+/// `cognitive_complexity.rs`, `e_nesting.rs` and `e_state.rs`, so they are
+/// cleared here.
 fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
     let mut effective = effective.clone();
     if let EffectiveMeasurement::Available {
         statements,
         cognitive_complexity,
         nesting,
+        mutations,
+        dereferences,
+        global_accesses,
         ..
     } = &mut effective
     {
         *statements = 0;
         *cognitive_complexity = 0;
         *nesting = 0;
+        *mutations = 0;
+        *dereferences = 0;
+        *global_accesses = 0;
     }
     effective
 }
@@ -70,6 +77,9 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
         statements: 0,
         cognitive_complexity: 0,
         nesting: 0,
+        mutations: 0,
+        dereferences: 0,
+        global_accesses: 0,
     }
 }
 

@@ -155,6 +155,7 @@ public:
       if (!stmt || !visited.insert(stmt).second)
         continue;
       collectPoint(*stmt, result.points);
+      countAccess(*stmt);
       const auto level = around.lookup(stmt);
       const bool control =
           llvm::isa<IfStmt, SwitchStmt, WhileStmt, DoStmt, ForStmt>(stmt);
@@ -179,6 +180,35 @@ public:
   }
 
 private:
+  // ADR-044: what one evaluated expression adds to the three counts.
+  void countAccess(const Stmt &stmt) {
+    if (const auto *op = llvm::dyn_cast<BinaryOperator>(&stmt)) {
+      if (op->isAssignmentOp())
+        ++result.mutations;
+    } else if (const auto *op = llvm::dyn_cast<UnaryOperator>(&stmt)) {
+      if (op->isIncrementDecrementOp())
+        ++result.mutations;
+      // Through a function pointer `(*fp)(x)` is the call `fp(x)`.
+      else if (op->getOpcode() == UO_Deref && !op->getType()->isFunctionType())
+        ++result.dereferences;
+    } else if (const auto *member = llvm::dyn_cast<MemberExpr>(&stmt)) {
+      if (member->isArrow())
+        ++result.dereferences;
+    } else if (const auto *subscript =
+                   llvm::dyn_cast<ArraySubscriptExpr>(&stmt)) {
+      // An array operand reaches the subscript decayed to a pointer.
+      const auto *base = subscript->getBase();
+      const auto *cast = llvm::dyn_cast<ImplicitCastExpr>(base);
+      if (!(cast && cast->getCastKind() == CK_ArrayToPointerDecay) &&
+          base->getType()->isPointerType())
+        ++result.dereferences;
+    } else if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(&stmt)) {
+      if (const auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl()))
+        if (var->hasGlobalStorage() && !var->isStaticLocal())
+          ++result.globalAccesses;
+    }
+  }
+
   void note(EvaluationUncertainty reason, SourceLocation at) {
     result.issues.push_back(
         {reason, sm.getExpansionLoc(at.isValid() ? at : fallback)});

@@ -229,6 +229,10 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "D_COMPLEXITY",
         "MACRO_TRACE_COVERAGE",
         "PP_ACTIVE_BRANCH_COUNT",
+        // ADR-044: measured only in E.
+        "STATE_MUTATION_COUNT",
+        "POINTER_DEREFERENCE_COUNT",
+        "GLOBAL_ACCESS_COUNT",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [

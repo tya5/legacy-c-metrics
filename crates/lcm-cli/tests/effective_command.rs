@@ -789,6 +789,9 @@ fn macro_generated_functions_are_effective_only_records() {
             "STATEMENT_COUNT",
             "COGNITIVE_COMPLEXITY",
             "NESTING_DEPTH",
+            "STATE_MUTATION_COUNT",
+            "POINTER_DEREFERENCE_COUNT",
+            "GLOBAL_ACCESS_COUNT",
             "MACRO_TRACE_COVERAGE",
         ]);
         assert_eq!(ids, expected_ids, "E values only");
