@@ -182,7 +182,7 @@ C++側の各コンポーネントのライセンス（SPDX式）:
 | liblzma（xz） | 5.8.5（conda） | `0BSD` | libxml2経由。開発・CIのテストのビルドだけ |
 | ICU | 79.1（conda、macOS x86_64のみ） | `MIT`（ICUライセンス） | libxml2経由。開発・CIのテストのビルドだけ |
 | libc++ | 22.1.8（conda、macOS）／macOS同梱 | `Apache-2.0 WITH LLVM-exception` | リリースはmacOS同梱のものを動的に使う（同梱しない） |
-| libstdc++・libgcc | GCC 14.2.1（manylinux_2_28のgcc-toolset、リリース）／15.3.0（conda、テスト） | `GPL-3.0-only WITH GCC-exception-3.1`（GCCランタイムライブラリ例外） | 通常のコンパイルで生成した目的コードのリンクは例外の対象。リリースは`libstdc++`を静的に含み（`THIRD_PARTY_LICENSES`に載せる）、`libgcc_s`はシステムのものを動的に使う |
+| libstdc++・libgcc | GCC 14.2.1（manylinux_2_28のgcc-toolset、リリース）／15.3.0（conda、テスト） | `GPL-3.0-or-later WITH GCC-exception-3.1`（GCCランタイムライブラリ例外） | 通常のコンパイルで生成した目的コードのリンクは例外の対象。リリースは`libstdc++`を静的に含み（`THIRD_PARTY_LICENSES`に載せる）、`libgcc_s`はシステムのものを動的に使う |
 | glibc | システム | `LGPL-2.1-or-later` | 動的リンク、同梱しない（利用者のシステムのもの） |
 | MSVCランタイム（静的CRT）・UCRT | Visual Studio（リリース）／conda（テスト） | Microsoftのライセンス（`LicenseRef-MicrosoftVisualCpp2015-2022Runtime`、`LicenseRef-MicrosoftWindowsSDK10`） | リリースは静的CRT（`/MT`）で、ランタイムのDLLを同梱せず、利用者に再頒布可能パッケージを求めない（ADR-037、§6-5の(iii)）。静的CRTの条件はMicrosoftの再配布可能コードの条件に従う |
 
@@ -215,7 +215,7 @@ C++側の各コンポーネントのライセンス（SPDX式）:
 | `Unicode-3.0`／Unicode License（ConvertUTF） | 著作権表示と許諾文を含める | 衝突なし |
 | 0BSD（liblzma） | なし | 衝突なし |
 | `LGPL-2.1-only`（libiconv。LLVMの共有ライブラリを同梱する場合のみ） | 共有ライブラリとして分けて同梱し、ライセンス文とソースの入手方法を示す。利用者が別版のライブラリに差し替えられるようにする（静的リンクにしない） | MITの本体とは別のファイルなので衝突しないが、配布物にLGPLの義務が加わる。避けるなら方式A（§6-1）か、libxml2無しのLLVM |
-| `GPL-3.0-only WITH GCC-exception-3.1`（libstdc++、libgcc。Linuxの動的リンク） | GCCランタイムライブラリ例外により、通常のコンパイルで生成した目的コードのリンクには、GPLの条件が及ばない。同梱するならライセンス文を含める | 衝突なし。ただし配布物にlibstdc++を入れるか、利用者のシステムのものを使うかを決める必要がある |
+| `GPL-3.0-or-later WITH GCC-exception-3.1`（libstdc++、libgcc。Linuxの動的リンク） | GCCランタイムライブラリ例外により、通常のコンパイルで生成した目的コードのリンクには、GPLの条件が及ばない。同梱するならライセンス文を含める | 衝突なし。ただし配布物にlibstdc++を入れるか、利用者のシステムのものを使うかを決める必要がある |
 | `LGPL-2.1-or-later`（glibc） | 動的リンクのみ。同梱しない | 衝突なし |
 | Microsoftの再配布可能コード（`vc14_runtime`、UCRT） | Microsoftの再配布条件（アプリケーションと一緒に配布する、ライセンス条件の継承など）に従う。または利用者に再頒布可能パッケージを入れてもらう | 衝突ではないが、条件の確認が要る（§6-5） |
 
