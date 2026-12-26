@@ -4,6 +4,8 @@
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
+#[path = "support/csv_table.rs"]
+mod csv_table;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -528,4 +530,302 @@ fn unsupported_and_invalid_requests_are_error_envelopes() {
         assert_eq!(envelope["error"]["details"], details, "{args:?}");
         assert!(!out.stderr.is_empty());
     }
+}
+
+fn report_csv(db: &Path, args: &[&str]) -> Output {
+    let mut all = vec!["report", "--db", db.to_str().unwrap()];
+    all.extend(args);
+    all.extend(["--format", "csv"]);
+    lcm(&all)
+}
+
+/// 契約: ADR-038。`--format csv`は見出しの行と、JSONと同じ行を同じ順で出す。列は行のキーの順
+/// （`group`・`evidence`・`stats`は`_`で展開）で、`stats_*`は要求した統計と`entity_count`だけを
+/// 名前順に並べる。値は`directories_and_the_repository_aggregate_function_values`と同じ
+/// 手計算（関数の値 lib = [1, 4, 9]、deep = [2]）。
+#[test]
+fn csv_is_the_rows_of_the_json_as_a_table() {
+    let tree = Fixture::new();
+    tree.write("root/lib/one.c", function("one", 0).as_bytes()); // S = 1
+    tree.write("root/lib/four.c", function("four", 3).as_bytes()); // S = 4
+    tree.write("root/lib/nine.c", function("nine", 8).as_bytes()); // S = 9
+    tree.write("root/a/b/c/deep.c", function("deep", 1).as_bytes()); // S = 2
+    let root = tree.0.join("root");
+    let db = tree.0.join("r.sqlite");
+    analyze(
+        &root,
+        &db,
+        &["lib/one.c", "lib/four.c", "lib/nine.c", "a/b/c/deep.c"],
+    );
+    let args = [
+        "--group-by",
+        "directory",
+        "--metric",
+        "S_COMPLEXITY",
+        "--stats",
+        "sum,max",
+    ];
+    let out = report_csv(&db, &args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    // 18 fields per row, in the order of the header.
+    let line = |fields: [&str; 18]| fields.join(",");
+    let directory = |path: &str, count: &str, max: &str, sum: &str| {
+        line([
+            "available",
+            "0",
+            count,
+            "0",
+            "0",
+            "",
+            "directory",
+            "",
+            "",
+            "",
+            "",
+            path,
+            "S",
+            "S_COMPLEXITY",
+            count,
+            max,
+            sum,
+            "",
+        ])
+    };
+    let expected = [
+        "availability,evidence_excluded_count,evidence_measured_count,\
+         evidence_not_available_count,evidence_unknown_count,group_build_profile_id,\
+         group_entity,group_function_id,group_function_name,group_macro_id,group_macro_name,\
+         group_path,group_scope,metric_id,stats_entity_count,stats_max,stats_sum,\
+         unavailable_reason"
+            .to_owned(),
+        directory(".", "4", "9", "16"),
+        directory("a", "1", "2", "2"),
+        directory("a/b", "1", "2", "2"),
+        directory("a/b/c", "1", "2", "2"),
+        directory("lib", "3", "9", "14"),
+    ]
+    .join("\r\n")
+        + "\r\n";
+    assert_eq!(String::from_utf8(out.stdout.clone()).unwrap(), expected);
+
+    // The same rows in the same order as the JSON, and the same bytes every time.
+    let table = csv_table::parse(&out.stdout);
+    let json = report(&db, &args);
+    let paths: Vec<&str> = rows(&json, "S_COMPLEXITY")
+        .iter()
+        .map(|row| row["group"]["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(table.column("group_path"), paths);
+    assert_eq!(report_csv(&db, &args).stdout, out.stdout);
+
+    // The repository group has no path: an empty field. Statistics come in name order
+    // whatever the order asked for, and a function row has its function columns.
+    let repository = report_csv(
+        &db,
+        &[
+            "--group-by",
+            "repository",
+            "--metric",
+            "S_COMPLEXITY",
+            "--stats",
+            "sum,max",
+        ],
+    );
+    let repository = csv_table::parse(&repository.stdout);
+    assert_eq!(repository.column("group_path"), [""]);
+    assert_eq!(repository.column("stats_sum"), ["16"]);
+    let functions = csv_table::parse(
+        &report_csv(
+            &db,
+            &[
+                "--group-by",
+                "function",
+                "--metric",
+                "S_COMPLEXITY",
+                "--stats",
+                "min",
+            ],
+        )
+        .stdout,
+    );
+    assert_eq!(
+        functions.header[14..],
+        ["stats_entity_count", "stats_min", "unavailable_reason"]
+    );
+    assert_eq!(functions.rows.len(), 4);
+    assert_eq!(
+        functions.column("group_function_name"),
+        ["deep", "four", "nine", "one"]
+    );
+}
+
+/// 契約: ADR-038。`--worst-profile`は、要求した統計（名前順）ごとに`value`・`build_profile_id`・
+/// `availability`・`unavailable_reason`の4列を、通常の列の後ろに足す。構成ごとの行（E）は
+/// 同じグループの行が同じ値を持ち、構成を持たない行（S）では空になる。値は
+/// `e_and_d_split_by_profile_and_s_is_not_duplicated`と同じ（E: a = [3, 3], b = [3, 2]。
+/// 最大の構成は、sumがa（6）、maxは同値3でaが先）。
+#[test]
+fn csv_worst_profile_has_four_columns_per_requested_statistic() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[
+            ("update.c", &["clang", "-DTARGET_A=1", "-c", "update.c"]),
+            ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
+        ],
+    );
+    let b = database(
+        &tree,
+        "b",
+        &dir,
+        &[
+            ("update.c", &["clang", "-c", "update.c"]),
+            ("check.c", &["clang", "-c", "check.c"]),
+        ],
+    );
+    let db = tree.0.join("ab.sqlite");
+    analyze(
+        &dir,
+        &db,
+        &[
+            "--compile-commands",
+            &format!("a={a}"),
+            "--compile-commands",
+            &format!("b={b}"),
+        ],
+    );
+    let out = report_csv(
+        &db,
+        &[
+            "--group-by",
+            "repository",
+            "--metric",
+            "S_COMPLEXITY,E_COMPLEXITY",
+            "--stats",
+            "sum,max",
+            "--worst-profile",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let table = csv_table::parse(&out.stdout);
+    assert_eq!(
+        table.header[17..],
+        [
+            "unavailable_reason",
+            "worst_profile_max_value",
+            "worst_profile_max_build_profile_id",
+            "worst_profile_max_availability",
+            "worst_profile_max_unavailable_reason",
+            "worst_profile_sum_value",
+            "worst_profile_sum_build_profile_id",
+            "worst_profile_sum_availability",
+            "worst_profile_sum_unavailable_reason",
+        ]
+    );
+    assert_eq!(
+        table.column("metric_id"),
+        ["S_COMPLEXITY", "E_COMPLEXITY", "E_COMPLEXITY"]
+    );
+    assert_eq!(table.column("group_build_profile_id"), ["", "a", "b"]);
+    assert_eq!(table.column("stats_sum"), ["6", "6", "5"]);
+    assert_eq!(table.column("stats_max"), ["4", "3", "3"]);
+    // S has no profile: its worst-profile fields are empty.
+    assert_eq!(table.column("worst_profile_sum_value")[0], "");
+    assert_eq!(table.column("worst_profile_sum_availability")[0], "");
+    // Both rows of E carry the same worst profiles.
+    for row in 1..3 {
+        assert_eq!(table.column("worst_profile_sum_value")[row], "6");
+        assert_eq!(table.column("worst_profile_sum_build_profile_id")[row], "a");
+        assert_eq!(
+            table.column("worst_profile_sum_availability")[row],
+            "available"
+        );
+        assert_eq!(
+            table.column("worst_profile_sum_unavailable_reason")[row],
+            ""
+        );
+        assert_eq!(table.column("worst_profile_max_value")[row], "3");
+        assert_eq!(table.column("worst_profile_max_build_profile_id")[row], "a");
+    }
+    // Without `--worst-profile` the columns are not there.
+    let plain = csv_table::parse(
+        &report_csv(
+            &db,
+            &[
+                "--group-by",
+                "repository",
+                "--metric",
+                "E_COMPLEXITY",
+                "--stats",
+                "sum",
+            ],
+        )
+        .stdout,
+    );
+    assert!(
+        plain
+            .header
+            .iter()
+            .all(|name| !name.starts_with("worst_profile"))
+    );
+}
+
+/// 契約: ADR-038 + ADR-021。利用不可のグループは、統計を空にして`availability`と
+/// `unavailable_reason`で状態と理由を示す（0にしない）。理由は最初のunknownのもの。
+/// `tests/fixtures/c/source_complexity/README.md`: unknown.cは9関数のうち5つが証明できない。
+#[test]
+fn csv_unavailable_values_are_empty_with_the_reason() {
+    let out = report_csv_of_fixture(
+        "source_complexity",
+        &["unknown.c"],
+        &[
+            "--group-by",
+            "file",
+            "--metric",
+            "S_COMPLEXITY",
+            "--stats",
+            "sum",
+        ],
+    );
+    let table = csv_table::parse(&out.stdout);
+    assert_eq!(table.rows.len(), 1);
+    assert_eq!(table.column("availability"), ["unknown"]);
+    assert_eq!(table.column("stats_sum"), [""]);
+    assert_eq!(table.column("evidence_measured_count"), ["4"]);
+    assert_eq!(table.column("evidence_unknown_count"), ["5"]);
+    assert_eq!(
+        table.column("unavailable_reason"),
+        ["unproven_source_structure"]
+    );
+}
+
+fn report_csv_of_fixture(fixture: &str, files: &[&str], args: &[&str]) -> Output {
+    let tree = Fixture::new();
+    let db = tree.0.join("f.sqlite");
+    analyze(&fixture_dir(fixture), &db, files);
+    report_csv(&db, args)
+}
+
+/// 契約: agent-integration §2.2・ADR-038。エラー（終了10）は`--format csv`でもstdoutに
+/// エラー封筒で、CSVの見出しの行は出さない。
+#[test]
+fn errors_stay_the_json_envelope_under_csv() {
+    let tree = Fixture::new();
+    tree.write("root/one.c", function("one", 0).as_bytes());
+    let root = tree.0.join("root");
+    let db = tree.0.join("r.sqlite");
+    analyze(&root, &db, &["one.c"]);
+    let out = report_csv(&db, &["--group-by", "nowhere", "--metric", "S_COMPLEXITY"]);
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["status"], "error");
+    assert_eq!(envelope["error"]["code"], "invalid_report_option");
+    assert_eq!(
+        envelope["error"]["details"],
+        json!({"option": "group-by", "value": "nowhere"})
+    );
 }

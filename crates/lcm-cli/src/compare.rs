@@ -4,13 +4,11 @@ use std::path::Path;
 
 use lcm_core::Incompatibility;
 use lcm_storage::StoredSnapshot;
-use serde::{
-    Serialize, Serializer,
-    ser::{Error as _, SerializeSeq},
-};
+use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 
 use crate::failure::Failure;
+use crate::rows::Stop;
 
 /// A validated `lcm compare` request over two stored snapshots, ready to be written.
 pub(crate) struct Prepared {
@@ -113,22 +111,21 @@ impl Prepared {
     /// a failure to read a snapshot ends the output like a write failure: exit 40
     /// and no second envelope (ADR-015).
     pub(crate) fn envelope(&self) -> impl Serialize + '_ {
-        let warnings = if self.incompatibilities.is_empty() {
-            Vec::new()
-        } else {
-            vec![json!({
-                "build_profile_id": null,
-                "code": "incompatible_base",
-                "location": null,
-                "message": format!(
-                    "the snapshots differ in {} versions; the differences are in result.incompatibilities",
-                    self.incompatibilities.len()
-                ),
-                "path": null,
-                "severity": "warning",
-                "source_range": null,
-            })]
-        };
+        let warnings = self
+            .warnings()
+            .into_iter()
+            .map(|(code, message)| {
+                json!({
+                    "build_profile_id": null,
+                    "code": code,
+                    "location": null,
+                    "message": message,
+                    "path": null,
+                    "severity": "warning",
+                    "source_range": null,
+                })
+            })
+            .collect();
         Envelope {
             command: "compare",
             diagnostics: warnings,
@@ -169,29 +166,127 @@ struct Rows<'a>(&'a Prepared);
 
 impl Serialize for Rows<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut seq = s.serialize_seq(None)?;
+        self.0
+            .each_row(|row| seq.serialize_element(row))
+            .map_err(|stop| stop.serializer_error(|err| err))?;
+        seq.end()
+    }
+}
+
+impl Prepared {
+    /// Hand each row to `visit` as a JSON value (the keys sorted, like every other
+    /// document), file by file in path order. The JSON and the CSV writers both
+    /// come through here.
+    pub(crate) fn each_row<E>(
+        &self,
+        mut visit: impl FnMut(&Value) -> Result<(), E>,
+    ) -> Result<(), Stop<E>> {
         let Prepared {
             base,
             head,
             metrics,
             files,
             ..
-        } = self.0;
-        let mut seq = s.serialize_seq(None)?;
+        } = self;
         for &(base_file, head_file) in files {
             let base_file = base_file
                 .map(|ordinal| base.read_file(ordinal))
                 .transpose()
-                .map_err(S::Error::custom)?;
+                .map_err(Stop::read)?;
             let head_file = head_file
                 .map(|ordinal| head.read_file(ordinal))
                 .transpose()
-                .map_err(S::Error::custom)?;
+                .map_err(Stop::read)?;
             for row in lcm_diff::compare_file(base_file.as_ref(), head_file.as_ref(), metrics) {
-                // Through `Value` for the sorted key order of every document.
-                let row = serde_json::to_value(&row).map_err(S::Error::custom)?;
-                seq.serialize_element(&row)?;
+                let row = serde_json::to_value(&row).map_err(Stop::read)?;
+                visit(&row).map_err(Stop::Visit)?;
             }
         }
-        seq.end()
+        Ok(())
     }
+
+    /// The warnings of the comparison, for the `diagnostics` of the envelope and for
+    /// stderr under `--format csv`: (code, message).
+    pub(crate) fn warnings(&self) -> Vec<(&'static str, String)> {
+        if self.incompatibilities.is_empty() {
+            return Vec::new();
+        }
+        vec![(
+            "incompatible_base",
+            format!(
+                "the snapshots differ in {} versions; the differences are in result.incompatibilities",
+                self.incompatibilities.len()
+            ),
+        )]
+    }
+
+    /// The warnings as the lines of stderr under `--format csv`, which has no
+    /// `result.incompatibilities` to point to.
+    pub(crate) fn stderr_warnings(&self) -> Vec<String> {
+        self.warnings()
+            .into_iter()
+            .map(|_| describe(&self.incompatibilities))
+            .collect()
+    }
+
+    /// The columns of `--format csv`: the keys of a row of `schemas/compare.schema.json`
+    /// in order, a range in place (ADR-038).
+    pub(crate) fn columns() -> Vec<crate::csv::Column> {
+        use crate::csv::{keys, range};
+        let mut columns = keys(&[
+            &["ambiguous"],
+            &["base_availability"],
+            &["base_entity_id"],
+            &["base_formula_version"],
+        ]);
+        columns.extend(range("base_source_range"));
+        columns.extend(keys(&[
+            &["base_unavailable_reason"],
+            &["base_value"],
+            &["build_profile_id"],
+            &["cache_status"],
+            &["candidates"],
+            &["delta"],
+            &["delta_type"],
+            &["entity"],
+            &["entity_id"],
+            &["head_availability"],
+            &["head_formula_version"],
+            &["head_unavailable_reason"],
+            &["head_value"],
+            &["metric_id"],
+            &["moved"],
+            &["scope"],
+            &["source"],
+        ]));
+        columns.extend(range("source_range"));
+        columns.extend(keys(&[&["symbol"]]));
+        columns
+    }
+}
+
+/// The differing versions in one line for stderr: `the snapshots differ in 2 versions:
+/// snapshot_schema_version 1 -> 2; formula_version c.x 1 -> 2`.
+pub(crate) fn describe(incompatibilities: &[Incompatibility]) -> String {
+    let found: Vec<String> = incompatibilities
+        .iter()
+        .map(|found| {
+            let kind = serde_json::to_value(found.kind)
+                .ok()
+                .and_then(|kind| kind.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let metric = found
+                .metric_id
+                .as_deref()
+                .map(|metric| format!(" {metric}"))
+                .unwrap_or_default();
+            format!("{kind}{metric} {} -> {}", found.base, found.head)
+        })
+        .collect();
+    format!(
+        "the snapshots differ in {} versions: {}",
+        found.len(),
+        found.join("; ")
+    )
 }

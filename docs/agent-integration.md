@@ -13,7 +13,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 
 ### 2.1 ストリーム
 
-- stdout: 1コマンドにつき1つのJSON文書（封筒）だけを出力する
+- stdout: 1コマンドにつき1つのJSON文書（封筒）だけを出力する。`--format csv`（§2.8）と`lcm gate --format sarif`（§2.7）は、明示したときだけ封筒の代わりにCSVの表・SARIFのログを出す
 - 大規模解析でも、確定したスナップショットを安定順で読み出して同じ単一JSON封筒を出力する。分割したJSON文書を連ねたり、進捗を混ぜたりしない（ADR-015）。
 - stderr: 人間向けログ・進捗・警告。機械処理の対象にしない
 - 全コマンドは非対話。プロンプト、ページャ、色付け、TTY判定による出力形式の切り替えをしない
@@ -147,7 +147,7 @@ canonicalキーが重複すれば、両方の行番号を示して失敗する�
 確定までファイル結果・診断を全件保持し、従来どおりJSON全体を組み立てる。
 SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入口とは別の実装単位。
 
-### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible]`
+### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。
 
@@ -159,7 +159,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - `source_range`はheadの範囲（`removed`ならbase。`moved`ならhead）で、ファイルの値ではnull。`cache_status`は常に`none`。
 - 二つのスナップショットのスキーマ版か、比べるmetric（`--metric`がなければ両方に値のあるすべてのmetric）の式の版が違えば、終了32の`base_snapshot_mismatch`。`--allow-incompatible`があれば実行し、違いを`result.incompatibilities`と、`diagnostics`の警告`incompatible_base`（`path`などの位置はnull）に残す。片側にしかないmetric（構成を与えない解析のE/Dなど）は版の違いではなく、`added`・`removed`になる。ソースのハッシュや構成の違いは比較の対象そのもので、エラーにしない。`--base`・`--head`が同じでもよい（行は空）。
 
-### 2.7 `gate --db PATH --config PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--format json|sarif]`
+### 2.7 `gate --db PATH --config PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--format json|sarif|csv]`
 
 保存済みのスナップショット（既定はDBで最後のもの）の値を、`lcm.toml`の規則で検査する（ADR-036）。解析は再実行しない。`result`は`schemas/gate.schema.json`。終了コードは、失敗に数える違反が1件以上なら30、なければ0。設定やオプションの誤りは10、DBの失敗は40。`lcm analyze`は`[[gate.*]]`のキーを受け付けて使わない。
 
@@ -187,6 +187,22 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - 失敗に数える違反の`level`は`error`、それ以外は`note`。除外した違反は`suppressions`（`kind: "external"`、`justification`は`reason`）を持つ。`--base`のときだけ`baselineState`を付け、`new`→`new`、`worsened`→`updated`、`existing`→`unchanged`とする。
 - `runs[0].invocations[0]`は`executionSuccessful: true`と終了コード`exitCode`を持ち、警告（`diagnostics`と同じもの）は`toolExecutionNotifications`に出す。
 - エラー（終了10・32・40）は`--format`にかかわらず§2.2のエラー封筒で、SARIFではない。
+
+### 2.8 CSV出力（`--format csv`、ADR-038）
+
+`lcm report`・`lcm compare`は`--format json|csv`、`lcm gate`は`--format json|sarif|csv`（既定はjson）。`lcm analyze`にCSVはない。stdoutにはRFC 4180の表だけを出す。
+
+- 形式: 区切りはカンマ、改行はCRLF、UTF-8でBOMなし。カンマ・二重引用符・CR・LFを含むフィールドだけを二重引用符で囲み、中の二重引用符は二つ重ねる。先頭に見出しの行を1行置く。行がなくても見出しは出す。
+- 1行はJSONの`result.rows`（gateは`result.violations`）の1行に対応し、行の順・値・バイト単位の決定性・逐次の書き出しはJSONと同じ（行を作る処理はJSONと共有で、書き出しだけが違う）。
+- 列はコマンドとオプションで決まり、データでは変わらない。順はJSONスキーマの行のキーの順（名前順）で、入れ子のオブジェクトはその位置で`_`でつないだ列に展開する。位置（`source_range`・`base_source_range`）だけは`_start_line`・`_start_column`・`_end_line`・`_end_column`の順。一部の行にしかないキーも常に列を持ち、ない行では空にする。
+- 値: nullは空のフィールド。数はJSONと同じ文字列、真偽値は`true`・`false`、文字列はそのまま。数の並びでない配列（compareの`candidates`）はその配列のJSONテキストを1つのフィールドにする。利用不可の値は空で、`availability`・`unavailable_reason`の列が状態と理由を示す。
+- 封筒はない。警告（`incompatible_base`、gateの`gate_exception_expired`・`gate_exception_unused`）はstderrに`lcm: warning: ...`として1件1行で出し、CSVには入れない。終了コードはJSONと同じ（gateは失敗に数える違反があれば30）。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出し、CSVの見出しは出さない。結果を書き出し始めた後の読み出し・書き込みの失敗は終了40、stderrに1行で、第二の封筒はない（§2.1）。
+
+列の一覧（この順）:
+
+- `lcm report`: `availability`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_path`、`group_scope`、`metric_id`、`stats_<stat>`（`--stats`で要求した統計と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`--worst-profile`のときは続けて、要求した統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
+- `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`cache_status`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
+- `lcm gate`: `base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
 
 ## 3. Skill
 

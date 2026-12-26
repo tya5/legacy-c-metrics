@@ -3,6 +3,7 @@ mod compare;
 mod compile_commands;
 mod completeness;
 mod config;
+mod csv;
 mod date;
 mod failure;
 mod gate;
@@ -16,6 +17,7 @@ mod parallel;
 mod pending;
 mod profile_stats;
 mod report;
+mod rows;
 mod source_list;
 mod source_metrics;
 
@@ -77,6 +79,9 @@ enum Command {
         /// ビルド構成ごとの値を持つ指標に、統計ごとの最大の構成を付ける
         #[arg(long)]
         worst_profile: bool,
+        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr）
+        #[arg(long, value_enum, default_value = "json")]
+        format: csv::TableFormat,
     },
     /// 同じDBの二つのスナップショットを比べ、変わった値と追加・削除を出す（解析は再実行しない）
     Compare {
@@ -95,6 +100,9 @@ enum Command {
         /// 式・スキーマの版が違っても、警告を付けて比べる
         #[arg(long)]
         allow_incompatible: bool,
+        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr）
+        #[arg(long, value_enum, default_value = "json")]
+        format: csv::TableFormat,
     },
     /// 保存済みスナップショットの値を、設定ファイルの閾値で検査する（解析は再実行しない）。
     /// 失敗に数える違反が一つでもあれば終了30
@@ -207,9 +215,15 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             metric,
             stats,
             worst_profile,
+            format,
         } => {
             let report = report::prepare(&db, snapshot, &group_by, &metric, &stats, worst_profile)?;
-            Ok(write_envelope(&report.envelope(), 0))
+            Ok(match format {
+                csv::TableFormat::Json => write_envelope(&report.envelope(), 0),
+                csv::TableFormat::Csv => {
+                    write_csv(&report.columns(), &[], 0, |visit| report.each_row(visit))
+                }
+            })
         }
         Command::Compare {
             db,
@@ -217,9 +231,18 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             head,
             metric,
             allow_incompatible,
+            format,
         } => {
             let compare = compare::prepare(&db, base, head, &metric, allow_incompatible)?;
-            Ok(write_envelope(&compare.envelope(), 0))
+            Ok(match format {
+                csv::TableFormat::Json => write_envelope(&compare.envelope(), 0),
+                csv::TableFormat::Csv => write_csv(
+                    &compare::Prepared::columns(),
+                    &compare.stderr_warnings(),
+                    0,
+                    |visit| compare.each_row(visit),
+                ),
+            })
         }
         Command::Gate {
             db,
@@ -241,6 +264,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             Ok(match format {
                 gate::Format::Json => write_envelope(&gate.envelope(), exit),
                 gate::Format::Sarif => write_envelope(&gate_sarif::document(&gate), exit),
+                gate::Format::Csv => write_csv(
+                    &gate::Prepared::columns(),
+                    &gate.stderr_warnings(),
+                    exit,
+                    |visit| gate.each_row(visit),
+                ),
             })
         }
         Command::Analyze {
@@ -477,6 +506,25 @@ fn success_envelope<T: Serialize>(
 
 fn write_envelope(envelope: &impl Serialize, exit: u8) -> ExitCode {
     emit_envelope(std::io::stdout().lock(), std::io::stderr(), envelope, exit)
+}
+
+/// `--format csv`: the header and the rows the JSON path produces; see `csv::emit`.
+fn write_csv(
+    columns: &[csv::Column],
+    warnings: &[String],
+    exit: u8,
+    mut rows: impl FnMut(
+        &mut dyn FnMut(&serde_json::Value) -> std::io::Result<()>,
+    ) -> Result<(), rows::Stop<std::io::Error>>,
+) -> ExitCode {
+    csv::emit(
+        std::io::stdout().lock(),
+        std::io::stderr(),
+        columns,
+        warnings,
+        &mut |visit| rows(visit),
+        exit,
+    )
 }
 
 fn emit_envelope(

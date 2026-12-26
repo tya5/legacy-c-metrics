@@ -18,12 +18,14 @@ use crate::compare::{pair_by_path, unreadable};
 use crate::date::Date;
 use crate::failure::{EXIT_GATE, Failure};
 use crate::gate_config::{Exception, GateConfig, Rule};
+pub(crate) use crate::rows::Stop;
 
 /// `--format`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Format {
     Json,
     Sarif,
+    Csv,
 }
 
 /// The UTC date of the system clock: the day the exceptions are judged on.
@@ -385,6 +387,21 @@ impl Prepared {
         warnings
     }
 
+    /// The warnings as the lines of stderr under `--format csv`, which has no
+    /// `result.incompatibilities` to point to.
+    pub(crate) fn stderr_warnings(&self) -> Vec<String> {
+        self.warnings()
+            .into_iter()
+            .map(|(code, message, _)| {
+                if code == "incompatible_base" {
+                    crate::compare::describe(&self.incompatibilities)
+                } else {
+                    message
+                }
+            })
+            .collect()
+    }
+
     /// The warnings as the `diagnostics` of an envelope.
     fn diagnostics(&self) -> Vec<Value> {
         self.warnings()
@@ -435,6 +452,40 @@ impl Prepared {
         &self.totals.rules
     }
 
+    /// The violations as JSON values (the keys sorted), in the order of the JSON
+    /// output, for the CSV writer.
+    pub(crate) fn each_row<E>(
+        &self,
+        mut visit: impl FnMut(&Value) -> Result<(), E>,
+    ) -> Result<(), Stop<E>> {
+        self.each_violation(|violation, _| {
+            let row = serde_json::to_value(violation).expect("a violation serializes");
+            visit(&row)
+        })
+    }
+
+    /// The columns of `--format csv`: the keys of a violation of
+    /// `schemas/gate.schema.json` in order, `exception` and a range in place
+    /// (ADR-038). The rules' totals are not in the CSV.
+    pub(crate) fn columns() -> Vec<crate::csv::Column> {
+        use crate::csv::{keys, range};
+        let mut columns = keys(&[
+            &["base_value"],
+            &["build_profile_id"],
+            &["entity"],
+            &["entity_id"],
+            &["exception", "reason"],
+            &["exception", "expires"],
+            &["max"],
+            &["metric_id"],
+            &["scope"],
+            &["source"],
+        ]);
+        columns.extend(range("source_range"));
+        columns.extend(keys(&[&["status"], &["symbol"], &["value"]]));
+        columns
+    }
+
     pub(crate) fn has_base(&self) -> bool {
         self.base.is_some()
     }
@@ -446,31 +497,13 @@ impl Prepared {
         mut visit: impl FnMut(&Violation, bool) -> Result<(), E>,
     ) -> Result<(), Stop<E>> {
         for &(base, head) in &self.files {
-            let head = self.head.read_file(head).map_err(Stop::Read)?;
-            let base = self.base_file(base).map_err(Stop::Read)?;
+            let head = self.head.read_file(head).map_err(Stop::read)?;
+            let base = self.base_file(base).map_err(Stop::read)?;
             for found in self.scan(base.as_ref(), &head).violations {
                 visit(&found.violation, found.failing).map_err(Stop::Visit)?;
             }
         }
         Ok(())
-    }
-}
-
-/// Why the walk over the violations ended early.
-pub(crate) enum Stop<E> {
-    /// A snapshot could not be read.
-    Read(lcm_storage::Error),
-    /// The visitor failed (a write failure).
-    Visit(E),
-}
-
-impl<E> Stop<E> {
-    /// As a serializer's error.
-    pub(crate) fn serializer_error<S: serde::ser::Error>(self, visit: impl FnOnce(E) -> S) -> S {
-        match self {
-            Self::Read(err) => S::custom(err),
-            Self::Visit(err) => visit(err),
-        }
     }
 }
 

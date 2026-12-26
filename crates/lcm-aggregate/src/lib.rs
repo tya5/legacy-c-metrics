@@ -32,7 +32,7 @@ pub enum Stat {
 }
 
 impl Stat {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Sum => "sum",
             Self::Min => "min",

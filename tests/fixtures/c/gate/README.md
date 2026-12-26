@@ -59,3 +59,16 @@ comes before line 2).
 In SARIF a region has only the lines of the `source_range` (`startLine`, `endLine`; no
 columns, ADR-036 supplement): `grew` is lines 10-18, `THREE` is line 3. A file has no
 region.
+
+## `--format csv` (ADR-038)
+
+`csv_is_the_violations_of_the_absolute_check` is the head's violation list above as a
+table (17 columns, no `--base`): eight rows in the same order (`funcs.c`: the file, then
+`grew`, `steady`, `shrunk`, `crossed`; `legacy/parser.c`: `parse_line`, `old_exc`;
+`macros.c`: `THREE`). `parse_line` carries `exception_reason` and `exception_expires`
+(`2999-12-31`); every other row has them empty, and `status` and `base_value` are empty
+without `--base`. The file row has no range. With `--base 1` the `status` column is
+`existing`, `worsened`, `existing`, `existing`, `new`, `existing`, `new`, `existing` and
+the `base_value` column is 23, 5, 4, 6, 3, 5, empty (`old_exc` is not in the base), 3.
+The two warnings (`gate_exception_expired` for `old_exc`, `gate_exception_unused` for
+`removed_fn`) are on stderr, not in the table.

@@ -6,13 +6,12 @@ use std::path::Path;
 use lcm_aggregate::{Aggregator, Request, Stat, rows_finish_per_file};
 use lcm_core::{GroupLevel, ReportRow};
 use lcm_storage::StoredSnapshot;
-use serde::{
-    Serialize, Serializer,
-    ser::{Error as _, SerializeSeq},
-};
-use serde_json::json;
+use serde::{Serialize, Serializer, ser::SerializeSeq};
+use serde_json::{Value, json};
 
+use crate::csv::{Column, keys, per_stat};
 use crate::failure::Failure;
+use crate::rows::Stop;
 
 /// A validated `lcm report` request over a stored snapshot, ready to be written.
 pub(crate) struct Prepared {
@@ -20,6 +19,9 @@ pub(crate) struct Prepared {
     level: GroupLevel,
     files: Vec<(String, usize)>,
     aggregators: RefCell<Vec<Aggregator>>,
+    /// The requested statistics by name, sorted (the columns of `--format csv`).
+    stats: Vec<&'static str>,
+    worst_profile: bool,
 }
 
 /// Validate the options and open the snapshot. Nothing is aggregated yet.
@@ -55,8 +57,13 @@ pub(crate) fn prepare(
     let profiles = stored.profiles().map_err(unreadable)?;
     let aggregators =
         Aggregator::for_request(&request, &profiles).map_err(|e| aggregation_failure(e, db))?;
+    let mut names: Vec<&'static str> = request.stats.iter().map(|stat| stat.name()).collect();
+    names.sort_unstable();
+    names.dedup();
     Ok(Prepared {
         level: request.level,
+        stats: names,
+        worst_profile,
         files: stored.files_by_path().map_err(unreadable)?,
         aggregators: RefCell::new(aggregators),
         stored,
@@ -110,42 +117,108 @@ struct Rows<'a>(&'a Prepared);
 
 impl Serialize for Rows<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut seq = s.serialize_seq(None)?;
+        self.0
+            .each_row(|row| seq.serialize_element(row))
+            .map_err(|stop| stop.serializer_error(|err| err))?;
+        seq.end()
+    }
+}
+
+impl Prepared {
+    /// Every row as a JSON value (the keys sorted), in the order of the JSON
+    /// output; the JSON and the CSV writers both take their rows from here.
+    pub(crate) fn each_row<E>(
+        &self,
+        mut visit: impl FnMut(&Value) -> Result<(), E>,
+    ) -> Result<(), Stop<E>> {
         let Prepared {
             stored,
             level,
             files,
             aggregators,
-        } = self.0;
+            ..
+        } = self;
         let mut aggregators = aggregators.borrow_mut();
         let pass_len = if rows_finish_per_file(*level) {
             1
         } else {
             aggregators.len().max(1)
         };
-        let mut seq = s.serialize_seq(None)?;
         for pass in aggregators.chunks_mut(pass_len) {
             for &(_, ordinal) in files {
-                let file = stored.read_file(ordinal).map_err(S::Error::custom)?;
+                let file = stored.read_file(ordinal).map_err(Stop::read)?;
                 for aggregator in pass.iter_mut() {
-                    aggregator.add_file(&file).map_err(S::Error::custom)?;
-                    for row in aggregator.finished_rows().map_err(S::Error::custom)? {
-                        seq.serialize_element(&sorted(&row)?)?;
+                    aggregator.add_file(&file).map_err(Stop::read)?;
+                    for row in aggregator.finished_rows().map_err(Stop::read)? {
+                        visit(&sorted(&row)?).map_err(Stop::Visit)?;
                     }
                 }
             }
             for aggregator in pass {
-                for row in aggregator.finish().map_err(S::Error::custom)? {
-                    seq.serialize_element(&sorted(&row)?)?;
+                for row in aggregator.finish().map_err(Stop::read)? {
+                    visit(&sorted(&row)?).map_err(Stop::Visit)?;
                 }
             }
         }
-        seq.end()
+        Ok(())
+    }
+
+    /// The columns of `--format csv` (ADR-038): the row keys in order with the
+    /// nested objects expanded in place; the statistics in name order, only the
+    /// requested ones and `entity_count`; with `--worst-profile` four columns per
+    /// requested statistic.
+    pub(crate) fn columns(&self) -> Vec<Column> {
+        columns(&self.stats, self.worst_profile)
     }
 }
 
+/// The columns for the requested statistics (sorted by name) and `--worst-profile`.
+pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
+    let mut columns = keys(&[
+        &["availability"],
+        &["evidence", "excluded_count"],
+        &["evidence", "measured_count"],
+        &["evidence", "not_available_count"],
+        &["evidence", "unknown_count"],
+        &["group", "build_profile_id"],
+        &["group", "entity"],
+        &["group", "function", "id"],
+        &["group", "function", "name"],
+        &["group", "macro", "id"],
+        &["group", "macro", "name"],
+        &["group", "path"],
+        &["group", "scope"],
+        &["metric_id"],
+    ]);
+    let mut stats: Vec<&str> = requested.to_vec();
+    stats.push("entity_count");
+    stats.sort_unstable();
+    stats.dedup();
+    for stat in stats {
+        columns.extend(keys(&[&["stats", stat]]));
+    }
+    columns.extend(keys(&[&["unavailable_reason"]]));
+    if worst_profile {
+        for stat in requested {
+            columns.extend(per_stat(
+                "worst_profile",
+                stat,
+                &[
+                    "value",
+                    "build_profile_id",
+                    "availability",
+                    "unavailable_reason",
+                ],
+            ));
+        }
+    }
+    columns
+}
+
 /// A row with its keys sorted, as the former `Value` document wrote it.
-fn sorted<E: serde::ser::Error>(row: &ReportRow) -> Result<serde_json::Value, E> {
-    serde_json::to_value(row).map_err(E::custom)
+fn sorted<E>(row: &ReportRow) -> Result<Value, Stop<E>> {
+    serde_json::to_value(row).map_err(Stop::read)
 }
 
 fn aggregation_failure(err: lcm_aggregate::Error, db: &Path) -> Failure {

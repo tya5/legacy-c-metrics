@@ -4,6 +4,8 @@
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
+#[path = "support/csv_table.rs"]
+mod csv_table;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -579,4 +581,395 @@ fn entities_that_only_moved_are_matched_by_signature_and_name() {
     assert_eq!(arms[0]["candidates"], json!([arm(3, 2), arm(7, 6)]));
     assert_eq!(arms[1]["candidates"], json!([arm(2, 1), arm(6, 5)]));
     assert_eq!(rows.len(), 1 + 2 + 4);
+}
+
+fn csv(db: &Path, args: &[&str]) -> Output {
+    let mut all = args.to_vec();
+    all.extend(["--format", "csv"]);
+    compare_output(db, &all)
+}
+
+/// `[path,[line,1],declaration,[]]` as one CSV field: quoted, the quotes doubled.
+fn quoted_id(path: &str, line: u32, declaration: &str) -> String {
+    format!("\"[\"\"{path}\"\",[{line},1],\"\"{declaration}\"\",[]]\"")
+}
+
+/// 契約: ADR-038。`--format csv`は見出しの行と、JSONと同じ行を同じ順で出す（列はスキーマの
+/// キー順、入れ子は`_`で展開、位置は4列、ない値は空）。値は`tests/fixtures/c/compare/README.md`
+/// から手で導いた。IDと`candidates`は、カンマと二重引用符を含むのでRFC 4180の引用がかかる。
+#[test]
+fn csv_is_the_rows_of_the_json_as_a_table() {
+    let tree = Fixture::new();
+    let db = source_only(&tree);
+    let args = ["--base", "1", "--head", "2", "--metric", "S_COMPLEXITY"];
+    let out = csv(&db, &args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+
+    let header = "ambiguous,base_availability,base_entity_id,base_formula_version,\
+        base_source_range_start_line,base_source_range_start_column,\
+        base_source_range_end_line,base_source_range_end_column,\
+        base_unavailable_reason,base_value,build_profile_id,cache_status,candidates,delta,\
+        delta_type,entity,entity_id,head_availability,head_formula_version,\
+        head_unavailable_reason,head_value,metric_id,moved,scope,source,\
+        source_range_start_line,source_range_start_column,source_range_end_line,\
+        source_range_end_column,symbol";
+    let helper_before = quoted_id("move.c", 1, "int helper ( int x )");
+    let helper_after = quoted_id("move.c", 2, "int helper ( int x , int y )");
+    // `candidates` is the JSON text of the array of the other function's ID (itself a
+    // JSON string), and the whole field is quoted with its quotes doubled.
+    let after_candidates =
+        r##""[""[\""move.c\"",[2,1],\""int helper ( int x , int y )\"",[]]""]""##;
+    let before_candidates = r##""[""[\""move.c\"",[1,1],\""int helper ( int x )\"",[]]""]""##;
+    // 30 fields per row, in the order of the header.
+    let line = |fields: [&str; 30]| fields.join(",");
+    let expected = [
+        header.to_owned(),
+        // edit.c: grow 2 -> 3, lines 1-5.
+        line([
+            "",
+            "available",
+            "",
+            "LCM-BC-v1",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "2",
+            "",
+            "none",
+            "",
+            "1",
+            "modified",
+            "function",
+            &quoted_id("edit.c", 1, "int grow ( int a )"),
+            "available",
+            "LCM-BC-v1",
+            "",
+            "3",
+            "S_COMPLEXITY",
+            "",
+            "S",
+            "edit.c",
+            "1",
+            "1",
+            "5",
+            "1",
+            "grow",
+        ]),
+        // gone.c: old (1) removed, base lines 1-3.
+        line([
+            "",
+            "available",
+            "",
+            "LCM-BC-v1",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "1",
+            "",
+            "none",
+            "",
+            "",
+            "removed",
+            "function",
+            &quoted_id("gone.c", 1, "int old ( int a )"),
+            "",
+            "",
+            "",
+            "",
+            "S_COMPLEXITY",
+            "",
+            "S",
+            "gone.c",
+            "1",
+            "1",
+            "3",
+            "1",
+            "old",
+        ]),
+        // move.c: helper (1) removed at line 1, ambiguous with the added one.
+        line([
+            "true",
+            "available",
+            "",
+            "LCM-BC-v1",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "1",
+            "",
+            "none",
+            after_candidates,
+            "",
+            "removed",
+            "function",
+            &helper_before,
+            "",
+            "",
+            "",
+            "",
+            "S_COMPLEXITY",
+            "",
+            "S",
+            "move.c",
+            "1",
+            "1",
+            "3",
+            "1",
+            "helper",
+        ]),
+        // move.c: helper (1) added at line 2, lines 2-4.
+        line([
+            "true",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "none",
+            before_candidates,
+            "",
+            "added",
+            "function",
+            &helper_after,
+            "available",
+            "LCM-BC-v1",
+            "",
+            "1",
+            "S_COMPLEXITY",
+            "",
+            "S",
+            "move.c",
+            "2",
+            "1",
+            "4",
+            "1",
+            "helper",
+        ]),
+        // new.c: fresh (one `if`: 2) added, lines 1-4.
+        line([
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "none",
+            "",
+            "",
+            "added",
+            "function",
+            &quoted_id("new.c", 1, "int fresh ( int a )"),
+            "available",
+            "LCM-BC-v1",
+            "",
+            "2",
+            "S_COMPLEXITY",
+            "",
+            "S",
+            "new.c",
+            "1",
+            "1",
+            "4",
+            "1",
+            "fresh",
+        ]),
+        // status.c: settle unknown (an unproven `do`) -> 2, lines 1-3.
+        line([
+            "",
+            "unknown",
+            "",
+            "LCM-BC-v1",
+            "",
+            "",
+            "",
+            "",
+            "unproven_source_structure",
+            "",
+            "",
+            "none",
+            "",
+            "",
+            "availability_changed",
+            "function",
+            &quoted_id("status.c", 1, "void settle ( int x )"),
+            "available",
+            "LCM-BC-v1",
+            "",
+            "2",
+            "S_COMPLEXITY",
+            "",
+            "S",
+            "status.c",
+            "1",
+            "1",
+            "3",
+            "1",
+            "settle",
+        ]),
+    ]
+    .join("\r\n")
+        + "\r\n";
+    assert_eq!(String::from_utf8(out.stdout.clone()).unwrap(), expected);
+
+    // The same rows in the same order as the JSON, and the same bytes every time.
+    let table = csv_table::parse(&out.stdout);
+    let json = compare(&db, &args);
+    let json_ids: Vec<&str> = rows(&json)
+        .iter()
+        .map(|row| row["entity_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(table.column("entity_id"), json_ids);
+    let json_values: Vec<String> = rows(&json)
+        .iter()
+        .map(|row| row["delta_type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(table.column("delta_type"), json_values);
+    assert_eq!(csv(&db, &args).stdout, out.stdout);
+
+    // With every metric: as many rows as the JSON.
+    let all = csv(&db, &["--base", "1", "--head", "2"]);
+    assert_eq!(all.status.code(), Some(0), "{all:?}");
+    assert_eq!(
+        csv_table::parse(&all.stdout).rows.len(),
+        rows(&compare(&db, &["--base", "1", "--head", "2"])).len()
+    );
+}
+
+/// 契約: ADR-038。行がなくても見出しの行は出す（スナップショットを自分自身と比べる）。
+#[test]
+fn csv_without_rows_is_the_header_only() {
+    let tree = Fixture::new();
+    let db = source_only(&tree);
+    let out = csv(&db, &["--base", "2", "--head", "2"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let table = csv_table::parse(&out.stdout);
+    assert_eq!(table.header.len(), 30);
+    assert_eq!(table.header[0], "ambiguous");
+    assert_eq!(table.header[29], "symbol");
+    assert!(table.rows.is_empty());
+    assert_eq!(out.stdout.iter().filter(|&&b| b == b'\n').count(), 1);
+}
+
+/// 契約: ADR-038 + ADR-033の補足。位置だけが違うエンティティの行は`moved`と`base_entity_id`・
+/// `base_source_range`の列が埋まり、それ以外の行では空。
+#[test]
+fn csv_has_the_moved_columns_only_on_moved_rows() {
+    let tree = Fixture::new();
+    let db = tree.0.join("moved.sqlite");
+    let (base, head) = (moved_fixture("base"), moved_fixture("head"));
+    let files = ["arms.c", "changed.c", "defs.c", "unchanged.c"];
+    analyze(&base, &db, &files, &[]);
+    analyze(&head, &db, &files, &[]);
+    let out = csv(
+        &db,
+        &["--base", "1", "--head", "2", "--metric", "S_COMPLEXITY"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let table = csv_table::parse(&out.stdout);
+    let sources = table.column("source");
+    let at = sources.iter().position(|&s| s == "changed.c").unwrap();
+    // `grow` moved from lines 1-4 to lines 2-6 and gained a branch.
+    let field = |name: &str| table.column(name)[at].to_owned();
+    assert_eq!(field("moved"), "true");
+    assert_eq!(
+        field("base_entity_id"),
+        id("changed.c", 1, "int grow ( int a )")
+    );
+    assert_eq!(field("entity_id"), id("changed.c", 2, "int grow ( int a )"));
+    let range = |prefix: &str| {
+        ["start_line", "start_column", "end_line", "end_column"]
+            .map(|part| field(&format!("{prefix}_{part}")))
+            .join(",")
+    };
+    assert_eq!(range("base_source_range"), "1,1,4,1");
+    assert_eq!(range("source_range"), "2,1,6,1");
+    assert_eq!(field("ambiguous"), "");
+    // An arm function with a twin: ambiguous, no `moved`, a JSON list of candidates.
+    let arms = sources.iter().position(|&s| s == "arms.c").unwrap();
+    assert_eq!(table.column("ambiguous")[arms], "true");
+    assert_eq!(table.column("moved")[arms], "");
+    assert_eq!(table.column("base_entity_id")[arms], "");
+    assert!(table.column("candidates")[arms].starts_with("[\""));
+}
+
+/// 契約: ADR-038。警告はstderrに人間向けに出してCSVには入れず、終了コードはJSONと同じ。
+#[test]
+fn csv_warnings_go_to_stderr() {
+    let tree = Fixture::new();
+    let db = source_only(&tree);
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection
+        .execute(
+            "UPDATE metric_value SET formula_version = 'LCM-BC-v2' \
+             WHERE snapshot_id = 2 AND metric_id = 'S_COMPLEXITY'",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    let out = csv(
+        &db,
+        &[
+            "--base",
+            "1",
+            "--head",
+            "2",
+            "--metric",
+            "S_COMPLEXITY",
+            "--allow-incompatible",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "lcm: warning: the snapshots differ in 1 versions: \
+         formula_version S_COMPLEXITY LCM-BC-v1 -> LCM-BC-v2\n"
+    );
+    let table = csv_table::parse(&out.stdout);
+    assert_eq!(table.column("head_formula_version")[0], "LCM-BC-v2");
+    assert_eq!(table.column("base_formula_version")[0], "LCM-BC-v1");
+}
+
+/// 契約: agent-integration §2.2・ADR-038。エラー（終了10・32）は`--format csv`でもstdoutに
+/// エラー封筒で、CSVの見出しは出さない。
+#[test]
+fn errors_stay_the_json_envelope_under_csv() {
+    let tree = Fixture::new();
+    let db = source_only(&tree);
+    let out = csv(&db, &["--base", "1", "--head", "9"]);
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["status"], "error");
+    assert_eq!(envelope["error"]["code"], "snapshot_not_found");
+    assert_eq!(envelope["error"]["details"], json!({"snapshot": 9}));
+
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection
+        .execute(
+            "UPDATE metric_value SET formula_version = 'LCM-BC-v2' \
+             WHERE snapshot_id = 2 AND metric_id = 'S_COMPLEXITY'",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    let out = csv(&db, &["--base", "1", "--head", "2"]);
+    assert_eq!(out.status.code(), Some(32), "{out:?}");
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "base_snapshot_mismatch");
 }

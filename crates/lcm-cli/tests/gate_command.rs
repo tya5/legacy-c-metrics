@@ -6,6 +6,8 @@
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
+#[path = "support/csv_table.rs"]
+mod csv_table;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -734,4 +736,209 @@ fn a_base_of_another_version_is_a_mismatch_unless_allowed() {
     assert_eq!(parsed(&out, 10)["error"]["code"], "snapshot_not_found");
     let out = gate(&db, &["--base", "9"]);
     assert_eq!(parsed(&out, 10)["error"]["code"], "snapshot_not_found");
+}
+
+/// `[path,[line,1],declaration,[]]` as one CSV field: quoted, the quotes doubled.
+fn quoted_id(path: &str, line: u32, declaration: &str) -> String {
+    format!("\"[\"\"{path}\"\",[{line},1],\"\"{declaration}\"\",[]]\"")
+}
+
+/// 契約: ADR-038。`--format csv`は見出しの行と違反の行だけを出す（規則ごとの集計は出さない）。
+/// 行の順は`tests/fixtures/c/gate/README.md`の順（パス、種類、ID）。値は同じREADMEから手で導いた。
+/// 除外の`reason`・`expires`は`exception_reason`・`exception_expires`の列、位置は4列で、ない値は空。
+/// 警告はstderrに1件1行で、CSVには入れない。終了コードはJSONと同じ30。
+#[test]
+fn csv_is_the_violations_of_the_absolute_check() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let out = gate(&db, &["--format", "csv"]);
+    assert_eq!(out.status.code(), Some(30), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr.clone()).unwrap(),
+        "lcm: warning: the exception for S_COMPLEXITY of old_exc in legacy/parser.c expired \
+         on 2000-01-01; it is not applied\n\
+         lcm: warning: the exception for S_COMPLEXITY of removed_fn in legacy/parser.c excuses \
+         no violation\n"
+    );
+    // 17 fields per row, in the order of the header.
+    let line = |fields: [&str; 17]| fields.join(",");
+    let function = |source: &str,
+                    id: String,
+                    range: [&str; 4],
+                    value: &str,
+                    symbol: &str,
+                    exception: [&str; 2]| {
+        line([
+            "",
+            "",
+            "function",
+            &id,
+            exception[0],
+            exception[1],
+            "3",
+            "S_COMPLEXITY",
+            "S",
+            source,
+            range[0],
+            range[1],
+            range[2],
+            range[3],
+            "",
+            symbol,
+            value,
+        ])
+    };
+    let none = ["", ""];
+    let expected = [
+        "base_value,build_profile_id,entity,entity_id,exception_reason,exception_expires,max,\
+         metric_id,scope,source,source_range_start_line,source_range_start_column,\
+         source_range_end_line,source_range_end_column,status,symbol,value"
+            .to_owned(),
+        // funcs.c: S_TOTAL of the file, 4+6+4+1+4 = 19 above 18, no range.
+        line([
+            "", "", "file", "funcs.c", "", "", "18", "S_TOTAL", "S", "funcs.c", "", "", "", "", "",
+            "", "19",
+        ]),
+        // The IDs are ordered as text: line 10 before line 2.
+        function(
+            "funcs.c",
+            quoted_id("funcs.c", 10, "int grew ( int x )"),
+            ["10", "1", "18", "1"],
+            "6",
+            "grew",
+            none,
+        ),
+        function(
+            "funcs.c",
+            quoted_id("funcs.c", 2, "int steady ( int x )"),
+            ["2", "1", "8", "1"],
+            "4",
+            "steady",
+            none,
+        ),
+        function(
+            "funcs.c",
+            quoted_id("funcs.c", 20, "int shrunk ( int x )"),
+            ["20", "1", "26", "1"],
+            "4",
+            "shrunk",
+            none,
+        ),
+        function(
+            "funcs.c",
+            quoted_id("funcs.c", 33, "int crossed ( int x )"),
+            ["33", "1", "39", "1"],
+            "4",
+            "crossed",
+            none,
+        ),
+        // parser.c: parse_line (5) is excused by the exception in force; old_exc (4) is not.
+        function(
+            "legacy/parser.c",
+            quoted_id("legacy/parser.c", 1, "int parse_line ( int x )"),
+            ["1", "1", "8", "1"],
+            "5",
+            "parse_line",
+            ["kept as ported; split in #123", "2999-12-31"],
+        ),
+        function(
+            "legacy/parser.c",
+            quoted_id("legacy/parser.c", 10, "int old_exc ( int x )"),
+            ["10", "1", "16", "1"],
+            "4",
+            "old_exc",
+            none,
+        ),
+        // macros.c: THREE has 3 parameters above 2, on line 3 columns 1-40.
+        line([
+            "",
+            "",
+            "macro",
+            "\"[\"\"macros.c\"\",[3,9]]\"",
+            "",
+            "",
+            "2",
+            "M_PARAMETER_COUNT",
+            "M",
+            "macros.c",
+            "3",
+            "1",
+            "3",
+            "40",
+            "",
+            "THREE",
+            "3",
+        ]),
+    ]
+    .join("\r\n")
+        + "\r\n";
+    assert_eq!(String::from_utf8(out.stdout.clone()).unwrap(), expected);
+
+    // The same violations in the same order as the JSON.
+    let table = csv_table::parse(&out.stdout);
+    let json = parsed(&gate(&db, &[]), 30);
+    let ids: Vec<&str> = json["result"]["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["entity_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(table.column("entity_id"), ids);
+    assert_eq!(gate(&db, &["--format", "csv"]).stdout, out.stdout);
+}
+
+/// 契約: ADR-036・ADR-038。`--base`のときの`status`と`base_value`の列（READMEの表）。
+/// 失敗に数える違反があれば終了30で、CSVでも変わらない。
+#[test]
+fn csv_has_the_status_and_the_base_value_against_a_base() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let out = gate(&db, &["--base", "1", "--format", "csv"]);
+    assert_eq!(out.status.code(), Some(30), "{out:?}");
+    let table = csv_table::parse(&out.stdout);
+    assert_eq!(
+        table.column("symbol"),
+        [
+            "",
+            "grew",
+            "steady",
+            "shrunk",
+            "crossed",
+            "parse_line",
+            "old_exc",
+            "THREE"
+        ]
+    );
+    assert_eq!(
+        table.column("status"),
+        [
+            "existing", "worsened", "existing", "existing", "new", "existing", "new", "existing"
+        ]
+    );
+    // funcs.c 4+5+6+5+3 = 23 in the base; the matched values; old_exc has no base.
+    assert_eq!(
+        table.column("base_value"),
+        ["23", "5", "4", "6", "3", "5", "", "3"]
+    );
+}
+
+/// 契約: ADR-038 + agent-integration §2.2。エラー（設定の誤り・終了10）は`--format csv`でも
+/// stdoutにエラー封筒で、見出しの行は出さない。
+#[test]
+fn errors_stay_the_json_envelope_under_csv() {
+    let tree = Fixture::new();
+    let db = database(&tree);
+    let out = lcm(&[
+        "gate",
+        "--db",
+        db.to_str().unwrap(),
+        "--config",
+        tree.0.join("missing.toml").to_str().unwrap(),
+        "--format",
+        "csv",
+    ]);
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["status"], "error");
+    assert_eq!(envelope["command"], "gate");
 }

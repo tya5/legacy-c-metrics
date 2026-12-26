@@ -131,3 +131,11 @@ ADR-019 (real-project validation V1):
     braces, named `f_a` (the first profile's name) with the same warning (`a:
     f_a`, `b: f_b`). E is base = 1 in both; with `--profile-stats` 1, 1, 1, 0,
     1, no D statistics.
+
+## `lcm report --format csv --worst-profile` (ADR-038)
+
+`csv_worst_profile_has_four_columns_per_requested_statistic` reads the repository group
+of `S_COMPLEXITY` and `E_COMPLEXITY` with `--stats sum,max`: the `S` row (6; the profile
+column and the worst-profile fields empty) and the two `E` rows (profile `a`: sum 6,
+max 3; profile `b`: sum 5, max 3). Both `E` rows carry the same worst profiles: `a` for
+`sum` (6) and, the maximum 3 being a tie, `a` for `max` (the profile given first).
