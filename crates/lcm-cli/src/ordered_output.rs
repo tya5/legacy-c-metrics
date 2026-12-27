@@ -2,9 +2,9 @@
 //! the key order of the former `serde_json::Value` (sorted) document (ADR-015).
 
 use lcm_core::{
-    CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
-    FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot,
-    SourceRange, SymbolReferenceRecord, ToolInfo,
+    CacheReport, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile,
+    FileSnapshot, FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot,
+    Snapshot, SourceRange, SymbolReferenceRecord, ToolInfo,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -104,6 +104,7 @@ impl Serialize for StoredDiagnostics<'_> {
 
 #[derive(Serialize)]
 struct ResultView<'a> {
+    cache: Option<CacheReport>,
     config: Option<Ordered<'a, ConfigSnapshot>>,
     excluded_file_count: u64,
     files: StoredFiles<'a>,
@@ -130,6 +131,7 @@ pub(super) fn analyze<'a>(
     header: &'a Header,
     snapshot_id: Option<i64>,
     complete: bool,
+    cache: Option<CacheReport>,
 ) -> impl Serialize + 'a {
     Envelope {
         command: "analyze",
@@ -137,6 +139,7 @@ pub(super) fn analyze<'a>(
         error: None,
         lcm_output_version: 1,
         result: ResultView {
+            cache,
             config: header.config.as_ref().map(Ordered),
             excluded_file_count: header.excluded_file_count,
             files: StoredFiles(stored),

@@ -2,6 +2,9 @@
 //! ADR-004). The expected values are derived by hand in
 //! `tests/fixtures/c/function_p/README.md`.
 
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -55,9 +58,15 @@ fn values_of(entity: &Value, scope: &str) -> Vec<(String, i64)> {
 /// 契約: docs/metric-catalog.md §6 / ADR-004。関数のP値は、関数の物理範囲内の条件ディレクティブだけで決まる。
 #[test]
 fn function_p_values_match_the_hand_derivation() {
+    let cache_tree = capture_fixture::Fixture::new();
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
         .current_dir(fixtures())
-        .args(["analyze", "function_p/directives.c"])
+        .args([
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "function_p/directives.c",
+        ])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");

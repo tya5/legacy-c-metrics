@@ -50,8 +50,9 @@ fn database(tree: &Fixture, name: &str, directory: &Path, entries: &[(&str, &[&s
 }
 
 fn lcm(root: &Path, args: &[&str]) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let out: Output = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .arg("--root")
         .arg(root)
         .args(args)

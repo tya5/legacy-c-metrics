@@ -25,11 +25,12 @@ fn project() -> PathBuf {
 /// The fixture analyzed in profiles `p` (all four units) and `q` (`main.c`
 /// with `-DWITH_EXTRA`, and `other.c`).
 fn analyze(extra_arguments: &[&str]) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let project = project();
     let tree = Fixture::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_lcm"));
     command
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(["--root", project.to_str().unwrap()])
         .args(extra_arguments);
     for (name, units) in [

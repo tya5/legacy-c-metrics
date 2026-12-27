@@ -13,6 +13,8 @@
 use std::path::Path;
 use std::{env, fs};
 
+use sha2::{Digest, Sha256};
+
 const HEADER: &str = "../../cpp/include/lcm/lcm_engine.h";
 
 fn main() {
@@ -20,6 +22,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CMAKE_PREFIX_PATH");
 
     println!("cargo:rustc-env=LCM_ABI_VERSION={}", header_abi_version());
+    println!(
+        "cargo:rustc-env=LCM_ENGINE_SOURCE_HASH={}",
+        engine_source_hash()
+    );
 
     // `CMAKE_PREFIX_PATH` is read by CMake from the environment (ADR-012).
     let mut config = cmake::Config::new("../../cpp");
@@ -127,4 +133,45 @@ fn header_abi_version() -> u32 {
         .find_map(|line| line.strip_prefix("#define LCM_ABI_VERSION "))
         .expect("lcm_engine.h defines LCM_ABI_VERSION");
     value.trim().trim_end_matches('u').parse().unwrap()
+}
+
+/// The SHA-256 (first 12 hex digits) of every file of the engine's sources, in
+/// path order with each path: what an engine's results depend on besides the
+/// input (ADR-056, the cache's engine version).
+fn engine_source_hash() -> String {
+    fn collect(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(&path, files);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(Path::new("../../cpp"), &mut files);
+    files.sort();
+    let mut hasher = Sha256::new();
+    for file in files {
+        let name = file.strip_prefix("../../cpp").unwrap().to_str().unwrap();
+        hasher.update(name.replace('\\', "/").as_bytes());
+        hasher.update([0]);
+        // A checkout may end its lines with CRLF; the engine is the same.
+        let content = fs::read(&file).unwrap();
+        hasher.update(
+            content
+                .iter()
+                .filter(|&&b| b != b'\r')
+                .copied()
+                .collect::<Vec<u8>>(),
+        );
+        hasher.update([0]);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

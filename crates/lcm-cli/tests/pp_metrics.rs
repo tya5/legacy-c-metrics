@@ -1,13 +1,16 @@
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
 use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::{Value, json};
 
 fn analyze(paths: &[&str]) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/c");
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
         .current_dir(fixtures)
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(paths)
         .output()
         .unwrap();

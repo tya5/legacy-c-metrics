@@ -294,11 +294,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lcm-cache"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "lcm-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
  "lcm-aggregate",
+ "lcm-cache",
  "lcm-core",
  "lcm-cpp-bridge",
  "lcm-diff",
@@ -330,6 +340,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 

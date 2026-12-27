@@ -269,11 +269,12 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
             excluded_file_count: 2,
             // One job at a time: the results are captured in input order.
             jobs: 1,
+            cache: None,
         },
         lcm_storage::SnapshotWriter::open(None).unwrap(),
         &Pending::new(2),
         analyze::EachFile(|absolute: &std::path::Path, relative| {
-            let result = analyze::analyze_source(&engine, absolute, relative)?;
+            let result = analyze::analyze_source(&engine, None, absolute, relative)?;
             captured.lock().unwrap().push(result.clone());
             Ok(result)
         }),
@@ -297,6 +298,7 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         profiles: Vec::new(),
         config: Some(config),
         excluded_file_count: 2,
+        cache: None,
         files,
     };
     let expected = original_bytes(&success_envelope(
@@ -319,6 +321,7 @@ fn streamed(run: &Run) -> impl serde::Serialize + '_ {
         &run.header,
         None,
         run.stored.completeness.is_complete(),
+        None,
     )
 }
 

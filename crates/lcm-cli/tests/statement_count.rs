@@ -77,12 +77,15 @@ const UNRESOLVED: &str = "unresolved_effective_structure";
 /// 翻訳単位で違えば translation_unit_dependent。ファイルの文数は`lcm report`の和。
 #[test]
 fn statements_and_contributions_per_profile() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(&tree, "p", &["a.c", "b.c"]);
     let q = database(&tree, "q", &["b.c"]);
     let db = tree.0.join("s.sqlite");
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--db",
@@ -209,9 +212,10 @@ fn source_project() -> PathBuf {
 /// The functions of `statements_source/statements.c` with their S value, and
 /// their E value under profile `p` when a compile database is given.
 fn source_functions(profile: Option<&str>) -> Vec<(String, String, Option<String>)> {
+    let cache_tree = capture_fixture::Fixture::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_lcm"));
     command
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(["--root", source_project().to_str().unwrap()]);
     let tree = Fixture::new();
     if profile.is_some() {

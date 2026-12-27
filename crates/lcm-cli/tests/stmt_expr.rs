@@ -30,6 +30,7 @@ fn value(function: &Value, metric: &str) -> String {
 /// マクロの本体から来た点の起源、文式の中で閉じる論理演算子の列。
 #[test]
 fn statement_expressions_are_evaluated_in_e() {
+    let cache_tree = capture_fixture::Fixture::new();
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -47,7 +48,7 @@ fn statement_expressions_are_evaluated_in_e() {
         .as_bytes(),
     );
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(["--root", project.to_str().unwrap()])
         .args(["--compile-commands", &format!("p={}", database.display())])
         .arg(project.join("exprs.c"))

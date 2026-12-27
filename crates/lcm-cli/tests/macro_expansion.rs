@@ -75,11 +75,18 @@ const MISSING: &str = "missing_build_profile";
 /// 違えば translation_unit_dependent。ソース呼び出しがなければ 0、0、null。
 #[test]
 fn expansion_values_per_definition_and_profile() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(&tree, "p", &["a.c", "b.c"]);
     let q = database(&tree, "q", &["b.c"]);
     let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .args(["analyze", "--root", project().to_str().unwrap()])
+        .args([
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "--root",
+            project().to_str().unwrap(),
+        ])
         .args(["--compile-commands", &format!("p={p}")])
         .args(["--compile-commands", &format!("q={q}")])
         .output()

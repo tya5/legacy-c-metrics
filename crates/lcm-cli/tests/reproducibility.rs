@@ -37,11 +37,12 @@ fn sources(dir: &Path) -> Vec<String> {
 }
 
 fn analyze(root: &Path, args: &[&str], db: Option<&Path>) -> Output {
+    let cache_tree = capture_fixture::Fixture::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_lcm"));
     // Listed files are resolved against the working directory, like the root.
     command
         .current_dir(root)
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .arg("--root")
         .arg(root)
         .args(args);

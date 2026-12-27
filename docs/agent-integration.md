@@ -93,6 +93,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、および`lcm gate --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`）、`metric_id`（式の版のとき。それ以外は`null`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
+| `cache_error` | 40 | なし | 翻訳単位のキャッシュ（ADR-056）を開けない、読み書きできない。`--no-cache`で使わずに解析できる |
 | `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
 ### 2.4 結果サイズ制御
@@ -157,7 +158,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - `delta_type`: `modified`（両側が利用可能で値が違う。`delta`は head−base）、`availability_changed`（可用性か理由が違う。`delta`はnull）、`added`（headだけ。`base_*`はnull）、`removed`（baseだけ。`head_*`はnull）。`base_value`・`head_value`は利用不可ならnull。可用性と理由は`base_availability`・`base_unavailable_reason`・`head_availability`・`head_unavailable_reason`、式の版は`base_formula_version`・`head_formula_version`。
 - IDが違うエンティティの対応: 関数のIDは（パス、頭の開始位置、署名、条件の経路、本体の`{`と`}`の位置）で、本体の行数が変わるだけでも変わる（ADR-025）。IDで対応しなかった関数・マクロ定義は、同じファイルで次のものがbaseとheadにちょうど一つずつあれば同じエンティティとして対応させ、値を通常どおり比べる（変わらなければ行を出さない）。関数は、IDから`{`と`}`の位置を除いた部分、それで残ったものは署名（トークン列）。マクロ定義は名前。署名のない`effective_only`の関数はIDだけで対応させる。マクロ定義のIDは名前トークンの位置だけなので、IDが同じでも名前が違えば同じ定義ではない。IDが違うまま対応させたエンティティの行は`entity_id`・`source_range`をheadのものとし、baseの`base_entity_id`・`base_source_range`を持つ。そのうち開始位置（関数は頭の開始位置、マクロ定義は名前の位置）がbaseとheadで違う行だけが`moved: true`を持つ（本体を編集しただけの関数には付かない）。それ以外の行にこの三つのキーはない。名前・署名が変わったものは対応させない（改名の推測はしない）。
 - 対応しなかった関数のうち、同じファイルに同じ名前の`added`と`removed`の関数があれば（署名が違う、同じ署名が複数ある、など）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。それ以外の行にこの二つのキーはない。
-- `source_range`はheadの範囲（`removed`ならbase）で、ファイルの値ではnull。`cache_status`は常に`none`。
+- `source_range`はheadの範囲（`removed`ならbase）で、ファイルの値ではnull。
 - 二つのスナップショットのスキーマ版か、比べるmetric（`--metric`がなければ両方に値のあるすべてのmetric）の式の版が違えば、終了32の`base_snapshot_mismatch`。`--allow-incompatible`があれば実行し、違いを`result.incompatibilities`と、`diagnostics`の警告`incompatible_base`（`path`などの位置はnull）に残す。片側にしかないmetric（構成を与えない解析のE/Dなど）は版の違いではなく、`added`・`removed`になる。ソースのハッシュや構成の違いは比較の対象そのもので、エラーにしない。`--base`・`--head`が同じでもよい（行は空）。
 
 ### 2.7 `gate --db PATH --config PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--format json|sarif|csv|html]`
@@ -202,7 +203,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 列の一覧（この順）:
 
 - `lcm report`: `availability`、`evidence_denominator_sum`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_scope`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
-- `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`cache_status`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
+- `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
 - `lcm gate`: `arm_names`（配列はJSONテキスト）、`base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
 
 ### 2.8.1 HTML出力（`--format html`、ADR-048）
@@ -222,6 +223,19 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - `--group-by module`: `--config PATH`の`[[modules]]`（`id`、`paths`）でファイルをモジュールに分ける。`--config`はこのときだけ必須で、ほかの集計単位には付けられない（`invalid_report_option`）。`paths`はルート相対のPOSIX形式のglob（`*`・`?`・`**`だけ。ADR-023の補足と同じ）。1つのファイルが2つ以上のモジュールに当たる、`id`が重複する、`[[modules]]`がない、`id`・`paths`・glob・未知のキーの誤りは`invalid_config`（`details.key`が`modules`、`modules[0].paths[0]`のように指す）。どのモジュールにも当たらないファイルの値はどのモジュールのグループにも入れず、警告`module_unassigned_files`（`diagnostics`に1件。`path`は最初のパス、`message`に件数。`--format csv`ではstderr）を出す。行は`group.module`（モジュールの`id`）を持ち`group.path`はnull、モジュールの`id`の順に並ぶ。値の規則（どのentityの値が入るか、欠損、`evidence`、ビルド構成の行の分け方、`--worst-profile`）は`directory`と同じ。`lcm analyze`と`lcm gate`は`[[modules]]`を受け付けて使わない。
 - `--stats`は`sum`・`min`・`max`・`mean`・`median`・`p90`・`p95`（既定は`sum,min,max,mean`）。`median`・`p90`・`p95`は、対象集合の値を昇順に並べた最近順位（nearest-rank）の値で、`pN`は順位`ceil(N/100 × n)`、`median`は順位`ceil(n/2)`。実在する値の一つで、補間しない。`--stats`が効くのは関数・マクロ定義の分布の指標だけ（加算の指標は常に`sum`）。`count_above_threshold`・`top_n`は`unsupported_aggregation`。
 - 比率の指標（`D_MACRO_SHARE`、`D_CONDITION_SHARE`、`PP_DIRECTIVE_DENSITY`、`PP_CONDITIONAL_RATIO`、`STATIC_FUNCTION_RATIO`、`M_SOURCE_EXPANSION_RATIO`、`MACRO_TRACE_COVERAGE`）: グループの値は`sum(分子) / sum(分母)`で、子の比率の平均ではない。`--stats`の指定にかかわらず、`stats`は`ratio`と`entity_count`だけ。`evidence`に対象集合の`numerator_sum`と`denominator_sum`が加わる（比率の指標以外の行にこの二つのキーはない）。分母の和が0、または対象集合が空なら`ratio`はnullで`availability`は`not_applicable`（0にしない）。分子・分母を保存していない比率の指標と、未実装の指標は`unsupported_aggregation`。
+
+### 2.9.1 翻訳単位のキャッシュ（`lcm analyze`のオプションと`lcm cache`、ADR-009、ADR-056）
+
+`lcm analyze`は既定でキャッシュを使う。キャッシュはスナップショットの`--db`とは別のもので、消してもスナップショットには影響しない。
+
+- `--cache-dir DIR`: キャッシュの場所（既定: OSのユーザーキャッシュディレクトリの`lcm`。macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`（なければ`~/.cache/lcm`）、Windows `%LOCALAPPDATA%\lcm\cache`）。環境が場所を決められなければ入力エラー`cache_dir_unknown`（10）。
+- `--cache-max-size SIZE`: 上限（既定2GiB）。整数に`KiB`・`MiB`・`GiB`・`TiB`（省略でバイト）。超えたら最後に使った時刻の古いエントリから消す。書き方の誤りは終了10。
+- `--no-cache`: キャッシュを読みも書きもしない（ディレクトリも作らない）。`--cache-dir`・`--cache-max-size`とは併用できない（10）。
+- キャッシュするのは、構成を使わないエンジン呼び出し（`source`: ファイル単位のS/P）の結果で、キーは（root相対パス、内容のSHA-256、エンジン版、式の版の集合、結果のスキーマ版）。構成つきの翻訳単位（`effective`）は今はキャッシュしない。エンジンが書いた結果のバイト列を保存し、読み出すたびにチェックサムとスキーマ版を確かめ、通常の結果と同じに読み直す。値・可用性・解析診断は、キャッシュの有無で変わらない。
+- `result.cache`（`--no-cache`ならnull。`--db`には保存しない）: `source.reused`（再利用した件数）、`source.reanalyzed`（解析し直した件数）、`source.misses`（`not_found`、`cache_corrupt`、`cache_stale`の件数。`reanalyzed`はその合計）。`cache_corrupt`（artifactが壊れている・結果として読めない）と`cache_stale`（別のエンジン・式・スキーマの版の結果しかない）はキャッシュ運用の事情で、解析診断には出さない。
+- キャッシュの読み書きができなければ`cache_error`（終了40）。
+- キャッシュのディレクトリの下には、索引とファイルの配置の版のディレクトリ（`<cache-dir>/v1`）を作る。配置が変わると新しい名前になり、版の違う`lcm`が同じ`--cache-dir`を使っても互いのファイルに触らない（消す・作り直すことはしない）。
+- `lcm cache info|verify|clean [--cache-dir DIR] [--cache-max-size SIZE]`（`result`は`schemas/cache.schema.json`。`directory`は自分の版のディレクトリ。ほかの版のディレクトリには触らない）: `info`はエントリ数・大きさの合計・上限、`verify`は全エントリのartifactを調べて壊れたものと参照されないartifactの数を出す（何も変更しない。壊れたものがあれば`status`は`partial`、終了コードは0）、`clean`は全エントリとartifactを消す。
 
 ### 2.10 CIでの使い方（ADR-045）
 

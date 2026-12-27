@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::source_cache::{CacheSettings, SourceCache, source_only};
 use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
@@ -44,6 +45,9 @@ pub enum AnalyzeError {
     /// 解析エラー（終了コード20）。
     #[error("{0}")]
     Analysis(String),
+    /// 翻訳単位のキャッシュを読み書きできない（終了コード40）。
+    #[error("{0}")]
+    Cache(String),
 }
 
 impl From<AnalyzeError> for crate::failure::Failure {
@@ -55,6 +59,7 @@ impl From<AnalyzeError> for crate::failure::Failure {
                 details,
             } => Self::input(code, message, details),
             AnalyzeError::Analysis(message) => Self::analysis(message),
+            AnalyzeError::Cache(message) => Self::cache(message),
         }
     }
 }
@@ -170,6 +175,9 @@ pub(crate) struct Destination<'a> {
     /// How many jobs (one translation unit of one build profile, or one file
     /// without profiles) run at once. The result does not depend on it.
     pub(crate) jobs: usize,
+    /// ADR-056: the translation-unit cache, opened with the engine; `None`
+    /// with `--no-cache`.
+    pub(crate) cache: Option<&'a CacheSettings>,
 }
 
 /// A confirmed analysis: the published snapshot, read back in input order, and
@@ -177,6 +185,8 @@ pub(crate) struct Destination<'a> {
 pub(crate) struct Stored {
     pub(crate) snapshot: lcm_storage::StoredSnapshot,
     pub(crate) completeness: Completeness,
+    /// How the cache served the analysis; `None` without a cache.
+    pub(crate) cache: Option<lcm_core::CacheReport>,
 }
 
 /// `files` を指定順に解析し、結果を届いた順に保存して、確定したスナップショットを返す。
@@ -286,14 +296,24 @@ pub(crate) fn run_jobs(
     let writer = SnapshotWriter::open(destination.db)
         .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
     let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-    run_jobs_with(
+    // After the inputs, the database and the engine: a failure of the cache
+    // is the last thing that can stop an analysis before it starts.
+    let cache = destination
+        .cache
+        .map(|settings| SourceCache::open(&settings.dir, settings.max_size))
+        .transpose()?;
+    let mut stored = run_jobs_with(
         jobs,
         input.profiles.iter().map(|p| p.snapshot()).collect(),
         destination,
         writer,
         &Pending::new(PENDING_RESULTS),
-        Analyzer::new(&engine, input, root, excluder),
-    )
+        Analyzer::new(&engine, input, root, excluder, cache.as_ref()),
+    )?;
+    stored.cache = cache.map(|cache| lcm_core::CacheReport {
+        source: cache.report(),
+    });
+    Ok(stored)
 }
 
 pub(super) fn run_list_jobs(
@@ -436,6 +456,7 @@ impl<'a> Storing<'a> {
         Ok(Stored {
             snapshot,
             completeness: self.completeness,
+            cache: None,
         })
     }
 }
@@ -593,6 +614,7 @@ struct Calls<'a> {
     engine: &'a Engine,
     input: &'a Input,
     root: Option<&'a Path>,
+    cache: Option<&'a SourceCache>,
     /// Tests: runs when a job's engine call is over, before the job is done.
     #[cfg(test)]
     finished: Option<&'a (dyn Fn(&Job<'a>) + Sync)>,
@@ -687,8 +709,10 @@ impl<'a> Calls<'a> {
                     .map(|analysis| Done::Unit(Box::new(analysis)))
                     .map_err(|err| AnalyzeError::Analysis(format!("{}: {err}", job.relative)))
             }
-            Step::Source => analyze_source(self.engine, &job.absolute, job.relative.clone())
-                .map(|result| Done::Source(Box::new(result))),
+            Step::Source => {
+                analyze_source(self.engine, self.cache, &job.absolute, job.relative.clone())
+                    .map(|result| Done::Source(Box::new(result)))
+            }
             Step::NoUnit => Ok(Done::NoUnit),
         }
     }
@@ -699,9 +723,7 @@ impl<'a> Calls<'a> {
         absolute: &Path,
         relative: &str,
     ) -> Result<SourceOnlyResult, AnalyzeError> {
-        self.engine
-            .analyze_source_only(absolute)
-            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))
+        source_only(self.engine, self.cache, absolute, relative)
     }
 }
 
@@ -748,12 +770,14 @@ impl<'a> Analyzer<'a> {
         input: &'a Input,
         root: Option<&'a Path>,
         excluder: Excluder<'a>,
+        cache: Option<&'a SourceCache>,
     ) -> Self {
         Self {
             calls: Calls {
                 engine,
                 input,
                 root,
+                cache,
                 #[cfg(test)]
                 finished: None,
             },
@@ -1234,12 +1258,11 @@ impl<'a> Analyzer<'a> {
 /// A file's result without build profiles (source-only analysis).
 pub(crate) fn analyze_source(
     engine: &Engine,
+    cache: Option<&SourceCache>,
     absolute: &Path,
     relative: String,
 ) -> Result<FileResult, AnalyzeError> {
-    let source = engine
-        .analyze_source_only(absolute)
-        .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
+    let source = source_only(engine, cache, absolute, &relative)?;
     let clang_version = source.clang_version.clone();
     let (file, diagnostics, _) =
         project_source_with(relative, source, Vec::new(), &[], None, false)?;

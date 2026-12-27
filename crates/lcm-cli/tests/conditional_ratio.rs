@@ -1,6 +1,9 @@
 //! PP_CONDITIONAL_RATIO (ADR-047) through `lcm analyze` without a profile. Every
 //! value is derived by hand in `tests/fixtures/c/conditional_ratio/README.md`.
 
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -30,9 +33,10 @@ const CASES: [(&str, i64, i64); 11] = [
 /// no ratio.
 #[test]
 fn the_conditional_ratio_counts_the_lines_inside_arms_but_not_the_include_guard() {
+    let cache_tree = capture_fixture::Fixture::new();
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
         .current_dir(fixtures())
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(CASES.map(|(name, ..)| format!("conditional_ratio/{name}")))
         .output()
         .unwrap();

@@ -72,6 +72,7 @@ const NA: &str = "E not_applicable/not_applicable";
 /// どの翻訳単位も読まない構成は missing_build_profile。
 #[test]
 fn active_arms_and_undefined_names_per_profile() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(
         &tree,
@@ -92,7 +93,13 @@ fn active_arms_and_undefined_names_per_profile() {
         )],
     );
     let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .args(["analyze", "--root", project("pp_active").to_str().unwrap()])
+        .args([
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "--root",
+            project("pp_active").to_str().unwrap(),
+        ])
         .args(["--compile-commands", &format!("p={p}")])
         .args(["--compile-commands", &format!("q={q}")])
         .output()
@@ -161,6 +168,7 @@ fn active_arms_and_undefined_names_per_profile() {
 /// `-Wundef-prefix`のどの構成でも E は利用可能で値は同じ、診断は一つも出ない。
 #[test]
 fn undefined_names_are_the_ones_clang_evaluated_whatever_the_warning_options() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let profiles: [(&str, &[&str]); 5] = [
         ("plain", &["clang", "-c", "u.c"]),
@@ -175,6 +183,8 @@ fn undefined_names_are_the_ones_clang_evaluated_whatever_the_warning_options() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lcm"));
     command.args([
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project("pp_undefined").to_str().unwrap(),
     ]);

@@ -1,6 +1,9 @@
 //! ADR-052: HALSTEAD_VOLUME (S) and MAINTAINABILITY_INDEX (C) per function.
 //! N, n, BC and SLOC are hand-derived in `tests/fixtures/c/halstead/README.md`.
 
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,9 +18,10 @@ fn fixtures() -> PathBuf {
 }
 
 fn analyze(root: &Path, file: &str) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
         .current_dir(root)
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .arg(file)
         .output()
         .unwrap();

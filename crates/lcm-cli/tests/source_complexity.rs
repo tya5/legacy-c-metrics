@@ -1,3 +1,5 @@
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -8,16 +10,17 @@ fn fixtures() -> PathBuf {
 }
 
 fn analyze(root: &Path, paths: &[&str]) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
         .current_dir(root)
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(paths)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(envelope["lcm_output_version"], 1);
-    assert_eq!(envelope["result"]["snapshot_schema_version"], 18);
+    assert_eq!(envelope["result"]["snapshot_schema_version"], 19);
     assert_eq!(envelope["error"], Value::Null);
     envelope
 }

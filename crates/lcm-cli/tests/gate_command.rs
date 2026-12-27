@@ -32,11 +32,18 @@ fn lcm(args: &[&str]) -> Output {
 
 /// `base/` is snapshot 1 and `head/` snapshot 2 of one database.
 fn database(tree: &Fixture) -> PathBuf {
+    let cache_tree = capture_fixture::Fixture::new();
     let db = tree.0.join("c.sqlite");
     for side in ["base", "head"] {
         let root = fixture().join(side);
         let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-            .args(["analyze", "--root", root.to_str().unwrap()])
+            .args([
+                "analyze",
+                "--cache-dir",
+                cache_tree.0.to_str().unwrap(),
+                "--root",
+                root.to_str().unwrap(),
+            ])
             .args(["--db", db.to_str().unwrap()])
             .args(["funcs.c", "legacy/parser.c", "macros.c"])
             .current_dir(&root)
@@ -400,12 +407,19 @@ fn only_new_and_worsened_violations_fail_against_a_base() {
 /// 1つ目の本体に1行足しても、両方の違反は`existing`のままで、終了0。
 #[test]
 fn an_edited_body_does_not_make_an_existing_violation_new() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let db = tree.0.join("edited.sqlite");
     for side in ["base", "head"] {
         let root = fixture().join("../compare-moved").join(side);
         let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-            .args(["analyze", "--root", root.to_str().unwrap()])
+            .args([
+                "analyze",
+                "--cache-dir",
+                cache_tree.0.to_str().unwrap(),
+                "--root",
+                root.to_str().unwrap(),
+            ])
             .args(["--db", db.to_str().unwrap(), "edited.c"])
             .current_dir(&root)
             .output()
@@ -739,9 +753,16 @@ fn a_rule_or_exception_that_cannot_be_used_is_invalid_config() {
 /// 契約: ADR-036。`lcm analyze`は`gate`のキーを受け付けて使わない。
 #[test]
 fn analyze_accepts_the_gate_keys_and_ignores_them() {
+    let cache_tree = capture_fixture::Fixture::new();
     let root = fixture().join("head");
     let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .args(["analyze", "--root", root.to_str().unwrap()])
+        .args([
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "--root",
+            root.to_str().unwrap(),
+        ])
         .args(["--config", &config(), "macros.c"])
         .current_dir(&root)
         .output()
@@ -1024,6 +1045,7 @@ fn errors_stay_the_json_envelope_under_csv() {
 /// 構成つきの解析のE値も同じ規則で除外される。
 #[test]
 fn a_function_named_by_its_arms_is_excepted_by_any_of_its_arm_names() {
+    let cache_tree = capture_fixture::Fixture::new();
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -1041,7 +1063,13 @@ fn a_function_named_by_its_arms_is_excepted_by_any_of_its_arm_names() {
     );
     let analyze = |db: &Path, extra: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-            .args(["analyze", "--root", fixtures.to_str().unwrap()])
+            .args([
+                "analyze",
+                "--cache-dir",
+                cache_tree.0.to_str().unwrap(),
+                "--root",
+                fixtures.to_str().unwrap(),
+            ])
             .args(["--db", db.to_str().unwrap()])
             .args(extra)
             .arg("arms.c")

@@ -18,8 +18,9 @@ use sha2::{Digest, Sha256};
 const WIDE: &[u8] = b"int f(int a) {\n    if (a) return 1;\n#if WIDE\n    if (a > 1) return 2;\n#endif\n    return 0;\n}\n";
 
 fn lcm(cwd: &Path, args: &[&str]) -> Output {
+    let cache_tree = capture_fixture::Fixture::new();
     Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(args)
         .current_dir(cwd)
         .output()
@@ -122,7 +123,7 @@ fn the_configuration_alone_defines_two_profiles() {
         json!({"path": "lcm.toml", "sha256": format!("sha256:{:x}", Sha256::digest(&bytes))})
     );
     assert_eq!(json["result"]["excluded_file_count"], 0);
-    assert_eq!(json["result"]["snapshot_schema_version"], 18);
+    assert_eq!(json["result"]["snapshot_schema_version"], 19);
 }
 
 /// 契約: ADR-023。CLIで同じ項目を指定したらCLIが優先し、項目ごとに丸ごと置き換える

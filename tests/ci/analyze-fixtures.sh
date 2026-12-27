@@ -17,4 +17,4 @@ git ls-files -- ':(glob)tests/fixtures/c/**/*.c' ':(glob)tests/fixtures/c/**/*.h
   | sed 's|^tests/fixtures/c/||' \
   | LC_ALL=C sort > "$out/list.txt"
 test -s "$out/list.txt"
-"$lcm" analyze --root tests/fixtures/c --source-list "$out/list.txt" > "$out/envelope.json"
+"$lcm" analyze --no-cache --root tests/fixtures/c --source-list "$out/list.txt" > "$out/envelope.json"

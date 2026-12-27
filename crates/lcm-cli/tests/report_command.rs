@@ -35,8 +35,11 @@ fn fixture_dir(name: &str) -> PathBuf {
 }
 
 fn analyze(root: &Path, db: &Path, args: &[&str]) {
+    let cache_tree = capture_fixture::Fixture::new();
     let mut all = vec![
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         root.to_str().unwrap(),
         "--db",

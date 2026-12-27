@@ -46,10 +46,11 @@ fn database(tree: &Fixture, name: &str, project: &Path, files: &[&str], flags: &
 /// `lcm analyze` of the files of one project, in profiles `p` (plain) and `q`
 /// (`-DA`) when `profiles` is set.
 fn analyze(project: &Path, files: &[&str], profiles: bool) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_lcm"));
     command
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(["--root", project.to_str().unwrap()]);
     if profiles {
         for (name, flags) in [("p", &[][..]), ("q", &["-DA"][..])] {
@@ -227,11 +228,12 @@ fn s_is_unavailable_with_s_complexity() {
 /// （解決できない構造、翻訳単位で値が違うヘッダーの関数）。
 #[test]
 fn e_is_unavailable_with_e_complexity() {
+    let cache_tree = capture_fixture::Fixture::new();
     let project = fixtures("statements");
     let tree = Fixture::new();
     let p = database(&tree, "p", &project, &["a.c", "b.c"], &["-Iinclude"]);
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(["--root", project.to_str().unwrap()])
         .args(["--compile-commands", &format!("p={p}")])
         .output()

@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Scope;
+use crate::{CacheReport, Scope};
 
 /// `lcm analyze` の封筒の `result`。
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -19,6 +19,9 @@ pub struct Snapshot {
     pub config: Option<ConfigSnapshot>,
     /// 設定の`exclude`で対象から外したファイルの数（ADR-023）。
     pub excluded_file_count: u64,
+    /// この実行で翻訳単位のキャッシュ（ADR-056）が再利用した・解析し直した件数。`--no-cache`ならnull。
+    /// 出力だけの情報で、`--db`のスナップショットには保存しない。値・可用性・診断はキャッシュの有無で変わらない。
+    pub cache: Option<CacheReport>,
     pub files: Vec<FileSnapshot>,
 }
 
@@ -32,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 18;
+    pub const SCHEMA_VERSION: u32 = 19;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {

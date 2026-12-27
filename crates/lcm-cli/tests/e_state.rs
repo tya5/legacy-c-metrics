@@ -44,6 +44,7 @@ fn cell(function: &Value, metric: &str) -> String {
 /// 中も数え、`sizeof`の中は数えない。可用性と理由は同じ関数の`E_COMPLEXITY`と同じ。
 #[test]
 fn state_pointer_and_global_counts_in_e() {
+    let cache_tree = capture_fixture::Fixture::new();
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -65,7 +66,7 @@ fn state_pointer_and_global_counts_in_e() {
         serde_json::to_string(&entries).unwrap().as_bytes(),
     );
     let output = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(["--root", project.to_str().unwrap()])
         .args(["--compile-commands", &format!("p={}", database.display())])
         .output()

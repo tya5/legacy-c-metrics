@@ -81,12 +81,15 @@ const UNPROVEN: &str = "unproven_source_structure";
 /// 既定値の形（`#ifndef N`／`#define N`）は参照されなければ未使用。
 #[test]
 fn macro_quality_per_file_and_definition() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(&tree, "p", &["a.c", "b.c"]);
     let q = database(&tree, "q", &["b.c"]);
     let db = tree.0.join("m.sqlite");
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--db",

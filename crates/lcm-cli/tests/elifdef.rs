@@ -74,11 +74,14 @@ const NA: &str = "not_applicable";
 /// 一致し（ADR-024）、`unsupported_pp_conditional`にはならない。
 #[test]
 fn elifdef_arms_in_source_and_profiles() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(&tree, "p", &["a.c"]);
     let q = database(&tree, "q", &["b.c", "c.c"]);
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--compile-commands",

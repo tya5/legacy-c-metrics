@@ -332,11 +332,22 @@ fn compile_commands_errors_name_the_entries_in_details() {
 #[cfg(unix)]
 #[test]
 fn an_unreadable_source_is_an_analysis_failure() {
+    let cache_tree = capture_fixture::Fixture::new();
     use std::os::unix::fs::PermissionsExt;
     let tree = tree();
     let path = tree.0.join("root/a.c");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let out = lcm(&tree, &["analyze", "--root", "root", "root/a.c"]);
+    let out = lcm(
+        &tree,
+        &[
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "--root",
+            "root",
+            "root/a.c",
+        ],
+    );
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(out.status.code(), Some(20), "{out:?}");
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -365,6 +376,7 @@ fn help_and_version_stay_plain_text() {
 #[cfg(unix)]
 #[test]
 fn inputs_are_checked_before_the_database_is_opened_and_both_before_analysis() {
+    let cache_tree = capture_fixture::Fixture::new();
     use std::os::unix::fs::PermissionsExt;
     let tree = tree();
     tree.write("root/b.c", b"int b(void) { return 0; }\n");
@@ -377,7 +389,13 @@ fn inputs_are_checked_before_the_database_is_opened_and_both_before_analysis() {
         .unwrap();
     let newer = newer.to_str().unwrap();
     let code_of = |args: &[&str]| -> (Option<i32>, Value) {
-        let mut all = vec!["analyze", "--root", "root"];
+        let mut all = vec![
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "--root",
+            "root",
+        ];
         all.extend_from_slice(args);
         let out = lcm(&tree, &all);
         let envelope = serde_json::from_slice(&out.stdout).unwrap();

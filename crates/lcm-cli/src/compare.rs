@@ -263,7 +263,6 @@ impl Prepared {
             &["base_unavailable_reason"],
             &["base_value"],
             &["build_profile_id"],
-            &["cache_status"],
             &["candidates"],
             &["delta"],
             &["delta_type"],

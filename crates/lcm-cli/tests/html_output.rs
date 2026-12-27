@@ -31,6 +31,7 @@ fn gate_fixture() -> PathBuf {
 
 /// `base/` is snapshot 1 and `head/` snapshot 2 of one database (as `gate_command.rs`).
 fn database(tree: &Fixture) -> PathBuf {
+    let cache_tree = capture_fixture::Fixture::new();
     let db = tree.0.join("c.sqlite");
     for side in ["base", "head"] {
         let root = gate_fixture().join(side);
@@ -38,6 +39,8 @@ fn database(tree: &Fixture) -> PathBuf {
             &root,
             &[
                 "analyze",
+                "--cache-dir",
+                cache_tree.0.to_str().unwrap(),
                 "--root",
                 ".",
                 "--db",
@@ -216,6 +219,7 @@ fn config_with_max(tree: &Fixture, max: &str) -> String {
 /// the header row; the same input is the same bytes.
 #[test]
 fn compare_html_is_the_csv_table_with_the_snapshots_in_the_summary() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let db = database(&tree);
     let db = db.to_str().unwrap();
@@ -251,6 +255,8 @@ fn compare_html_is_the_csv_table_with_the_snapshots_in_the_summary() {
             &root,
             &[
                 "analyze",
+                "--cache-dir",
+                cache_tree.0.to_str().unwrap(),
                 "--root",
                 ".",
                 "--db",

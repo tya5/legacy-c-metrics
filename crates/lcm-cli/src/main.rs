@@ -20,6 +20,7 @@ mod pending;
 mod profile_stats;
 mod report;
 mod rows;
+mod source_cache;
 mod source_list;
 mod source_metrics;
 mod symbol_deps;
@@ -40,6 +41,8 @@ use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use serde_json::json;
 
+use source_cache::CacheSettings;
+
 use failure::{EXIT_OUTPUT, Failure};
 
 const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
@@ -55,6 +58,53 @@ const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(6).unwrap();
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+/// Where the translation-unit cache is and how large it may grow (ADR-009).
+#[derive(clap::Args)]
+struct CacheArgs {
+    /// キャッシュのディレクトリ（既定: OSのユーザーキャッシュディレクトリの`lcm`。
+    /// macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`、Windows `%LOCALAPPDATA%\lcm\cache`）
+    #[arg(long, value_name = "DIR")]
+    cache_dir: Option<PathBuf>,
+    /// キャッシュの上限。整数に`KiB`・`MiB`・`GiB`・`TiB`（省略でバイト）を付ける（既定: 2GiB）。
+    /// 超えたら最後に使った時刻の古いエントリから消す
+    #[arg(long, value_name = "SIZE", value_parser = parse_size)]
+    cache_max_size: Option<u64>,
+}
+
+/// `--cache-max-size`: an integer with an optional binary unit.
+fn parse_size(text: &str) -> Result<u64, String> {
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    let (number, unit) = text.split_at(digits);
+    let number: u64 = number.parse().map_err(|_| {
+        format!("`{text}` is not a size: an integer and an optional KiB, MiB, GiB or TiB")
+    })?;
+    let factor: u64 = match unit {
+        "" => 1,
+        "KiB" => 1 << 10,
+        "MiB" => 1 << 20,
+        "GiB" => 1 << 30,
+        "TiB" => 1 << 40,
+        _ => {
+            return Err(format!(
+                "`{text}` is not a size: an integer and an optional KiB, MiB, GiB or TiB"
+            ));
+        }
+    };
+    number
+        .checked_mul(factor)
+        .ok_or_else(|| format!("`{text}` is too large"))
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CacheAction {
+    /// 使っているキャッシュの量を出す
+    Info,
+    /// 全エントリのartifactを調べる（何も変更しない）
+    Verify,
+    /// 全エントリとartifactを消す（スナップショットには影響しない）
+    Clean,
 }
 
 #[derive(Subcommand)]
@@ -133,6 +183,13 @@ enum Command {
         #[arg(long, value_enum, default_value = "json")]
         format: gate::Format,
     },
+    /// 翻訳単位のキャッシュ（ADR-056）を調べる・消す。スナップショットの`--db`とは別のもの
+    Cache {
+        #[arg(value_enum)]
+        action: CacheAction,
+        #[command(flatten)]
+        cache: CacheArgs,
+    },
     /// ソースファイルを解析し、スナップショットをJSONで出力する
     Analyze {
         /// パスの基準ディレクトリ（既定: カレントディレクトリ）
@@ -164,6 +221,11 @@ enum Command {
         /// （既定: 2）。結果はこの値に依らない
         #[arg(long, value_name = "N", default_value_t = DEFAULT_JOBS)]
         jobs: NonZeroUsize,
+        #[command(flatten)]
+        cache: CacheArgs,
+        /// キャッシュを読みも書きもせず、すべて解析する（値・可用性・診断はキャッシュありと同じ）
+        #[arg(long, conflicts_with_all = ["cache_dir", "cache_max_size"])]
+        no_cache: bool,
         /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
@@ -186,6 +248,7 @@ fn main() -> ExitCode {
     let command = match cli.command {
         Command::Catalog => "catalog",
         Command::Analyze { .. } => "analyze",
+        Command::Cache { .. } => "cache",
         Command::Report { .. } => "report",
         Command::Compare { .. } => "compare",
         Command::Gate { .. } => "gate",
@@ -317,9 +380,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             db,
             require_complete,
             jobs,
+            cache,
+            no_cache,
             ..
         } => {
             let config = config::load(config.as_deref(), root.as_deref())?;
+            let cache_settings = cache_settings(&cache, no_cache)?;
             // The list selects the files; `--compile-commands` only gives the build
             // profiles (ADR-045). `--source-list` does not use `[[profiles]]`.
             let profiles = if compile_commands.is_empty() {
@@ -340,8 +406,11 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 &list,
                 profiles.as_ref(),
                 db.as_deref(),
-                require_complete,
-                jobs.get(),
+                RunOptions {
+                    require_complete,
+                    workers: jobs.get(),
+                    cache: cache_settings.as_ref(),
+                },
                 config.as_ref(),
             )
         }
@@ -356,8 +425,11 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             require_complete,
             jobs,
             db,
+            cache,
+            no_cache,
         } => {
             let config = config::load(config.as_deref(), root.as_deref())?;
+            let cache_settings = cache_settings(&cache, no_cache)?;
             // CLI items replace the configuration's whole item (ADR-023).
             let compile_commands_from_config = compile_commands.is_empty()
                 && config.as_ref().is_some_and(|c| !c.profiles.is_empty());
@@ -415,11 +487,99 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 config: config_record.as_ref(),
                 excluded_file_count: 0,
                 jobs: jobs.get(),
+                cache: cache_settings.as_ref(),
             };
             let stored = analyze::run(root.as_deref(), &files, &input, destination)?;
             print_analysis(&stored, db.as_deref())
         }
+        Command::Cache { action, cache } => run_cache(action, &cache),
     }
+}
+
+/// The cache of an analysis, or `None` with `--no-cache`. Nothing is opened
+/// here: the analysis opens it when its inputs have been checked.
+fn cache_settings(args: &CacheArgs, no_cache: bool) -> Result<Option<CacheSettings>, Failure> {
+    if no_cache {
+        return Ok(None);
+    }
+    Ok(Some(CacheSettings {
+        dir: cache_dir(args)?,
+        max_size: args.cache_max_size.unwrap_or(lcm_cache::DEFAULT_MAX_SIZE),
+    }))
+}
+
+fn cache_dir(args: &CacheArgs) -> Result<PathBuf, Failure> {
+    args.cache_dir
+        .clone()
+        .or_else(lcm_cache::default_dir)
+        .ok_or_else(|| {
+            Failure::input(
+                "cache_dir_unknown",
+                "no user cache directory is known (no home directory): give --cache-dir, or --no-cache",
+                json!({}),
+            )
+        })
+}
+
+/// `lcm cache info|verify|clean`.
+fn run_cache(action: CacheAction, args: &CacheArgs) -> Result<ExitCode, Failure> {
+    let dir = cache_dir(args)?;
+    let max_size = args.cache_max_size.unwrap_or(lcm_cache::DEFAULT_MAX_SIZE);
+    let cache =
+        lcm_cache::Cache::open(&dir, max_size).map_err(|err| Failure::cache(err.to_string()))?;
+    let failed = |err: lcm_cache::Error| Failure::cache(err.to_string());
+    // The layout directory below the cache directory: what these commands act on.
+    let directory = cache.directory().to_string_lossy().into_owned();
+    let (result, complete) = match action {
+        CacheAction::Info => {
+            let info = cache.info().map_err(failed)?;
+            (
+                lcm_core::CacheCommandResult::Info {
+                    directory,
+                    entries: info.entries,
+                    bytes: info.bytes,
+                    max_size: info.max_size,
+                },
+                true,
+            )
+        }
+        CacheAction::Verify => {
+            let verified = cache.verify().map_err(failed)?;
+            (
+                lcm_core::CacheCommandResult::Verify {
+                    directory,
+                    entries: verified.entries,
+                    corrupt: verified.corrupt,
+                    orphans: verified.orphans,
+                },
+                verified.corrupt == 0,
+            )
+        }
+        CacheAction::Clean => {
+            let cleaned = cache.clean().map_err(failed)?;
+            (
+                lcm_core::CacheCommandResult::Clean {
+                    directory,
+                    removed_entries: cleaned.entries,
+                    removed_bytes: cleaned.bytes,
+                },
+                true,
+            )
+        }
+    };
+    Ok(print_envelope(
+        "cache",
+        &result,
+        &[] as &[lcm_core::Diagnostic],
+        complete,
+    ))
+}
+
+/// How an analysis of a source list runs.
+struct RunOptions<'a> {
+    require_complete: bool,
+    workers: usize,
+    cache: Option<&'a CacheSettings>,
 }
 
 /// The profiles to analyze, as `[NAME=]PATH` and `--system-include` values: the
@@ -480,8 +640,7 @@ fn analyze_source_list(
     list: &Path,
     profiles: Option<&compile_commands::Input>,
     db: Option<&Path>,
-    require_complete: bool,
-    workers: usize,
+    options: RunOptions,
     config: Option<&config::Config>,
 ) -> Result<ExitCode, Failure> {
     let mut excluder = config::Excluder::new(config.map_or(&[][..], |c| c.exclude.as_slice()));
@@ -493,10 +652,11 @@ fn analyze_source_list(
     let config_record = config.map(config_snapshot);
     let destination = analyze::Destination {
         db,
-        require_complete: require_complete || config.is_some_and(|c| c.require_complete),
+        require_complete: options.require_complete || config.is_some_and(|c| c.require_complete),
         config: config_record.as_ref(),
         excluded_file_count: excluded,
-        jobs: workers,
+        jobs: options.workers,
+        cache: options.cache,
     };
     let stored = match profiles {
         // The files of the list, analyzed like FILE arguments: each in every
@@ -529,6 +689,7 @@ fn print_analysis(stored: &analyze::Stored, db: Option<&Path>) -> Result<ExitCod
             &header,
             db.map(|_| stored.snapshot.snapshot_id()),
             stored.completeness.is_complete(),
+            stored.cache,
         ),
         0,
     ))

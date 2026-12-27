@@ -61,8 +61,15 @@ fn values_of(snapshot: &Value) -> Vec<&Value> {
 }
 
 fn analyze(root: &Path, args: &[String]) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .args(["analyze", "--root", root.to_str().unwrap()])
+        .args([
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "--root",
+            root.to_str().unwrap(),
+        ])
         .args(args)
         .output()
         .unwrap();

@@ -31,8 +31,9 @@ fn tree() -> Fixture {
 }
 
 fn analyze(tree: &Path, args: &[&str]) -> Output {
+    let cache_tree = capture_fixture::Fixture::new();
     Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(args)
         .current_dir(tree)
         .output()

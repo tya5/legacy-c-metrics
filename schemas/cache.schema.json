@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CacheCommandResult",
+  "description": "`lcm cache`の`result`。",
+  "oneOf": [
+    {
+      "description": "使っているキャッシュの量。",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "info"
+        },
+        "bytes": {
+          "description": "エントリの大きさの合計（2つのエントリが共有するartifactは2回数える）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "directory": {
+          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v1`）。",
+          "type": "string"
+        },
+        "entries": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_size": {
+          "description": "上限（`--cache-max-size`、既定2 GiB）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "directory",
+        "entries",
+        "bytes",
+        "max_size"
+      ]
+    },
+    {
+      "description": "全エントリのartifactを調べた結果。何も変更しない。",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "verify"
+        },
+        "corrupt": {
+          "description": "artifactがない、または内容がそのハッシュと違うエントリ。次に読まれたときミスとして消える。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "directory": {
+          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v1`）。",
+          "type": "string"
+        },
+        "entries": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "orphans": {
+          "description": "どのエントリも指さないartifactのファイル。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "directory",
+        "entries",
+        "corrupt",
+        "orphans"
+      ]
+    },
+    {
+      "description": "全エントリとartifactを消した結果。スナップショットには影響しない。",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "clean"
+        },
+        "directory": {
+          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v1`）。",
+          "type": "string"
+        },
+        "removed_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "removed_entries": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "directory",
+        "removed_entries",
+        "removed_bytes"
+      ]
+    }
+  ]
+}

@@ -44,11 +44,18 @@ fn compile_commands(tree: &Fixture, name: &str, files: &[&str]) -> String {
 /// The fixture analyzed in profile `p` (`a.c`, `b.c`) and `q` (`b.c`); returns
 /// the database path.
 fn analyzed(tree: &Fixture) -> PathBuf {
+    let cache_tree = capture_fixture::Fixture::new();
     let p = compile_commands(tree, "p", &["a.c", "b.c"]);
     let q = compile_commands(tree, "q", &["b.c"]);
     let db = tree.0.join("m.sqlite");
     let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .args(["analyze", "--root", project().to_str().unwrap()])
+        .args([
+            "analyze",
+            "--cache-dir",
+            cache_tree.0.to_str().unwrap(),
+            "--root",
+            project().to_str().unwrap(),
+        ])
         .args(["--db", db.to_str().unwrap()])
         .args(["--compile-commands", &format!("p={p}")])
         .args(["--compile-commands", &format!("q={q}")])

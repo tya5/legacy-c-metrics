@@ -18,7 +18,8 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 35;
+/// `result_version` of the engine results this bridge reads.
+pub const RESULT_VERSION: u32 = 35;
 
 #[repr(C)]
 struct LcmStatus {
@@ -235,13 +236,23 @@ impl Engine {
 
     /// Analyzes one source file without a build profile.
     pub fn analyze_source_only(&self, path: &Path) -> Result<SourceOnlyResult, BridgeError> {
-        Self::analyze_request(
-            EngineRequest::SourceOnly {
-                request_version: SOURCE_ONLY_REQUEST_VERSION,
-                path: utf8(path)?,
-            },
-            Self::call_abi,
-        )
+        parse_source_only(&self.analyze_source_only_json(path)?)
+    }
+
+    /// The engine's result of a source-only analysis as it came, after
+    /// checking that it can be read (ADR-056: the cache keeps these bytes).
+    pub fn analyze_source_only_json(&self, path: &Path) -> Result<String, BridgeError> {
+        let text = Self::call_abi(&Self::source_only_request(path)?)?;
+        parse_source_only(&text)?;
+        Ok(text)
+    }
+
+    fn source_only_request(path: &Path) -> Result<String, BridgeError> {
+        Ok(serde_json::to_string(&EngineRequest::SourceOnly {
+            request_version: SOURCE_ONLY_REQUEST_VERSION,
+            path: utf8(path)?,
+        })
+        .expect("request serializes"))
     }
 
     /// Analyzes one translation unit under one build profile (ADR-016).
@@ -303,21 +314,7 @@ impl Engine {
     ) -> Result<SourceOnlyResult, BridgeError> {
         let with_profile = matches!(request, EngineRequest::Profile { .. });
         let json = serde_json::to_string(&request).expect("request serializes");
-        let text = call(&json)?;
-        let parsed: SourceOnlyResult = serde_json::from_str(&text)
-            .map_err(|err| BridgeError::InvalidResult(err.to_string()))?;
-        if parsed.result_version != RESULT_VERSION {
-            return Err(BridgeError::InvalidResult(format!(
-                "unsupported result_version {}",
-                parsed.result_version
-            )));
-        }
-        if with_profile != parsed.profile.is_some() {
-            return Err(BridgeError::InvalidResult(
-                "profile record does not match request mode".into(),
-            ));
-        }
-        Ok(parsed)
+        parse_result(&call(&json)?, with_profile)
     }
 
     fn call_abi(json: &str) -> Result<String, BridgeError> {
@@ -353,6 +350,41 @@ impl Engine {
             BridgeError::InvalidResult("engine reported success without a result".to_string())
         })
     }
+}
+
+/// A source-only result as the engine wrote it: the text of a result this
+/// bridge reads, or an error saying why not.
+pub fn parse_source_only(text: &str) -> Result<SourceOnlyResult, BridgeError> {
+    parse_result(text, false)
+}
+
+fn parse_result(text: &str, with_profile: bool) -> Result<SourceOnlyResult, BridgeError> {
+    let parsed: SourceOnlyResult =
+        serde_json::from_str(text).map_err(|err| BridgeError::InvalidResult(err.to_string()))?;
+    if parsed.result_version != RESULT_VERSION {
+        return Err(BridgeError::InvalidResult(format!(
+            "unsupported result_version {}",
+            parsed.result_version
+        )));
+    }
+    if with_profile != parsed.profile.is_some() {
+        return Err(BridgeError::InvalidResult(
+            "profile record does not match request mode".into(),
+        ));
+    }
+    Ok(parsed)
+}
+
+/// What an engine result depends on besides the input (ADR-056): this tool's
+/// version, the ABI and a hash of the engine's sources. A result cached under
+/// another engine is never reused.
+pub fn engine_version() -> String {
+    format!(
+        "lcm {} abi{} src{}",
+        env!("CARGO_PKG_VERSION"),
+        ABI_VERSION,
+        env!("LCM_ENGINE_SOURCE_HASH")
+    )
 }
 
 fn utf8(path: &Path) -> Result<String, BridgeError> {

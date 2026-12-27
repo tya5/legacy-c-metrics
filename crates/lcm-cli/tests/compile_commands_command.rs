@@ -49,8 +49,9 @@ fn tree() -> Fixture {
 }
 
 fn analyze(tree: &Path, args: &[&str]) -> Output {
+    let cache_tree = capture_fixture::Fixture::new();
     Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(args)
         .current_dir(tree)
         .output()
@@ -91,7 +92,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 18);
+    assert_eq!(json["result"]["snapshot_schema_version"], 19);
     assert_eq!(
         json["result"]["profiles"],
         json!([

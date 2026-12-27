@@ -100,6 +100,17 @@ impl Failure {
         }
     }
 
+    /// The translation-unit cache cannot be read or written (ADR-056): a
+    /// storage failure, not an analysis result.
+    pub(crate) fn cache(message: impl Into<String>) -> Self {
+        Self {
+            exit: EXIT_OUTPUT,
+            code: "cache_error",
+            message: message.into(),
+            details: json!({}),
+        }
+    }
+
     pub(crate) fn storage(message: impl Into<String>, details: Value) -> Self {
         Self {
             exit: EXIT_OUTPUT,

@@ -1,3 +1,6 @@
+// Each test file uses some of these helpers, not all.
+#![allow(dead_code)]
+
 use std::{
     fs,
     path::PathBuf,

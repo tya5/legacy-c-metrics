@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/lcm-aggregate",
+    "crates/lcm-cache",
     "crates/lcm-core",
     "crates/lcm-cli",
     "crates/lcm-cpp-bridge",

@@ -61,6 +61,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
         },
         config: None,
         excluded_file_count: 0,
+        cache: None,
         profiles: ["a", "b"]
             .into_iter()
             .map(|id| ProfileSnapshot {

@@ -87,6 +87,8 @@ fn symbol_dependencies_per_profile() {
     let db = tree.0.join("s.sqlite");
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        tree.0.join("cache").to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--db",

@@ -4,6 +4,17 @@
   "description": "`lcm analyze` の封筒の `result`。",
   "type": "object",
   "properties": {
+    "cache": {
+      "description": "この実行で翻訳単位のキャッシュ（ADR-056）が再利用した・解析し直した件数。`--no-cache`ならnull。\n出力だけの情報で、`--db`のスナップショットには保存しない。値・可用性・診断はキャッシュの有無で変わらない。",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CacheReport"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "config": {
       "description": "使った設定ファイル（`lcm.toml`）。使わなかったときはnull（ADR-023）。",
       "anyOf": [
@@ -44,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 18
+      "const": 19
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -57,6 +68,7 @@
     "profiles",
     "config",
     "excluded_file_count",
+    "cache",
     "files"
   ],
   "$defs": {
@@ -76,6 +88,19 @@
         "not_available",
         "unknown",
         "not_applicable"
+      ]
+    },
+    "CacheReport": {
+      "description": "キャッシュの使われ方（ADR-056）。stageごとの件数。",
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "`source`: ファイル単位のS/Pの結果（構成を使わないエンジン呼び出し）。",
+          "$ref": "#/$defs/StageReport"
+        }
+      },
+      "required": [
+        "source"
       ]
     },
     "CallRecord": {
@@ -511,6 +536,35 @@
         "unavailable_reason"
       ]
     },
+    "MissCounts": {
+      "description": "解析し直した理由（ADR-056）。`cache_corrupt`と`cache_stale`はキャッシュ運用の事情で、解析診断ではない。",
+      "type": "object",
+      "properties": {
+        "cache_corrupt": {
+          "description": "結果のファイルが壊れていた、または読めなかった。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cache_stale": {
+          "description": "別のエンジン・式・スキーマの版で作った結果しかなかった。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_found": {
+          "description": "キャッシュにその入力の結果がない。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cache_corrupt",
+        "cache_stale",
+        "not_found"
+      ]
+    },
     "ProfileSnapshot": {
       "description": "ビルド構成。1つの`compile_commands.json`が1つの構成になる（ADR-016）。",
       "type": "object",
@@ -580,6 +634,33 @@
       "required": [
         "start",
         "end"
+      ]
+    },
+    "StageReport": {
+      "description": "1つのstageの翻訳単位の件数。`reused + reanalyzed`がそのstageのエンジン呼び出しの数。",
+      "type": "object",
+      "properties": {
+        "misses": {
+          "description": "解析し直した理由ごとの件数。",
+          "$ref": "#/$defs/MissCounts"
+        },
+        "reanalyzed": {
+          "description": "エンジンで解析し直した件数（`misses`の合計と同じ）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reused": {
+          "description": "キャッシュの結果を使った件数。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "misses",
+        "reanalyzed",
+        "reused"
       ]
     },
     "SymbolKind": {

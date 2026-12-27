@@ -12,8 +12,9 @@ fn fixtures() -> PathBuf {
 }
 
 fn analyze(args: &[&str]) -> Output {
+    let cache_tree = capture_fixture::Fixture::new();
     Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .args(args)
         .current_dir(fixtures())
         .output()
@@ -88,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 18);
+    assert_eq!(snapshot["snapshot_schema_version"], 19);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],

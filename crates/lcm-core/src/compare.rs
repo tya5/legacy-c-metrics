@@ -63,7 +63,6 @@ pub struct CompareRow {
     pub head_formula_version: Option<String>,
     /// headの範囲。`removed`ならbaseの範囲。ファイルではnull。
     pub source_range: Option<SourceRange>,
-    pub cache_status: CacheStatus,
     /// `base_entity_id`がある行で、開始位置（関数は頭の開始位置、マクロ定義は名前の位置）がbaseと
     /// headで違うとき`true`（それ以外は出さない）。本体を編集しただけの関数には付かない（ADR-033の補足）。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -91,11 +90,4 @@ pub enum DeltaType {
     Added,
     Removed,
     AvailabilityChanged,
-}
-
-/// この比較は何もキャッシュしないので、常に`none`（差分解析仕様 §7）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CacheStatus {
-    None,
 }

@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
-    Availability, CacheStatus, CompareRow, DeltaType, EntityKind, FileSnapshot, FunctionOrigin,
+    Availability, CompareRow, DeltaType, EntityKind, FileSnapshot, FunctionOrigin,
     FunctionSnapshot, Incompatibility, IncompatibilityKind, MacroSnapshot, MetricValue, Scope,
     SourceRange,
 };
@@ -556,7 +556,6 @@ fn row(
         base_formula_version: base.map(|i| i.value.formula_version.clone()),
         head_formula_version: head.map(|i| i.value.formula_version.clone()),
         source_range: matched.map_or(shown.range, |m| Some(m.head_range)),
-        cache_status: CacheStatus::None,
         moved: matched.is_some_and(|m| m.moved),
         base_entity_id: matched.map(|m| m.base_id.clone()),
         base_source_range: matched.map(|m| m.base_range),

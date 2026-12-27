@@ -110,6 +110,7 @@ const MISSING: &str = "missing_build_profile | missing_build_profile | missing_b
 /// 値の集計は`unsupported_aggregation`。
 #[test]
 fn include_graph_per_profile() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(
         &tree,
@@ -123,6 +124,8 @@ fn include_graph_per_profile() {
     let db = tree.0.join("i.sqlite");
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--db",
@@ -206,6 +209,7 @@ fn include_graph_per_profile() {
 /// 失敗した翻訳単位の辺は記録しない。
 #[test]
 fn a_failed_unit_leaves_the_graph_values_unavailable() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let r = database(
         &tree,
@@ -217,6 +221,8 @@ fn a_failed_unit_leaves_the_graph_values_unavailable() {
     );
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--compile-commands",

@@ -84,8 +84,15 @@ fn lcm(args: &[&str]) -> Output {
 }
 
 fn analyze(args: &[&str]) -> Value {
+    let cache_tree = capture_fixture::Fixture::new();
     let root = project();
-    let mut all = vec!["analyze", "--root", root.to_str().unwrap()];
+    let mut all = vec![
+        "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+    ];
     all.extend(args);
     let out = lcm(&all);
     assert_eq!(out.status.code(), Some(0), "{out:?}");

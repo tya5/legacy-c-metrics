@@ -190,6 +190,7 @@ const TEMPORARY: Destination = Destination {
     config: None,
     excluded_file_count: 0,
     jobs: 1,
+    cache: None,
 };
 
 /// The envelope bytes of results that arrived in `order` (indexes into `results`).
@@ -209,6 +210,7 @@ fn envelope_of_arrival(results: &[FileResult], order: &[usize]) -> (Vec<u8>, Vec
             &header,
             None,
             stored.completeness.is_complete(),
+            None,
         ),
     )
     .unwrap();
@@ -287,6 +289,7 @@ fn no_snapshot_is_published_unless_every_job_and_the_gate_succeed() {
         config: None,
         excluded_file_count: 0,
         jobs: 1,
+        cache: None,
     };
     let paths = ["a.c", "b.c", "c.c", "d.c"];
 
@@ -390,6 +393,7 @@ fn bytes_of(stored: &super::Stored) -> Vec<u8> {
             &header,
             None,
             stored.completeness.is_complete(),
+            None,
         ),
     )
     .unwrap();
@@ -463,7 +467,7 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
             jobs: workers,
             ..TEMPORARY
         };
-        let analyzer = Analyzer::new(&engine, &input, Some(&root), Excluder::new(&[]));
+        let analyzer = Analyzer::new(&engine, &input, Some(&root), Excluder::new(&[]), None);
         let analyzer = match finished {
             Some(finished) => analyzer.with_finished(finished),
             None => analyzer,

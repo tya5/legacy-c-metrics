@@ -49,8 +49,9 @@ fn database(tree: &Fixture, name: &str, directory: &Path, entries: &[(&str, &[&s
 }
 
 fn lcm(root: &Path, args: &[&str]) -> Output {
+    let cache_tree = capture_fixture::Fixture::new();
     Command::new(env!("CARGO_BIN_EXE_lcm"))
-        .arg("analyze")
+        .args(["analyze", "--cache-dir", cache_tree.0.to_str().unwrap()])
         .arg("--root")
         .arg(root)
         .args(args)
@@ -531,7 +532,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 18);
+    assert_eq!(json["result"]["snapshot_schema_version"], 19);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()

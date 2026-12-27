@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 lcm-aggregate = { path = "../lcm-aggregate" }
+lcm-cache = { path = "../lcm-cache" }
 lcm-core = { path = "../lcm-core" }
 lcm-cpp-bridge = { path = "../lcm-cpp-bridge" }
 lcm-diff = { path = "../lcm-diff" }

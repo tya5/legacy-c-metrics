@@ -79,12 +79,15 @@ const TUD: &str = "translation_unit_dependent";
 /// その理由、翻訳単位で違う関数があれば`unknown`。`lcm report`のファイル行も同じ数。
 #[test]
 fn nesting_and_function_count_in_e() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(&tree, "p", &["a.c", "b.c", "c.c", "d.c"], &[]);
     let q = database(&tree, "q", &["b.c"], &["-DWIDE"]);
     let db = tree.0.join("n.sqlite");
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--db",

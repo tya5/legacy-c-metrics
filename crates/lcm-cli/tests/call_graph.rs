@@ -139,12 +139,15 @@ fn tables(json: &Value) -> (Vec<String>, Vec<String>) {
 /// 可用性、`FAN_IN`は補足の順（曖昧、呼び出し元の側の不完全）で決まる。
 #[test]
 fn call_graph_per_profile() {
+    let cache_tree = capture_fixture::Fixture::new();
     let tree = Fixture::new();
     let p = database(&tree, "p", &["a.c", "b.c", "c.c"]);
     let q = database(&tree, "q", &["a.c", "b.c", "c.c", "lost.c"]);
     let db = tree.0.join("c.sqlite");
     let out = lcm(&[
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         project().to_str().unwrap(),
         "--db",

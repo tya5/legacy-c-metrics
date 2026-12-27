@@ -25,6 +25,7 @@ fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error>
             profiles: stored.profiles()?,
             config: stored.config()?,
             excluded_file_count: stored.excluded_file_count()?,
+            cache: None,
             files,
         },
     ))
@@ -159,6 +160,7 @@ fn snapshot() -> Snapshot {
             sha256: "sha256:cfg".into(),
         }),
         excluded_file_count: 3,
+        cache: None,
         files: vec![
             file(
                 "a.c",

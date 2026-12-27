@@ -37,8 +37,11 @@ fn lcm(root: Option<&Path>, args: &[&str]) -> Output {
 }
 
 fn analyze(root: &Path, db: &Path, files: &[&str], extra: &[&str]) {
+    let cache_tree = capture_fixture::Fixture::new();
     let mut args = vec![
         "analyze",
+        "--cache-dir",
+        cache_tree.0.to_str().unwrap(),
         "--root",
         root.to_str().unwrap(),
         "--db",
@@ -208,7 +211,7 @@ fn changed_added_removed_and_ambiguous_functions_are_the_rows() {
         grow["source_range"],
         json!({"start": [1, 1], "end": [5, 1]})
     );
-    assert_eq!(grow["cache_status"], "none");
+    assert!(grow.get("cache_status").is_none());
     assert!(grow.get("ambiguous").is_none() && grow.get("candidates").is_none());
 
     // A removed value has the base's range and no head side.
@@ -432,7 +435,7 @@ fn different_versions_are_a_mismatch_unless_allowed() {
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         envelope["error"]["details"]["incompatibilities"],
-        json!([{"kind": "snapshot_schema_version", "metric_id": null, "base": "10", "head": "18"}])
+        json!([{"kind": "snapshot_schema_version", "metric_id": null, "base": "10", "head": "19"}])
     );
 }
 
@@ -755,7 +758,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     let header = "ambiguous,base_availability,base_entity_id,base_formula_version,\
         base_source_range_start_line,base_source_range_start_column,\
         base_source_range_end_line,base_source_range_end_column,\
-        base_unavailable_reason,base_value,build_profile_id,cache_status,candidates,delta,\
+        base_unavailable_reason,base_value,build_profile_id,candidates,delta,\
         delta_type,entity,entity_id,head_availability,head_formula_version,\
         head_unavailable_reason,head_value,metric_id,moved,scope,source,\
         source_range_start_line,source_range_start_column,source_range_end_line,\
@@ -769,7 +772,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     let before_candidates =
         r##""[""[\""move.c\"",[1,1],\""int helper ( int x )\"",[],[[1,19],[3,1]]]""]""##;
     // 30 fields per row, in the order of the header.
-    let line = |fields: [&str; 30]| fields.join(",");
+    let line = |fields: [&str; 29]| fields.join(",");
     let expected = [
         header.to_owned(),
         // edit.c: grow 2 -> 3, lines 1-4 -> 1-5: the `}` moved, not the head.
@@ -785,7 +788,6 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "2",
             "",
-            "none",
             "",
             "1",
             "modified",
@@ -818,7 +820,6 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "1",
             "",
-            "none",
             "",
             "",
             "removed",
@@ -851,7 +852,6 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "1",
             "",
-            "none",
             after_candidates,
             "",
             "removed",
@@ -884,7 +884,6 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "",
             "",
-            "none",
             before_candidates,
             "",
             "added",
@@ -917,7 +916,6 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "",
             "",
-            "none",
             "",
             "",
             "added",
@@ -950,7 +948,6 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "unproven_source_structure",
             "",
             "",
-            "none",
             "",
             "",
             "availability_changed",
@@ -1007,9 +1004,9 @@ fn csv_without_rows_is_the_header_only() {
     let out = csv(&db, &["--base", "2", "--head", "2"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let table = csv_table::parse(&out.stdout);
-    assert_eq!(table.header.len(), 30);
+    assert_eq!(table.header.len(), 29);
     assert_eq!(table.header[0], "ambiguous");
-    assert_eq!(table.header[29], "symbol");
+    assert_eq!(table.header[28], "symbol");
     assert!(table.rows.is_empty());
     assert_eq!(out.stdout.iter().filter(|&&b| b == b'\n').count(), 1);
 }
