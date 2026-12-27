@@ -1,8 +1,9 @@
 //! base/headのメトリクス照合（ADR-033、`docs/diff-analysis.md` §6）。
 //!
 //! 二つのスナップショットのファイルを、パスごとに[`compare_file`]へ渡す。entityはIDで、
-//! IDで対応しなかった関数・マクロ定義は、同じファイルの中で、両側にちょうど一つずつあるものを
-//! 対応させる（関数は、IDから本体の波括弧の位置を除いた部分、次に署名。マクロ定義は名前）。値は（entityの種類、ID、
+//! IDで対応しなかった関数・マクロ定義・recordは、同じファイルの中で、両側にちょうど一つずつあるものを
+//! 対応させる（関数は、IDから本体の波括弧の位置を除いた部分、次に署名。マクロ定義は名前。recordは
+//! 種類（struct/union）と名前で、名前のないrecordは対応させない）。値は（entityの種類、ID、
 //! metric、scope、ビルド構成）で対応させ、変わった値と追加・削除だけを行にする。
 //! ファイルをまたぐ状態は持たない。
 
@@ -11,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
     Availability, CompareRow, DeltaType, EntityKind, FileSnapshot, FunctionOrigin,
-    FunctionSnapshot, Incompatibility, IncompatibilityKind, MacroSnapshot, MetricValue, Scope,
-    SourceRange,
+    FunctionSnapshot, Incompatibility, IncompatibilityKind, MacroSnapshot, MetricValue, RecordKind,
+    RecordSnapshot, Scope, SourceRange,
 };
 use serde_json::Number;
 
@@ -126,6 +127,7 @@ struct Matches {
 enum EntityKind2 {
     Function,
     Macro,
+    Record,
 }
 
 /// One function or macro definition of a side, for pairing.
@@ -225,6 +227,30 @@ fn function_candidate(function: &FunctionSnapshot) -> Candidate<'_> {
     }
 }
 
+/// A record's ID is `["path",[line,column] of the keyword]`: a position only, so another
+/// record can take it. The same entity under one ID is the same kind and tag (a null tag
+/// only equals a null tag); under another ID only a tag that is not null matches, by its
+/// kind (ADR-054 supplement, Issue #77).
+fn record_candidate(record: &RecordSnapshot) -> Candidate<'_> {
+    let kind = match record.kind {
+        RecordKind::Struct => "struct",
+        RecordKind::Union => "union",
+    };
+    Candidate {
+        id: &record.id,
+        same: match &record.name {
+            Some(name) => format!("{}\0{kind}\0+{name}", record.id),
+            None => format!("{}\0{kind}\0-", record.id),
+        },
+        keys: record
+            .name
+            .iter()
+            .map(|name| format!("{kind}\0{name}"))
+            .collect(),
+        range: record.source_range,
+    }
+}
+
 /// A macro definition's ID is `["path",[line,column] of the name]`: a position only.
 fn macro_candidate(definition: &MacroSnapshot) -> Candidate<'_> {
     Candidate {
@@ -258,6 +284,20 @@ fn matches_of(base: Option<&FileSnapshot>, head: Option<&FileSnapshot>) -> Match
             &head.macros.iter().map(macro_candidate).collect::<Vec<_>>(),
             &mut matches,
         );
+        pair(
+            EntityKind2::Record,
+            &base
+                .records
+                .iter()
+                .map(record_candidate)
+                .collect::<Vec<_>>(),
+            &head
+                .records
+                .iter()
+                .map(record_candidate)
+                .collect::<Vec<_>>(),
+            &mut matches,
+        );
     }
     matches
 }
@@ -268,8 +308,7 @@ impl Matches {
             EntityKind::File => None,
             EntityKind::Function => Some(EntityKind2::Function),
             EntityKind::Macro => Some(EntityKind2::Macro),
-            // A record is matched by its ID only (ADR-054 does not match a moved one).
-            EntityKind::Record => None,
+            EntityKind::Record => Some(EntityKind2::Record),
         }
     }
 
@@ -424,6 +463,78 @@ fn ambiguous_candidates(
     candidates
 }
 
+/// The records that only one side has, by ID, kind and tag, and not matched under another
+/// ID, with the IDs of the other side's such records of the same kind and tag (ADR-054
+/// supplement: no rename guessing; a record without a tag has no same-named other).
+#[derive(Default)]
+struct RecordAmbiguity {
+    /// (base ID, whether the head gives that ID to another record) -> head IDs.
+    removed: BTreeMap<(String, bool), Vec<String>>,
+    /// head ID -> base IDs.
+    added: BTreeMap<String, Vec<String>>,
+}
+
+fn record_ambiguity(
+    base: Option<&FileSnapshot>,
+    head: Option<&FileSnapshot>,
+    matches: &Matches,
+) -> RecordAmbiguity {
+    let (Some(base), Some(head)) = (base, head) else {
+        return RecordAmbiguity::default();
+    };
+    let sames = |file: &FileSnapshot| -> BTreeSet<String> {
+        file.records
+            .iter()
+            .map(|r| record_candidate(r).same)
+            .collect()
+    };
+    let (base_sames, head_sames) = (sames(base), sames(head));
+    fn matched<V>(ids: Option<&BTreeMap<String, V>>, id: &str) -> bool {
+        ids.is_some_and(|m| m.contains_key(id))
+    }
+    let head_id_of = matches.head_id_of.get(&EntityKind2::Record);
+    let by_head = matches.by_head.get(&EntityKind2::Record);
+    // (kind, tag) -> IDs.
+    let only = |file: &FileSnapshot,
+                other: &BTreeSet<String>,
+                is_matched: &dyn Fn(&str) -> bool|
+     -> BTreeMap<String, BTreeSet<String>> {
+        let mut by_tag: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for record in &file.records {
+            let candidate = record_candidate(record);
+            if let Some(key) = candidate.keys.first()
+                && !other.contains(&candidate.same)
+                && !is_matched(&record.id)
+            {
+                by_tag
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(record.id.clone());
+            }
+        }
+        by_tag
+    };
+    let removed = only(base, &head_sames, &|id| matched(head_id_of, id));
+    let added = only(head, &base_sames, &|id| matched(by_head, id));
+    let mut found = RecordAmbiguity::default();
+    for (key, removed_ids) in &removed {
+        if let Some(added_ids) = added.get(key) {
+            for id in removed_ids {
+                found.removed.insert(
+                    (id.clone(), matches.reused_ids.contains(id)),
+                    added_ids.iter().cloned().collect(),
+                );
+            }
+            for id in added_ids {
+                found
+                    .added
+                    .insert(id.clone(), removed_ids.iter().cloned().collect());
+            }
+        }
+    }
+    found
+}
+
 /// Walk the values of both sides in key order and hand each pair to `visit`: both
 /// when the sides have the value, one when only one side does.
 fn merge<'a>(
@@ -460,6 +571,7 @@ pub fn compare_file(
         .unwrap_or_default();
     let matches = matches_of(base, head);
     let candidates = ambiguous_candidates(base, head, &matches);
+    let record_candidates = record_ambiguity(base, head, &matches);
     let base_items = base
         .map(|file| items(file, metrics, Some(&matches)))
         .unwrap_or_default();
@@ -476,6 +588,21 @@ pub fn compare_file(
             {
                 row.ambiguous = true;
                 row.candidates = ids.clone();
+            }
+            if row.entity == EntityKind::Record {
+                let ids = match row.delta_type {
+                    DeltaType::Removed => base.and_then(|item| {
+                        record_candidates
+                            .removed
+                            .get(&(item.id.to_owned(), item.reused_id))
+                    }),
+                    DeltaType::Added => head.and_then(|item| record_candidates.added.get(item.id)),
+                    _ => None,
+                };
+                if let Some(ids) = ids {
+                    row.ambiguous = true;
+                    row.candidates = ids.clone();
+                }
             }
             rows.push(row);
         }

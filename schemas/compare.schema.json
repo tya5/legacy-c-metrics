@@ -48,7 +48,7 @@
       "type": "object",
       "properties": {
         "ambiguous": {
-          "description": "同じファイルに同じ名前の`added`と`removed`の関数があるとき`true`（それ以外は出さない）。",
+          "description": "同じファイルに同じ名前（recordは同じ種類と名前）の`added`と`removed`の関数・recordがあるとき`true`（それ以外は出さない）。",
           "type": "boolean"
         },
         "base_availability": {
@@ -63,7 +63,7 @@
           ]
         },
         "base_entity_id": {
-          "description": "IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで\nbaseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、\n次に署名。マクロ定義は名前。`entity_id`と`source_range`はheadのもの。",
+          "description": "IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで\nbaseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、\n次に署名。マクロ定義は名前。recordは種類（struct・union）と、nullでない名前（タグ）。`entity_id`と`source_range`はheadのもの。",
           "type": [
             "string",
             "null"
@@ -110,7 +110,7 @@
           ]
         },
         "candidates": {
-          "description": "`ambiguous`のとき、相手側（addedなら removed、removedならadded）の候補の関数ID。",
+          "description": "`ambiguous`のとき、相手側（addedなら removed、removedならadded）の候補の関数・record ID。",
           "type": "array",
           "items": {
             "type": "string"
@@ -170,7 +170,7 @@
           "type": "string"
         },
         "moved": {
-          "description": "`base_entity_id`がある行で、開始位置（関数は頭の開始位置、マクロ定義は名前の位置）がbaseと\nheadで違うとき`true`（それ以外は出さない）。本体を編集しただけの関数には付かない（ADR-033の補足）。",
+          "description": "`base_entity_id`がある行で、開始位置（関数は頭の開始位置、マクロ定義は名前の位置、recordはキーワードの位置）がbaseと\nheadで違うとき`true`（それ以外は出さない）。本体を編集しただけの関数には付かない（ADR-033の補足）。",
           "type": "boolean"
         },
         "scope": {

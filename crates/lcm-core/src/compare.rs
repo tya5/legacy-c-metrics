@@ -63,22 +63,22 @@ pub struct CompareRow {
     pub head_formula_version: Option<String>,
     /// headの範囲。`removed`ならbaseの範囲。ファイルではnull。
     pub source_range: Option<SourceRange>,
-    /// `base_entity_id`がある行で、開始位置（関数は頭の開始位置、マクロ定義は名前の位置）がbaseと
+    /// `base_entity_id`がある行で、開始位置（関数は頭の開始位置、マクロ定義は名前の位置、recordはキーワードの位置）がbaseと
     /// headで違うとき`true`（それ以外は出さない）。本体を編集しただけの関数には付かない（ADR-033の補足）。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub moved: bool,
     /// IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで
     /// baseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、
-    /// 次に署名。マクロ定義は名前。`entity_id`と`source_range`はheadのもの。
+    /// 次に署名。マクロ定義は名前。recordは種類（struct・union）と、nullでない名前（タグ）。`entity_id`と`source_range`はheadのもの。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_entity_id: Option<String>,
     /// `base_entity_id`があるとき、baseでの範囲（それ以外は出さない）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_source_range: Option<SourceRange>,
-    /// 同じファイルに同じ名前の`added`と`removed`の関数があるとき`true`（それ以外は出さない）。
+    /// 同じファイルに同じ名前（recordは同じ種類と名前）の`added`と`removed`の関数・recordがあるとき`true`（それ以外は出さない）。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ambiguous: bool,
-    /// `ambiguous`のとき、相手側（addedなら removed、removedならadded）の候補の関数ID。
+    /// `ambiguous`のとき、相手側（addedなら removed、removedならadded）の候補の関数・record ID。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<String>,
 }
