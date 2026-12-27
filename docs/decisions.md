@@ -1296,3 +1296,14 @@ int f(int a, int b) {
 - `lcm report`: この指標は`--group-by module`だけで出す。`file`・`directory`・`repository`・`function`・`macro`・`record`のグループは`unsupported_aggregation`（ディレクトリのグループは累積で重なるため、同じ規則のグラフにならない）。`--worst-profile`は最大値を取る。
 - カタログ: `CIRCULAR_DEPENDENCY_COUNT`を`implemented`、scope `I`、構成必須true、集計はgraph-derived。`entity_kinds`は空（値はエンティティではなくモジュールのグループに付く）。カタログとレポートのスキーマがこの形を表せなければ、表せる形を決めて報告する。
 - この決定に含めないもの: ディレクトリ・リポジトリのグループのグラフ、`INCLUDE_*`・`EXTERNAL_SYMBOL_COUNT`・`DATA_COUPLING`・`CONTROL_COUPLING`のグループへの集計（ADR-035・ADR-055のまま`unsupported_aggregation`）、`HEADER_COUPLING`・`MACRO_COUPLING`、関数の呼び出しグラフの循環（`RECURSIVE_CALL_COUNT`、P3）。
+
+## ADR-058: 翻訳単位から見たヘッダーの関数の値（Issue #60、`--group-by translation-unit`）
+
+### 決定（2026-12-27。要求「ヘッダーに由来するメトリクスは、物理ソース所有者単位と翻訳単位利用単位を区別する」。ADR-024の次）
+
+- 物理ソース所有者の単位（今の形）はそのまま: ヘッダーの関数のEは、それをコンパイルした翻訳単位が一致すればその値、違えば`unknown/translation_unit_dependent`（ADR-024）。
+- 翻訳単位から見た値を加える。構成ごとに、各関数について、それをコンパイルした翻訳単位（主ファイルのroot相対パス）の集合を保存する。ヘッダーの関数で翻訳単位によって値が違うもの（`translation_unit_dependent`になったもの）だけ、翻訳単位ごとの値（その翻訳単位で求めた関数のEの値一式。可用性と理由を含む）を保存する。値が一致する関数は、翻訳単位ごとの値を重ねて保存しない（その関数の値が、どの翻訳単位から見ても同じ値）。
+- 保存: スナップショットの関数に、構成ごとの`translation_units`（翻訳単位のパスの昇順の配列）と、違う場合だけ`translation_unit_values`（翻訳単位ごとの値）を加える。SQLiteに同じ形の表を加える。版を上げる。
+- `lcm report --group-by translation-unit`: グループは構成ごとの翻訳単位一つ（行は主ファイルのパスと構成）。グループに入るのは、その翻訳単位がコンパイルした関数（主ファイルの関数と、読んだヘッダーの関数）の、その翻訳単位から見た値（一致する関数はその値、違う関数はその翻訳単位の値）。関数のEのメトリクス（scope `E`・`D`、`entity_kinds`に`function`があるもの）だけを扱い、統計・欠損・`evidence`の規則は`function`の値の集計（ADR-021・ADR-040）と同じ。ファイル・マクロ定義・recordの値、S・P・Iのメトリクスは`unsupported_aggregation`（翻訳単位から見た形がまだない）。
+- 構成のない解析（source-only）では、翻訳単位のグループは作らない（`--group-by translation-unit`は空のグループの一覧ではなく、構成がないことを示す`unsupported_aggregation`）。
+- この決定に含めないもの: 翻訳単位から見たファイル・マクロ定義の値、`lcm compare`・`lcm gate`での翻訳単位の値の扱い、ヘッダーの`static`関数の翻訳単位ごとの別エンティティ化。
