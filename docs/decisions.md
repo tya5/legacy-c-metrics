@@ -1269,6 +1269,12 @@ int f(int a, int b) {
   - `analyze-diff`コマンド、影響範囲プランナー、`impact_kind`は作らない。`lcm compare`の行の`cache_status`（ADR-033で「常に`none`」として置いた列）は、値ごとのキャッシュ状態を持たないので、JSON・CSV・スキーマから消す（2つ目の実装で）。
   - 関数単位のキャッシュ、ASTのキャッシュ、リモートキャッシュは作らない（ADR-009のまま）。
   - `requirements.md`のFR-023・FR-025・FR-027・FR-028、`roadmap.md`のD1〜D4、`basic-design.md` §14、`diff-analysis.md`をこの決定に合わせて直す。
+- 補足（2026-12-27、E28の質問への回答）:
+  - `__FILE__`・`__BASE_FILE__`の展開は、綴られたパス（`--root`の中の絶対パスを含む）を値に持ち、`sizeof`や`_Static_assert`等を通して結果を変え得る。この翻訳単位は`uncacheable`にせず、記録に印（理由`absolute_path`）を付ける。3つ目のキャッシュは、印のある翻訳単位だけ、キーに`--root`とコンパイルコマンドの`directory`の絶対パスを加える（同じ場所にチェックアウトすれば再利用でき、場所が違えばミス。推定はしない）。`__COUNTER__`・`__LINE__`・`__FILE_NAME__`は入力のファイルとキーだけで決まるので印を付けない。`__TIMESTAMP__`は`__DATE__`・`__TIME__`と同じく`uncacheable`。
+  - 環境変数: Clang 18のドライバーが前処理に効くように読む変数の固定の一覧（`SDKROOT`、`MACOSX_DEPLOYMENT_TARGET`、`IPHONEOS_DEPLOYMENT_TARGET`、`TVOS_DEPLOYMENT_TARGET`、`WATCHOS_DEPLOYMENT_TARGET`、`XROS_DEPLOYMENT_TARGET`、`DRIVERKIT_DEPLOYMENT_TARGET`、`SOURCE_DATE_EPOCH`）について、設定されているものの名前と値を記録に入れ、キャッシュは記録の他の答えと同じく一致を求める（`uncacheable`にはしない。値が同じなら結果も同じなので）。上の「エンジンはコンパイルコマンドとファイル以外の入力を使わない」は、この一覧を除いて、と読む。
+  - シンボリックリンク: エンジンが実パスを問い合わせたパス（getRealPath）も記録し、答えは解決後のパス（`--root`の中ならroot相対）とする（答えの4つ目の種類）。
+  - 主ファイルは、エンジンがClangに渡すバイト列のSHA-256で記録する。Clangがディレクトリを列挙した場合は答えを記録できないので`uncacheable`（理由`directory_listing`）。ドライバーの問い合わせ（ツールチェーンやSDKの探索）も記録に含める。
+  - エンジンの結果に残る絶対パス（ヘッダーのパス、依存、診断のパス）は、3つ目のキャッシュで、キャッシュに置く前にroot相対へ直すか、読み出し時に今の`--root`で戻すかを決める（3つ目の決定事項）。
 - 実装の順:
   - 1つ目（エンジン）: 翻訳単位の読み取りの記録を、ABIの結果に加える。存在しないパスの問い合わせを含む。
   - 2つ目（CLI）: `lcm-cache`クレート、`source`のキャッシュ、管理（2 GiB・LRU・`--cache-dir`・`--cache-max-size`・`--no-cache`・`lcm cache info|verify|clean`）、統計。
