@@ -601,19 +601,20 @@ fn include_readings(
 const COUPLING_METRICS: [&str; 2] = ["HEADER_COUPLING", "MACRO_COUPLING"];
 
 /// ADR-060 `HEADER_COUPLING` of a file in one profile: the units that read it
-/// other than as their main file. A failed unit of the profile (`failed`: the
-/// first) may have stopped before reading it, so the value is unavailable for
-/// that reason; otherwise a file no unit read is `missing_build_profile`.
+/// other than as their main file. Unavailable as `INCLUDE_FAN_IN` is (ADR-060
+/// supplement): `missing_build_profile` when no unit read the file; otherwise
+/// a failed unit that read it, then any failed unit of the profile (`failed`:
+/// the first, which may have stopped before reading it), gives its reason.
 fn header_coupling(read: &ProfileUse, failed: Option<EffectiveUnavailableReason>) -> Reading {
-    if let Some(reason) = failed {
-        let (availability, reason) = unavailable(reason);
-        return Reading::unavailable(availability, reason);
-    }
     if !read.read {
         return Reading::unavailable(
             Availability::NotAvailable,
             UnavailableReason::MissingBuildProfile,
         );
+    }
+    if let Some(reason) = read.unavailable.or(failed) {
+        let (availability, reason) = unavailable(reason);
+        return Reading::unavailable(availability, reason);
     }
     Reading::available(i64::from(read.readers).into())
 }

@@ -20,8 +20,9 @@ out:
 - `p`: `config.h` 3 (`a.c`, `b.c`, `c.c`), `util.h` 2, `tagged.h` 2, each `.c` 0 (only its
   own unit reads it); `bad.c` is read by no unit of `p` and no unit of `p` failed, so
   `missing_build_profile`.
-- `q`: `bad.c` failed, so every file is `frontend_error` (a failed unit may stop before
-  reading a file, so no count is known).
+- `q`: `c.c` is read by no unit of `q`, so `missing_build_profile` (checked first, as for
+  `INCLUDE_FAN_IN`; ADR-060 supplement); every other file was read, and `bad.c` failed, so
+  `frontend_error` (a failed unit may stop before reading a file, so no count is known).
 
 ## Macro references (`MACRO_COUPLING`)
 

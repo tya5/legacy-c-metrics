@@ -74,12 +74,13 @@ fn cell(file: &Value, metric: &str, profile: &str) -> String {
     }
 }
 
-/// 契約: ADR-060。`HEADER_COUPLING`はその構成でファイルを読んだ翻訳単位（主ファイルの
-/// 翻訳単位を除く）の数で、構成の翻訳単位のどれかが失敗していればその理由、どの翻訳
-/// 単位も読まなければ`missing_build_profile`。`MACRO_COUPLING`はファイルに書かれた位置
-/// （`#if`の式・置換リストを含む）で展開された、別の解析したファイルに定義があるマクロの
-/// 定義のファイルの異なる数で（`-D`・組み込み・rootの外は数えない）、可用性は
-/// `FUNCTION_COUNT`のE、翻訳単位で集合が違うヘッダーは`translation_unit_dependent`。
+/// 契約: ADR-060と補足。`HEADER_COUPLING`はその構成でファイルを読んだ翻訳単位（主
+/// ファイルの翻訳単位を除く）の数で、どの翻訳単位も読まなければ`missing_build_profile`、
+/// それ以外で構成の翻訳単位のどれかが失敗していればその理由（`INCLUDE_FAN_IN`と同じ）。
+/// `MACRO_COUPLING`はファイルに書かれた位置（`#if`の式・置換リストを含む）で展開された、
+/// 別の解析したファイルに定義があるマクロの定義のファイルの異なる数で（`-D`・組み込み・
+/// rootの外は数えない）、可用性は`FUNCTION_COUNT`のE、翻訳単位で集合が違うヘッダーは
+/// `translation_unit_dependent`。
 /// `lcm report`は`--group-by file`の行だけを出す。
 #[test]
 fn coupling_per_profile() {
@@ -124,7 +125,7 @@ fn coupling_per_profile() {
         format!("bad.c p | {missing}, {missing}"),
         format!("bad.c q | {failed}, {failed}"),
         "c.c p | 0, 2".to_owned(),
-        format!("c.c q | {failed}, {missing}"),
+        format!("c.c q | {missing}, {missing}"),
         "config.h p | 3, 0".to_owned(),
         format!("config.h q | {failed}, {failed}"),
         "tagged.h p | 2, translation_unit_dependent".to_owned(),
@@ -171,7 +172,7 @@ fn coupling_per_profile() {
         "HEADER_COUPLING bad.c p | not_applicable",
         "HEADER_COUPLING bad.c q | frontend_error",
         "HEADER_COUPLING c.c p | 0",
-        "HEADER_COUPLING c.c q | frontend_error",
+        "HEADER_COUPLING c.c q | not_applicable",
         "HEADER_COUPLING config.h p | 3",
         "HEADER_COUPLING config.h q | frontend_error",
         "HEADER_COUPLING tagged.h p | 2",
