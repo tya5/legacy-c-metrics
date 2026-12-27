@@ -1491,6 +1491,7 @@ int f(int a, int b) {
 - カタログ: 2指標を`implemented`、scope `I`、構成必須true、entity `function`、集計はカタログのまま（unique-source additive。関数の値をグループで足す）。説明文を上の定義に置き換える。`lcm.toml.example`に`[embedded]`を足す。
 - 保存: 新しい表は作らない（辺はADR-046の表にある）。版: スナップショットのスキーマを上げる（理由の追加）。
 - 補足（2026-12-28、S27の質問への回答）: `not_available/missing_api_list`の値は、ADR-006の必須範囲の外とする（`missing_build_profile`と同じ扱い）。値は理由つきでそのまま出力するが、スナップショットの`status`と`--require-complete`の未完了には数えない。必須範囲は利用者が解析させたもの（ファイル・構成・metric）であり、一覧を登録していないプロジェクトにとって`BLOCKING_CALL_COUNT`は求めた範囲に入らないため。解析の不足（ヘッダーの欠落など）とは違う。一覧を登録すれば、その値は必須範囲に入る。
+- 補足（2026-12-28、S27の実装から。可用性の順）: 値が数にならない関数（`E_COMPLEXITY`が利用不可。`missing_build_profile`、`unresolved_effective_structure`など）は、`blocking_apis`がなくても`E_COMPLEXITY`の可用性と理由を返す（`FAN_OUT`と同じ可用性を先に見る）。`missing_api_list`になるのは、一覧があれば数になる関数だけ。上の「すべての関数で」はこの意味に読む。
 - この決定に含めないもの: 禁止API（P3の次の決定）、ラッパー関数を通した間接の使用（呼び出しグラフをたどる数）、関数ポインタの呼び出し先、ISRの中だけでの数。
 
 ## ADR-068: 割り込みハンドラの判定と根拠（`ISR_COUNT`、`ISR_COMPLEXITY`、P3）
@@ -1508,3 +1509,22 @@ int f(int a, int b) {
 - カタログ: 2指標を`implemented`、scope `E`、構成必須true、`ISR_COUNT`はentity `file`、`ISR_COMPLEXITY`はentity `function`。説明文を上の定義に置き換える。`lcm.toml.example`の`[embedded]`に`isr_names`を足す。
 - 版: エンジンの結果、スナップショットのスキーマ、SQLiteのスキーマを上げる（SQLiteは移行で新しい表を作る）。
 - この決定に含めないもの: ベクタ表（アセンブリ、リンカスクリプト、配列の初期化子）からの判定、IARの`__interrupt`などClangが受け付けないキーワード、ISRから呼ばれる関数への伝播（呼び出しグラフをたどる判定）、ISRの中だけのheap・ブロッキングの数、ネストした割り込みの優先度。
+
+## ADR-069: 規則の検出（finding）の記録と最初の規則（禁止API、Clangの警告）
+
+### 決定（2026-12-28。ロードマップP3「禁止API」「未初期化、NULL、境界候補」「書式文字列不一致」と完了条件「診断ルールに規格・エディション・ルールIDを保持できる」「除外理由をスナップショットへ記録できる」「診断がないメトリクスを推測値で埋めない」。metric-catalog §10。ADR-007のとおり規則はコンパイル時に登録し、外部のプラグインは読み込まない）
+
+- finding（規則の検出1件）を、解析の診断（`diagnostics`、解析の不足や警告）とは別のものとして記録する。1件は次を持つ。
+  - `rule`: `standard`（規則の出どころ。`lcm`または`clang`）、`edition`（`lcm`は`1`、`clang`はClangの版`18.1.8`）、`rule_id`。
+  - `severity`（`error`・`warning`・`note`）、`build_profile_id`、位置（解析したファイルのパスと行・列。マクロの展開から来たものはその展開の位置（関数のファイルの中）と、最も外側のマクロの名前`macro`。ADR-065と同じ形）、含む関数のID（関数の外ならnull）、`message`。
+  - `suppression`: 除外に当たればその除外の`reason`と、`lcm.toml`の何番目の除外か。当たらなければnull。除外したfindingも消さずに記録する。
+- 規則（この決定で登録するもの）:
+  - `lcm` / `banned-api`: `lcm.toml`の`[rules]`の`banned_apis`（名前の配列。Cの識別子でなければ`invalid_config`）にある名前の関数の、直接の呼び出し1つごとに1件（severity `warning`）。ADR-046の直接の呼び出しと同じもの（展開後の名前。関数ポインタは含めない）。エンジンは呼び出し先が直接決まる呼び出しの位置を出し、照合はRust側で行う。
+  - `clang` / 警告オプション名: 構成ごとに、Clangの次の警告を、コンパイルコマンドの`-W`・`-w`・`-Werror`にかかわらず警告として有効にし、出たものを1件ずつ記録する。未初期化: `-Wuninitialized`、`-Wsometimes-uninitialized`、`-Wconditional-uninitialized`。書式文字列: `-Wformat`、`-Wformat-security`、`-Wformat-extra-args`、`-Wformat-insufficient-args`。NULL・境界: `-Wnonnull`、`-Wnull-dereference`、`-Warray-bounds`、`-Warray-bounds-pointer-arithmetic`。`rule_id`はそのオプション名（`-Wformat-security`など）。これらは解析の状態（`analysis_status`、値の可用性）を変えず、`diagnostics`にも重ねて出さない。コマンドの`-Werror`でエラーにしない（解析を止めない）。
+  - MISRA・CERTの規則IDへの対応付けは、この決定ではしない（規格本文のライセンスと判定の正確性を確かめてから別に決める）。
+- 除外: `lcm.toml`の`[[rules.exclusions]]`（`rule`（`standard:rule_id`の形）、`paths`（ADR-023と同じglobの配列）、`reason`（空でない文字列、必須））。ほかのキーは拒否する。findingの規則とパスが合えば、最初に合った除外を`suppression`に記録する。
+- 推測で埋めない: findingの有無は、構成・ファイルごとに「調べたか」を持つ。そのファイル・構成の`FUNCTION_COUNT`のEが利用不可なら、そのファイル・構成のfindingは「調べていない」（`findings_availability`をその可用性と理由で記録）とし、0件とは読まない。ヘッダーはADR-024のまとめ方（同じfindingが複数の翻訳単位で出たら1件。翻訳単位で違えば、出た翻訳単位の分をすべて記録する）。
+- 記録: スナップショットのJSONではファイルの`findings`（構成ID、位置、規則の順）と`findings_availability`（構成ごと）。SQLiteには新しい表を作り、同じ形で保存して読み戻せるようにする（ADR-017）。
+- 数の値: この決定ではmetric IDを作らない（カタログ§11のdiagnostic集計は、`lcm report`での表示と合わせて別に決める）。`lcm gate`の規則にもしない。
+- 版: エンジンの結果、スナップショットのスキーマ、SQLiteのスキーマを上げる。`lcm.toml.example`に`[rules]`と`[[rules.exclusions]]`を足す。
+- この決定に含めないもの: Clangの静的解析器（scan-build、`core.NullDereference`など）、clang-tidy、MISRA・CERTの規則ID、SARIFへの出力、`lcm report`での集計、ソースのコメントによる除外（`// NOLINT`など）、ISRの中だけの禁止API。
