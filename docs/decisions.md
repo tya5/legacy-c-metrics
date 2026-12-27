@@ -1097,6 +1097,7 @@ int f(int a, int b) {
 - `ambiguous`の辺は名前を持ち、呼び出し元の`FAN_OUT`では1つのノードとして数える。その名前のどの定義の`FAN_IN`にも足さず、それらの`FAN_IN`は`unknown/ambiguous_call_target`。
 - `FAN_IN`の可用性はこの順で決める。(1) その関数・構成の`E_COMPLEXITY`が`not_applicable`、`not_available/missing_build_profile`、`unknown/unmatched_function`なら、`FAN_IN`も同じ可用性と理由（その構成でコンパイルされた定義だと言えないため）。(2) `ambiguous`なら`unknown/ambiguous_call_target`。(3) 呼び出し元の側の完全性（上の規則）が欠ければ`unknown/incomplete_call_graph`。`static`の関数で定義のある翻訳単位が不完全なときも、その翻訳単位の理由ではなくこの理由にする。(4) それ以外は利用可能。`E_COMPLEXITY`が`unknown/translation_unit_dependent`・`unknown/unresolved_effective_structure`であることは`FAN_IN`を妨げない。
 - 呼び出し元の`E_COMPLEXITY`が`unknown/unresolved_effective_structure`でも、未対応の式の子はたどるので、その関数の辺は記録し、呼び出し先の`FAN_IN`を`unknown`にしない（呼び出し元の`FAN_OUT`は上の規則どおり`E_COMPLEXITY`と同じ`unknown`）。
+- 補足（2026-12-27、E26のレビューから）: 曖昧さが値を決められなくするのは、その名前への呼び出しがあるときだけである。同じ構成に同じ名前の外部リンケージの定義が2つ以上あっても、その構成のどの関数からもその名前への辺（`ambiguous`）がなければ、どの定義の`FAN_IN`も0と決まるので`unknown/ambiguous_call_target`にしない（ほかの規則（自分のE、完全性）は変わらない）。複数のプログラムを1つの`compile_commands.json`で解析すると`main`などの同名の定義が並ぶが、呼ばれない名前で結果が`partial`にならないようにするため。
 - 呼び出し先が`function`になるのは、同じ構成で外部リンケージを持ち、その構成でコンパイルされた（`E_COMPLEXITY`が`not_applicable`・`not_available/missing_build_profile`でない）解析した関数のレコードと、Clangの名前が一致するとき（`static`は定義のファイルと名前）。解析の対象外のファイル（システムヘッダーの`static inline`など）に定義がある呼び出し先は、`external`のノード（名前だけ）にする。
 
 ## ADR-047: 条件付き行比率（`PP_CONDITIONAL_RATIO`、P2）
