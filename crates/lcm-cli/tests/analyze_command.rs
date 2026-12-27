@@ -89,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 21);
+    assert_eq!(snapshot["snapshot_schema_version"], 22);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -320,10 +320,13 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         // ADR-060.
         "HEADER_COUPLING",
         "MACRO_COUPLING",
+        // ADR-062.
+        "TYPE_CYCLE_COUNT",
     ];
     // ADR-059: per struct/union definition and profile; the other record
-    // values are in E too, beside their S values.
-    let record_effective = ["TYPE_NESTING_DEPTH"];
+    // values are in E too, beside their S values. ADR-062: the type graph's
+    // record values, in I.
+    let record_effective = ["TYPE_NESTING_DEPTH", "TYPE_FAN_OUT", "TYPE_FAN_IN"];
     // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
     // with the two above.
     let macro_effective = [
@@ -401,6 +404,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                         | "CONTROL_COUPLING"
                         | "HEADER_COUPLING"
                         | "MACRO_COUPLING"
+                        | "TYPE_CYCLE_COUNT"
                 )
             {
                 "I"
@@ -481,7 +485,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         for value in definition["values"].as_array().unwrap() {
             let id = value["metric_id"].as_str().unwrap();
             assert_eq!(value["entity_kind"], "record", "{id}");
-            if value["scope"] == "E" {
+            if value["scope"] == "E" || value["scope"] == "I" {
                 assert_eq!(value["build_profile_id"], "r", "{id}");
                 if record_effective.contains(&id) {
                     all.insert(id.to_owned());

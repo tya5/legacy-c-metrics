@@ -92,7 +92,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 21);
+    assert_eq!(json["result"]["snapshot_schema_version"], 22);
     assert_eq!(
         json["result"]["profiles"],
         json!([
@@ -127,6 +127,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
                     "CONTROL_COUPLING",
                     "HEADER_COUPLING",
                     "MACRO_COUPLING",
+                    "TYPE_CYCLE_COUNT",
                 ]
                 .contains(&value["metric_id"].as_str().unwrap())
             {

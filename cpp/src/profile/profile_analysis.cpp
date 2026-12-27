@@ -33,6 +33,7 @@
 #include "llvm/Support/VirtualFileSystem.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -925,6 +926,9 @@ struct Observed {
   const Conditionals &conditionals;
   const Expansions &expansions;
   const UndefinedNames &undefined;
+  // ADR-062: where a definition's keyword is spelled among the unit's
+  // analyzed files; none outside them.
+  std::function<std::optional<RecordTarget>(const RecordDecl &)> recordAt;
 };
 
 // ADR-025 R2: for each function of the file, whether the arms `selected` make
@@ -1088,10 +1092,16 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
   // has no entity for; the consumer leaves it out.
   std::set<RecordEffect> records;
   for (const auto &record : evidence.records) {
-    if (llvm::is_contained(inclusions, sm.getFileID(record.keyword)))
-      records.insert({position(file.bytes(), sm.getFileOffset(record.keyword)),
-                      record.members, record.pointers, record.dimensions,
-                      record.nesting});
+    if (!llvm::is_contained(inclusions, sm.getFileID(record.keyword)))
+      continue;
+    std::set<RecordTarget> targets;
+    for (const auto *target : record.targets)
+      if (const auto at = observed.recordAt(*target))
+        targets.insert(*at);
+    records.insert({position(file.bytes(), sm.getFileOffset(record.keyword)),
+                    record.members, record.pointers, record.dimensions,
+                    record.nesting,
+                    std::vector<RecordTarget>(targets.begin(), targets.end())});
   }
   result.records.emplace(records.begin(), records.end());
   return result;
@@ -1322,7 +1332,21 @@ ProfileAnalysis analyzeTranslationUnit(
     targets.try_emplace(header.file, target++);
   auto includes =
       includesOf(sm, includeEvents, analyzedIds, targets, indexes, root);
-  const Observed observed{ctx, evidence, conditionals, expansions, undefined};
+  // ADR-062: a definition's keyword as ADR-059 places a record: spelled in an
+  // analyzed file (one in a macro's replacement list is placed in the
+  // `#define`, where no record entity is).
+  const auto recordAt =
+      [&](const RecordDecl &record) -> std::optional<RecordTarget> {
+    const auto keyword = sm.getSpellingLoc(record.getBeginLoc());
+    const auto found = analyzedIds.find(sm.getFileID(keyword));
+    if (found == analyzedIds.end())
+      return std::nullopt;
+    const auto at =
+        position(indexes[found->second]->bytes(), sm.getFileOffset(keyword));
+    return RecordTarget{found->second, at[0], at[1]};
+  };
+  const Observed observed{ctx,        evidence,  conditionals,
+                          expansions, undefined, recordAt};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions, 0, placed);

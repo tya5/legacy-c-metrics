@@ -1555,10 +1555,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持",
+      "definition": "構成ごとに、recordのmember（FieldDecl。匿名の入れ子を含む）の正準型を外側から配列とポインタでたどった先（関数型で止める）の定義がrecordエンティティであるものの異なる数（自分を含む）。root外・定義の見えない型は数えない（ADR-062）",
       "formula_version": "TYPE_FAN_OUT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "record"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "TYPE_FAN_IN",
@@ -1568,10 +1572,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "当該recordをmemberで参照する異なるrecord型数",
+      "definition": "構成ごとに、型依存グラフでこのrecordへの辺を持つ、このrecord以外のrecordの異なる数（ADR-062）",
       "formula_version": "TYPE_FAN_IN/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "record"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "TYPE_CYCLE_COUNT",
@@ -1581,10 +1589,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "型依存グラフの非自明SCC数と自己参照record数の和",
+      "definition": "構成ごとに、型依存グラフで、このファイルのrecordを含む2つ以上のrecordからなる強連結成分の数と、このファイルのrecordで自分への辺を持ち、ほかのrecordと強連結成分をなさないものの数の和（ADR-062）",
       "formula_version": "TYPE_CYCLE_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "ISR_COUNT",

@@ -4,6 +4,7 @@
 #include "profile/read_record.h"
 #include "source_index/source_index.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -243,6 +244,11 @@ struct VariableDefinition {
   }
 };
 
+// ADR-062: a definition a record's member type reaches: the unit's analyzed
+// file (0: the main file, i + 1: the i-th header) where its keyword is
+// spelled, and the keyword's [line, column] there.
+using RecordTarget = std::array<uint32_t, 3>;
+
 // ADR-059: a struct/union definition Clang read in an analyzed file: where
 // its keyword is spelled, and the E shape of its members.
 struct RecordEffect {
@@ -251,8 +257,11 @@ struct RecordEffect {
   int64_t pointers;
   int64_t dimensions;
   int64_t nesting;
+  // ADR-062: the definitions in analyzed files its members' types reach,
+  // sorted and distinct.
+  std::vector<RecordTarget> targets;
   auto key() const {
-    return std::tie(position, members, pointers, dimensions, nesting);
+    return std::tie(position, members, pointers, dimensions, nesting, targets);
   }
   bool operator<(const RecordEffect &other) const { return key() < other.key(); }
   bool operator==(const RecordEffect &other) const {

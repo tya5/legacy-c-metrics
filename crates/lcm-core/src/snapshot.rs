@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 21;
+    pub const SCHEMA_VERSION: u32 = 22;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -377,8 +377,10 @@ pub enum UnavailableReason {
     AmbiguousCallTarget,
     // ADR-046: 呼び出しを見落とし得る翻訳単位がある。
     IncompleteCallGraph,
-    // ADR-057: モジュールのファイルに、依存の辺を見落とし得るもの（利用不可の理由が
-    // `missing_build_profile`以外）がある。`lcm report`の行にだけ出る。
+    // 依存の辺を見落とし得るものがある。ADR-057: モジュールのファイルに、利用不可の理由が
+    // `missing_build_profile`以外のものがある（`lcm report`の行に出る）。ADR-062: 構成の
+    // recordに、`TYPE_FAN_OUT`の利用不可の理由が`missing_build_profile`・`not_applicable`
+    // 以外のものがある（`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`の値に出る）。
     IncompleteDependencyGraph,
 }
 

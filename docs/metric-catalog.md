@@ -190,9 +190,9 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 | TYPE_NESTING_DEPTH | by-value入れ子深度 | E | depth | record | true | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない。memberの型の定義が解析対象の外でもClangの定義から求める（ADR-059） |
 | TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S/E | depth | record | true | P2 | memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054）。Eは、memberの正準型（typedefをたどる）を外側からポインタと配列をたどったときのポインタの段数の最大（配列は透過、関数型で止める。`int **(*q)[2]`は3。ADR-059） |
 | TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S/E | depth | record | true | P2 | memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054）。Eは、memberの正準型の外側から続く配列の段数の最大（ポインタで止める。`int a[2][3]`は2、`int (*p)[3]`は0。ADR-059） |
-| TYPE_FAN_OUT | 型ファンアウト | I | count | — | — | P2 | memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持 |
-| TYPE_FAN_IN | 型ファンイン | I | count | — | — | P2 | 当該recordをmemberで参照する異なるrecord型数 |
-| TYPE_CYCLE_COUNT | 型依存循環数 | I | count | — | — | P2 | 型依存グラフの非自明SCC数と自己参照record数の和 |
+| TYPE_FAN_OUT | 型ファンアウト | I | count | record | true | P2 | 構成ごとに、recordのmember（FieldDecl。匿名の入れ子を含む）の正準型を外側から配列とポインタでたどった先（関数型で止める）の定義がrecordエンティティであるものの異なる数（自分を含む）。root外・定義の見えない型は数えない（ADR-062） |
+| TYPE_FAN_IN | 型ファンイン | I | count | record | true | P2 | 構成ごとに、型依存グラフでこのrecordへの辺を持つ、このrecord以外のrecordの異なる数（ADR-062） |
+| TYPE_CYCLE_COUNT | 型依存循環数 | I | count | file | true | P2 | 構成ごとに、型依存グラフで、このファイルのrecordを含む2つ以上のrecordからなる強連結成分の数と、このファイルのrecordで自分への辺を持ち、ほかのrecordと強連結成分をなさないものの数の和（ADR-062） |
 
 ## 8. 組み込み固有
 

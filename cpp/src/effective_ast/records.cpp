@@ -6,6 +6,7 @@
 #include "clang/Basic/SourceManager.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
 
@@ -51,6 +52,24 @@ const RecordDecl *byValueRecord(QualType type) {
   return nullptr;
 }
 
+// ADR-062: the definition a member type reaches through arrays and pointers,
+// as this unit's Clang has it; null for a function type, a type without a
+// visible definition or any other type.
+const RecordDecl *reachedRecord(QualType type) {
+  type = type.getCanonicalType();
+  for (;;) {
+    if (const auto *pointer = dyn_cast<PointerType>(type.getTypePtr()))
+      type = pointer->getPointeeType().getCanonicalType();
+    else if (const auto *array = dyn_cast<ArrayType>(type.getTypePtr()))
+      type = array->getElementType().getCanonicalType();
+    else
+      break;
+  }
+  if (const auto *record = dyn_cast<RecordType>(type.getTypePtr()))
+    return record->getDecl()->getDefinition();
+  return nullptr;
+}
+
 class Shapes : public RecursiveASTVisitor<Shapes> {
 public:
   Shapes(ASTContext &ctx, std::vector<RecordEvidence> &out)
@@ -60,15 +79,22 @@ public:
     if (record->isImplicit() || !record->isCompleteDefinition() ||
         !(record->isStruct() || record->isUnion()))
       return true;
-    RecordEvidence shape{ctx.getSourceManager().getSpellingLoc(
-                             record->getBeginLoc()),
-                         0, 0, 0, nesting(record)};
+    RecordEvidence shape{
+        ctx.getSourceManager().getSpellingLoc(record->getBeginLoc()),
+        0,
+        0,
+        0,
+        nesting(record),
+        {}};
     for (const auto *field : record->fields()) {
       if (!field->isUnnamedBitfield())
         ++shape.members;
       shape.pointers = std::max(shape.pointers, pointerLevels(field->getType()));
       shape.dimensions =
           std::max(shape.dimensions, arrayLevels(field->getType()));
+      if (const auto *target = reachedRecord(field->getType());
+          target && !llvm::is_contained(shape.targets, target))
+        shape.targets.push_back(target);
     }
     out.push_back(shape);
     return true;

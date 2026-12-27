@@ -9,6 +9,7 @@
 namespace clang {
 class ASTContext;
 class Decl;
+class RecordDecl;
 } // namespace clang
 
 namespace lcm {
@@ -30,6 +31,9 @@ struct RecordEvidence {
   // 1 + the greatest depth of a by-value member's record (an array's element
   // included), 1 without one.
   int64_t nesting;
+  // ADR-062: the definitions a member's canonical type reaches through
+  // arrays and pointers (a function type ends it), distinct, in member order.
+  std::vector<const clang::RecordDecl *> targets;
 };
 
 // The definitions in `decl`, its nested declarations and the bodies of its

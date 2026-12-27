@@ -294,6 +294,34 @@ impl SnapshotWriter {
         )
     }
 
+    /// 入力順で`ordinal`番目のファイルの`record`番目のrecord定義に、値を足す。型依存グラフの
+    /// 値は全ファイルの保存後に決まるので、ファイルより後に書く（ADR-062）。
+    pub fn write_record_values(
+        &mut self,
+        ordinal: usize,
+        record: usize,
+        values: &[MetricValue],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let (file_id, record_id): (i64, i64) = connection
+            .prepare_cached(
+                "SELECT f.id, r.id FROM record_definition AS r \
+                 JOIN source_file AS f ON f.id = r.source_file_id \
+                 WHERE f.snapshot_id = ?1 AND f.ordinal = ?2 AND r.ordinal = ?3",
+            )?
+            .query_row(
+                params![self.snapshot_id, int(ordinal)?, int(record)?],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        insert_values(
+            connection,
+            self.snapshot_id,
+            file_id,
+            Owner::Record(record_id),
+            values,
+        )
+    }
+
     /// 入力順で`ordinal`番目のファイルの`function`番目の関数に、値と呼び出しの辺を足す。
     /// 呼び出しの辺と`FAN_OUT`・`FAN_IN`は全翻訳単位の解析後に決まるので、ファイルより
     /// 後に書く（ADR-046）。

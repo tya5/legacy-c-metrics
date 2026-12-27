@@ -427,6 +427,13 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
           j.attribute("nesting_depth", record.nesting);
           j.attribute("pointer_indirection_max", record.pointers);
           positionAttribute(j, "position", record.position);
+          j.attributeArray("targets", [&] {
+            for (const auto &target : record.targets)
+              j.array([&] {
+                for (const auto part : target)
+                  j.value(static_cast<int64_t>(part));
+              });
+          });
         });
     });
   else

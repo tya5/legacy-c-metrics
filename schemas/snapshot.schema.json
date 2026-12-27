@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 21
+      "const": 22
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"

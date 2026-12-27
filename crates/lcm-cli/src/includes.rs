@@ -3,6 +3,8 @@
 
 use std::collections::HashSet;
 
+use crate::scc::components;
+
 /// A node of the include graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Node {
@@ -73,72 +75,33 @@ impl Graph {
     }
 }
 
-/// Tarjan's strongly connected components over the file nodes, without
-/// recursion: which files are in a component of two or more, or have an edge
-/// to themselves.
+/// Which files are in a strongly connected component of two or more files,
+/// or have an edge to themselves.
 fn circular(targets: &[Vec<Node>]) -> Vec<bool> {
-    const UNVISITED: usize = usize::MAX;
-    let files = targets.len();
-    let mut index = vec![UNVISITED; files];
-    let mut low = vec![0; files];
-    let mut on_stack = vec![false; files];
-    let mut stack = Vec::new();
-    let mut circular = vec![false; files];
-    let mut next = 0;
-    for root in 0..files {
-        if index[root] != UNVISITED {
-            continue;
-        }
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        // The depth-first path: each file and its next edge to follow.
-        let mut path = vec![(root, 0)];
-        while let Some(&(file, edge)) = path.last() {
-            if let Some(&node) = targets[file].get(edge) {
-                path.last_mut().expect("the path is not empty").1 += 1;
-                let Node::File(target) = node else { continue };
-                let target = target as usize;
-                if target == file {
-                    circular[file] = true;
-                }
-                if index[target] == UNVISITED {
-                    index[target] = next;
-                    low[target] = next;
-                    next += 1;
-                    stack.push(target);
-                    on_stack[target] = true;
-                    path.push((target, 0));
-                } else if on_stack[target] {
-                    low[file] = low[file].min(index[target]);
-                }
-                continue;
-            }
-            path.pop();
-            if let Some(&(parent, _)) = path.last() {
-                low[parent] = low[parent].min(low[file]);
-            }
-            if low[file] == index[file] {
-                let mut component = Vec::new();
-                loop {
-                    let member = stack.pop().expect("the component is on the stack");
-                    on_stack[member] = false;
-                    component.push(member);
-                    if member == file {
-                        break;
-                    }
-                }
-                if component.len() >= 2 {
-                    for member in component {
-                        circular[member] = true;
-                    }
-                }
-            }
-        }
+    let files: Vec<Vec<u32>> = targets
+        .iter()
+        .map(|targets| {
+            targets
+                .iter()
+                .filter_map(|node| match node {
+                    Node::File(file) => Some(*file),
+                    Node::External(_) => None,
+                })
+                .collect()
+        })
+        .collect();
+    let component = components(&files);
+    let mut sizes = vec![0usize; files.len()];
+    for &number in &component {
+        sizes[number as usize] += 1;
     }
-    circular
+    files
+        .iter()
+        .enumerate()
+        .map(|(file, targets)| {
+            sizes[component[file] as usize] >= 2 || targets.contains(&(file as u32))
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -193,7 +193,7 @@ pub struct HeaderEffects {
 
 /// ADR-059: the E shape of a struct/union definition: where its keyword is
 /// spelled (`[line, column]`) and the values of its members.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEffect {
     pub array_dimension_max: i64,
@@ -201,6 +201,11 @@ pub struct RecordEffect {
     pub nesting_depth: i64,
     pub pointer_indirection_max: i64,
     pub position: [u32; 2],
+    /// ADR-062: the definitions its members' types reach through arrays and
+    /// pointers, as (the analysed file of this unit, 0: the main file,
+    /// `i + 1`: `headers[i]`; its keyword's line; column), sorted and
+    /// distinct. Definitions outside the analysed files are left out.
+    pub targets: Vec<[u32; 3]>,
 }
 
 /// ADR-055: one distinct reference of the code written in a file (its

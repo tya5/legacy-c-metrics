@@ -1499,6 +1499,20 @@
           },
           "maxItems": 2,
           "minItems": 2
+        },
+        "targets": {
+          "description": "ADR-062: the definitions its members' types reach through arrays and\npointers, as (the analysed file of this unit, 0: the main file,\n`i + 1`: `headers[i]`; its keyword's line; column), sorted and\ndistinct. Definitions outside the analysed files are left out.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "maxItems": 3,
+            "minItems": 3
+          }
         }
       },
       "additionalProperties": false,
@@ -1507,7 +1521,8 @@
         "member_count",
         "nesting_depth",
         "pointer_indirection_max",
-        "position"
+        "position",
+        "targets"
       ]
     },
     "Scope": {

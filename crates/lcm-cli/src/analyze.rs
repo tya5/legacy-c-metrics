@@ -35,6 +35,7 @@ use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
 use crate::symbol_deps::{FileSymbolValues, SymbolLedger};
+use crate::type_graph::{FileTypeValues, TypeLedger};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeError {
@@ -359,6 +360,9 @@ pub(crate) enum Arrived {
     /// `CONTROL_COUPLING` and `address`/`data` references, known once every
     /// unit has been analyzed (ADR-055).
     Symbols(FileSymbolValues),
+    /// A stored file's `TYPE_CYCLE_COUNT` and its records' `TYPE_FAN_OUT`
+    /// and `TYPE_FAN_IN`, known once every file is stored (ADR-062).
+    Types(FileTypeValues),
 }
 
 /// The storage side of the pipeline: writes each result as it arrives, in any
@@ -429,6 +433,21 @@ impl<'a> Storing<'a> {
                 )?;
                 self.completeness
                     .observe_values(file.ordinal, &file.path, &file.values);
+                return Ok(());
+            }
+            Arrived::Types(file) => {
+                self.writer.write_file_values(file.ordinal, &file.file)?;
+                for (record, values) in &file.records {
+                    self.writer
+                        .write_record_values(file.ordinal, *record, values)?;
+                }
+                self.completeness.observe_values(
+                    file.ordinal,
+                    &file.path,
+                    file.file
+                        .iter()
+                        .chain(file.records.iter().flat_map(|(_, values)| values)),
+                );
                 return Ok(());
             }
         };
@@ -756,6 +775,8 @@ pub(crate) struct Analyzer<'a> {
     call_graph: CallLedger,
     /// ADR-055: the references the units observed in the analyzed files.
     symbol_deps: SymbolLedger,
+    /// ADR-062: the record targets the units observed in the analyzed files.
+    type_graph: TypeLedger,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
 }
@@ -806,6 +827,13 @@ impl<'a> Analyzer<'a> {
                     .collect(),
             ),
             symbol_deps: SymbolLedger::new(
+                input
+                    .profiles
+                    .iter()
+                    .map(|profile| profile.id.clone())
+                    .collect(),
+            ),
+            type_graph: TypeLedger::new(
                 input
                     .profiles
                     .iter()
@@ -987,7 +1015,8 @@ impl<'a> Analyzer<'a> {
         self.ledger
             .observe_includes(profile, &files, &nodes, &includes, withheld)?;
         self.call_graph.observe_unit(profile, &files, result)?;
-        self.symbol_deps.observe_unit(profile, &files, result)
+        self.symbol_deps.observe_unit(profile, &files, result)?;
+        self.type_graph.observe_unit(profile, &files, result)
     }
 
     /// ADR-026: the points of the file's functions, from the units that
@@ -1060,6 +1089,7 @@ impl<'a> Analyzer<'a> {
         let number = self.ledger.file(&file.path);
         self.symbol_deps
             .stored(ordinal, number, &file.path, &file.values);
+        self.type_graph.stored(ordinal, number, &file)?;
         self.call_graph
             .stored(ordinal, number, &file.path, &file.functions, keys);
         self.ledger.stored(
@@ -1255,6 +1285,11 @@ impl<'a> Analyzer<'a> {
         }
         for values in self.symbol_deps.into_values(&paths)? {
             if !store(Arrived::Symbols(values)) {
+                return Ok(added_excluded);
+            }
+        }
+        for values in self.type_graph.into_values()? {
+            if !store(Arrived::Types(values)) {
                 break;
             }
         }

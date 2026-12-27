@@ -20,10 +20,12 @@ mod pending;
 mod profile_stats;
 mod report;
 mod rows;
+mod scc;
 mod source_cache;
 mod source_list;
 mod source_metrics;
 mod symbol_deps;
+mod type_graph;
 
 #[cfg(test)]
 mod output_tests;
