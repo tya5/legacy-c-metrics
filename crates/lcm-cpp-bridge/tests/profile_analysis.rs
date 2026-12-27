@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
-    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, MacroPoints,
-    ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio, WrittenBraces,
+    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, FunctionCalls,
+    MacroPoints, ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio, WrittenBraces,
 };
 
 fn fixtures() -> PathBuf {
@@ -106,6 +106,7 @@ fn effective_only(
         name: name.to_string(),
         source_range: SourceRange { start, end },
         braces: braces.map(|[open, close]| WrittenBraces { open, close }),
+        calls: no_calls(),
         effective,
         macro_points: macro_points.to_vec(),
         internal_linkage: false,
@@ -123,6 +124,15 @@ fn in_main_body(definition: u32, resolved: i64) -> MacroPoints {
         statements: 0,
         expressions: 0,
         continuations: 0,
+    }
+}
+
+/// ADR-046 calls are not this test's contract; compared as none.
+fn no_calls() -> FunctionCalls {
+    FunctionCalls {
+        external_linkage: false,
+        direct: Vec::new(),
+        indirect: 0,
     }
 }
 
@@ -584,6 +594,7 @@ fn profile_effective_complexity_golden() {
             .effective_only
             .iter()
             .map(|f| EffectiveOnlyFunction {
+                calls: no_calls(),
                 effective: adr002(&f.effective),
                 macro_points: adr026(&f.macro_points),
                 // ADR-051: the contract of `crates/lcm-cli/tests/linkage.rs`.

@@ -29,7 +29,7 @@ fn source_projection_of_bom_crlf_arms() {
     let tree = Fixture::new();
     let file = tree.write(DISPLAY, bytes);
     let engine = Engine::load().unwrap();
-    let (file, diagnostics) = project_source_with(
+    let (file, diagnostics, _) = project_source_with(
         DISPLAY.into(),
         engine.analyze_source_only(&file).unwrap(),
         Vec::new(),
@@ -152,6 +152,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             profiles: vec![],
             values: vec![metric(EntityKind::File, path, Availability::Available)],
             functions: vec![FunctionSnapshot {
+                calls: Vec::new(),
                 id: format!("{path}#f"),
                 name: Some("f".into()),
                 arm_names: None,

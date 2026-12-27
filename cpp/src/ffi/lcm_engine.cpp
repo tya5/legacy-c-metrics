@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 33;
+constexpr int64_t kResultVersion = 34;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -185,6 +185,32 @@ void macroTraceCoverage(OStream &j, const lcm::EffectiveCounts &counts) {
   });
 }
 
+// ADR-046: what one compiled function calls.
+void callsObject(OStream &j, const lcm::FunctionCalls &calls) {
+  j.object([&] {
+    j.attributeArray("direct", [&] {
+      for (const auto &call : calls.direct)
+        j.object([&] {
+          j.attribute("count", call.count);
+          j.attribute("external_linkage", call.externalLinkage);
+          j.attribute("name", call.name);
+          j.attributeBegin("record");
+          if (const auto &record = call.record)
+            j.object([&] {
+              j.attribute("effective_only", record->effectiveOnly);
+              j.attribute("file", static_cast<int64_t>(record->file));
+              j.attribute("index", static_cast<int64_t>(record->index));
+            });
+          else
+            j.value(nullptr);
+          j.attributeEnd();
+        });
+    });
+    j.attribute("external_linkage", calls.externalLinkage);
+    j.attribute("indirect", calls.indirect);
+  });
+}
+
 void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
   j.attributeObject("effective", [&] {
     if (const auto *reason = std::get_if<lcm::EffectiveUnavailable>(&value)) {
@@ -314,6 +340,9 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
         else
           j.value(nullptr);
         j.attributeEnd();
+        j.attributeBegin("calls");
+        callsObject(j, function.calls);
+        j.attributeEnd();
         effectiveAttribute(j, function.value);
         j.attribute("internal_linkage", function.internalLinkage);
         macroPointsAttribute(j, function.macros);
@@ -324,6 +353,12 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
   j.attributeArray("functions", [&] {
     for (const auto &function : effects.source)
       j.object([&] {
+        j.attributeBegin("calls");
+        if (function.calls)
+          callsObject(j, *function.calls);
+        else
+          j.value(nullptr);
+        j.attributeEnd();
         effectiveAttribute(j, function.value);
         j.attribute("internal_linkage", function.internalLinkage);
         macroPointsAttribute(j, function.macros);

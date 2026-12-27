@@ -74,6 +74,9 @@ struct FunctionEvidence {
   int64_t globalAccesses;
   // ADR-049 LOCAL_VARIABLE_COUNT.
   int64_t locals;
+  // ADR-046 (see FunctionEvaluation).
+  std::vector<const clang::FunctionDecl *> calls;
+  int64_t indirectCalls;
   std::map<MacroKey, MacroPoints> macros;
 };
 

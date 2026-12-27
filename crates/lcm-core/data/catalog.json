@@ -718,10 +718,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "呼び出し先関数・参照シンボル数",
+      "definition": "構成の呼び出しグラフで、関数から直接の辺がある異なる呼び出し先のノード（解析した関数、名前だけの外部ノード、外部リンケージの定義が2つ以上ある名前）の数。関数ポインタを通した間接呼び出しは含めない（ADR-046）",
       "formula_version": "FAN_OUT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "FAN_IN",
@@ -731,10 +735,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "呼び出し元箇所数",
+      "definition": "構成で解析したすべての関数から、この関数への直接の呼び出しの数（呼び出し箇所の数）（ADR-046）",
       "formula_version": "FAN_IN/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "HALSTEAD_VOLUME",

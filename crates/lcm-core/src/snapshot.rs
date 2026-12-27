@@ -32,7 +32,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 16;
+    pub const SCHEMA_VERSION: u32 = 17;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -131,6 +131,38 @@ pub struct FunctionSnapshot {
     pub origin: FunctionOrigin,
     pub source_range: SourceRange,
     pub values: Vec<MetricValue>,
+    /// ADR-046: 構成ごとの、この関数からの呼び出しの辺。構成ID・呼び出し先の種類・
+    /// 呼び出し先の順。
+    pub calls: Vec<CallRecord>,
+}
+
+/// ADR-046: 呼び出しグラフの辺一つ。同じ呼び出し元から同じ呼び出し先への呼び出しは、
+/// 構成ごとに1つの辺にまとめて数を持つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CallRecord {
+    pub build_profile_id: String,
+    pub target_kind: CallTargetKind,
+    /// 呼び出し先のノードID。`function`なら関数のID、`external`・`ambiguous`なら関数の
+    /// 名前、`indirect`ならnull。
+    pub target: Option<String>,
+    /// 呼び出しの数（呼び出し箇所の数）。
+    pub count: i64,
+}
+
+/// ADR-046: 呼び出し先の種類。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CallTargetKind {
+    /// 解析した関数のレコード。
+    Function,
+    /// 解析した関数に定義がない、名前だけの外部ノード。
+    External,
+    /// 同じ構成に外部リンケージの定義が2つ以上ある名前。
+    Ambiguous,
+    /// 関数ポインタを通した呼び出し（呼び出し先なし）。
+    Indirect,
 }
 
 /// マクロ定義（`#define`ディレクティブ一つ、ADR-026）。構成をまたいで同じ位置の定義は同じ
@@ -240,6 +272,10 @@ pub enum UnavailableReason {
     NotApplicable,
     // ADR-024: ヘッダーの値が、それを読んだ翻訳単位によって違う。
     TranslationUnitDependent,
+    // ADR-046: 呼び出し先の名前に、同じ構成で外部リンケージの定義が2つ以上ある。
+    AmbiguousCallTarget,
+    // ADR-046: 呼び出しを見落とし得る翻訳単位がある。
+    IncompleteCallGraph,
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと

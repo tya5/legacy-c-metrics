@@ -289,7 +289,9 @@
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable",
-        "translation_unit_dependent"
+        "translation_unit_dependent",
+        "ambiguous_call_target",
+        "incomplete_call_graph"
       ]
     },
     "WorstProfile": {

@@ -206,6 +206,14 @@ private:
       if (const auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl()))
         if (var->hasGlobalStorage() && !var->isStaticLocal())
           ++result.globalAccesses;
+    } else if (const auto *call = llvm::dyn_cast<CallExpr>(&stmt)) {
+      // ADR-046: `(*f)(x)` names `f` as `f(x)` does.
+      if (const auto *callee = call->getDirectCallee()) {
+        if (!callee->getName().starts_with("__builtin_"))
+          result.calls.push_back(callee);
+      } else {
+        ++result.indirectCalls;
+      }
     }
   }
 

@@ -56,7 +56,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 33
+      "const": 34
     },
     "values": {
       "type": "array",
@@ -79,6 +79,33 @@
     "diagnostics"
   ],
   "$defs": {
+    "CalleeRecord": {
+      "description": "ADR-046: a function record of this unit's result.",
+      "type": "object",
+      "properties": {
+        "effective_only": {
+          "description": "Whether `index` is into `effective_only` rather than `functions`.",
+          "type": "boolean"
+        },
+        "file": {
+          "description": "0 for the main file, `i + 1` for `headers[i]`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "effective_only",
+        "index"
+      ]
+    },
     "DiagnosticCode": {
       "type": "string",
       "enum": [
@@ -92,6 +119,40 @@
         "source_complexity_frame_limit",
         "source_cognitive_varying_points",
         "malformed_pp_conditional"
+      ]
+    },
+    "DirectCalls": {
+      "description": "ADR-046: the calls of one function to one callee.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "external_linkage": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The callee's Clang name.",
+          "type": "string"
+        },
+        "record": {
+          "description": "For a callee defined in this unit's analysed files: its function\nrecord (a call binds to the definition in its own unit); otherwise\n`None`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalleeRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "external_linkage",
+        "count"
       ]
     },
     "EffectiveMeasurement": {
@@ -233,6 +294,10 @@
             }
           ]
         },
+        "calls": {
+          "description": "ADR-046: what it calls.",
+          "$ref": "#/$defs/FunctionCalls"
+        },
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
@@ -259,6 +324,7 @@
       "required": [
         "name",
         "source_range",
+        "calls",
         "effective",
         "macro_points",
         "internal_linkage"
@@ -528,6 +594,34 @@
         "metric_id",
         "scope",
         "measurement"
+      ]
+    },
+    "FunctionCalls": {
+      "description": "ADR-046: the evaluated calls of one compiled function.",
+      "type": "object",
+      "properties": {
+        "direct": {
+          "description": "Calls that name a function, merged per callee.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DirectCalls"
+          }
+        },
+        "external_linkage": {
+          "description": "Whether the calling function has external linkage.",
+          "type": "boolean"
+        },
+        "indirect": {
+          "description": "Calls through a function pointer.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "external_linkage",
+        "direct",
+        "indirect"
       ]
     },
     "HeaderEffects": {
@@ -1125,6 +1219,17 @@
       "description": "E of one source function in this profile.",
       "type": "object",
       "properties": {
+        "calls": {
+          "description": "ADR-046: what the corresponding E function calls; `None` when no E\nfunction corresponds.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FunctionCalls"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
@@ -1203,7 +1308,9 @@
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable",
-        "translation_unit_dependent"
+        "translation_unit_dependent",
+        "ambiguous_call_target",
+        "incomplete_call_graph"
       ]
     },
     "VariableDefinition": {

@@ -49,6 +49,11 @@ struct FunctionEvaluation {
   int64_t mutations = 0;
   int64_t dereferences = 0;
   int64_t globalAccesses = 0;
+  // ADR-046: the callee of each evaluated call that names a function (`f(x)`,
+  // `(*f)(x)`), in walk order, Clang's `__builtin_` functions left out; and
+  // the calls whose callee is no function declaration (through a pointer).
+  std::vector<const clang::FunctionDecl *> calls;
+  int64_t indirectCalls = 0;
   bool covered() const { return issues.empty(); }
 };
 

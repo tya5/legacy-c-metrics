@@ -8,15 +8,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use lcm_core::{
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot, FunctionSnapshot,
-    IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+    CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
+    FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot,
+    SourceRange, ToolInfo,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 11;
+const SCHEMA_VERSION: u32 = 12;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -199,6 +200,7 @@ impl SnapshotWriter {
                 Owner::Function(function_id),
                 &function.values,
             )?;
+            insert_calls(connection, function_id, &function.calls)?;
         }
         for (position, definition) in file.macros.iter().enumerate() {
             let range = definition.source_range;
@@ -258,6 +260,37 @@ impl SnapshotWriter {
             Owner::Macro(macro_id),
             values,
         )
+    }
+
+    /// 入力順で`ordinal`番目のファイルの`function`番目の関数に、値と呼び出しの辺を足す。
+    /// 呼び出しの辺と`FAN_OUT`・`FAN_IN`は全翻訳単位の解析後に決まるので、ファイルより
+    /// 後に書く（ADR-046）。
+    pub fn write_function_calls(
+        &mut self,
+        ordinal: usize,
+        function: usize,
+        values: &[MetricValue],
+        calls: &[CallRecord],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let (file_id, function_id): (i64, i64) = connection
+            .prepare_cached(
+                "SELECT f.id, r.id FROM function_record AS r \
+                 JOIN source_file AS f ON f.id = r.source_file_id \
+                 WHERE f.snapshot_id = ?1 AND f.ordinal = ?2 AND r.ordinal = ?3",
+            )?
+            .query_row(
+                params![self.snapshot_id, int(ordinal)?, int(function)?],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        insert_values(
+            connection,
+            self.snapshot_id,
+            file_id,
+            Owner::Function(function_id),
+            values,
+        )?;
+        insert_calls(connection, function_id, calls)
     }
 
     /// 入力順で`ordinal`番目のファイルに、includeの辺を足す。辺は全翻訳単位の解析後に
@@ -418,6 +451,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 11 {
         migrate_to_11(connection)?;
+    }
+    if found < 12 {
+        migrate_to_12(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -730,6 +766,25 @@ fn migrate_to_10(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-046 版12: 呼び出しグラフの辺（呼び出し元の関数、構成、呼び出し先の種類とノード、数）。
+fn migrate_to_12(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE function_call (
+            id INTEGER PRIMARY KEY,
+            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+            build_profile_id TEXT NOT NULL,
+            target_kind TEXT NOT NULL,
+            target TEXT,
+            count INTEGER NOT NULL,
+            UNIQUE (function_record_id, build_profile_id, target_kind, target)
+        );
+        PRAGMA user_version = 12;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -762,6 +817,28 @@ fn insert_includes(
                 include.position[1],
                 include.target,
                 tag(&include.target_kind),
+            ])?;
+    }
+    Ok(())
+}
+
+fn insert_calls(
+    connection: &Connection,
+    function_id: i64,
+    calls: &[CallRecord],
+) -> Result<(), Error> {
+    for call in calls {
+        connection
+            .prepare_cached(
+                "INSERT INTO function_call (function_record_id, build_profile_id, target_kind, \
+                 target, count) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![
+                function_id,
+                call.build_profile_id,
+                tag(&call.target_kind),
+                call.target,
+                call.count,
             ])?;
     }
     Ok(())
@@ -1075,6 +1152,25 @@ impl StoredSnapshot {
                     end: [row.get(6)?, row.get(7)?],
                 },
                 values: Vec::new(),
+                calls: Vec::new(),
+            });
+        }
+        let mut select = connection.prepare_cached(
+            "SELECT c.function_record_id, c.build_profile_id, c.target_kind, c.target, c.count \
+             FROM function_call AS c JOIN function_record AS r ON r.id = c.function_record_id \
+             WHERE r.source_file_id = ?1 \
+             ORDER BY r.ordinal, c.build_profile_id, c.target_kind, c.target",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let index = function_rows.get(&row.get::<_, i64>(0)?).ok_or_else(|| {
+                Error::Corrupt(format!("a call of {path} names an unknown function"))
+            })?;
+            functions[*index].calls.push(CallRecord {
+                build_profile_id: row.get(1)?,
+                target_kind: parse(&row.get::<_, String>(2)?)?,
+                target: row.get(3)?,
+                count: row.get(4)?,
             });
         }
         let mut macros = Vec::new();

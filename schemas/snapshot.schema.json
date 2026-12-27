@@ -44,7 +44,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 16
+      "const": 17
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -76,6 +76,61 @@
         "not_available",
         "unknown",
         "not_applicable"
+      ]
+    },
+    "CallRecord": {
+      "description": "ADR-046: 呼び出しグラフの辺一つ。同じ呼び出し元から同じ呼び出し先への呼び出しは、\n構成ごとに1つの辺にまとめて数を持つ。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "count": {
+          "description": "呼び出しの数（呼び出し箇所の数）。",
+          "type": "integer",
+          "format": "int64"
+        },
+        "target": {
+          "description": "呼び出し先のノードID。`function`なら関数のID、`external`・`ambiguous`なら関数の\n名前、`indirect`ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_kind": {
+          "$ref": "#/$defs/CallTargetKind"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "target_kind",
+        "target",
+        "count"
+      ]
+    },
+    "CallTargetKind": {
+      "description": "ADR-046: 呼び出し先の種類。",
+      "oneOf": [
+        {
+          "description": "解析した関数のレコード。",
+          "type": "string",
+          "const": "function"
+        },
+        {
+          "description": "解析した関数に定義がない、名前だけの外部ノード。",
+          "type": "string",
+          "const": "external"
+        },
+        {
+          "description": "同じ構成に外部リンケージの定義が2つ以上ある名前。",
+          "type": "string",
+          "const": "ambiguous"
+        },
+        {
+          "description": "関数ポインタを通した呼び出し（呼び出し先なし）。",
+          "type": "string",
+          "const": "indirect"
+        }
       ]
     },
     "ConfigSnapshot": {
@@ -244,6 +299,13 @@
             "type": "string"
           }
         },
+        "calls": {
+          "description": "ADR-046: 構成ごとの、この関数からの呼び出しの辺。構成ID・呼び出し先の種類・\n呼び出し先の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CallRecord"
+          }
+        },
         "effective_name": {
           "description": "対応したE関数のClangの名前が`name`と異なり、関数をコンパイルする全構成で\n同じときのその名前。構成によって異なるとき（警告の診断が付く）と、\n`effective_only`レコードではnull（ADR-022）。",
           "type": [
@@ -282,7 +344,8 @@
         "effective_name",
         "origin",
         "source_range",
-        "values"
+        "values",
+        "calls"
       ]
     },
     "IncludeRecord": {
@@ -550,7 +613,9 @@
         "missing_external_evidence",
         "tool_not_installed",
         "not_applicable",
-        "translation_unit_dependent"
+        "translation_unit_dependent",
+        "ambiguous_call_target",
+        "incomplete_call_graph"
       ]
     }
   }

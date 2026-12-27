@@ -17,8 +17,8 @@ pub use report::{
     Evidence, Group, GroupFunction, GroupLevel, GroupMacro, Report, ReportRow, WorstProfile,
 };
 pub use snapshot::{
-    AnalysisStatus, Availability, ConfigSnapshot, Diagnostic, DiagnosticLocation,
-    DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot,
-    Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,
+    DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
+    FunctionSnapshot, IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue,
+    ProfileSnapshot, Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };

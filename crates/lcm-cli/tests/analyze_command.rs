@@ -88,7 +88,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 16);
+    assert_eq!(snapshot["snapshot_schema_version"], 17);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -263,6 +263,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "GLOBAL_ACCESS_COUNT",
         // ADR-049: measured only in E.
         "LOCAL_VARIABLE_COUNT",
+        // ADR-046: from the profile's call graph.
+        "FAN_OUT",
+        "FAN_IN",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [
@@ -361,7 +364,12 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         for value in function["values"].as_array().unwrap() {
             let id = value["metric_id"].as_str().unwrap();
             if effective.contains(&id) {
-                assert_eq!(value["scope"], if id == "D_COMPLEXITY" { "D" } else { "E" });
+                let scope = match id {
+                    "D_COMPLEXITY" => "D",
+                    "FAN_OUT" | "FAN_IN" => "I",
+                    _ => "E",
+                };
+                assert_eq!(value["scope"], scope, "{id}");
                 assert_eq!(value["build_profile_id"], "p");
                 all.insert(id.to_owned());
             }

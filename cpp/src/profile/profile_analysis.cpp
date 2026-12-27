@@ -960,9 +960,12 @@ std::vector<char> pairsExisting(const SourceIndex &index,
 
 // The E of the functions written in one analyzed file, whose inclusions in
 // the translation unit are `inclusions` (none: the unit read the file but did
-// not enter it, so none of its functions is compiled).
+// not enter it, so none of its functions is compiled). ADR-046: `placed`
+// receives, per definition of the AST evidence, its record in this file
+// (numbered `fileNumber`).
 FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
-                        llvm::ArrayRef<FileID> inclusions) {
+                        llvm::ArrayRef<FileID> inclusions, unsigned fileNumber,
+                        std::vector<std::optional<CalleeRecord>> &placed) {
   const auto &sm = observed.ctx.getSourceManager();
   const auto &functions = file.index().functions;
   const auto &evidence = observed.evidence;
@@ -1024,6 +1027,8 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     result.source[pair.sourceIndex] = {
         effectiveValue(fn), fn.definition->getNameAsString(),
         contributions(fn), !fn.definition->hasExternalFormalLinkage()};
+    placed[found->second] = CalleeRecord{
+        fileNumber, false, static_cast<unsigned>(pair.sourceIndex)};
     paired.insert(found->second);
   }
   // ADR-016: an unmatched S function that does not exist in this profile is
@@ -1057,13 +1062,16 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
       };
       written = WrittenBraces{at(braces->open), at(braces->close)};
     }
+    placed[i] = CalleeRecord{
+        fileNumber, true, static_cast<unsigned>(result.effectiveOnly.size())};
     result.effectiveOnly.push_back({fn.getNameAsString(),
                                     fileRange(sm, observed.ctx.getLangOpts(),
                                               file.bytes(), inclusions, fn),
                                     written,
                                     effectiveValue(evidence.functions[i]),
                                     contributions(evidence.functions[i]),
-                                    !fn.hasExternalFormalLinkage()});
+                                    !fn.hasExternalFormalLinkage(),
+                                    {}});
   }
   // ADR-051: where the definition's name is written in this file.
   std::set<VariableDefinition> variables;
@@ -1074,6 +1082,40 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                         position(file.bytes(), sm.getFileOffset(at))});
   }
   result.variables.emplace(variables.begin(), variables.end());
+  return result;
+}
+
+// ADR-046: what the definition `fn` calls, each callee once. `evidenceOf`
+// finds a definition's AST evidence; `placed` its record.
+FunctionCalls
+callsOf(const FunctionEvidence &fn,
+        const llvm::DenseMap<const FunctionDecl *, std::size_t> &evidenceOf,
+        const std::vector<std::optional<CalleeRecord>> &placed) {
+  // (record, name, external linkage) -> count; a record sorts first.
+  std::map<std::tuple<bool, unsigned, bool, unsigned, std::string, bool>,
+           int64_t>
+      counts;
+  for (const auto *callee : fn.calls) {
+    const bool external = callee->isExternallyVisible();
+    std::optional<CalleeRecord> record;
+    if (const auto *definition = callee->getDefinition())
+      if (const auto found = evidenceOf.find(definition);
+          found != evidenceOf.end())
+        record = placed[found->second];
+    const auto name = callee->getNameAsString();
+    ++counts[record ? std::tuple(false, record->file, record->effectiveOnly,
+                                 record->index, name, external)
+                    : std::tuple(true, 0u, false, 0u, name, external)];
+  }
+  FunctionCalls result{
+      fn.definition->isExternallyVisible(), {}, fn.indirectCalls};
+  for (const auto &[key, count] : counts) {
+    const auto &[byName, file, effectiveOnly, index, name, external] = key;
+    std::optional<CalleeRecord> record;
+    if (!byName)
+      record = CalleeRecord{file, effectiveOnly, index};
+    result.direct.push_back({name, external, record, count});
+  }
   return result;
 }
 
@@ -1266,18 +1308,37 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   auto includes =
       includesOf(sm, includeEvents, analyzedIds, targets, indexes, root);
   const Observed observed{ctx, evidence, conditionals, expansions, undefined};
+  std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
-      fileEffects(observed, main, mainInclusions);
+      fileEffects(observed, main, mainInclusions, 0, placed);
   result.macros = std::move(uses[0]);
   result.includes = std::move(includes[0]);
   std::size_t next = 1;
   for (const auto &[path, header] : headers) {
     result.headers.push_back(
         {path, header.sha256,
-         fileEffects(observed, *indexes[next], *analyzed[next])});
+         fileEffects(observed, *indexes[next], *analyzed[next],
+                     static_cast<unsigned>(next), placed)});
     result.headers.back().effects.macros = std::move(uses[next]);
     result.headers.back().effects.includes = std::move(includes[next]);
     ++next;
+  }
+  // ADR-046: every placed definition's calls, now that each has its record.
+  llvm::DenseMap<const FunctionDecl *, std::size_t> evidenceOf;
+  for (std::size_t i = 0; i < evidence.functions.size(); ++i)
+    evidenceOf.try_emplace(evidence.functions[i].definition, i);
+  for (std::size_t i = 0; i < evidence.functions.size(); ++i) {
+    const auto &record = placed[i];
+    if (!record)
+      continue;
+    auto &effects = record->file == 0
+                        ? static_cast<FileEffects &>(result)
+                        : result.headers[record->file - 1].effects;
+    auto calls = callsOf(evidence.functions[i], evidenceOf, placed);
+    if (record->effectiveOnly)
+      effects.effectiveOnly[record->index].calls = std::move(calls);
+    else
+      effects.source[record->index].calls = std::move(calls);
   }
   return result;
 }

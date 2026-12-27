@@ -19,6 +19,7 @@ use lcm_cpp_bridge::{
 };
 use lcm_storage::SnapshotWriter;
 
+use crate::call_graph::{CallLedger, FunctionCallValues, FunctionKey};
 use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
 use crate::config::Excluder;
@@ -327,6 +328,9 @@ pub(crate) enum Arrived {
     /// `M_UNUSED_COUNT`, its include values and edges, known once every unit
     /// has been analyzed (ADR-026, ADR-032, ADR-035).
     Macros(FileMacroValues),
+    /// The call edges and `FAN_OUT`/`FAN_IN` of a stored function, known
+    /// once every unit has been analyzed (ADR-046).
+    Calls(FunctionCallValues),
 }
 
 /// The storage side of the pipeline: writes each result as it arrives, in any
@@ -372,6 +376,20 @@ impl<'a> Storing<'a> {
                     file.file
                         .iter()
                         .chain(file.definitions.iter().flat_map(|(_, values)| values)),
+                );
+                return Ok(());
+            }
+            Arrived::Calls(function) => {
+                self.writer.write_function_calls(
+                    function.ordinal,
+                    function.function,
+                    &function.values,
+                    &function.calls,
+                )?;
+                self.completeness.observe_values(
+                    function.ordinal,
+                    &function.path,
+                    &function.values,
                 );
                 return Ok(());
             }
@@ -694,6 +712,8 @@ pub(crate) struct Analyzer<'a> {
     waiting: Vec<Waiting<'a>>,
     /// ADR-026: what the units did with the analyzed files' macro definitions.
     ledger: MacroLedger,
+    /// ADR-046: the calls the units observed in the analyzed functions.
+    call_graph: CallLedger,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
 }
@@ -728,6 +748,13 @@ impl<'a> Analyzer<'a> {
             paths: Vec::new(),
             waiting: Vec::new(),
             ledger: MacroLedger::new(
+                input
+                    .profiles
+                    .iter()
+                    .map(|profile| profile.id.clone())
+                    .collect(),
+            ),
+            call_graph: CallLedger::new(
                 input
                     .profiles
                     .iter()
@@ -907,7 +934,8 @@ impl<'a> Analyzer<'a> {
             )
             .collect();
         self.ledger
-            .observe_includes(profile, &files, &nodes, &includes, withheld)
+            .observe_includes(profile, &files, &nodes, &includes, withheld)?;
+        self.call_graph.observe_unit(profile, &files, result)
     }
 
     /// ADR-026: the points of the file's functions, from the units that
@@ -969,7 +997,7 @@ impl<'a> Analyzer<'a> {
     ) -> Result<FileResult, AnalyzeError> {
         self.record_points(&runs);
         let clang_version = source.clang_version.clone();
-        let (file, diagnostics) = project_source_with(
+        let (file, diagnostics, keys) = project_source_with(
             relative,
             source,
             runs,
@@ -977,6 +1005,9 @@ impl<'a> Analyzer<'a> {
             self.root,
             self.input.profile_stats,
         )?;
+        let number = self.ledger.file(&file.path);
+        self.call_graph
+            .stored(ordinal, number, &file.path, &file.functions, keys);
         self.ledger.stored(
             &file.path,
             ordinal,
@@ -1155,6 +1186,11 @@ impl<'a> Analyzer<'a> {
     ) -> Result<u64, AnalyzeError> {
         for values in self.ledger.into_values() {
             if !store(Arrived::Macros(values?)) {
+                return Ok(added_excluded);
+            }
+        }
+        for values in self.call_graph.into_values()? {
+            if !store(Arrived::Calls(values)) {
                 break;
             }
         }
@@ -1172,7 +1208,8 @@ pub(crate) fn analyze_source(
         .analyze_source_only(absolute)
         .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics) = project_source_with(relative, source, Vec::new(), &[], None, false)?;
+    let (file, diagnostics, _) =
+        project_source_with(relative, source, Vec::new(), &[], None, false)?;
     Ok(FileResult {
         file,
         diagnostics,
@@ -1198,7 +1235,7 @@ fn project_source_with(
     units: &[String],
     root: Option<&Path>,
     profile_stats: bool,
-) -> Result<(FileSnapshot, Vec<Diagnostic>), AnalyzeError> {
+) -> Result<(FileSnapshot, Vec<Diagnostic>, Vec<FunctionKey>), AnalyzeError> {
     let file_entity = relative.clone();
     let sloc = result
         .values
@@ -1409,6 +1446,7 @@ fn project_source_with(
                 }
             };
             Ok(FunctionSnapshot {
+                calls: Vec::new(),
                 values,
                 id,
                 name: function.name,
@@ -1512,7 +1550,11 @@ fn project_source_with(
         }
     }
     let mut functions = functions;
-    functions.extend(effective_only_functions(
+    // ADR-046: how each function is identified in the units' results.
+    let mut keys: Vec<FunctionKey> = (0..functions.len())
+        .map(|index| FunctionKey::Source(u32::try_from(index).expect("fewer than 2^32 functions")))
+        .collect();
+    for (function, key) in effective_only_functions(
         &relative,
         &runs,
         units,
@@ -1520,7 +1562,10 @@ fn project_source_with(
         &mut name_diagnostics,
         &mut dependent_diagnostics,
         &mut linkages,
-    )?);
+    )? {
+        functions.push(function);
+        keys.push(key);
+    }
     for (run_index, run) in runs.iter().enumerate() {
         let counted = counted_functions(run, &functions)?;
         values.push(build_metric(
@@ -1683,7 +1728,7 @@ fn project_source_with(
         // The edges are known once every unit has been analyzed (ADR-035).
         includes: Vec::new(),
     };
-    Ok((snapshot, diagnostics))
+    Ok((snapshot, diagnostics, keys))
 }
 
 /// The envelope's snake_case spelling of a diagnostic code.
@@ -2068,7 +2113,7 @@ fn effective_only_functions(
     diagnostics: &mut Vec<Diagnostic>,
     dependent_diagnostics: &mut Vec<Diagnostic>,
     linkages: &mut Vec<Vec<Linkage>>,
-) -> Result<Vec<FunctionSnapshot>, AnalyzeError> {
+) -> Result<Vec<(FunctionSnapshot, FunctionKey)>, AnalyzeError> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
     let mut written = |name, source_range, braces| {
@@ -2142,20 +2187,24 @@ fn effective_only_functions(
                         })
                         .collect(),
                 );
-                Ok(FunctionSnapshot {
-                    values: effective_values(
-                        &id,
-                        profile_id,
-                        Effect::Measured(function.effective.clone()),
-                        None,
-                    )?,
-                    id,
-                    name: Some(function.name.clone()),
-                    arm_names: None,
-                    effective_name: None,
-                    origin: FunctionOrigin::EffectiveOnly,
-                    source_range: function.source_range,
-                })
+                Ok((
+                    FunctionSnapshot {
+                        calls: Vec::new(),
+                        values: effective_values(
+                            &id,
+                            profile_id,
+                            Effect::Measured(function.effective.clone()),
+                            None,
+                        )?,
+                        id,
+                        name: Some(function.name.clone()),
+                        arm_names: None,
+                        effective_name: None,
+                        origin: FunctionOrigin::EffectiveOnly,
+                        source_range: function.source_range,
+                    },
+                    FunctionKey::Unit(u32::try_from(index).expect("fewer than 2^32 functions")),
+                ))
             }
             EffectiveOnlyRecord::Generated {
                 profile_id,
@@ -2188,15 +2237,25 @@ fn effective_only_functions(
                         })
                         .collect(),
                 );
-                Ok(FunctionSnapshot {
-                    values: effective_values(&id, profile_id, effect, None)?,
-                    id,
-                    name: Some(record.name.clone()),
-                    arm_names: None,
-                    effective_name: None,
-                    origin: FunctionOrigin::EffectiveOnly,
-                    source_range: record.source_range,
-                })
+                Ok((
+                    FunctionSnapshot {
+                        calls: Vec::new(),
+                        values: effective_values(&id, profile_id, effect, None)?,
+                        id,
+                        name: Some(record.name.clone()),
+                        arm_names: None,
+                        effective_name: None,
+                        origin: FunctionOrigin::EffectiveOnly,
+                        source_range: record.source_range,
+                    },
+                    match &record.key {
+                        OnlyKey::Written(braces) => FunctionKey::Written(*braces),
+                        OnlyKey::Generated { start, name } => FunctionKey::Generated {
+                            start: *start,
+                            name: name.clone(),
+                        },
+                    },
+                ))
             }
             EffectiveOnlyRecord::Written {
                 name,
@@ -2280,16 +2339,20 @@ fn effective_only_functions(
                 if effective_name(&names).is_err() {
                     diagnostics.push(inconsistent_names(relative, source_range, &names));
                 }
-                Ok(FunctionSnapshot {
-                    values,
-                    id,
-                    name: Some(name.to_owned()),
-                    arm_names: None,
-                    effective_name: None,
-                    origin: FunctionOrigin::EffectiveOnly,
-                    // As written in the first profile it appears in.
-                    source_range,
-                })
+                Ok((
+                    FunctionSnapshot {
+                        calls: Vec::new(),
+                        values,
+                        id,
+                        name: Some(name.to_owned()),
+                        arm_names: None,
+                        effective_name: None,
+                        origin: FunctionOrigin::EffectiveOnly,
+                        // As written in the first profile it appears in.
+                        source_range,
+                    },
+                    FunctionKey::Written(braces),
+                ))
             }
         })
         .collect()

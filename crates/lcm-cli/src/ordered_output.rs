@@ -2,8 +2,9 @@
 //! the key order of the former `serde_json::Value` (sorted) document (ADR-015).
 
 use lcm_core::{
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot, FunctionSnapshot,
-    IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot, SourceRange, ToolInfo,
+    CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
+    FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot,
+    SourceRange, ToolInfo,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -42,7 +43,8 @@ ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.e
 ordered!(FileSnapshot,8,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"includes":Array(&x.includes),"input_hash":x.input_hash,"macros":Array(&x.macros),"path":x.path,"profiles":Array(&x.profiles),"values":Array(&x.values)});
 ordered!(FileProfile,5,x=>{"analysis_status":x.analysis_status,"build_profile_id":x.build_profile_id,"command_hash":x.command_hash,"dependency_hash":x.dependency_hash,"translation_units":x.translation_units});
 ordered!(IncludeRecord,4,x=>{"build_profile_id":x.build_profile_id,"position":x.position,"target":x.target,"target_kind":x.target_kind});
-ordered!(FunctionSnapshot,7,x=>{"arm_names":x.arm_names,"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
+ordered!(CallRecord,4,x=>{"build_profile_id":x.build_profile_id,"count":x.count,"target":x.target,"target_kind":x.target_kind});
+ordered!(FunctionSnapshot,8,x=>{"arm_names":x.arm_names,"calls":Array(&x.calls),"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(MacroSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});

@@ -245,12 +245,52 @@ pub struct SourceEffect {
     /// ADR-022: the Clang name of the corresponding E function; `None` when
     /// no E function corresponds.
     pub name: Option<String>,
+    /// ADR-046: what the corresponding E function calls; `None` when no E
+    /// function corresponds.
+    pub calls: Option<FunctionCalls>,
     pub effective: EffectiveMeasurement,
     /// ADR-026: its points per macro definition, by definition.
     pub macro_points: Vec<MacroPoints>,
     /// ADR-051: Clang gives the definition no external linkage (`static`);
     /// meaningful where an E function corresponds.
     pub internal_linkage: bool,
+}
+
+/// ADR-046: the evaluated calls of one compiled function.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FunctionCalls {
+    /// Whether the calling function has external linkage.
+    pub external_linkage: bool,
+    /// Calls that name a function, merged per callee.
+    pub direct: Vec<DirectCalls>,
+    /// Calls through a function pointer.
+    pub indirect: i64,
+}
+
+/// ADR-046: the calls of one function to one callee.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DirectCalls {
+    /// The callee's Clang name.
+    pub name: String,
+    pub external_linkage: bool,
+    /// For a callee defined in this unit's analysed files: its function
+    /// record (a call binds to the definition in its own unit); otherwise
+    /// `None`.
+    pub record: Option<CalleeRecord>,
+    pub count: i64,
+}
+
+/// ADR-046: a function record of this unit's result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CalleeRecord {
+    /// 0 for the main file, `i + 1` for `headers[i]`.
+    pub file: u32,
+    /// Whether `index` is into `effective_only` rather than `functions`.
+    pub effective_only: bool,
+    pub index: u32,
 }
 
 /// ADR-002 E counts of one function, or why it has none in this profile.
@@ -325,6 +365,8 @@ pub struct EffectiveOnlyFunction {
     /// Where the body braces are written in the file; `None` when either
     /// comes from a macro expansion (ADR-022).
     pub braces: Option<WrittenBraces>,
+    /// ADR-046: what it calls.
+    pub calls: FunctionCalls,
     pub effective: EffectiveMeasurement,
     /// ADR-026: its points per macro definition, by definition.
     pub macro_points: Vec<MacroPoints>,

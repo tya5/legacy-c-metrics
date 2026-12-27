@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
-    AnalysisStatus, Availability, ConfigSnapshot, Diagnostic, DiagnosticLocation,
-    DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot,
-    Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,
+    DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
+    FunctionSnapshot, IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue,
+    ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -112,6 +112,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
 
 fn snapshot() -> Snapshot {
     let function = FunctionSnapshot {
+        calls: Vec::new(),
         id: "f-id".into(),
         name: Some("f".into()),
         arm_names: None,
@@ -319,7 +320,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -340,7 +341,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 11,
+            supported: 12,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -380,7 +381,8 @@ fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
     save_snapshot(&temp.0, &nameless).unwrap();
     temp.open()
         .execute_batch(
-            "ALTER TABLE function_record DROP COLUMN arm_names; PRAGMA user_version = 10;",
+            "DROP TABLE function_call; ALTER TABLE function_record DROP COLUMN arm_names;
+             PRAGMA user_version = 10;",
         )
         .unwrap();
     let old = StoredSnapshot::open(&temp.0, Some(1))
@@ -447,6 +449,7 @@ fn profile_records_and_function_origin_are_stored() {
         },
     ];
     a.functions.push(FunctionSnapshot {
+        calls: Vec::new(),
         id: "only".into(),
         name: Some("generated".into()),
         arm_names: None,
@@ -578,7 +581,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -656,10 +659,12 @@ fn two_entities_of_a_file_with_one_id_are_refused() {
 fn a_version_9_file_keeps_its_repeated_ids() {
     let temp = TempDb::new();
     save_snapshot(&temp.0, &snapshot()).unwrap();
-    // Version 9 is version 10 without the two indexes (and 10 is 11 without `arm_names`).
+    // Version 9 is version 10 without the two indexes (10 is 11 without `arm_names`,
+    // 11 is 12 without the call table).
     temp.open()
         .execute_batch(
             "DROP INDEX function_record_identity;
+             DROP TABLE function_call;
              DROP INDEX macro_definition_identity;
              ALTER TABLE function_record DROP COLUMN arm_names;
              INSERT INTO function_record (source_file_id, ordinal, function_id, name, start_line,
@@ -859,6 +864,59 @@ fn include_edges_read_back_by_profile_position_and_target() {
     assert_eq!(stored.read_file(1).unwrap().includes, []);
 }
 
+/// ADR-046 版12: 呼び出しの辺は関数と一緒にも、あとから値とともにも書け、読み戻しは
+/// 関数ごとに構成ID・呼び出し先の種類・呼び出し先の順になる。
+#[test]
+fn call_edges_read_back_by_function_profile_kind_and_target() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    let edge = |profile: &str, target_kind, target: Option<&str>, count| CallRecord {
+        build_profile_id: profile.into(),
+        target_kind,
+        target: target.map(Into::into),
+        count,
+    };
+    snapshot.files[0].functions[0].calls =
+        vec![edge("release", CallTargetKind::External, Some("puts"), 1)];
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    for (ordinal, file) in snapshot.files.iter().enumerate() {
+        writer.write_file(ordinal, file, &[]).unwrap();
+    }
+    let fan_out = value(
+        EntityKind::Function,
+        "f-id",
+        "FAN_OUT",
+        Some(3.into()),
+        None,
+    );
+    writer
+        .write_function_calls(
+            0,
+            0,
+            std::slice::from_ref(&fan_out),
+            &[
+                edge("debug", CallTargetKind::Indirect, None, 2),
+                edge("debug", CallTargetKind::Function, Some("g-id"), 3),
+                edge("debug", CallTargetKind::Ambiguous, Some("dup"), 1),
+                edge("debug", CallTargetKind::External, Some("abs"), 1),
+            ],
+        )
+        .unwrap();
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
+    let function = &stored.read_file(0).unwrap().functions[0];
+    assert_eq!(
+        function.calls,
+        [
+            edge("debug", CallTargetKind::Ambiguous, Some("dup"), 1),
+            edge("debug", CallTargetKind::External, Some("abs"), 1),
+            edge("debug", CallTargetKind::Function, Some("g-id"), 3),
+            edge("debug", CallTargetKind::Indirect, None, 2),
+            edge("release", CallTargetKind::External, Some("puts"), 1),
+        ]
+    );
+    assert_eq!(function.values.last(), Some(&fan_out));
+}
+
 /// ADR-015: 公開しなかったスナップショットは何も残さない。作ったファイルも消える。
 #[test]
 fn an_unpublished_snapshot_leaves_nothing_and_a_created_file_is_removed() {
@@ -958,7 +1016,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 11
+            supported: 12
         })
     ));
     let version: i64 = temp

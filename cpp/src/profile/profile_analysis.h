@@ -151,6 +151,37 @@ struct Include {
   }
 };
 
+// ADR-046: a function record of an analyzed file of the unit (0: the main
+// file, i + 1: headers[i]): its S index, or its position in the file's
+// effective-only definitions.
+struct CalleeRecord {
+  unsigned file;
+  bool effectiveOnly;
+  unsigned index;
+  auto key() const { return std::tie(file, effectiveOnly, index); }
+};
+
+// ADR-046: the calls of one function to one callee. A callee defined in an
+// analyzed file of this unit is that record (a call binds to the definition
+// in the caller's own unit); any other is its name, with whether it has
+// external linkage (the profile decides which definition such a name is).
+struct DirectCalls {
+  std::string name;
+  bool externalLinkage;
+  std::optional<CalleeRecord> record;
+  int64_t count;
+};
+
+// ADR-046: what one compiled function calls.
+struct FunctionCalls {
+  // Whether the function itself has external linkage.
+  bool externalLinkage;
+  // One entry per distinct callee, by record then name.
+  std::vector<DirectCalls> direct;
+  // Calls whose callee is no function declaration.
+  int64_t indirect;
+};
+
 // E of one S function in this profile.
 struct SourceEffect {
   EffectiveValue value;
@@ -161,6 +192,8 @@ struct SourceEffect {
   // ADR-051: Clang gives the definition no external linkage (meaningful with
   // a corresponding E function).
   bool internalLinkage = false;
+  // ADR-046: absent when no E function corresponds.
+  std::optional<FunctionCalls> calls;
 };
 
 struct EffectiveOnlyFunction {
@@ -172,6 +205,7 @@ struct EffectiveOnlyFunction {
   EffectiveValue value;
   std::vector<MacroContribution> macros;
   bool internalLinkage = false; // ADR-051.
+  FunctionCalls calls;          // ADR-046.
 };
 
 enum class ProfileDiagnosticCode {

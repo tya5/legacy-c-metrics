@@ -1,4 +1,5 @@
 mod analyze;
+mod call_graph;
 mod compare;
 mod compile_commands;
 mod completeness;

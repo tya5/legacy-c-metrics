@@ -122,8 +122,8 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | EXIT_POINT_COUNT | 終了地点数 | S | count | — | — | P2 | return、break等を含む実効終了地点 |
 | CONTINUATION_COUNT | 継続制御数 | S/E | count | function | true | P2 | 関数本体のreturn・break・continue・goto（計算型gotoも）の文の数。Sは展開前の字句、Eは構成ごとの展開後のAST（マクロ由来も数える）（ADR-043） |
 | POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | E | count | function | true | P2 | 単項*（関数を指すポインタへのものを除く）、->、ポインタ型の値への添字の数。配列型への添字と関数ポインタの呼び出しは数えない（ADR-044） |
-| FAN_OUT | ファンアウト | I | count | — | — | P2 | 呼び出し先関数・参照シンボル数 |
-| FAN_IN | ファンイン | I | count | — | — | P2 | 呼び出し元箇所数 |
+| FAN_OUT | ファンアウト | I | count | function | true | P2 | 構成の呼び出しグラフで、関数から直接の辺がある異なる呼び出し先のノード（解析した関数、名前だけの外部ノード、外部リンケージの定義が2つ以上ある名前）の数。関数ポインタを通した間接呼び出しは含めない（ADR-046） |
+| FAN_IN | ファンイン | I | count | function | true | P2 | 構成で解析したすべての関数から、この関数への直接の呼び出しの数（呼び出し箇所の数）（ADR-046） |
 | HALSTEAD_VOLUME | Halstead量 | S | score | function | false | P2 | 関数の範囲（頭部の始まりから本体の`}`まで）にある書かれたままのトークン（ディレクティブとコメントを除く）を演算子とオペランドに分け、標準のvolume式で求める。条件グループの各アームを1回ずつ数え、マクロの呼び出しは書かれたとおりに読む。演算子は綴りで区別し（`(`は呼び出しのときだけ、`[`は`[]`、`?`は`?:`、`,`・`;`・`{`・`}`・`...`は数えない）、リテラルは型と正規化した値で区別する。可用性はS_COMPLEXITYと同じ、n=0ならnot_applicable（ADR-052） |
 | MAINTAINABILITY_INDEX | 保守性指数 | C | 0-100 | function | false | P2 | `MAINTAINABILITY_INDEX_V1`の式（Volumeは同じ関数のHALSTEAD_VOLUME、BCは同じ関数のS_COMPLEXITY、SLOCは関数の範囲の中のSLOCの行数）を関数ごとに0-100へ丸めずに求める。入力が利用不可なら同じ可用性、Volume<=0またはSLOC<=0ならnot_applicable。集約は関数の分布（ADR-052） |
 
