@@ -1212,3 +1212,20 @@ int f(int a, int b) {
 - カタログ: 4指標を`implemented`にし、`entity_kinds`に`record`を加える（順は`file`・`function`・`macro`・`record`）。`TYPE_NESTING_DEPTH`のscopeを`E`にする。`lcm gate`の規則は`entity`に`record`を取れる（ADR-036補足の`entity_kinds`による）。
 - 保存: スナップショットのスキーマ版とSQLiteの版を上げ、record定義の表を加え、`metric_value`からrecordを参照できるようにする。
 - この決定に含めないもの: Eの値（構成で有効なmember、Clangの型）、typedef aliasの記録（型依存グラフで要るので、そこで決める）、`TYPE_FAN_IN`/`TYPE_FAN_OUT`/`TYPE_CYCLE_COUNT`、`clang_record_layout`証跡、`BIT_FIELD_COUNT`。
+
+## ADR-055: ファイルのシンボル依存（`EXTERNAL_SYMBOL_COUNT`、`DATA_COUPLING`、`CONTROL_COUPLING`、P2）
+
+### 決定（2026-12-27。ロードマップP2「外部シンボル、データ結合、制御結合」。呼び出しグラフ（ADR-046）の次）
+
+- 参照の集め方（構成ごと、ClangのAST）: ファイルに書かれたコード（そのファイルにある関数の本体と、ファイルスコープの変数の初期化子）が名前で参照する、ファイルスコープの関数と変数。参照の場所は、その関数・変数の定義が書かれたファイルとする（関数の呼び出しを関数に帰属させたADR-046と同じ）。ブロックスコープの変数、`static`のローカル変数、列挙子、型は参照に含めない。
+  - 参照の使い方は3つ: `call`（直接呼び出しの呼び出し先。ADR-046の辺）、`address`（関数を直接呼び出し以外で使う。関数ポインタへの代入、初期化子の関数表、引数として渡す等）、`data`（変数の読み書き・アドレス取得）。
+  - 参照先の定義の場所: 翻訳単位の中に定義があればそのファイル。なければ、ADR-046の補足（呼び出しは自分の翻訳単位の定義に結び付く）と同じ規則で、その構成の外部リンケージの定義を名前で探す（1つならそのファイル、2つ以上なら`ambiguous`、なければ外部ノード）。変数の定義には仮定義（初期化子も`extern`もないファイルスコープの宣言）を含める。
+- 指標（すべて`scope`は`I`、`file`エンティティ、構成ごと）:
+  - `EXTERNAL_SYMBOL_COUNT`: 参照のうち、外部リンケージで、参照先の定義がこのファイルにないものの異なる名前の数（外部ノード・`ambiguous`・他の解析したファイルの定義を含む。`call`・`address`・`data`のどれでも同じ名前は1つ）。
+  - `DATA_COUPLING`: `data`の参照の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数。
+  - `CONTROL_COUPLING`: `address`の参照の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数。
+  - `ambiguous`の参照はどのファイルにも結び付けないので、`DATA_COUPLING`・`CONTROL_COUPLING`には数えない（`EXTERNAL_SYMBOL_COUNT`には1つの名前として数える）。値は利用可能のまま、件数を証跡に残す。
+- 可用性: そのファイル・構成の`FUNCTION_COUNT`のEと同じ（ADR-041。`missing_build_profile`、`missing_header`等の理由も同じ）。参照の集合はそのファイルを読んだ翻訳単位で決まるので、他のファイルの完全性には依存させない（`FAN_OUT`と同じ考え方）。翻訳単位によって参照の集合が違えば（ヘッダー）`unknown/translation_unit_dependent`（ADR-024）。
+- 保存: 関数の呼び出しの辺（ADR-046）とは別に、ファイル・構成ごとの`address`と`data`の参照（名前、関数か変数か、使い方、参照先の種類`file`/`external`/`ambiguous`、参照先のファイル）をJSONとSQLiteに同じ形で持つ。`call`はADR-046の表から得られるので重ねて保存しない。スナップショットのスキーマ版とSQLiteの版を上げる。
+- カタログ: 3指標を`implemented`、scope `I`、entity `file`、構成必須true、集計はgraph-derived（カタログ§11）のまま。定義をこの決定の文にする。`lcm report`のディレクトリ・モジュール・リポジトリへの集計は、グループのグラフを作り直す仕組み（下の「含めないもの」）ができるまで`unsupported_aggregation`とし、`--group-by file`の行はファイルの値をそのまま出す。
+- この決定に含めないもの: `HEADER_COUPLING`、`MACRO_COUPLING`（次の決定）。グループのグラフの作り直しと`CIRCULAR_DEPENDENCY_COUNT`（ファイルの依存の辺＝`call`・`address`・`data`をモジュール・ディレクトリにまとめたグラフの循環。保存した辺から`lcm report`で作る。次の決定）。共有ライブラリのinterposition。
