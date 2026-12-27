@@ -116,6 +116,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
 
 fn snapshot() -> Snapshot {
     let function = FunctionSnapshot {
+        translation_units: Vec::new(),
         calls: Vec::new(),
         id: "f-id".into(),
         name: Some("f".into()),
@@ -325,7 +326,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -346,7 +347,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 14,
+            supported: 15,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -386,7 +387,8 @@ fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
     save_snapshot(&temp.0, &nameless).unwrap();
     temp.open()
         .execute_batch(
-            "ALTER TABLE metric_value DROP COLUMN record_definition_id;
+            "DROP TABLE translation_unit_value; DROP TABLE function_translation_unit;
+             ALTER TABLE metric_value DROP COLUMN record_definition_id;
              DROP TABLE record_definition;
              DROP TABLE symbol_reference; DROP TABLE function_call;
              ALTER TABLE function_record DROP COLUMN arm_names;
@@ -457,6 +459,7 @@ fn profile_records_and_function_origin_are_stored() {
         },
     ];
     a.functions.push(FunctionSnapshot {
+        translation_units: Vec::new(),
         calls: Vec::new(),
         id: "only".into(),
         name: Some("generated".into()),
@@ -589,7 +592,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 14);
+    assert_eq!(version, 15);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -669,10 +672,12 @@ fn a_version_9_file_keeps_its_repeated_ids() {
     save_snapshot(&temp.0, &snapshot()).unwrap();
     // Version 9 is version 10 without the two indexes (10 is 11 without `arm_names`,
     // 11 is 12 without the call table, 12 is 13 without the symbol references, 13 is 14
-    // without the records).
+    // without the records, 14 is 15 without the translation units).
     temp.open()
         .execute_batch(
             "DROP INDEX function_record_identity;
+             DROP TABLE translation_unit_value;
+             DROP TABLE function_translation_unit;
              DROP TABLE symbol_reference;
              DROP TABLE function_call;
              DROP INDEX macro_definition_identity;
@@ -1081,7 +1086,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 14
+            supported: 15
         })
     ));
     let version: i64 = temp

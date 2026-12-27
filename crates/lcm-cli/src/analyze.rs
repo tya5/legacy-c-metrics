@@ -9,8 +9,8 @@ use crate::source_cache::{CacheSettings, SourceCache, source_only};
 use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, Scope,
-    SourceRange, ToolInfo, UnavailableReason,
+    FunctionTranslationUnits, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
@@ -1423,6 +1423,7 @@ fn project_source_with(
             }
             let mut names = Vec::new();
             let mut function_linkage = Vec::with_capacity(runs.len());
+            let mut translation_units = Vec::new();
             for (run, preprocessed) in runs.iter().zip(&preprocessed) {
                 let effect = match &run.built {
                     Built::Missing => {
@@ -1435,10 +1436,23 @@ fn project_source_with(
                             names.push((run.id, name));
                         }
                         function_linkage.push(linkage_of(effect.internal_linkage));
+                        translation_units.extend(unit_compiled(
+                            run.id,
+                            &relative,
+                            &effect.effective,
+                        ));
                         Effect::Measured(effect.effective.clone())
                     }
                     Built::Header(header) => {
                         let function = &header.functions[index];
+                        translation_units.extend(header_compiled(
+                            run.id,
+                            &function.compiled,
+                            &function.effective,
+                            None,
+                            units,
+                            |value| effective_values(&id, run.id, value, Some(&s_measurement)),
+                        )?);
                         names.extend(function.names.iter().map(|name| (run.id, name.as_str())));
                         function_linkage.push(agreed_linkage(
                             &function.internal,
@@ -1470,7 +1484,7 @@ fn project_source_with(
                     Built::Unit { profile, .. } => {
                         headers::skipped(&profile.functions[index].effective)
                     }
-                    Built::Header(header) => !header.functions[index].compiled,
+                    Built::Header(header) => header.functions[index].compiled.is_empty(),
                 };
                 let reading = match preprocessed {
                     Err((availability, reason)) => Reading::unavailable(*availability, *reason),
@@ -1504,6 +1518,7 @@ fn project_source_with(
             };
             Ok(FunctionSnapshot {
                 calls: Vec::new(),
+                translation_units,
                 values,
                 id,
                 name: function.name,
@@ -1969,6 +1984,69 @@ fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String)
     }
 }
 
+/// ADR-058: the unit of a profile that is the function's own file, when it
+/// compiled the function.
+fn unit_compiled(
+    profile_id: &str,
+    relative: &str,
+    effective: &EffectiveMeasurement,
+) -> Option<FunctionTranslationUnits> {
+    (!headers::skipped(effective)).then(|| FunctionTranslationUnits {
+        build_profile_id: profile_id.to_owned(),
+        translation_units: vec![relative.to_owned()],
+        translation_unit_values: None,
+    })
+}
+
+/// ADR-058: the units of a profile that compiled a header's function (input
+/// ordinals in `compiled`), by path; where the units give it different values
+/// (`translation_unit_dependent`, decided as [`agreed`] decides it), each
+/// unit's own values.
+fn header_compiled(
+    profile_id: &str,
+    compiled: &[u32],
+    agreement: &Agreement<EffectiveMeasurement>,
+    withheld: Option<(usize, EffectiveUnavailableReason)>,
+    units: &[String],
+    values_of: impl Fn(Effect) -> Result<Vec<MetricValue>, AnalyzeError>,
+) -> Result<Option<FunctionTranslationUnits>, AnalyzeError> {
+    if compiled.is_empty() {
+        return Ok(None);
+    }
+    let mut paths: Vec<(&str, u32)> = compiled
+        .iter()
+        .map(|&unit| (units[unit as usize].as_str(), unit))
+        .collect();
+    paths.sort_unstable();
+    let translation_unit_values = match agreement.verdict(withheld) {
+        Verdict::Dependent(values) => Some(
+            paths
+                .iter()
+                .map(|&(path, unit)| {
+                    let (value, _) = values
+                        .iter()
+                        .find(|(_, given)| given.contains(&unit))
+                        .ok_or_else(|| {
+                            AnalyzeError::Analysis(format!(
+                                "{path} compiled a function but gave it no value"
+                            ))
+                        })?;
+                    Ok(TranslationUnitValues {
+                        translation_unit: path.to_owned(),
+                        values: values_of(Effect::Measured(value.clone()))?,
+                    })
+                })
+                .collect::<Result<Vec<_>, AnalyzeError>>()?,
+        ),
+        _ => None,
+    };
+    Ok(Some(FunctionTranslationUnits {
+        build_profile_id: profile_id.to_owned(),
+        translation_units: paths.iter().map(|(path, _)| (*path).to_owned()).collect(),
+        translation_unit_values,
+    }))
+}
+
 /// The twelve E values of one entity in one profile, and D when `s` is given
 /// (functions of the source). D needs both S and E (ADR-016): otherwise it is
 /// unavailable for the same reason as the operand that is.
@@ -2277,6 +2355,9 @@ fn effective_only_functions(
                 Ok((
                     FunctionSnapshot {
                         calls: Vec::new(),
+                        translation_units: unit_compiled(profile_id, relative, &function.effective)
+                            .into_iter()
+                            .collect(),
                         values: effective_values(
                             &id,
                             profile_id,
@@ -2313,6 +2394,16 @@ fn effective_only_functions(
                 };
                 let effect = agreed(&record.effective, withheld, dependent_diagnostics, at);
                 let linkage = agreed_linkage(&record.internal, dependent_diagnostics, at);
+                let translation_units = header_compiled(
+                    profile_id,
+                    &record.compiled,
+                    &record.effective,
+                    withheld,
+                    units,
+                    |value| effective_values(&id, profile_id, value, None),
+                )?
+                .into_iter()
+                .collect();
                 linkages.push(
                     runs.iter()
                         .map(|run| {
@@ -2327,6 +2418,7 @@ fn effective_only_functions(
                 Ok((
                     FunctionSnapshot {
                         calls: Vec::new(),
+                        translation_units,
                         values: effective_values(&id, profile_id, effect, None)?,
                         id,
                         name: Some(record.name.clone()),
@@ -2353,6 +2445,7 @@ fn effective_only_functions(
                 let mut values = Vec::new();
                 let mut names = Vec::new();
                 let mut function_linkage = Vec::with_capacity(runs.len());
+                let mut translation_units = Vec::new();
                 for run in runs {
                     let effect = match &run.built {
                         Built::Missing => {
@@ -2368,6 +2461,11 @@ fn effective_only_functions(
                                 Some(function) => {
                                     names.push((run.id, function.name.as_str()));
                                     function_linkage.push(linkage_of(function.internal_linkage));
+                                    translation_units.extend(unit_compiled(
+                                        run.id,
+                                        relative,
+                                        &function.effective,
+                                    ));
                                     function.effective.clone()
                                 }
                                 None => {
@@ -2399,6 +2497,14 @@ fn effective_only_functions(
                                     dependent_diagnostics,
                                     at,
                                 ));
+                                translation_units.extend(header_compiled(
+                                    run.id,
+                                    &record.compiled,
+                                    &record.effective,
+                                    header.withheld,
+                                    units,
+                                    |value| effective_values(&id, run.id, value, None),
+                                )?);
                                 agreed(
                                     &record.effective,
                                     header.withheld,
@@ -2429,6 +2535,7 @@ fn effective_only_functions(
                 Ok((
                     FunctionSnapshot {
                         calls: Vec::new(),
+                        translation_units,
                         values,
                         id,
                         name: Some(name.to_owned()),

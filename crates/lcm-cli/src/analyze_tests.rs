@@ -152,6 +152,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             profiles: vec![],
             values: vec![metric(EntityKind::File, path, Availability::Available)],
             functions: vec![FunctionSnapshot {
+                translation_units: Vec::new(),
                 calls: Vec::new(),
                 id: format!("{path}#f"),
                 name: Some("f".into()),

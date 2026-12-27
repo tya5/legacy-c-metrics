@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 20;
+    pub const SCHEMA_VERSION: u32 = 21;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -189,6 +189,29 @@ pub struct FunctionSnapshot {
     /// ADR-046: 構成ごとの、この関数からの呼び出しの辺。構成ID・呼び出し先の種類・
     /// 呼び出し先の順。
     pub calls: Vec<CallRecord>,
+    /// ADR-058: 構成ごとの、この関数をコンパイルした翻訳単位。関数をコンパイルした構成だけを、
+    /// 構成の順に持つ。
+    pub translation_units: Vec<FunctionTranslationUnits>,
+}
+
+/// ADR-058: 1つの構成で関数をコンパイルした翻訳単位（その関数のEが`not_applicable`
+/// でなかった翻訳単位）と、翻訳単位によって値が違う関数の翻訳単位ごとの値。
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct FunctionTranslationUnits {
+    pub build_profile_id: String,
+    /// 翻訳単位の主ファイルのルート相対パス（POSIX区切り）、昇順。
+    pub translation_units: Vec<String>,
+    /// 関数の値がこの構成で`unknown/translation_unit_dependent`のときだけ、
+    /// `translation_units`の順に、その翻訳単位で求めた関数のE・Dの値一式。ほかではnull
+    /// （どの翻訳単位から見ても関数の値と同じ）。
+    pub translation_unit_values: Option<Vec<TranslationUnitValues>>,
+}
+
+/// ADR-058: 1つの翻訳単位から見た関数の値。
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct TranslationUnitValues {
+    pub translation_unit: String,
+    pub values: Vec<MetricValue>,
 }
 
 /// ADR-046: 呼び出しグラフの辺一つ。同じ呼び出し元から同じ呼び出し先への呼び出しは、

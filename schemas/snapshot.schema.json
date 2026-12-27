@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 20
+      "const": 21
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -376,6 +376,13 @@
         "source_range": {
           "$ref": "#/$defs/SourceRange"
         },
+        "translation_units": {
+          "description": "ADR-058: 構成ごとの、この関数をコンパイルした翻訳単位。関数をコンパイルした構成だけを、\n構成の順に持つ。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FunctionTranslationUnits"
+          }
+        },
         "values": {
           "type": "array",
           "items": {
@@ -391,7 +398,39 @@
         "origin",
         "source_range",
         "values",
-        "calls"
+        "calls",
+        "translation_units"
+      ]
+    },
+    "FunctionTranslationUnits": {
+      "description": "ADR-058: 1つの構成で関数をコンパイルした翻訳単位（その関数のEが`not_applicable`\nでなかった翻訳単位）と、翻訳単位によって値が違う関数の翻訳単位ごとの値。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "translation_unit_values": {
+          "description": "関数の値がこの構成で`unknown/translation_unit_dependent`のときだけ、\n`translation_units`の順に、その翻訳単位で求めた関数のE・Dの値一式。ほかではnull\n（どの翻訳単位から見ても関数の値と同じ）。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/TranslationUnitValues"
+          }
+        },
+        "translation_units": {
+          "description": "翻訳単位の主ファイルのルート相対パス（POSIX区切り）、昇順。",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "translation_units",
+        "translation_unit_values"
       ]
     },
     "IncludeRecord": {
@@ -801,6 +840,25 @@
         "lcm_version",
         "engine_abi_version",
         "clang_version"
+      ]
+    },
+    "TranslationUnitValues": {
+      "description": "ADR-058: 1つの翻訳単位から見た関数の値。",
+      "type": "object",
+      "properties": {
+        "translation_unit": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricValue"
+          }
+        }
+      },
+      "required": [
+        "translation_unit",
+        "values"
       ]
     },
     "UnavailableReason": {

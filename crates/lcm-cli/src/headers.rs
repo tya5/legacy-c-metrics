@@ -124,8 +124,9 @@ pub(crate) struct FunctionUse {
     pub(crate) internal: Agreement<bool>,
     /// ADR-022: the distinct Clang names the units gave it.
     pub(crate) names: Vec<String>,
-    /// ADR-027: a unit had it in an arm it did not skip.
-    pub(crate) compiled: bool,
+    /// ADR-027, ADR-058: the units (input ordinals, in input order) that had
+    /// it in an arm they did not skip.
+    pub(crate) compiled: Vec<u32>,
     /// ADR-026: the distinct points per macro definition that the units with
     /// an E gave it.
     pub(crate) points: Vec<Vec<MacroPoints>>,
@@ -171,6 +172,8 @@ pub(crate) struct OnlyUse {
     pub(crate) internal: Agreement<bool>,
     pub(crate) names: Vec<String>,
     pub(crate) points: Vec<Vec<MacroPoints>>,
+    /// ADR-058: the units (input ordinals) that compiled it.
+    pub(crate) compiled: Vec<u32>,
 }
 
 /// What the translation units of one profile observed in one header.
@@ -289,7 +292,9 @@ impl Headers {
                 if let Some(name) = &effect.name {
                     remember(&mut function.names, name);
                 }
-                function.compiled |= !skipped(&effect.effective);
+                if !skipped(&effect.effective) {
+                    function.compiled.push(unit_number(unit.ordinal));
+                }
                 observe_points(
                     &mut function.points,
                     &effect.effective,
@@ -367,6 +372,7 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
                 internal: Agreement::default(),
                 names: Vec::new(),
                 points: Vec::new(),
+                compiled: Vec::new(),
             });
             records.last_mut().expect("pushed above")
         }
@@ -376,6 +382,9 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
         .internal
         .observe_linkage(unit.ordinal, &function.effective, function.internal_linkage);
     remember(&mut record.names, &function.name);
+    if !skipped(&function.effective) {
+        record.compiled.push(unit_number(unit.ordinal));
+    }
     observe_points(
         &mut record.points,
         &function.effective,

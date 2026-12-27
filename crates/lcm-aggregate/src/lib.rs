@@ -182,6 +182,9 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
     if spec.catalog_status != CatalogStatus::Implemented {
         return Err(unsupported("it is not implemented".into()));
     }
+    if level == GroupLevel::TranslationUnit {
+        return translation_unit_plan(metric_id, spec, requested, unsupported);
+    }
     let source = if MACRO_ONLY.contains(&metric_id) {
         Source::Macros
     } else if RECORD_ONLY.contains(&metric_id) {
@@ -272,6 +275,46 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
     }
 }
 
+/// ADR-058: a translation-unit group holds the function values of scope E and
+/// D as the unit sees them. Values of files, macro definitions and records, and
+/// S, P and I metrics, have no such form yet. `PP_ACTIVE_BRANCH_COUNT` of a
+/// header function counts the arms any unit selected, not the unit's own.
+fn translation_unit_plan(
+    metric_id: &str,
+    spec: &lcm_core::MetricSpec,
+    requested: &[Stat],
+    unsupported: impl Fn(String) -> Error,
+) -> Result<Plan, Error> {
+    let of_functions = spec
+        .entity_kinds
+        .as_ref()
+        .is_some_and(|kinds| kinds.contains(&EntityKind::Function));
+    let effective = spec
+        .scopes
+        .iter()
+        .any(|scope| matches!(scope, Scope::E | Scope::D));
+    if !of_functions || !effective || metric_id == "PP_ACTIVE_BRANCH_COUNT" {
+        return Err(unsupported(
+            "a translation unit group holds only the E and D values of functions".into(),
+        ));
+    }
+    let stats = match spec.aggregation_class {
+        AggregationClass::UniqueSourceAdditive => vec![Stat::Sum],
+        AggregationClass::FunctionDistribution => DISTRIBUTION
+            .iter()
+            .copied()
+            .filter(|stat| requested.contains(stat))
+            .collect(),
+        AggregationClass::Ratio if RATIO_WITH_COUNTS.contains(&metric_id) => vec![Stat::Ratio],
+        class => return Err(unsupported(format!("aggregation class {class:?}"))),
+    };
+    Ok(Plan {
+        source: metric_id.to_owned(),
+        entities: Source::Functions,
+        stats,
+    })
+}
+
 impl Plan {
     fn track(&self) -> Track {
         Track {
@@ -293,6 +336,8 @@ struct Track {
 /// Where a value lies in its file.
 struct Feed<'a> {
     value: &'a MetricValue,
+    /// ADR-058: the translation unit (its main file) that sees this value.
+    unit: Option<&'a str>,
     /// The function (ordinal in the file, id, name) of a function value.
     function: Option<(usize, &'a str, Option<&'a str>)>,
     /// The macro definition (ordinal in the file, id, name) of a macro value.
@@ -312,6 +357,8 @@ enum Key {
     Function(String, usize),
     Macro(String, usize),
     Record(String, usize),
+    /// By the unit's main file (ADR-058).
+    TranslationUnit(String),
 }
 
 /// The running statistics of one (metric, group, scope, profile) cell: what the
@@ -473,6 +520,18 @@ impl Aggregator {
             .metrics
             .iter()
             .map(|metric_id| {
+                // ADR-058: without a build profile there is no translation unit.
+                if request.level == GroupLevel::TranslationUnit && profiles.is_empty() {
+                    catalog()
+                        .metrics
+                        .iter()
+                        .find(|metric| &metric.id == metric_id)
+                        .ok_or_else(|| Error::UnknownMetric(metric_id.clone()))?;
+                    return Err(Error::Unsupported {
+                        metric_id: metric_id.clone(),
+                        reason: "the snapshot has no build profile, so no translation unit".into(),
+                    });
+                }
                 Ok(Self {
                     level: request.level,
                     worst_profile: request.worst_profile,
@@ -579,6 +638,7 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
                 if value.metric_id == plan.source && value.entity_kind == EntityKind::Function {
                     feeds.push(Feed {
                         value,
+                        unit: None,
                         function: Some((ordinal, function.id.as_str(), function.name.as_deref())),
                         definition: None,
                         record: None,
@@ -593,6 +653,7 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
                 if value.metric_id == plan.source && value.entity_kind == EntityKind::Macro {
                     feeds.push(Feed {
                         value,
+                        unit: None,
                         function: None,
                         definition: Some((
                             ordinal,
@@ -611,6 +672,7 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
                 if value.metric_id == plan.source && value.entity_kind == EntityKind::Record {
                     feeds.push(Feed {
                         value,
+                        unit: None,
                         function: None,
                         definition: None,
                         record: Some((ordinal, record.id.as_str(), record.name.as_deref())),
@@ -621,6 +683,7 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
     };
     let mut feeds = Vec::new();
     match level {
+        GroupLevel::TranslationUnit => translation_unit_feeds(file, plan, &mut feeds),
         GroupLevel::Function => functions(&mut feeds),
         GroupLevel::Macro => macros(&mut feeds),
         GroupLevel::Record => records(&mut feeds),
@@ -635,6 +698,7 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
                         if value.metric_id == plan.source {
                             feeds.push(Feed {
                                 value,
+                                unit: None,
                                 function: None,
                                 definition: None,
                                 record: None,
@@ -649,6 +713,49 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
         }
     }
     feeds
+}
+
+/// ADR-058: each function value of a profile once for every unit that compiled
+/// the function in that profile: the unit's own value where the units give
+/// different values, otherwise the function's. A function no unit compiled is
+/// in no group.
+fn translation_unit_feeds<'a>(file: &'a FileSnapshot, plan: &Plan, feeds: &mut Vec<Feed<'a>>) {
+    for function in &file.functions {
+        for value in &function.values {
+            if value.metric_id != plan.source || value.entity_kind != EntityKind::Function {
+                continue;
+            }
+            let Some(profile) = &value.build_profile_id else {
+                continue;
+            };
+            let Some(compiled) = function
+                .translation_units
+                .iter()
+                .find(|units| &units.build_profile_id == profile)
+            else {
+                continue;
+            };
+            for (position, unit) in compiled.translation_units.iter().enumerate() {
+                let seen = compiled
+                    .translation_unit_values
+                    .as_ref()
+                    .and_then(|values| values.get(position))
+                    .and_then(|own| {
+                        own.values.iter().find(|own| {
+                            own.metric_id == value.metric_id && own.scope == value.scope
+                        })
+                    })
+                    .unwrap_or(value);
+                feeds.push(Feed {
+                    value: seen,
+                    unit: Some(unit),
+                    function: None,
+                    definition: None,
+                    record: None,
+                });
+            }
+        }
+    }
 }
 
 /// A group of a level, with the function or macro definition it stands for.
@@ -729,6 +836,10 @@ fn keys(
             directories
         }
         GroupLevel::Repository => vec![(Key::Repository, None, None, None)],
+        GroupLevel::TranslationUnit => feed
+            .unit
+            .map(|unit| vec![(Key::TranslationUnit(unit.to_owned()), None, None, None)])
+            .unwrap_or_default(),
     }
 }
 
@@ -749,7 +860,8 @@ fn row(
             | Key::File(path)
             | Key::Function(path, _)
             | Key::Macro(path, _)
-            | Key::Record(path, _) => Some(path.clone()),
+            | Key::Record(path, _)
+            | Key::TranslationUnit(path) => Some(path.clone()),
         },
         module: match key {
             Key::Module(module) => Some(module.clone()),

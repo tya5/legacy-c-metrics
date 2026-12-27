@@ -127,7 +127,7 @@
           ]
         },
         "path": {
-          "description": "ファイル・ディレクトリのルート相対パス（POSIX）。ルートのディレクトリは`.`。\n関数ではその関数のあるファイル。repositoryではnull。",
+          "description": "ファイル・ディレクトリのルート相対パス（POSIX）。ルートのディレクトリは`.`。\n関数ではその関数のあるファイル、翻訳単位では主ファイル。repositoryではnull。",
           "type": [
             "string",
             "null"
@@ -193,6 +193,11 @@
           "description": "ADR-040: `lcm.toml`の`[[modules]]`で分けたファイルの集まり。",
           "type": "string",
           "const": "module"
+        },
+        {
+          "description": "ADR-058: 構成ごとの翻訳単位一つ（`path`は主ファイル）。その翻訳単位がコンパイルした\n関数の、その翻訳単位から見た値。",
+          "type": "string",
+          "const": "translation_unit"
         }
       ]
     },

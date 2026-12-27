@@ -424,6 +424,7 @@ fn level(group_by: &str) -> Result<GroupLevel, Failure> {
         "directory" => Ok(GroupLevel::Directory),
         "repository" => Ok(GroupLevel::Repository),
         "module" => Ok(GroupLevel::Module),
+        "translation-unit" => Ok(GroupLevel::TranslationUnit),
         other => Err(invalid("group-by", other)),
     }
 }

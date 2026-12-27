@@ -9,15 +9,16 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::{
     CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
-    FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
-    Snapshot, SourceRange, SymbolReferenceRecord, ToolInfo,
+    FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, MacroSnapshot, MetricValue,
+    ProfileSnapshot, RecordSnapshot, Snapshot, SourceRange, SymbolReferenceRecord, ToolInfo,
+    TranslationUnitValues,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 14;
+const SCHEMA_VERSION: u32 = 15;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -201,6 +202,7 @@ impl SnapshotWriter {
                 &function.values,
             )?;
             insert_calls(connection, function_id, &function.calls)?;
+            insert_translation_units(connection, function_id, &function.translation_units)?;
         }
         for (position, definition) in file.macros.iter().enumerate() {
             let range = definition.source_range;
@@ -506,6 +508,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 14 {
         migrate_to_14(connection)?;
+    }
+    if found < 15 {
+        migrate_to_15(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -885,6 +890,36 @@ fn migrate_to_14(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-058 版15: 構成ごとに関数をコンパイルした翻訳単位と、翻訳単位によって値が違う
+/// 関数の翻訳単位ごとの値。
+fn migrate_to_15(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE function_translation_unit (
+            id INTEGER PRIMARY KEY,
+            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+            build_profile_id TEXT NOT NULL,
+            translation_unit TEXT NOT NULL,
+            UNIQUE (function_record_id, build_profile_id, translation_unit)
+        );
+        CREATE TABLE translation_unit_value (
+            function_translation_unit_id INTEGER NOT NULL
+                REFERENCES function_translation_unit(id),
+            metric_id TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            value,
+            numerator NUMERIC,
+            denominator NUMERIC,
+            formula_version TEXT NOT NULL,
+            availability TEXT NOT NULL,
+            unavailable_reason TEXT
+        );
+        PRAGMA user_version = 15;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -942,6 +977,61 @@ fn insert_symbol_references(
                 tag(&reference.target_kind),
                 reference.target,
             ])?;
+    }
+    Ok(())
+}
+
+fn insert_translation_units(
+    connection: &Connection,
+    function_id: i64,
+    compiled: &[FunctionTranslationUnits],
+) -> Result<(), Error> {
+    for profile in compiled {
+        if let Some(values) = &profile.translation_unit_values
+            && values.len() != profile.translation_units.len()
+        {
+            return Err(Error::Corrupt(
+                "the values of a function do not match its translation units".into(),
+            ));
+        }
+        for (position, unit) in profile.translation_units.iter().enumerate() {
+            connection
+                .prepare_cached(
+                    "INSERT INTO function_translation_unit (function_record_id, \
+                     build_profile_id, translation_unit) VALUES (?1, ?2, ?3)",
+                )?
+                .execute(params![function_id, profile.build_profile_id, unit])?;
+            let unit_id = connection.last_insert_rowid();
+            let Some(values) = &profile.translation_unit_values else {
+                continue;
+            };
+            let own = &values[position];
+            if own.translation_unit != *unit {
+                return Err(Error::Corrupt(
+                    "the values of a function do not match its translation units".into(),
+                ));
+            }
+            for value in &own.values {
+                connection
+                    .prepare_cached(
+                        "INSERT INTO translation_unit_value (function_translation_unit_id, \
+                         metric_id, scope, value, numerator, denominator, formula_version, \
+                         availability, unavailable_reason) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    )?
+                    .execute(params![
+                        unit_id,
+                        value.metric_id,
+                        tag(&value.scope),
+                        value.value.as_ref().map(number),
+                        value.numerator,
+                        value.denominator,
+                        value.formula_version,
+                        tag(&value.availability),
+                        value.unavailable_reason.as_ref().map(tag),
+                    ])?;
+            }
+        }
     }
     Ok(())
 }
@@ -1281,7 +1371,70 @@ impl StoredSnapshot {
                 },
                 values: Vec::new(),
                 calls: Vec::new(),
+                translation_units: Vec::new(),
             });
+        }
+        // ADR-058: the units per profile in the order they were written (the
+        // profiles' order, each unit list ascending), and the values of a unit.
+        let mut units = HashMap::new();
+        let mut select = connection.prepare_cached(
+            "SELECT u.id, u.function_record_id, u.build_profile_id, u.translation_unit \
+             FROM function_translation_unit AS u JOIN function_record AS r \
+             ON r.id = u.function_record_id WHERE r.source_file_id = ?1 ORDER BY u.id",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let index = *function_rows.get(&row.get::<_, i64>(1)?).ok_or_else(|| {
+                Error::Corrupt(format!(
+                    "a translation unit of {path} names an unknown function"
+                ))
+            })?;
+            let profile: String = row.get(2)?;
+            let compiled = &mut functions[index].translation_units;
+            if compiled
+                .last()
+                .is_none_or(|last| last.build_profile_id != profile)
+            {
+                compiled.push(FunctionTranslationUnits {
+                    build_profile_id: profile,
+                    translation_units: Vec::new(),
+                    translation_unit_values: None,
+                });
+            }
+            let last = compiled.len() - 1;
+            let position = compiled[last].translation_units.len();
+            compiled[last].translation_units.push(row.get(3)?);
+            units.insert(row.get::<_, i64>(0)?, (index, last, position));
+        }
+        let mut select = connection.prepare_cached(
+            "SELECT v.function_translation_unit_id, 'function', r.function_id, \
+             u.build_profile_id, v.metric_id, v.scope, v.value, v.numerator, v.denominator, \
+             v.formula_version, v.availability, v.unavailable_reason \
+             FROM translation_unit_value AS v \
+             JOIN function_translation_unit AS u ON u.id = v.function_translation_unit_id \
+             JOIN function_record AS r ON r.id = u.function_record_id \
+             WHERE r.source_file_id = ?1 ORDER BY v.rowid",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let &(index, profile, position) =
+                units.get(&row.get::<_, i64>(0)?).ok_or_else(|| {
+                    Error::Corrupt(format!(
+                        "a value of {path} names an unknown translation unit"
+                    ))
+                })?;
+            let compiled = &mut functions[index].translation_units[profile];
+            let own = compiled.translation_unit_values.get_or_insert_with(|| {
+                compiled
+                    .translation_units
+                    .iter()
+                    .map(|unit| TranslationUnitValues {
+                        translation_unit: unit.clone(),
+                        values: Vec::new(),
+                    })
+                    .collect()
+            });
+            own[position].values.push(metric_value_of(row)?);
         }
         let mut select = connection.prepare_cached(
             "SELECT c.function_record_id, c.build_profile_id, c.target_kind, c.target, c.count \

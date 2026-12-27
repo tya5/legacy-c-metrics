@@ -30,6 +30,9 @@ pub enum GroupLevel {
     Record,
     /// ADR-040: `lcm.toml`の`[[modules]]`で分けたファイルの集まり。
     Module,
+    /// ADR-058: 構成ごとの翻訳単位一つ（`path`は主ファイル）。その翻訳単位がコンパイルした
+    /// 関数の、その翻訳単位から見た値。
+    TranslationUnit,
 }
 
 /// 1つのグループ・metric・scope・ビルド構成の集計値。
@@ -51,7 +54,7 @@ pub struct ReportRow {
 pub struct Group {
     pub entity: GroupLevel,
     /// ファイル・ディレクトリのルート相対パス（POSIX）。ルートのディレクトリは`.`。
-    /// 関数ではその関数のあるファイル。repositoryではnull。
+    /// 関数ではその関数のあるファイル、翻訳単位では主ファイル。repositoryではnull。
     pub path: Option<String>,
     /// モジュールグループのモジュールID（`[[modules]]`の`id`、ADR-040）。ほかのグループでは出さない。
     #[serde(skip_serializing_if = "Option::is_none")]

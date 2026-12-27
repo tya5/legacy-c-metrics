@@ -82,8 +82,10 @@ lcm catalog
 ```
 
 `lcm report` aggregates a stored snapshot (it does not analyze again). `--group-by` is one
-of `function`, `macro`, `file`, `directory`, `module` or `repository`; `--metric` names
-the metric IDs:
+of `function`, `macro`, `record`, `file`, `directory`, `module`, `repository` or
+`translation-unit` (one group per translation unit and build profile: the E and D values
+of the functions it compiled, a header's function as that unit sees it; only with a
+snapshot analyzed with `--compile-commands`); `--metric` names the metric IDs:
 
 ```sh
 lcm report --db lcm.sqlite --snapshot 2 --group-by file --metric S_COMPLEXITY,S_TOTAL
