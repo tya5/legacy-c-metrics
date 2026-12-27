@@ -1183,10 +1183,10 @@ int f(int a, int b) {
 
 - `D_MACRO_SHARE`（D、構成ごと）: 分子は同じエンティティ・構成の`E_MACRO_BODY`、分母は`E_COMPLEXITY`。
 - `D_CONDITION_SHARE`（D、構成ごと）: 分子は同じエンティティ・構成の`E_CONDITIONAL_ACTIVE_COUNT`、分母は`E_COMPLEXITY`。
-- エンティティは、分子と分母の両方が値を持つもの（関数とファイル）。
+- エンティティは、分子と分母の両方が値を持つもの（関数だけ。`E_COMPLEXITY`・`E_MACRO_BODY`・`E_CONDITIONAL_ACTIVE_COUNT`は関数にしか値がない）。ファイル・ディレクトリ・リポジトリの割合は`lcm report`が関数の分子・分母の和から再計算する（ADR-040）。ファイルの値を別に作ると同じ量を求める道が二つになるので作らない（2026-12-27、C29のレビューで訂正。最初の文は「関数とファイル」だった）。
 - 可用性: 分子と分母がどちらも`available`のときだけ値を出す。どちらかが利用不可なら同じ可用性（分母、分子の順に最初に利用不可のものの理由）。分母が0なら`not_applicable`（数値null）。
 - 比率の指標として分子と分母を保存し、集計は`sum(分子) / sum(分母)`で再計算する（ADR-040）。二つの比率は起源の内訳が重なる（マクロの本体から来た点が条件アームの中にもある）ので、足し合わせない。
-- カタログ: `D_MACRO_SHARE`のscopeは`D`、`D_CONDITION_SHARE`のscopeは`D`（カタログの`M`・`P`は分子の面で、値の面ではないので外す）。entityは`function`と`file`、構成必須true、集計はratios。定義をこの決定の文にする。
+- カタログ: `D_MACRO_SHARE`のscopeは`D`、`D_CONDITION_SHARE`のscopeは`D`（カタログの`M`・`P`は分子の面で、値の面ではないので外す）。entityは`function`、構成必須true、集計はratios。定義をこの決定の文にする。
 - この決定に含めないもの: マクロ定義ごとの割合、構成をまたぐ割合。
 
 ## ADR-054: struct/unionの定義エンティティと、展開前の形の指標（Issue #10の最初の形、P2）
