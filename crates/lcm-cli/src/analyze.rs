@@ -581,10 +581,10 @@ enum Built<'a> {
     /// The file is an analyzed translation unit of the profile.
     Unit {
         entry: &'a Entry,
-        profile: ProfileResult,
+        profile: Box<ProfileResult>,
     },
     /// Analyzed translation units of the profile read the file.
-    Header(HeaderProfile),
+    Header(Box<HeaderProfile>),
 }
 
 /// One profile's outcome for one file.
@@ -1091,8 +1091,11 @@ impl<'a> Analyzer<'a> {
             .map(|((profile, unit), header)| ProfileRun {
                 id: &profile.id,
                 built: match (unit, header) {
-                    (Some((entry, profile)), _) => Built::Unit { entry, profile },
-                    (None, Some(header)) => Built::Header(header),
+                    (Some((entry, profile)), _) => Built::Unit {
+                        entry,
+                        profile: Box::new(profile),
+                    },
+                    (None, Some(header)) => Built::Header(Box::new(header)),
                     (None, None) => Built::Missing,
                 },
             })

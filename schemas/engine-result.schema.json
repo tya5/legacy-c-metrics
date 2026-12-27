@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 36
+      "const": 37
     },
     "values": {
       "type": "array",
@@ -666,6 +666,22 @@
         "measurement"
       ]
     },
+    "EnvironmentValue": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ]
+    },
     "FunctionCalls": {
       "description": "ADR-046: the evaluated calls of one compiled function.",
       "type": "object",
@@ -1061,6 +1077,108 @@
         }
       ]
     },
+    "Probe": {
+      "description": "ADR-056: one path the engine asked about and the answer.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/ProbeAnswer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "answer"
+      ]
+    },
+    "ProbeAnswer": {
+      "oneOf": [
+        {
+          "description": "A file; `sha256:<hex>` of its bytes (of the main file: the bytes the\nengine parsed).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "file"
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sha256"
+          ]
+        },
+        {
+          "description": "No such path.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "directory"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Asked for its real path: the resolved path, relative to the root\nbelow it, otherwise absolute.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "real_path"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        },
+        {
+          "description": "Asked to list the directory: `sha256:<hex>` of its entries' names,\nsorted bytewise, each followed by a NUL byte.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listing"
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sha256"
+          ]
+        }
+      ]
+    },
     "ProfileDependency": {
       "type": "object",
       "properties": {
@@ -1192,6 +1310,10 @@
             }
           ]
         },
+        "read_record": {
+          "description": "ADR-056: what the result depends on besides the compile command.",
+          "$ref": "#/$defs/ReadRecord"
+        },
         "selected_arms": {
           "description": "ADR-027: the conditional arms of the file (in source order) the unit\nselected in some inclusion; `None` when an error withheld E.",
           "type": [
@@ -1254,7 +1376,8 @@
         "dependencies",
         "headers",
         "functions",
-        "effective_only"
+        "effective_only",
+        "read_record"
       ]
     },
     "ProfileStatus": {
@@ -1281,6 +1404,44 @@
       "required": [
         "numerator",
         "denominator"
+      ]
+    },
+    "ReadRecord": {
+      "description": "ADR-056: every file-system question the engine asked for the\ntranslation unit (the driver's included, the embedded builtin headers\nnot), and the other inputs its result can depend on.",
+      "type": "object",
+      "properties": {
+        "absolute_path": {
+          "description": "`__FILE__` or `__BASE_FILE__` was expanded: the result can depend on\nthe absolute paths of the root and the compile directory.",
+          "type": "boolean"
+        },
+        "environment": {
+          "description": "The set variables of Clang's driver that can change preprocessing,\nsorted by name.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnvironmentValue"
+          }
+        },
+        "probes": {
+          "description": "The questions and their answers, sorted and distinct. A path below the\nroot is relative to it, any other absolute; native separators.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Probe"
+          }
+        },
+        "uncacheable": {
+          "description": "Why the result can depend on inputs no answer covers, sorted; empty\nwhen the result can be cached.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uncacheable"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "probes",
+        "environment",
+        "uncacheable",
+        "absolute_path"
       ]
     },
     "Scope": {
@@ -1453,6 +1614,25 @@
         "translation_unit_dependent",
         "ambiguous_call_target",
         "incomplete_call_graph"
+      ]
+    },
+    "Uncacheable": {
+      "oneOf": [
+        {
+          "description": "`__DATE__` was expanded.",
+          "type": "string",
+          "const": "date"
+        },
+        {
+          "description": "`__TIME__` was expanded.",
+          "type": "string",
+          "const": "time"
+        },
+        {
+          "description": "`__TIMESTAMP__` was expanded (the modification time of the file it is\nwritten in).",
+          "type": "string",
+          "const": "timestamp"
+        }
       ]
     },
     "VariableDefinition": {

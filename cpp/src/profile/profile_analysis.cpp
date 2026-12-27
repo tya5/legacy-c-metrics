@@ -1163,8 +1163,11 @@ bool ProfileAnalysis::complete() const {
                       [](const auto &d) { return d.error; });
 }
 
-ProfileAnalysis analyzeProfile(const ProfileInput &input,
-                               const IndexedMain &main) {
+namespace {
+
+ProfileAnalysis analyzeTranslationUnit(
+    const ProfileInput &input, const IndexedMain &main,
+    const llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> &fs) {
   ProfileAnalysis result;
   llvm::sys::fs::UniqueID root;
   if (llvm::sys::fs::getUniqueID(input.root, root))
@@ -1183,7 +1186,6 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     }
     return std::move(result);
   };
-  auto fs = analysisFileSystem();
   if (fs->setCurrentWorkingDirectory(input.directory))
     throw std::runtime_error("cannot enter the compile directory");
   std::vector<std::string> rejections;
@@ -1228,6 +1230,7 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
                                          pp.getLangOpts());
   Conditionals conditionals;
   pp.addPPCallbacks(std::make_unique<ConditionalCallbacks>(sm, conditionals));
+  pp.addPPCallbacks(readRecordCallbacks(result.read));
   Inclusions inclusions;
   std::vector<IncludeEvent> includeEvents;
   pp.addPPCallbacks(
@@ -1388,6 +1391,17 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
   for (std::size_t file = 1; file < references.size(); ++file)
     result.headers[file - 1].effects.references.emplace(
         references[file].begin(), references[file].end());
+  return result;
+}
+
+} // namespace
+
+ProfileAnalysis analyzeProfile(const ProfileInput &input,
+                               const IndexedMain &main) {
+  const auto fs =
+      llvm::makeIntrusiveRefCnt<RecordingFileSystem>(analysisFileSystem());
+  auto result = analyzeTranslationUnit(input, main, fs);
+  fs->complete(result.read, input.root, input.path, main.bytes());
   return result;
 }
 

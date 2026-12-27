@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 36;
+constexpr int64_t kResultVersion = 37;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -480,6 +480,63 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
   j.attributeEnd();
 }
 
+// ADR-056: the unit's file-system questions and what else its result
+// depends on.
+void readRecord(OStream &j, const lcm::ReadRecord &record) {
+  j.attributeObject("read_record", [&] {
+    j.attribute("absolute_path", record.absolutePath);
+    j.attributeArray("environment", [&] {
+      for (const auto &variable : record.environment)
+        j.object([&] {
+          j.attribute("name", variable.name);
+          j.attribute("value", variable.value);
+        });
+    });
+    j.attributeArray("probes", [&] {
+      for (const auto &probe : record.probes)
+        j.object([&] {
+          j.attributeObject("answer", [&] {
+            switch (probe.answer) {
+            case lcm::ProbeAnswer::File:
+              j.attribute("kind", "file");
+              j.attribute("sha256", "sha256:" + probe.value);
+              break;
+            case lcm::ProbeAnswer::Missing:
+              j.attribute("kind", "missing");
+              break;
+            case lcm::ProbeAnswer::Directory:
+              j.attribute("kind", "directory");
+              break;
+            case lcm::ProbeAnswer::RealPath:
+              j.attribute("kind", "real_path");
+              j.attribute("path", probe.value);
+              break;
+            case lcm::ProbeAnswer::Listing:
+              j.attribute("kind", "listing");
+              j.attribute("sha256", "sha256:" + probe.value);
+              break;
+            }
+          });
+          j.attribute("path", probe.path);
+        });
+    });
+    j.attributeArray("uncacheable", [&] {
+      for (const auto reason : record.uncacheable)
+        switch (reason) {
+        case lcm::Uncacheable::Date:
+          j.value("date");
+          break;
+        case lcm::Uncacheable::Time:
+          j.value("time");
+          break;
+        case lcm::Uncacheable::Timestamp:
+          j.value("timestamp");
+          break;
+        }
+    });
+  });
+}
+
 void profileRecord(OStream &j, const lcm::ProfileAnalysis &analysis) {
   j.object([&] {
     effectRecord(
@@ -521,6 +578,7 @@ void profileRecord(OStream &j, const lcm::ProfileAnalysis &analysis) {
               });
           });
         });
+    readRecord(j, analysis.read);
     effectRecordTail(j, analysis, [&] {
       j.attribute("status", analysis.complete() ? "complete" : "partial");
     });

@@ -1,6 +1,7 @@
 #ifndef LCM_PROFILE_PROFILE_ANALYSIS_H
 #define LCM_PROFILE_PROFILE_ANALYSIS_H
 
+#include "profile/read_record.h"
 #include "source_index/source_index.h"
 
 #include <cstdint>
@@ -307,13 +308,15 @@ struct ProfileAnalysis : FileEffects {
   std::vector<ProfileDiagnostic> diagnostics;
   std::vector<ProfileDependency> dependencies; // Sorted by path.
   std::vector<HeaderAnalysis> headers;         // Sorted by path.
+  ReadRecord read;                             // ADR-056.
 
   bool complete() const;
 };
 
 // Analyse `main` (the bytes already read from input.path for S/P) under the
 // compile command with Clang reading headers from the real filesystem. Each
-// header's S index is computed from the bytes Clang read.
+// header's S index is computed from the bytes Clang read. The result records
+// every file-system question the engine asked (ADR-056).
 ProfileAnalysis analyzeProfile(const ProfileInput &input,
                                const IndexedMain &main);
 

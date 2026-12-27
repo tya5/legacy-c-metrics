@@ -62,6 +62,7 @@ add_library(lcm_engine STATIC
   src/profile/compile_invocation.cpp
   src/profile/include_guard.cpp
   src/profile/profile_analysis.cpp
+  src/profile/read_record.cpp
   src/effective_ast/evidence.cpp
   src/effective_ast/cognitive.cpp
   src/effective_ast/statements.cpp
