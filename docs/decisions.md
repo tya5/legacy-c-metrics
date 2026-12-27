@@ -1149,3 +1149,13 @@ int f(int a, int b) {
 - コマンドの例は、言語を`sh`としたコードブロックに1行1コマンドで書き、機械で取り出せる形にする。
 - 検証（CI、3 OS）: Skillのコードブロックを取り出し、(a) 各`lcm`のサブコマンドと各オプションが、そのサブコマンドの`--help`に現れることを確かめる（食い違えば失敗）。(b) 例を小さなfixtureのディレクトリで実行し、終了コードと、JSONの出力ならFR-036の封筒の形とコマンドのスキーマ（`schemas/`）を確かめる。fixtureに依らない部分は、Skillの例の中で決まった名前（`build/compile_commands.json`、`lcm.sqlite`、`lcm.toml`）を使い、fixtureがそれを用意する。
 - この決定に含めないもの: 差分入力（patch・PR）の手順（その決定の後に足す）、MCPサーバー、助言の自動生成（エージェントが判断する）、英語以外の版の同期（Skillは英語で書く）。
+
+## ADR-051: 公開APIの数と`static`関数の比率（`PUBLIC_API_COUNT`、`STATIC_FUNCTION_RATIO`、P2）
+
+### 決定（2026-12-27。ロードマップP2の結合系の指標のうち、リンケージだけで決まる2つ。リンケージはマクロで隠れる（`#define PRIVATE static`など）ので、展開後のClangの判定で数える）
+
+- `PUBLIC_API_COUNT`（I、ファイル、構成ごと）: そのファイルに書かれた定義のうち、その構成でClangが外部リンケージとする関数の定義（解析した関数のレコード）と、ファイルスコープの変数の定義（`extern`だけの宣言と仮定義でない宣言は数えない。仮定義はその翻訳単位の定義として1つ）の数。同じ定義をヘッダーとして複数の翻訳単位が読む場合は、ADR-024のまとめ方で1つと数える。
+- `STATIC_FUNCTION_RATIO`（I、ファイル、構成ごと）: 分子はそのファイルの関数の定義のうち、その構成でClangが内部リンケージとするもの（`static`。`static inline`を含む）の数、分母はそのファイルの関数の定義の数（`FUNCTION_COUNT`のEで数えるものと同じ集合）。比率の指標として分子と分母を保存し、集計は`sum(分子) / sum(分母)`で再計算する（ADR-040）。分母が0なら`not_applicable`。
+- 可用性: 同じファイル・構成の`FUNCTION_COUNT`（E、ADR-041）と同じ。その構成でそのファイルを読む翻訳単位がなければ`not_applicable`。
+- カタログ: どちらもscopeは`I`、entityは`file`、構成必須true。定義をこの決定の文にする。集計は`PUBLIC_API_COUNT`がunique-source additive、`STATIC_FUNCTION_RATIO`がratios。
+- この決定に含めないもの: 型・列挙子・マクロの公開数、ヘッダーで宣言だけされた関数の数、`EXTERNAL_SYMBOL_COUNT`と各`*_COUPLING`。
