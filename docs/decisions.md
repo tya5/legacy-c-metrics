@@ -1314,3 +1314,19 @@ int f(int a, int b) {
   - スナップショットでは、関数の`translation_units`に、コンパイルした構成ごとの（構成、翻訳単位の昇順の配列、違うときだけ翻訳単位ごとの値）を構成の順に並べる。SQLiteは、関数・構成・翻訳単位の表と、その行ごとの値の表（列は`metric_value`と同じ）の2つ。
   - グループの行の`entity`は`translation_unit`、`path`は主ファイルのパス。構成のない値（Sの値など）は入れない。
 - この決定に含めないもの: 翻訳単位から見たファイル・マクロ定義の値、`lcm compare`・`lcm gate`での翻訳単位の値の扱い、ヘッダーの`static`関数の翻訳単位ごとの別エンティティ化。
+
+## ADR-059: struct/unionの構成ごとの形の指標（E、ADR-054の次）
+
+### 決定（2026-12-27。ADR-008のEの部分。型依存グラフとlayoutは次の決定）
+
+- 対象: `record`エンティティ（ADR-054）のうち、その構成でClangが定義として読んだもの。ClangのRecordDeclの定義を、キーワードのspelling位置（ファイル、行、列）でエンティティに対応させる。マクロの置換リストの中に書かれた定義は、展開前のエンティティがないので対応させず、値を出さない。
+- 可用性（構成ごと）: 定義のファイルをその構成のどの翻訳単位も読まなければ`not_available/missing_build_profile`。読んだ全翻訳単位で定義が除外されたアームにあれば`not_applicable`。読んだ翻訳単位のどれかでプリプロセスが完了しなければ、翻訳単位の順で最初の理由（ADR-024と同じ）。翻訳単位によって値が違えば`unknown/translation_unit_dependent`。
+- 指標（`scope`は`E`、構成ごと）:
+  - `TYPE_MEMBER_COUNT`（record）: 定義のFieldDeclの数。匿名の入れ子（Clangの暗黙のfield）は1、名前のないビットフィールドは数えない（Sと同じ規則）。
+  - `TYPE_POINTER_INDIRECTION_MAX`（record）: memberの型（typedefをたどった正準型）を、外側からポインタと配列をたどったときのポインタの段数の最大（配列は透過、関数型で止める。`int **(*q)[2]`は3、関数ポインタは1）。memberがなければ0。
+  - `TYPE_ARRAY_DIMENSION_MAX`（record）: memberの正準型の外側から続く配列の段数の最大（ポインタで止める。`int a[2][3]`は2、`int (*p)[3]`は0）。memberがなければ0。
+  - `TYPE_NESTING_DEPTH`（record）: 1 + by-valueのmember（配列の要素を含む）のrecord型の`TYPE_NESTING_DEPTH`の最大。record型のmemberがなければ1。ポインタはたどらない。member の型の定義が解析対象の外（システムヘッダー等）でも、Clangの定義から求める。
+  - `RECORD_TYPE_COUNT`（file）: その構成で定義として読んだ、そのファイルの`record`エンティティの数。可用性はファイルの`FUNCTION_COUNT`のEと同じ。
+- SとEの違い（D）は作らない（recordの複雑度ではないため）。
+- カタログ: 5指標のscopeに`E`を加える（`TYPE_NESTING_DEPTH`は`E`だけ）。集計はADR-054と同じ分類（`TYPE_NESTING_DEPTH`はextrema）。
+- この決定に含めないもの: 型依存グラフ（`TYPE_FAN_IN`・`TYPE_FAN_OUT`・`TYPE_CYCLE_COUNT`）、typedef aliasの記録、`clang_record_layout`証跡、`BIT_FIELD_COUNT`、マクロの中に書かれた定義のエンティティ化。
