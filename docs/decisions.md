@@ -1527,4 +1527,4 @@ int f(int a, int b) {
 - 記録: スナップショットのJSONではファイルの`findings`（構成ID、位置、規則の順）と`findings_availability`（構成ごと）。SQLiteには新しい表を作り、同じ形で保存して読み戻せるようにする（ADR-017）。
 - 数の値: この決定ではmetric IDを作らない（カタログ§11のdiagnostic集計は、`lcm report`での表示と合わせて別に決める）。`lcm gate`の規則にもしない。
 - 版: エンジンの結果、スナップショットのスキーマ、SQLiteのスキーマを上げる。`lcm.toml.example`に`[rules]`と`[[rules.exclusions]]`を足す。
-- この決定に含めないもの: Clangの静的解析器（scan-build、`core.NullDereference`など）、clang-tidy、MISRA・CERTの規則ID、SARIFへの出力、`lcm report`での集計、ソースのコメントによる除外（`// NOLINT`など）、ISRの中だけの禁止API。
+- この決定に含めないもの: Clangの静的解析器（scan-build、`core.NullDereference`など）、clang-tidy、MISRA・CERTの規則ID、ソースのコメントによる除外（`// NOLINT`など）（Issue #80）。SARIFへの出力、`lcm report`での集計、`lcm gate`の規則（Issue #79）。ISRの中だけの禁止API。
