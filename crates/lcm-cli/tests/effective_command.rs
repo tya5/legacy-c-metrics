@@ -802,6 +802,7 @@ fn macro_generated_functions_are_effective_only_records() {
             "MACRO_TRACE_COVERAGE",
             "FAN_OUT",
             "FAN_IN",
+            "RECURSIVE_CALL_COUNT",
         ]);
         assert_eq!(ids, expected_ids, "E values only");
         assert!(

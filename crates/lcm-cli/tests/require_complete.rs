@@ -143,7 +143,7 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // complexity, the nesting (ADR-041), the mutations, dereferences and
     // global accesses (ADR-044), the continuations (ADR-043), the local
     // variables (ADR-049), D, the two shares (ADR-053), the coverage, the
-    // selected arms and FAN_OUT (ADR-046), the exit points (ADR-061), the
+    // selected arms, FAN_OUT (ADR-046), RECURSIVE_CALL_COUNT (ADR-066), the exit points (ADR-061), the
     // bitwise expressions (ADR-064); plus
     // the file's unresolved expansion count, selected arms, undefined names,
     // redefinitions, unused definitions, five include values and its
@@ -154,13 +154,14 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // complete, and the reason is RECORD_TYPE_COUNT's) and
     // FIXED_WIDTH_TYPE_RATIO (ADR-064); and update.c's three
     // include values that use the profile's graph (ADR-035) and its
-    // HEADER_COUPLING (ADR-060: the profile has a failed unit) — forty-eight
+    // HEADER_COUPLING (ADR-060: the profile has a failed unit) — forty-nine
     // values, all not_available (missing_header). The FAN_IN of `after` and of
-    // update.c's `update` (external linkage) are unknown
-    // (incomplete_call_graph): the profile has a partial unit (ADR-046).
+    // update.c's `update` (external linkage) and the RECURSIVE_CALL_COUNT of
+    // `update` (`after`'s is not_available with its E) are unknown
+    // (incomplete_call_graph): the profile has a partial unit (ADR-046, ADR-066).
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 48, "unknown": 2, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 49, "unknown": 3, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

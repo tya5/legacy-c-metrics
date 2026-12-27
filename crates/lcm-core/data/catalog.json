@@ -1721,15 +1721,18 @@
       "id": "RECURSIVE_CALL_COUNT",
       "name": "再帰呼び出し数",
       "scopes": [
-        "EMB",
         "I"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "直接・間接再帰の検出数",
+      "definition": "この関数から、構成の呼び出しグラフで同じ強連結成分の関数（自分を含む）への直接の呼び出しの数（呼び出し箇所の数）。直接再帰と間接再帰を含み、成分に入らない関数は0。関数ポインタを通した呼び出しは数えない（ADR-066）",
       "formula_version": "RECURSIVE_CALL_COUNT/v1",
-      "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "aggregation_class": "function_distribution",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "BLOCKING_CALL_COUNT",

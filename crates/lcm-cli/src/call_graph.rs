@@ -2,7 +2,9 @@
 //! the profile observed in the analyzed functions, and the values of a
 //! function computed from it. A function's `FAN_IN` comes from every unit that
 //! can call it, also units analyzed after its file was stored, so the edges and
-//! `FAN_OUT`/`FAN_IN` are written once every unit has been analyzed.
+//! `FAN_OUT`/`FAN_IN` are written once every unit has been analyzed. ADR-066:
+//! `RECURSIVE_CALL_COUNT` is read from the same graph's strongly connected
+//! components.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -15,6 +17,7 @@ use lcm_cpp_bridge::{
 };
 
 use crate::analyze::{AnalyzeError, build_metric};
+use crate::scc;
 use crate::source_metrics::Reading;
 
 /// How a function record is identified within its file, the same when a unit
@@ -315,11 +318,15 @@ impl CallLedger {
         let graphs: Vec<Graph> = (0..self.profiles.len())
             .map(|profile| Graph::new(&self, profile))
             .collect();
+        let recursion: Vec<Recursion> = graphs
+            .iter()
+            .map(|graph| (graph.recursive_calls(false), graph.recursive_calls(true)))
+            .collect();
         let mut out = Vec::with_capacity(self.stored.len());
         for stored in &self.stored {
             let mut values = Vec::new();
             let mut calls = Vec::new();
-            for (profile, graph) in self.profiles.iter().zip(&graphs) {
+            for ((profile, graph), recursion) in self.profiles.iter().zip(&graphs).zip(&recursion) {
                 let number = graph.profile;
                 let Some(effective) = stored.effective[number] else {
                     continue;
@@ -346,7 +353,18 @@ impl CallLedger {
                     ),
                 };
                 let fan_in = self.fan_in(graph, stored, effective, observed)?;
-                for (metric, reading) in [("FAN_OUT", fan_out), ("FAN_IN", fan_in)] {
+                let recursive = self.recursive_call_count(
+                    recursion,
+                    stored,
+                    effective,
+                    number,
+                    edges.is_some(),
+                )?;
+                for (metric, reading) in [
+                    ("FAN_OUT", fan_out),
+                    ("FAN_IN", fan_in),
+                    ("RECURSIVE_CALL_COUNT", recursive),
+                ] {
                     values.push(build_metric(
                         metric,
                         Scope::I,
@@ -394,6 +412,35 @@ impl CallLedger {
             });
         }
         Ok(out)
+    }
+
+    /// ADR-066 `RECURSIVE_CALL_COUNT`: the function's `E_COMPLEXITY`
+    /// availability, else `incomplete_call_graph` when any unit of the profile
+    /// is not complete, else `ambiguous_call_target` when reading each
+    /// `ambiguous` edge as edges to all its definitions changes the value.
+    fn recursive_call_count(
+        &self,
+        (certain, expanded): &Recursion,
+        stored: &Stored,
+        effective: (Availability, Option<UnavailableReason>),
+        profile: usize,
+        has_edges: bool,
+    ) -> Result<Reading, AnalyzeError> {
+        if let (availability, Some(reason)) = effective {
+            return Ok(Reading::unavailable(availability, reason));
+        }
+        if self.partial[profile] {
+            return Ok(Reading::unknown(UnavailableReason::IncompleteCallGraph));
+        }
+        if !has_edges {
+            return Err(no_calls(&stored.id));
+        }
+        let record = (stored.file, stored.key.clone());
+        let value = certain.get(&record).copied().unwrap_or(0);
+        if value != expanded.get(&record).copied().unwrap_or(0) {
+            return Ok(Reading::unknown(UnavailableReason::AmbiguousCallTarget));
+        }
+        Ok(Reading::available(value.into()))
     }
 
     /// ADR-046 `FAN_IN`, in the supplement's order.
@@ -457,6 +504,10 @@ fn no_calls(id: &str) -> AnalyzeError {
     ))
 }
 
+/// A profile's `RECURSIVE_CALL_COUNT` per function record as the graph is
+/// written, and with every `ambiguous` edge expanded (ADR-066).
+type Recursion<'a> = (HashMap<&'a Record, i64>, HashMap<&'a Record, i64>);
+
 /// A node an edge points to (ADR-046 supplement).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Target {
@@ -469,6 +520,8 @@ enum Target {
 /// One profile's call graph.
 struct Graph {
     profile: usize,
+    /// The external-linkage definitions of each name.
+    definitions: HashMap<String, BTreeSet<Record>>,
     /// The names with two or more external-linkage definitions that some
     /// function of the profile calls (`ambiguous` edges).
     ambiguous: HashSet<String>,
@@ -537,10 +590,54 @@ impl Graph {
             .collect();
         Self {
             profile,
+            definitions,
             ambiguous,
             edges,
             fan_in,
             ids,
         }
+    }
+    /// ADR-066: the sum of the counts of each function's `function` edges to
+    /// functions of its own strongly connected component (itself included).
+    /// With `expand`, an `ambiguous` edge counts as an edge to every definition
+    /// of its name.
+    fn recursive_calls(&self, expand: bool) -> HashMap<&Record, i64> {
+        let mut calls: Vec<(&Record, &Record, i64)> = Vec::new();
+        for (caller, targets) in &self.edges {
+            for (target, &count) in targets {
+                match target {
+                    Target::Function(callee) => calls.push((caller, callee, count)),
+                    Target::Ambiguous(name) if expand => {
+                        for callee in self.definitions.get(name).into_iter().flatten() {
+                            calls.push((caller, callee, count));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut numbers: HashMap<&Record, usize> = HashMap::new();
+        let mut nodes: Vec<&Record> = Vec::new();
+        for &(from, to, _) in &calls {
+            for record in [from, to] {
+                numbers.entry(record).or_insert_with(|| {
+                    nodes.push(record);
+                    nodes.len() - 1
+                });
+            }
+        }
+        let mut successors = vec![Vec::new(); nodes.len()];
+        for &(from, to, _) in &calls {
+            successors[numbers[from]]
+                .push(u32::try_from(numbers[to]).expect("fewer than 2^32 functions"));
+        }
+        let component = scc::components(&successors);
+        let mut sums: HashMap<&Record, i64> = HashMap::new();
+        for &(from, to, count) in &calls {
+            if component[numbers[from]] == component[numbers[to]] {
+                *sums.entry(from).or_default() += count;
+            }
+        }
+        sums
     }
 }

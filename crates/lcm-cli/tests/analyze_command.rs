@@ -297,6 +297,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         // ADR-046: from the profile's call graph.
         "FAN_OUT",
         "FAN_IN",
+        // ADR-066: from the same graph's strongly connected components.
+        "RECURSIVE_CALL_COUNT",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [
@@ -431,7 +433,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             if effective.contains(&id) {
                 let scope = match id {
                     "D_COMPLEXITY" | "D_MACRO_SHARE" | "D_CONDITION_SHARE" => "D",
-                    "FAN_OUT" | "FAN_IN" => "I",
+                    "FAN_OUT" | "FAN_IN" | "RECURSIVE_CALL_COUNT" => "I",
                     _ => "E",
                 };
                 assert_eq!(value["scope"], scope, "{id}");
