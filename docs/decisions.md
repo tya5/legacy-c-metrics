@@ -1211,6 +1211,13 @@ int f(int a, int b) {
 - 集計（`lcm report`）: ADR-031と同じく、`record`の値は定義が書かれたファイルに属し、`file`・`directory`・`repository`のグループに集まる。`function`グループには現れない。集計単位に`record`を加える（`--group-by record`、各行は定義一つ）。分類はカタログ§11のまま（`TYPE_MEMBER_COUNT`はtype distribution、`TYPE_POINTER_INDIRECTION_MAX`・`TYPE_ARRAY_DIMENSION_MAX`はextrema、`RECORD_TYPE_COUNT`はunique-source additive）。
 - カタログ: 4指標を`implemented`にし、`entity_kinds`に`record`を加える（順は`file`・`function`・`macro`・`record`）。`TYPE_NESTING_DEPTH`のscopeを`E`にする。`lcm gate`の規則は`entity`に`record`を取れる（ADR-036補足の`entity_kinds`による）。
 - 保存: スナップショットのスキーマ版とSQLiteの版を上げ、record定義の表を加え、`metric_value`からrecordを参照できるようにする。
+- 補足（2026-12-27、S21のレビューから）:
+  - 定義の見つけ方: `struct`/`union`キーワードと本体の`{`の間に、識別子と、識別子に続く括弧のグループ（`__attribute__((…))`、`ALIGN(4)`のようなマクロ呼び出し）だけが並ぶものを定義とする。間に何があっても、この形なら定義を数え落とさない（マクロの語が挟まる定義を黙って数えないことはしない）。
+  - `name`: 括弧のグループが続かない識別子（裸の識別子）がちょうど一つなら、それをタグとする（展開しないので、それがマクロであることは確かめない。ADR-001の素性不明の語と同じ扱い）。裸の識別子がなければ匿名。二つ以上あれば、どれがタグか展開前には決まらないので`name`はnullとする。`name`のnullは「匿名、またはタグが決まらない」を意味する。
+  - 本体の中の入れ子の定義で、`}`の後に宣言子がないもの: 裸の識別子がなければ（匿名）1 member。ちょうど一つなら（タグ付き）C11 6.7.2.1により0 member。二つ以上なら匿名かどうか決まらないので、外側のrecordの3値を`unknown/unproven_source_structure`とする。どの場合も、入れ子の定義はそれ自体がエンティティである。
+  - マクロ呼び出しの形のmember宣言（`PACK_FIELD(unsigned char, ver);`）は1 member。括弧の中の`*`・`[ ]`は、括弧で囲んだ宣言子（`(*fp)`）と同じく数える。`)`の直後の`(`は仮引数リストとして数えない。
+  - `lcm compare`はrecordをIDだけで対応させる。移動の対応付けはIssue #77。
+  - カタログのscopeは、実装した値のscope（S）だけにする（Eは次の決定で加える）。型分布の集計にtop-Nは作らない（ADR-040）。
 - この決定に含めないもの: Eの値（構成で有効なmember、Clangの型）、typedef aliasの記録（型依存グラフで要るので、そこで決める）、`TYPE_FAN_IN`/`TYPE_FAN_OUT`/`TYPE_CYCLE_COUNT`、`clang_record_layout`証跡、`BIT_FIELD_COUNT`。
 
 ## ADR-055: ファイルのシンボル依存（`EXTERNAL_SYMBOL_COUNT`、`DATA_COUPLING`、`CONTROL_COUPLING`、P2）
