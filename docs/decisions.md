@@ -1402,3 +1402,19 @@ int f(int a, int b) {
 - カタログ: `implemented`、scopeを`E`だけ、entity `file`、構成必須true。説明文を上の定義に置き換える。集計区分はdistinct setのままとし、`lcm report`は`--group-by file`の行だけを出し、ほかのグループは`unsupported_aggregation`（グループの値には翻訳単位ごとの集合が要るが、保存しないため）。
 - 保存: 新しい表は作らない。値だけを保存し、翻訳単位ごとの集合は保存しない。
 - この決定に含めないもの: 構成のない（`P`の）生成可能なバリアント数、関数の値、同じ翻訳単位の中での読み込みごとの区別（X-macroのように同じヘッダーを定義を変えて何度も読む形）、構成をまたいだ異なる集合の数、どのアームが翻訳単位で違うかの証跡。
+
+## ADR-064: ビット演算・ビットフィールド・固定幅型（`BITWISE_EXPRESSION_COUNT`、`BIT_FIELD_COUNT`、`FIXED_WIDTH_TYPE_RATIO`、P3の最初）
+
+### 決定（2026-12-28。ロードマップP3「volatile・レジスタ・ビットフィールド・ビット演算」「固定幅型比率」のうち、ASTだけで決まる3つ。volatile・レジスタ（MMIO）・ISRは、ソース位置の列挙と判定根拠の記録（P3の完了条件）が要るので別に決める）
+
+- 3つとも構成ごとに展開後のASTから求める（カタログのscope `EMB`は分類で、値のscopeは`E`）。マクロの展開から来たものも数える。`sizeof`・`_Alignof`・`typeof`の中など評価しない式は数えない（ADR-044と同じ）。可用性は、関数の値は同じ関数・構成の`E_COMPLEXITY`、recordの値は同じrecordの`TYPE_MEMBER_COUNT`のE（ADR-059）、ファイルの値は`FUNCTION_COUNT`のEと同じ。ヘッダーはADR-024のまとめ方。Sは作らない（`&`がアドレス取得かビット積か、型がtypedefの先で何かを字句では決められないため）。
+- `BITWISE_EXPRESSION_COUNT`（関数）: 関数本体の二項`&`・`|`・`^`・`<<`・`>>`、複合代入`&=`・`|=`・`^=`・`<<=`・`>>=`、単項`~`の数（ADR-044の`STATE_MUTATION_COUNT`と同じ木）。論理演算子`&&`・`||`・`!`とアドレス取得の単項`&`は数えない。集計はunique-source additive（カタログのまま。ファイルの値は作らず、関数の値をグループで足す）。
+- `BIT_FIELD_COUNT`（record）: その構成でClangが読んだ定義の、ビットフィールドの`FieldDecl`の数。名前のないビットフィールド（`unsigned : 3;`、`: 0`）も配置を決める宣言なので数える（`TYPE_MEMBER_COUNT`が数えないものも含む）。匿名の入れ子の中のビットフィールドは入れ子のrecordに属する。
+- `FIXED_WIDTH_TYPE_RATIO`（file）: そのファイルに書かれた整数型の宣言のうち、固定幅型の宣言の割合。
+  - 宣言: そのファイルに書かれた（位置のexpansion locationがそのファイルにある）変数（ファイルスコープ・ブロックスコープ・`extern`）、関数の仮引数（定義と宣言の両方）、構造体・共用体のmember。typedefの宣言と関数の戻り値の型は数えない。配列は要素の型で見る。ポインタは整数ではない。
+  - 整数型の宣言: 型の正準型が`_Bool`以外の組み込み整数型（`char`の3種を含む）のもの。enumの型は含めない。
+  - 固定幅型の宣言: そのうち、書かれた型からtypedefの連鎖をたどる途中に`int8_t`・`int16_t`・`int32_t`・`int64_t`・`uint8_t`・`uint16_t`・`uint32_t`・`uint64_t`のどれかの名前があるもの（`typedef uint32_t u32;`の`u32`は固定幅、`typedef unsigned int u32;`は固定幅でない）。
+  - 値 = 固定幅型の宣言の数 / 整数型の宣言の数。整数型の宣言が0なら`not_applicable`。集計はカタログのまま（ratio）。
+- カタログ: 3指標を`implemented`、scope `E`、構成必須true、entityは順に`function`・`record`・`file`。説明文を上の定義に置き換える。
+- 保存: 新しい表は作らない。
+- この決定に含めないもの: `VOLATILE_ACCESS_COUNT`・`REGISTER_ACCESS_COUNT`・ISR（次の決定）、ビットフィールドへのアクセスの数、`int_leastN_t`・`int_fastN_t`・`intptr_t`・`size_t`の扱い、Sの値、マクロごとの寄与。
