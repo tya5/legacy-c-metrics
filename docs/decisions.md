@@ -1331,3 +1331,15 @@ int f(int a, int b) {
 - SとEの違い（D）は作らない（recordの複雑度ではないため）。
 - カタログ: 5指標のscopeに`E`を加える（`TYPE_NESTING_DEPTH`は`E`だけ）。集計はADR-054と同じ分類（`TYPE_NESTING_DEPTH`はextrema）。
 - この決定に含めないもの: 型依存グラフ（`TYPE_FAN_IN`・`TYPE_FAN_OUT`・`TYPE_CYCLE_COUNT`）、typedef aliasの記録、`clang_record_layout`証跡、`BIT_FIELD_COUNT`、マクロの中に書かれた定義のエンティティ化。
+
+## ADR-060: ヘッダー結合とマクロ結合（`HEADER_COUPLING`、`MACRO_COUPLING`、P2）
+
+### 決定（2026-12-27。ロードマップP2「ヘッダー結合、マクロ結合」。ADR-055の次）
+
+- `HEADER_COUPLING`（`scope`は`I`、`file`、構成ごと）: その構成の翻訳単位のうち、プリプロセスでこのファイルを読んだもの（このファイルが主ファイルである翻訳単位を除く）の数。ヘッダーを変えたときに解析し直しが要る翻訳単位の数（変更の影響の広さ）にあたる。主ファイルとしてだけ使われる`.c`は0。
+  - 可用性: ADR-035のグラフを使う値と同じ。その構成の翻訳単位がどれか失敗していれば、読むはずだったファイルを読まずに終わり得るので、翻訳単位の順で最初の失敗の理由で利用不可（新しい理由は作らない）。それ以外で、ファイルをその構成のどの翻訳単位も読まなければ`not_available/missing_build_profile`。
+- `MACRO_COUPLING`（`scope`は`I`、`file`、構成ごと）: このファイルに書かれた位置（呼び出しの名前トークンの位置）で展開されたマクロのうち、定義が別の解析したファイルにあるもの（ADR-026のマクロ定義エンティティ）の、定義のファイルの異なる数。`-D`・組み込み・`--root`の外のマクロは数えない（ADR-026でエンティティでないため）。数え方の元はADR-026の`M_REFERENCE_COUNT`の参照位置の集合で、`#if`/`#elif`の式の中の展開を含む。
+  - 可用性: そのファイル・構成の`FUNCTION_COUNT`のEと同じ（ADR-041）。ヘッダーで、読んだ翻訳単位によって結合先のファイルの集合が違えば`unknown/translation_unit_dependent`（ADR-024）。
+- カタログ: 説明文を上の定義に置き換える（「共通ヘッダー依存数」「共通マクロ参照数」は、ファイル同士の組の値に読めるため使わない）。2指標を`implemented`、scope `I`（`MACRO_COUPLING`のカタログのscope `M`は外す。値の面は`I`）、entity `file`、構成必須true、集計はgraph-derived。`lcm report`は`--group-by file`の行だけを出し、ほかのグループは`unsupported_aggregation`（ADR-055と同じ）。
+- 保存: 新しい表は作らない。`HEADER_COUPLING`はincludeグラフ（ADR-035）と翻訳単位の読み取りから、`MACRO_COUPLING`はマクロ定義の参照位置から、解析の中で求めて値だけを保存する。
+- この決定に含めないもの: モジュールのグラフ（ADR-057）へのマクロの辺の追加、ヘッダーを読んだ翻訳単位の一覧の保存（数だけ）、`PP_VARIANT_COUNT`。
