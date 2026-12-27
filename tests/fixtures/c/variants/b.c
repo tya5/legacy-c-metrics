@@ -1,0 +1,10 @@
+#include "shape.h"
+#include "same.h"
+#include "hidden.h"
+#include "guard.h"
+#define FIRST
+#include "twice.h"
+#undef FIRST
+#include "twice.h"
+#include "only_b.h"
+#include "nested.h"

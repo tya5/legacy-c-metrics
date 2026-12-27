@@ -219,6 +219,9 @@ pub(crate) struct HeaderProfile {
     pub(crate) records: BTreeMap<[u32; 2], Agreement<RecordShape>>,
     /// ADR-027: the arms any unit selected (a union, not an agreement).
     pub(crate) selected_arms: BTreeSet<u32>,
+    /// ADR-063: the distinct sets of arms the units selected, one set per
+    /// unit (all its readings together).
+    pub(crate) arm_sets: BTreeSet<BTreeSet<u32>>,
     /// ADR-027: the names any unit evaluated as 0 in the file's conditions.
     pub(crate) undefined_macros: BTreeSet<String>,
     /// ADR-032: the definitions any unit processed as a redefinition.
@@ -296,6 +299,7 @@ impl Headers {
                 variables: Agreement::default(),
                 records: BTreeMap::new(),
                 selected_arms: BTreeSet::new(),
+                arm_sets: BTreeSet::new(),
                 undefined_macros: BTreeSet::new(),
                 redefined: BTreeSet::new(),
             });
@@ -334,6 +338,9 @@ impl Headers {
             merged
                 .selected_arms
                 .extend(header.selected_arms.iter().flatten());
+            if let Some(arms) = &header.selected_arms {
+                merged.arm_sets.insert(arms.iter().copied().collect());
+            }
             merged
                 .undefined_macros
                 .extend(header.undefined_macros.into_iter().flatten());

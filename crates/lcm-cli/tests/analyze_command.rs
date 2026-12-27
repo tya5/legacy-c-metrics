@@ -300,6 +300,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     let file_effective = [
         "M_UNRESOLVED_EXPANSION_COUNT",
         "PP_ACTIVE_BRANCH_COUNT",
+        // ADR-063.
+        "PP_VARIANT_COUNT",
         "PP_UNDEFINED_MACRO_COUNT",
         "M_REDEFINITION_COUNT",
         "M_UNUSED_COUNT",

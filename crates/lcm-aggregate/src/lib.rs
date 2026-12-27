@@ -136,15 +136,16 @@ const RATIO_WITH_COUNTS: [&str; 7] = [
     "MACRO_TRACE_COVERAGE",
 ];
 
-/// ADR-055, ADR-060: graph-derived file values a `--group-by file` row gives
-/// as they are; a coarser group needs its graph rebuilt, which is not built
-/// yet.
-const FILE_ROWS: [&str; 5] = [
+/// ADR-055, ADR-060, ADR-063: file values a `--group-by file` row gives as they
+/// are; a coarser group needs its graph (or the sets of the units, not stored)
+/// rebuilt, which is not built yet.
+const FILE_ROWS: [&str; 6] = [
     "EXTERNAL_SYMBOL_COUNT",
     "DATA_COUPLING",
     "CONTROL_COUPLING",
     "HEADER_COUPLING",
     "MACRO_COUPLING",
+    "PP_VARIANT_COUNT",
 ];
 
 const MACRO_ONLY: [&str; 11] = [
@@ -274,7 +275,7 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
                 stats: vec![stat],
             })
         }
-        AggregationClass::GraphDerived
+        AggregationClass::GraphDerived | AggregationClass::DistinctSet
             if FILE_ROWS.contains(&metric_id) && level == GroupLevel::File =>
         {
             Ok(Plan {

@@ -137,7 +137,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | PP_DEPENDENCY_COUNT | 条件依存マクロ数 | P | count | file | false | P1 | ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndef/#elifdef/#elifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く（条件が依存するマクロ） |
 | PP_DEPTH | プリプロセッサネスト深度 | P | depth | file/function | false | P1 | 条件グループの最大入れ子数。関数の値は関数の範囲内で始まったグループだけを数える |
 | PP_ACTIVE_BRANCH_COUNT | 有効分岐数 | E | count | file/function | true | P1 | その構成のどれかの翻訳単位で選ばれた条件アーム（#if/#ifdef/#ifndef/#elif/#elifdef/#elifndef/#elseが始める範囲）の異なる数（ADR-027） |
-| PP_VARIANT_COUNT | プリプロセッサバリアント数 | P/E | count | — | — | P2 | 定義集合から生成可能な有効バリアント数 |
+| PP_VARIANT_COUNT | プリプロセッサバリアント数 | E | count | file | true | P2 | その構成でファイルを読んだ翻訳単位ごとに、ファイルの条件グループで選ばれたアームの集合（PP_ACTIVE_BRANCH_COUNTが和集合を取る前の翻訳単位ごとの集合。同じ翻訳単位で何度読んでも和集合）を作り、その異なる集合の数。条件グループのないファイルと、1つの翻訳単位だけが読むファイルは1。値が2以上のヘッダーは、同じ構成の中で翻訳単位によって違う形にコンパイルされている。可用性はPP_ACTIVE_BRANCH_COUNTと同じ（ADR-063） |
 | PP_UNDEFINED_MACRO_COUNT | 未定義参照数 | M | count | file | true | P1 | その構成で評価された#if/#elifの式に現れ、評価の時点でマクロとして定義されていなかった識別子の、異なる名前の数。definedの被演算子と__has_で始まる組み込み演算子は除く（ADR-027） |
 | PP_DIRECTIVE_DENSITY | ディレクティブ密度 | P | ratio | file | false | P1 | ディレクティブ数 / SLOC |
 | M_REFERENCE_COUNT | マクロ参照数 | M | count | macro | true | P1 | その構成でClangがこの定義を展開した呼び出しのうち、名前トークンが解析対象ファイルに書かれている位置の異なる数（ADR-026） |

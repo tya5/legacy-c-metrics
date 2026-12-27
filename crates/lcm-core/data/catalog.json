@@ -899,15 +899,18 @@
       "id": "PP_VARIANT_COUNT",
       "name": "プリプロセッサバリアント数",
       "scopes": [
-        "P",
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "定義集合から生成可能な有効バリアント数",
+      "definition": "その構成でファイルを読んだ翻訳単位ごとに、ファイルの条件グループで選ばれたアームの集合（PP_ACTIVE_BRANCH_COUNTが和集合を取る前の翻訳単位ごとの集合。同じ翻訳単位で何度読んでも和集合）を作り、その異なる集合の数。条件グループのないファイルと、1つの翻訳単位だけが読むファイルは1。値が2以上のヘッダーは、同じ構成の中で翻訳単位によって違う形にコンパイルされている。可用性はPP_ACTIVE_BRANCH_COUNTと同じ（ADR-063）",
       "formula_version": "PP_VARIANT_COUNT/v1",
       "aggregation_class": "distinct_set",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "PP_UNDEFINED_MACRO_COUNT",

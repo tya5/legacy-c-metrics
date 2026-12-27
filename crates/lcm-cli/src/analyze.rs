@@ -1608,6 +1608,12 @@ fn project_source_with(
                 preprocessed.as_ref().map(|found| found.arms.len()),
             ),
             (
+                // ADR-063: how many different shapes the units gave the file.
+                "PP_VARIANT_COUNT",
+                Scope::E,
+                preprocessed.as_ref().map(|found| found.variants),
+            ),
+            (
                 "PP_UNDEFINED_MACRO_COUNT",
                 Scope::M,
                 preprocessed.as_ref().map(|found| found.undefined),
@@ -3145,6 +3151,9 @@ fn linkage_readings(
 struct Preprocessed {
     /// The conditional arms selected by any unit, sorted.
     arms: Vec<u32>,
+    /// ADR-063: the number of distinct sets of arms the units selected, one
+    /// set per unit (`PP_VARIANT_COUNT`); 1 for a unit's own file.
+    variants: usize,
     /// The number of distinct undefined names in evaluated conditions.
     undefined: usize,
     /// The number of distinct definitions any unit processed as a
@@ -3171,6 +3180,7 @@ fn preprocessed(
             ) {
                 (Some(arms), Some(names), Some(macros)) => Ok(Preprocessed {
                     arms: arms.clone(),
+                    variants: 1,
                     undefined: names.len(),
                     redefined: macros.redefined.len(),
                 }),
@@ -3185,6 +3195,7 @@ fn preprocessed(
             Some((_, reason)) => Err(unavailable(reason)),
             None => Ok(Preprocessed {
                 arms: header.selected_arms.iter().copied().collect(),
+                variants: header.arm_sets.len(),
                 undefined: header.undefined_macros.len(),
                 redefined: header.redefined.len(),
             }),
