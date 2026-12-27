@@ -2026,6 +2026,24 @@ fn effective_values(
             reading_of(d),
         )?);
     }
+    // ADR-053: the shares of the macro-body and conditional-arm points in the
+    // function's E, kept as counts. Where E is unavailable, so are they, for
+    // the same reason.
+    for (id, numerator) in [("D_MACRO_SHARE", 2), ("D_CONDITION_SHARE", 5)] {
+        let reading = match (counts, e_unavailable) {
+            (Some(counts), _) => source_metrics::ratio(counts[numerator], counts[0]),
+            (None, Some((availability, reason))) => Reading::unavailable(availability, reason),
+            (None, None) => unreachable!("E is either counted or unavailable"),
+        };
+        values.push(build_metric(
+            id,
+            Scope::D,
+            EntityKind::Function,
+            entity_id,
+            Some(profile_id),
+            reading,
+        )?);
+    }
     // ADR-002 追跡率: a ratio of the profile's points; null when it has no
     // denominator. Where E is unavailable, so is the coverage, for the same reason.
     let coverage = match (counted, e_unavailable) {

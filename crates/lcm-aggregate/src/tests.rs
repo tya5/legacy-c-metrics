@@ -428,6 +428,8 @@ fn every_implemented_ratio_metric_keeps_its_counts() {
     assert_eq!(
         implemented,
         [
+            "D_MACRO_SHARE",
+            "D_CONDITION_SHARE",
             "PP_DIRECTIVE_DENSITY",
             "M_SOURCE_EXPANSION_RATIO",
             "MACRO_TRACE_COVERAGE",

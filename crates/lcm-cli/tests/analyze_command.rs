@@ -255,6 +255,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "E_UNRESOLVED",
         "E_CONDITIONAL_ACTIVE_COUNT",
         "D_COMPLEXITY",
+        // ADR-053.
+        "D_MACRO_SHARE",
+        "D_CONDITION_SHARE",
         "MACRO_TRACE_COVERAGE",
         "PP_ACTIVE_BRANCH_COUNT",
         // ADR-044: measured only in E.
@@ -365,7 +368,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             let id = value["metric_id"].as_str().unwrap();
             if effective.contains(&id) {
                 let scope = match id {
-                    "D_COMPLEXITY" => "D",
+                    "D_COMPLEXITY" | "D_MACRO_SHARE" | "D_CONDITION_SHARE" => "D",
                     "FAN_OUT" | "FAN_IN" => "I",
                     _ => "E",
                 };

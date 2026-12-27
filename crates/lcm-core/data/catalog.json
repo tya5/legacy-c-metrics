@@ -517,29 +517,35 @@
       "id": "D_MACRO_SHARE",
       "name": "マクロ由来比率",
       "scopes": [
-        "D",
-        "M"
+        "D"
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "E_MACRO_BODY / E_COMPLEXITY",
+      "definition": "同じエンティティ・構成のE_MACRO_BODY / E_COMPLEXITY。両方がavailableのときだけ値を出し、どちらかが利用不可なら同じ可用性（分母、分子の順に最初のもの）。E_COMPLEXITYが0ならnot_applicable（ADR-053）",
       "formula_version": "D_MACRO_SHARE/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "D_CONDITION_SHARE",
       "name": "条件選択比率",
       "scopes": [
-        "D",
-        "P"
+        "D"
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "条件アーム内実効点数 / E_COMPLEXITY。起源別内訳と重複するため加算不可",
+      "definition": "同じエンティティ・構成のE_CONDITIONAL_ACTIVE_COUNT / E_COMPLEXITY。可用性と分母0はD_MACRO_SHAREと同じ。起源別内訳と重複するため、D_MACRO_SHAREと加算不可（ADR-053）",
       "formula_version": "D_CONDITION_SHARE/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "COGNITIVE_COMPLEXITY",
