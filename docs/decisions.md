@@ -1357,6 +1357,10 @@ int f(int a, int b) {
   - 可用性: 同じ関数・構成の`E_COMPLEXITY`と同じ。ヘッダーの関数は他のEの関数値と同じく翻訳単位の一致（ADR-024）による。
 - カタログ: scopeを`S`から`E`に変え、`build_profile_required`をtrue、`implemented`にする。説明文を上の定義に置き換える（「return、break等を含む」は`break`を数えないので外す）。Sは作らない（戻らない呼び出しと本体の終わりへの到達は展開前の字句では決まらないため）。集計はfunction distributionのまま。
 - 保存: 新しい表は作らない。関数のEの値として保存する。
+- 補足（2026-12-28、S23の実装から）:
+  - 評価されない式には、`sizeof`などのほか、`_Generic`の制御式と選ばれない枝、`__builtin_choose_expr`の選ばれない側を含める（どれも評価されないため、`return`も呼び出しも数えない）。
+  - 関数のCFGが作れなければ、エンジンの失敗とする（新しい理由も0も作らない）。lwIP・FreeRTOSでは起きない。
+  - CFGのために`clangAnalysis`を明示してリンクする（`clangSema`の閉包に元から入っていて、配布物の依存は変わらない。`docs/license-audit.md`の一覧に加えた）。
 - この決定に含めないもの: `setjmp`から二度戻る経路、シグナル、`noreturn`でない関数の中で常に`exit`する関数の推論（宣言の属性だけを見る）、マクロ定義への帰属（`M_CONTINUATION_CONTRIBUTION`のような寄与の指標）、Sの値。
 
 ## ADR-062: 型依存グラフ（`TYPE_FAN_OUT`、`TYPE_FAN_IN`、`TYPE_CYCLE_COUNT`、P2）

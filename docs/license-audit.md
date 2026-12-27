@@ -153,7 +153,7 @@ Sources: registry+https://github.com/rust-lang/crates.io-index
 
 ### 3.2 C++側（リリースの`lcm`が実際にリンクするもの）
 
-`lcm_engine`（静的ライブラリ）が使うのは、`clangFrontend`、`clangDriver`、`clangParse`、`clangSema`、`clangAST`、`clangLex`、`clangBasic`、各ターゲットのInfoライブラリ（`LLVM<target>Info`）、`LLVMSupport`と、それらのリンクの閉包（LLVM 18.1.8で63ライブラリ）。JSONはLLVM Supportの`llvm::json`で、そのほかのC++依存はない（ADR-012）。`cpp/`、`tests/cpp`、`schemas`、`crates/*/src`に第三者のソースは含まれない（`copyright`・`license`の語を含むファイルがない）。
+`lcm_engine`（静的ライブラリ）が使うのは、`clangFrontend`、`clangDriver`、`clangParse`、`clangSema`、`clangAnalysis`（CFG、ADR-061）、`clangAST`、`clangLex`、`clangBasic`、各ターゲットのInfoライブラリ（`LLVM<target>Info`）、`LLVMSupport`と、それらのリンクの閉包（LLVM 18.1.8で63ライブラリ）。JSONはLLVM Supportの`llvm::json`で、そのほかのC++依存はない（ADR-012）。`cpp/`、`tests/cpp`、`schemas`、`crates/*/src`に第三者のソースは含まれない（`copyright`・`license`の語を含むファイルがない）。
 
 リリースの`lcm`（main 4d88924、CI run 51929119197のreleaseジョブで観測）:
 
