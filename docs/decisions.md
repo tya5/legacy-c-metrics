@@ -1492,3 +1492,19 @@ int f(int a, int b) {
 - 保存: 新しい表は作らない（辺はADR-046の表にある）。版: スナップショットのスキーマを上げる（理由の追加）。
 - 補足（2026-12-28、S27の質問への回答）: `not_available/missing_api_list`の値は、ADR-006の必須範囲の外とする（`missing_build_profile`と同じ扱い）。値は理由つきでそのまま出力するが、スナップショットの`status`と`--require-complete`の未完了には数えない。必須範囲は利用者が解析させたもの（ファイル・構成・metric）であり、一覧を登録していないプロジェクトにとって`BLOCKING_CALL_COUNT`は求めた範囲に入らないため。解析の不足（ヘッダーの欠落など）とは違う。一覧を登録すれば、その値は必須範囲に入る。
 - この決定に含めないもの: 禁止API（P3の次の決定）、ラッパー関数を通した間接の使用（呼び出しグラフをたどる数）、関数ポインタの呼び出し先、ISRの中だけでの数。
+
+## ADR-068: 割り込みハンドラの判定と根拠（`ISR_COUNT`、`ISR_COMPLEXITY`、P3）
+
+### 決定（2026-12-28。ロードマップP3「ISR属性・ISR複雑度」と完了条件「ISR判定根拠を記録できる」。FR-016「コンパイラ固有属性を使う指標はターゲット設定を検証し、不明な場合は未算定とする」）
+
+- 判定は構成ごとに、展開後のASTで、解析した関数の定義について行う（Sは作らない。属性がマクロで書かれることが多く、ターゲットで意味が変わるため）。次の根拠のどれかがあればISRとし、あったすべての根拠を記録する。
+  - `attribute`: その構成のターゲットでClangが割り込みハンドラの属性として受け付けたもの（ASTの`ARMInterruptAttr`、`RISCVInterruptAttr`、`AnyX86InterruptAttr`、`MSP430InterruptAttr`、`AVRInterruptAttr`、`AVRSignalAttr`、`M68kInterruptAttr`）。根拠の詳細は属性の名前と引数（`interrupt("IRQ")`、`signal`など）。avr-libcの`ISR(vector)`のようにマクロで書かれた属性も、展開後なので含まれる。
+  - `name`: 関数のClangの名前が、`lcm.toml`の`[embedded]`の`isr_names`（`*`だけを特殊文字とするパターンの配列。例: `["*_IRQHandler", "*_Handler"]`）のどれかに合うもの。根拠の詳細は合ったパターン。既定のパターンは持たない（CMSISのようにベクタ表がアセンブリやリンカで決まり、名前の慣習はプロジェクトで違うため）。パターンは識別子の文字と`*`だけからなり、そうでなければ`invalid_config`。
+- ターゲットの検証: 関数の宣言に書かれた属性を、その構成のClangが知らない・そのターゲットでは無視したと警告した場合（`-Wunknown-attributes`・`-Wignored-attributes`の診断が、その関数の宣言の位置にある）、その関数がISRかどうかは決められないので、下の値を`unknown/unsupported_language_extension`とする（推定しない）。ほかの根拠（`name`）でISRと決まる場合も、属性の分が不明なので同じく`unknown`とする。
+- `ISR_COMPLEXITY`（関数、構成ごと、`scope`は`E`）: ISRなら、その関数・構成の`E_COMPLEXITY`の値と可用性。ISRでなければ`not_applicable`。上のターゲットの検証で決められなければ`unknown/unsupported_language_extension`。集計はカタログのまま（function distribution）。
+- `ISR_COUNT`（ファイル、構成ごと、`scope`は`E`）: そのファイルに定義のある関数のうちISRであるものの数。可用性はファイルの`FUNCTION_COUNT`のEと同じで、そのファイルに判定が`unknown`の関数があれば`unknown/unsupported_language_extension`。集計はカタログのまま（unique-source additive）。
+- ヘッダーの関数はADR-024のまとめ方（判定と根拠も一致を求め、違えば`unknown/translation_unit_dependent`）。
+- 根拠の記録（完了条件）: ISRと判定した関数・構成ごとに、根拠の一覧（種類`attribute`・`name`と詳細）を記録する。スナップショットのJSONでは関数の`isr_evidence`（構成ID、種類、詳細の順）。SQLiteには新しい表を1つ作り、同じ形で保存して読み戻せるようにする（ADR-017）。
+- カタログ: 2指標を`implemented`、scope `E`、構成必須true、`ISR_COUNT`はentity `file`、`ISR_COMPLEXITY`はentity `function`。説明文を上の定義に置き換える。`lcm.toml.example`の`[embedded]`に`isr_names`を足す。
+- 版: エンジンの結果、スナップショットのスキーマ、SQLiteのスキーマを上げる（SQLiteは移行で新しい表を作る）。
+- この決定に含めないもの: ベクタ表（アセンブリ、リンカスクリプト、配列の初期化子）からの判定、IARの`__interrupt`などClangが受け付けないキーワード、ISRから呼ばれる関数への伝播（呼び出しグラフをたどる判定）、ISRの中だけのheap・ブロッキングの数、ネストした割り込みの優先度。
