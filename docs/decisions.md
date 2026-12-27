@@ -1224,8 +1224,14 @@ int f(int a, int b) {
   - `EXTERNAL_SYMBOL_COUNT`: 参照のうち、外部リンケージで、参照先の定義がこのファイルにないものの異なる名前の数（外部ノード・`ambiguous`・他の解析したファイルの定義を含む。`call`・`address`・`data`のどれでも同じ名前は1つ）。
   - `DATA_COUPLING`: `data`の参照の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数。
   - `CONTROL_COUPLING`: `address`の参照の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数。
-  - `ambiguous`の参照はどのファイルにも結び付けないので、`DATA_COUPLING`・`CONTROL_COUPLING`には数えない（`EXTERNAL_SYMBOL_COUNT`には1つの名前として数える）。値は利用可能のまま、件数を証跡に残す。
+  - `ambiguous`の参照はどのファイルにも結び付けないので、`DATA_COUPLING`・`CONTROL_COUPLING`には数えない（`EXTERNAL_SYMBOL_COUNT`には1つの名前として数える）。値は利用可能のまま。証跡は保存する参照そのもの（`address`・`data`は参照先の種類`ambiguous`、`call`はADR-046の`ambiguous`の辺）で、値に新しい欄は作らない。
 - 可用性: そのファイル・構成の`FUNCTION_COUNT`のEと同じ（ADR-041。`missing_build_profile`、`missing_header`等の理由も同じ）。参照の集合はそのファイルを読んだ翻訳単位で決まるので、他のファイルの完全性には依存させない（`FAN_OUT`と同じ考え方）。翻訳単位によって参照の集合が違えば（ヘッダー）`unknown/translation_unit_dependent`（ADR-024）。
 - 保存: 関数の呼び出しの辺（ADR-046）とは別に、ファイル・構成ごとの`address`と`data`の参照（名前、関数か変数か、使い方、参照先の種類`file`/`external`/`ambiguous`、参照先のファイル）をJSONとSQLiteに同じ形で持つ。`call`はADR-046の表から得られるので重ねて保存しない。スナップショットのスキーマ版とSQLiteの版を上げる。
 - カタログ: 3指標を`implemented`、scope `I`、entity `file`、構成必須true、集計はgraph-derived（カタログ§11）のまま。定義をこの決定の文にする。`lcm report`のディレクトリ・モジュール・リポジトリへの集計は、グループのグラフを作り直す仕組み（下の「含めないもの」）ができるまで`unsupported_aggregation`とし、`--group-by file`の行はファイルの値をそのまま出す。
+- 補足（2026-12-27、E27の質問への回答）:
+  - 関数の本体の参照は、ADR-046の呼び出し・ADR-044の`GLOBAL_ACCESS_COUNT`と同じ評価される木から取る（`sizeof`・`_Alignof`の被演算子、選ばれない`_Generic`・`__builtin_choose_expr`の腕、`__builtin_constant_p`等の引数は入れない）。`static`のローカル変数の初期化子は、ファイルスコープの初期化子と同じ規則で参照に入れる（リンク時に参照が生じる点が同じ）。
+  - ヘッダーの`translation_unit_dependent`は、定義に結び付けたあとの（名前、関数か変数か、使い方、参照先）の集合を翻訳単位ごとに比べて決める。自分の翻訳単位の定義に結び付いたか、名前で同じファイルの定義に結び付いたかの違いは同じとみなす。
+  - 名前で定義を探す範囲は種類ごと: 関数の参照はその構成でコンパイルされた外部リンケージの関数の定義（ADR-046）、変数の参照は外部リンケージの変数の定義（仮定義を含む、ADR-051で集めるもの）。種類をまたいで探さない。
+  - `lcm report`は3指標について`--group-by file`の行だけを出す（統計はファイルの値そのもの）。`function`・`macro`・`directory`・`module`・`repository`のグループは`unsupported_aggregation`。
+  - 「`static`のローカル変数は参照に含めない」は参照先としての話である。ファイルスコープの`static`の変数・関数は参照に入り、内部リンケージなので`EXTERNAL_SYMBOL_COUNT`には入らないが、定義が別のファイル（ヘッダー）にあれば`DATA_COUPLING`・`CONTROL_COUPLING`に数える。`__builtin_`の関数は呼び出しと同じく`address`にも入れない。
 - この決定に含めないもの: `HEADER_COUPLING`、`MACRO_COUPLING`（次の決定）。グループのグラフの作り直しと`CIRCULAR_DEPENDENCY_COUNT`（ファイルの依存の辺＝`call`・`address`・`data`をモジュール・ディレクトリにまとめたグラフの循環。保存した辺から`lcm report`で作る。次の決定）。共有ライブラリのinterposition。
