@@ -107,14 +107,15 @@ pub(crate) fn average(inputs: &[Measurement]) -> Reading {
     })
 }
 
-/// PP_DIRECTIVE_DENSITY: the counts are kept for recomputation (catalog §11).
-pub(crate) fn density(directives: i64, sloc: i64) -> Reading {
+/// PP_DIRECTIVE_DENSITY and PP_CONDITIONAL_RATIO over the file's SLOC: the
+/// counts are kept for recomputation (catalog §11).
+pub(crate) fn ratio(numerator: i64, sloc: i64) -> Reading {
     let mut reading = if sloc == 0 {
         Reading::empty()
     } else {
-        Reading::real(directives as f64 / sloc as f64)
+        Reading::real(numerator as f64 / sloc as f64)
     };
-    reading.numerator = Some(directives);
+    reading.numerator = Some(numerator);
     reading.denominator = Some(sloc);
     reading
 }
@@ -172,11 +173,11 @@ mod tests {
 
     /// ADR-004/カタログ §11: 比率は分子分母を保持し、分母0はnull。
     #[test]
-    fn density_keeps_its_counts_and_nulls_a_zero_denominator() {
-        let ratio = density(1, 4);
-        assert_eq!(number(&ratio), 0.25);
-        assert_eq!((ratio.numerator, ratio.denominator), (Some(1), Some(4)));
-        let none = density(0, 0);
+    fn ratio_keeps_its_counts_and_nulls_a_zero_denominator() {
+        let quarter = ratio(1, 4);
+        assert_eq!(number(&quarter), 0.25);
+        assert_eq!((quarter.numerator, quarter.denominator), (Some(1), Some(4)));
+        let none = ratio(0, 0);
         assert_eq!(none.value, None);
         assert_eq!(none.availability, Availability::NotApplicable);
         assert_eq!((none.numerator, none.denominator), (Some(0), Some(0)));

@@ -1,6 +1,7 @@
 #include "lcm/lcm_engine.h"
 
 #include "function_correspondence/correspondence.h"
+#include "profile/include_guard.h"
 #include "profile/profile_analysis.h"
 #include "source_index/source_index.h"
 
@@ -24,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 29;
+constexpr int64_t kResultVersion = 30;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -598,6 +599,13 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
         });
     });
     j.attribute("directive_count", pp.directives);
+    // ADR-047 PP_CONDITIONAL_RATIO: the lines of the include guard's group
+    // are not an arm; Clang decides whether the file has one.
+    j.attribute("conditional_sloc",
+                source.conditional.opensWithGuardShape &&
+                        lcm::clangRecognizesIncludeGuard(text)
+                    ? source.conditional.outsideFirstGroup
+                    : source.conditional.inAnyArm);
     // FUNCTION_COUNT: unknown when the scan could not establish the file's
     // function set, so the file's function aggregates are not claimed
     // (ADR-019).

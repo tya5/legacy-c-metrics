@@ -7,6 +7,11 @@
     "clang_version": {
       "type": "string"
     },
+    "conditional_sloc": {
+      "description": "ADR-047: the SLOC lines inside a conditional arm of the file, the\ninclude guard's group excepted (numerator of PP_CONDITIONAL_RATIO).",
+      "type": "integer",
+      "format": "int64"
+    },
     "diagnostics": {
       "type": "array",
       "items": {
@@ -51,7 +56,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 29
+      "const": 30
     },
     "values": {
       "type": "array",
@@ -67,6 +72,7 @@
     "input_hash",
     "values",
     "directive_count",
+    "conditional_sloc",
     "function_count",
     "functions",
     "macros",

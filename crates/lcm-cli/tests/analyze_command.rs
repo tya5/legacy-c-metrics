@@ -186,6 +186,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             ("MAX_FUNCTION_LOC", "S"),
             ("AVG_FUNCTION_LOC", "S"),
             ("PP_DIRECTIVE_DENSITY", "P"),
+            ("PP_CONDITIONAL_RATIO", "P"),
         ],
     );
     let functions = file["functions"].as_array().unwrap();

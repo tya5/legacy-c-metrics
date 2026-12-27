@@ -1197,10 +1197,14 @@
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "条件付きソース行数 / 線形ソース行数",
+      "definition": "SLOCの行のうち、条件グループのアームの中にある行の数 / SLOC。アームの中は、アームを始めるディレクティブの最後の物理行より後で、同じグループの次のディレクティブの最初の物理行より前。入れ子のグループのディレクティブの行も外側のアームの行。include guardはアームとみなさず、#if 0のアームは数える。SLOCが0ならnot_applicable（ADR-047）",
       "formula_version": "PP_CONDITIONAL_RATIO/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": false
     },
     {
       "id": "INCLUDE_COUNT",

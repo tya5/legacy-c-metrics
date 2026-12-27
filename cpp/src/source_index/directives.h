@@ -63,6 +63,20 @@ void countPreprocessorStructure(llvm::ArrayRef<SourceToken> tokens,
 std::vector<ConditionalArm>
 collectConditionalArms(llvm::ArrayRef<SourceToken> tokens, std::size_t end);
 
+// ADR-047: the lines of `lineCount` physical lines that are inside a
+// conditional arm, and those inside an arm of a group other than the file's
+// first top-level group. An arm's lines follow the last physical line of the
+// directive that opens it and precede the first physical line of the next
+// directive of its group; an unclosed arm runs to the end of the file, and a
+// stray `#else`/`#elif`/`#endif` opens and closes nothing.
+struct ArmLines {
+  std::vector<bool> inAnyArm;
+  std::vector<bool> outsideFirstGroup;
+  bool opensWithGuardShape = false;
+};
+ArmLines collectArmLines(llvm::ArrayRef<SourceToken> tokens,
+                         std::size_t lineCount);
+
 // The `#define` directives with a name, in source order (ADR-026).
 std::vector<SourceMacro>
 collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens);

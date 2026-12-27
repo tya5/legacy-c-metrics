@@ -175,8 +175,21 @@ struct SourceMacro {
   std::size_t bodyEnd;
 };
 
+// ADR-047: the SLOC lines inside a conditional arm, each line once.
+struct ConditionalLines {
+  // Inside an arm of any conditional group.
+  int64_t inAnyArm = 0;
+  // Inside an arm of a group other than the first top-level group of the
+  // file; the value of `inAnyArm` when that group is the file's include guard.
+  int64_t outsideFirstGroup = 0;
+  // The file's first token opens an `#if` or `#ifndef` group, the only shape
+  // of an include guard; Clang decides whether it is one.
+  bool opensWithGuardShape = false;
+};
+
 struct SourceIndex {
   LineMetrics lines;
+  ConditionalLines conditional;
   PreprocessorMetrics pp;
   std::vector<SourceMacro> macros;
   std::vector<ConditionalArm> arms; // in source order

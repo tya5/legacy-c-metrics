@@ -91,7 +91,8 @@ fn source_projection_of_bom_crlf_arms() {
             ["PP_DEPTH", 1],
             ["P_COMPLEXITY", 2],
             ["PP_DEPENDENCY_COUNT", 1],
-            ["PP_DIRECTIVE_DENSITY", 0.6]
+            ["PP_DIRECTIVE_DENSITY", 0.6],
+            ["PP_CONDITIONAL_RATIO", 0.4]
         ])
         .as_array()
         .unwrap()

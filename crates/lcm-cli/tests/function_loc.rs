@@ -386,7 +386,11 @@ fn choice_limit_counts_only_distinct_structure_states() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|v| v["scope"] == "P" && v["metric_id"] != "PP_DIRECTIVE_DENSITY")
+        .filter(|v| {
+            v["scope"] == "P"
+                && v["metric_id"] != "PP_DIRECTIVE_DENSITY"
+                && v["metric_id"] != "PP_CONDITIONAL_RATIO"
+        })
         .map(|v| {
             (
                 v["metric_id"].as_str().unwrap(),

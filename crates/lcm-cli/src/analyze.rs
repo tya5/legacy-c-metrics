@@ -1407,7 +1407,12 @@ fn project_source_with(
         (
             "PP_DIRECTIVE_DENSITY",
             Scope::P,
-            source_metrics::density(result.directive_count, sloc),
+            source_metrics::ratio(result.directive_count, sloc),
+        ),
+        (
+            "PP_CONDITIONAL_RATIO",
+            Scope::P,
+            source_metrics::ratio(result.conditional_sloc, sloc),
         ),
     ] {
         values.push(metric(

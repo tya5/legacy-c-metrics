@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 29;
+const RESULT_VERSION: u32 = 30;
 
 #[repr(C)]
 struct LcmStatus {
@@ -94,6 +94,9 @@ pub struct SourceOnlyResult {
     pub values: Vec<EngineValue>,
     /// Logical preprocessing directives (numerator of PP_DIRECTIVE_DENSITY).
     pub directive_count: i64,
+    /// ADR-047: the SLOC lines inside a conditional arm of the file, the
+    /// include guard's group excepted (numerator of PP_CONDITIONAL_RATIO).
+    pub conditional_sloc: i64,
     /// The number of functions, or unknown for the first boundary loss of the
     /// file (state limit, ambiguous range, unsupported declarator): a function
     /// there has no record, so the file's function aggregates are unknown for

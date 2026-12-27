@@ -202,6 +202,67 @@ collectConditionalArms(llvm::ArrayRef<SourceToken> tokens, std::size_t end) {
   return result;
 }
 
+ArmLines collectArmLines(llvm::ArrayRef<SourceToken> tokens,
+                         std::size_t lineCount) {
+  ArmLines result{std::vector<bool>(lineCount, false),
+                  std::vector<bool>(lineCount, false), false};
+  struct Open {
+    // The first line of the current arm's body (zero-based).
+    std::size_t body;
+    bool firstGroup;
+  };
+  std::vector<Open> groups;
+  bool topLevelSeen = false;
+  const auto close = [&](const Open &group, std::size_t end) {
+    for (auto line = group.body; line < end; ++line) {
+      result.inAnyArm[line] = true;
+      if (!group.firstGroup)
+        result.outsideFirstGroup[line] = true;
+    }
+  };
+  for (size_t i = 0; i < tokens.size();) {
+    const auto directive = directiveAt(tokens.drop_front(i));
+    if (!directive) {
+      ++i;
+      continue;
+    }
+    // `range` positions are one-based lines: the last line of the directive,
+    // as an index, is the first line after it.
+    const std::size_t firstLine = directive->range().start[0] - 1;
+    const std::size_t after = directive->range().end[0];
+    switch (directive->kind) {
+    case DirectiveKind::If:
+    case DirectiveKind::Ifdef:
+    case DirectiveKind::Ifndef:
+      if (i == 0 && directive->kind != DirectiveKind::Ifdef)
+        result.opensWithGuardShape = true;
+      groups.push_back({after, groups.empty() && !topLevelSeen});
+      topLevelSeen = true;
+      break;
+    case DirectiveKind::Elif:
+    case DirectiveKind::ElifDefined:
+    case DirectiveKind::Else:
+      if (!groups.empty()) {
+        close(groups.back(), firstLine);
+        groups.back().body = after;
+      }
+      break;
+    case DirectiveKind::Endif:
+      if (!groups.empty()) {
+        close(groups.back(), firstLine);
+        groups.pop_back();
+      }
+      break;
+    default:
+      break;
+    }
+    i += directive->tokens.size();
+  }
+  for (const auto &group : groups)
+    close(group, lineCount);
+  return result;
+}
+
 namespace {
 
 // ADR-032 M_MULTIPLE_EVALUATION_COUNT: the parameters written at two or more

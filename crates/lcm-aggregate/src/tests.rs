@@ -428,7 +428,8 @@ fn every_implemented_ratio_metric_keeps_its_counts() {
         [
             "PP_DIRECTIVE_DENSITY",
             "M_SOURCE_EXPANSION_RATIO",
-            "MACRO_TRACE_COVERAGE"
+            "MACRO_TRACE_COVERAGE",
+            "PP_CONDITIONAL_RATIO"
         ]
     );
 }

@@ -156,7 +156,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | M_UNUSED_COUNT | 未使用マクロ数 | M | count | file | true | P2 | ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数 |
 | M_SIDE_EFFECT_COUNT | 副作用疑い数 | M | count | macro | true | P2 | ソース呼び出しのうち、2回以上展開される仮引数の実引数に代入・複合代入・++・--・呼び出しの形があるものの数 |
 | M_MULTIPLE_EVALUATION_COUNT | 多重評価数 | M | count | macro | false | P2 | function-likeマクロの仮引数のうち、置換リストの#・##の被演算子でない位置に2回以上現れるものの数 |
-| PP_CONDITIONAL_RATIO | 条件付き行比率 | P | ratio | — | — | P2 | 条件付きソース行数 / 線形ソース行数 |
+| PP_CONDITIONAL_RATIO | 条件付き行比率 | P | ratio | file | false | P2 | SLOCの行のうち、条件グループのアームの中にある行の数 / SLOC。アームの中は、アームを始めるディレクティブの最後の物理行より後で、同じグループの次のディレクティブの最初の物理行より前。入れ子のグループのディレクティブの行も外側のアームの行。include guardはアームとみなさず、#if 0のアームは数える。SLOCが0ならnot_applicable（ADR-047） |
 
 P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関数の両方で出す。関数の値は、関数の物理範囲（開始宣言トークンから対応する終端`}`まで、ADR-004）の中にある条件ディレクティブだけで計算する。PP_DEPTHは範囲内で開始した`#if`グループの最大入れ子数とし、範囲の外で開いたグループ（関数定義全体を囲む`#if`等）は数えない。範囲内に条件ディレクティブがなければP_COMPLEXITYは1、ほかは0。
 
@@ -255,7 +255,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
 | profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |
-| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存。`lcm report`は実装済みの`PP_DIRECTIVE_DENSITY`・`M_SOURCE_EXPANSION_RATIO`・`MACRO_TRACE_COVERAGE`の値の`numerator`・`denominator`の和から`ratio`を出し、分母の和が0ならnull（ADR-040） |
+| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存。`lcm report`は実装済みの`PP_DIRECTIVE_DENSITY`・`PP_CONDITIONAL_RATIO`・`M_SOURCE_EXPANSION_RATIO`・`MACRO_TRACE_COVERAGE`の値の`numerator`・`denominator`の和から`ratio`を出し、分母の和が0ならnull（ADR-040） |
 | graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, RECURSIVE_CALL_COUNT, PUBLIC_API_COUNT, TYPE_FAN_IN, TYPE_FAN_OUT, TYPE_CYCLE_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
 | distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
 | extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |
@@ -270,7 +270,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 比率は子要素比率の算術平均を取らない。
 `E_CONDITIONAL_ACTIVE_COUNT`は属性カウントとして集計し、Eの起源内訳へ加算しない。
 `COVERAGE_LINES/BRANCHES`はcovered/total件数、`M_SOURCE_EXPANSION_RATIO`はexpanded/source token数、
-`PP_DIRECTIVE_DENSITY`はdirective/SLOCを保存して再計算する。
+`PP_DIRECTIVE_DENSITY`はdirective/SLOC、`PP_CONDITIONAL_RATIO`は条件付き行/SLOCを保存して再計算する。
 
 各metric IDは上表のちょうど一つの集約分類に属する。
 `MACRO_TRACE_COVERAGE`はresolved/unresolved点数を保存して再計算する。

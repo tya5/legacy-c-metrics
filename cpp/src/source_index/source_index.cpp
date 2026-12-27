@@ -166,6 +166,17 @@ SourceIndex indexSource(llvm::StringRef text) {
     if (hasCode[line])
       ++metrics.sloc;
   }
+  // ADR-047: the SLOC lines inside a conditional arm.
+  {
+    const auto arms = collectArmLines(tokens, lineStarts.size());
+    for (size_t line = 0; line < lineStarts.size(); ++line) {
+      if (!hasCode[line])
+        continue;
+      result.conditional.inAnyArm += arms.inAnyArm[line];
+      result.conditional.outsideFirstGroup += arms.outsideFirstGroup[line];
+    }
+    result.conditional.opensWithGuardShape = arms.opensWithGuardShape;
+  }
   // P scans every directive even if the function scanner reaches its limit.
   countPreprocessorStructure(tokens, result);
   result.macros = collectMacroDefinitions(tokens);

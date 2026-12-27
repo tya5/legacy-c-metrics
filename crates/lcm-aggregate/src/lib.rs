@@ -121,8 +121,9 @@ struct Plan {
 /// The ratio metrics whose stored values keep their numerator and denominator
 /// (ADR-040). A ratio metric without them is not aggregated: the counts are not
 /// guessed from the ratio.
-const RATIO_WITH_COUNTS: [&str; 3] = [
+const RATIO_WITH_COUNTS: [&str; 4] = [
     "PP_DIRECTIVE_DENSITY",
+    "PP_CONDITIONAL_RATIO",
     "M_SOURCE_EXPANSION_RATIO",
     "MACRO_TRACE_COVERAGE",
 ];

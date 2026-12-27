@@ -58,6 +58,7 @@ add_library(lcm_engine STATIC
   src/profile/builtin_headers.cpp
   "${LCM_EMBEDDED_HEADERS}"
   src/profile/compile_invocation.cpp
+  src/profile/include_guard.cpp
   src/profile/profile_analysis.cpp
   src/effective_ast/evidence.cpp
   src/effective_ast/cognitive.cpp
