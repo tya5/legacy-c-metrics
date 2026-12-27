@@ -1490,4 +1490,5 @@ int f(int a, int b) {
 - 可用性は同じ関数・構成の`FAN_OUT`と同じ（`E_COMPLEXITY`のとおり。その関数の辺はその関数の結果だけで決まるので、呼び出しグラフの完全性は問わない）。`BLOCKING_CALL_COUNT`は、`blocking_apis`がない（キーがない）とき、すべての関数で`not_available/missing_api_list`（新しい理由。一覧のないものを0で埋めない）。空の配列は一覧として扱い、値は0。
 - カタログ: 2指標を`implemented`、scope `I`、構成必須true、entity `function`、集計はカタログのまま（unique-source additive。関数の値をグループで足す）。説明文を上の定義に置き換える。`lcm.toml.example`に`[embedded]`を足す。
 - 保存: 新しい表は作らない（辺はADR-046の表にある）。版: スナップショットのスキーマを上げる（理由の追加）。
+- 補足（2026-12-28、S27の質問への回答）: `not_available/missing_api_list`の値は、ADR-006の必須範囲の外とする（`missing_build_profile`と同じ扱い）。値は理由つきでそのまま出力するが、スナップショットの`status`と`--require-complete`の未完了には数えない。必須範囲は利用者が解析させたもの（ファイル・構成・metric）であり、一覧を登録していないプロジェクトにとって`BLOCKING_CALL_COUNT`は求めた範囲に入らないため。解析の不足（ヘッダーの欠落など）とは違う。一覧を登録すれば、その値は必須範囲に入る。
 - この決定に含めないもの: 禁止API（P3の次の決定）、ラッパー関数を通した間接の使用（呼び出しグラフをたどる数）、関数ポインタの呼び出し先、ISRの中だけでの数。
