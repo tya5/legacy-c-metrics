@@ -400,7 +400,7 @@ shell CLIはCI・人間・エージェントで同じ契約を共有でき、3 O
 - 格納: OSのユーザーキャッシュディレクトリ（macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`、Windows `%LOCALAPPDATA%\lcm\cache`）に、内容アドレス（SHA-256）の不変artifactファイルとSQLite索引を置く。artifactは一時ファイルへ書いてからrenameで公開する。
 - 既定上限2 GiB、最終アクセス時刻によるLRU。`--cache-max-size`、`--cache-dir`、`--no-cache`、`lcm cache info|verify|clean`を提供する。
 - 読み出し時にchecksumとスキーマ版を検証する。不一致・破損は`cache_corrupt`または`cache_stale` diagnostic付きのmissとして再解析し、正本として返さない。
-- 再利用した値には`cache_status=hit`とcache keyを証跡として付ける（FR-025）。cache有無で値・availability・解析diagnosticsが一致すること（NFR-008）をテストで保証する。`cache_corrupt`／`cache_stale`はキャッシュ運用診断であり、解析diagnosticsには含めない。
+- （ADR-056で改める: 値ごとの証跡は付けず、結果に翻訳単位の再利用・再解析の件数を出す）再利用した値には`cache_status=hit`とcache keyを証跡として付ける（FR-025）。cache有無で値・availability・解析diagnosticsが一致すること（NFR-008）をテストで保証する。`cache_corrupt`／`cache_stale`はキャッシュ運用診断であり、解析diagnosticsには含めない。
 - remote cacheとネットワーク送信は持たない。
 
 ## ADR-010: C ABI v1
@@ -1235,3 +1235,35 @@ int f(int a, int b) {
   - `lcm report`は3指標について`--group-by file`の行だけを出す（統計はファイルの値そのもの）。`function`・`macro`・`directory`・`module`・`repository`のグループは`unsupported_aggregation`。
   - 「`static`のローカル変数は参照に含めない」は参照先としての話である。ファイルスコープの`static`の変数・関数は参照に入り、内部リンケージなので`EXTERNAL_SYMBOL_COUNT`には入らないが、定義が別のファイル（ヘッダー）にあれば`DATA_COUPLING`・`CONTROL_COUPLING`に数える。`__builtin_`の関数は呼び出しと同じく`address`にも入れない。
 - この決定に含めないもの: `HEADER_COUPLING`、`MACRO_COUPLING`（次の決定）。グループのグラフの作り直しと`CIRCULAR_DEPENDENCY_COUNT`（ファイルの依存の辺＝`call`・`address`・`data`をモジュール・ディレクトリにまとめたグラフの循環。保存した辺から`lcm report`で作る。次の決定）。共有ライブラリのinterposition。
+
+## ADR-056: 差分解析は翻訳単位キャッシュの再利用で行い、影響範囲の推定はしない（案A）
+
+### 決定（2026-12-27、利用者の決定「おすすめで良いよ」= 案A。Issue #9、ADR-009を具体化し、`docs/diff-analysis.md`の影響範囲の章を置き換える）
+
+- PRの差分解析は、headの完全な解析を、キャッシュ（ADR-009の`lcm-cache`）を使って行い、baseのスナップショットと`lcm compare`・`lcm gate --base`（ADR-033・ADR-036）で比べることとする。変更から影響する範囲を推定する仕組み（マクロ・include・シンボル・呼び出しの逆参照による影響範囲プランナー、`impact_kind`）は作らない。
+  - 理由: キャッシュの再利用が、入力が同じなら結果も同じという性質だけで正しさを保てる。逆参照の推定は、見落とした依存の種類だけ黙って間違える。翻訳単位をまたぐ値（呼び出しグラフ、includeグラフ、`FAN_IN`、マクロの参照数、ヘッダーの一致判定）は、Rust側で毎回すべての翻訳単位の結果から作り直すので、差分の範囲を考えなくてよい。
+- キャッシュの単位とキー（ADR-009のとおり、C ABIの1呼び出しの結果）:
+  - `source` stage: キーは（ファイルのroot相対パス、内容のSHA-256、エンジン版、式の版の集合、結果のスキーマ版）。
+  - `effective` stage: 2段で引く。
+    - 1段目のキーは（正規化したコンパイルコマンド、主ファイルのroot相対パスと内容のSHA-256、エンジン版、式の版の集合、結果のスキーマ版）。
+    - 1段目の下に、結果ごとの「読み取りの記録」を置く。記録は、エンジンがその翻訳単位でファイルシステムに問い合わせたすべてのパスと答え（存在したファイルは内容のSHA-256、存在しなかったものは「なし」、ディレクトリは「ディレクトリ」）。includeの探索で見つからなかった候補、`#include_next`、`__has_include`の問い合わせを含む。
+    - 記録のすべての問い合わせが今のファイルシステムで同じ答えになるときだけヒットとする（ccacheのdirect modeと同じ考え方）。探索パスの前の方にヘッダーが追加されて解決先が変わる場合も、「なし」が変わるのでミスになる。
+  - 正規化: `--root`の中のパスは、コマンドの中でも記録の中でもroot相対にする（baseとheadを別のディレクトリにチェックアウトしても再利用できる）。`--root`の外のパスは絶対パスのまま。コマンドの引数の順は変えない（意味が変わり得るため）。
+  - エンジンは、コンパイルコマンドとファイル以外の入力（環境変数、現在時刻等）を解析に使わない。`__DATE__`・`__TIME__`・`__FILE__`等の値に結果が依存しないことを含め、この前提が破れる入力が見つかったら、その翻訳単位をキャッシュしない理由（`uncacheable`）として記録する。推定で再利用しない。
+- 正しさの確かめ方（モード）。差分解析専用のコマンドは作らず、`lcm analyze`のオプションにする。
+  - `fast`（既定）: キャッシュを使う。
+  - `verified`（`--cache-verify`）: すべての翻訳単位を解析し直し、ヒットするはずだったエントリの結果と比べる。違えば`verification_mismatch`の診断を出して終了コード31とする。キャッシュの正しさを確かめる手段であり、PRのゲートでは使える。
+  - `full`（`--no-cache`）: キャッシュを読みも書きもしない。
+  - 3つのモードでスナップショットの値・可用性・解析診断は一致しなければならない（NFR-008）。
+- 結果には、`source`と`effective`それぞれについて翻訳単位の`reused`・`reanalyzed`の件数、ミスの理由の件数（`not_found`、`probe_changed`、`cache_corrupt`、`cache_stale`、`uncacheable`）を出す。値ごとの`cache_status`は付けない。値はキャッシュの有無で同じであり、ADR-009の値ごとの証跡は数を増やすだけで何も証明しないため（ADR-009のこの点を改める）。
+- CIの例（ADR-045）: キャッシュのディレクトリ（`--cache-dir`）をGitHub Actionsのキャッシュで保存・復元する手順を加える。
+- 置き換えと作らないもの:
+  - 差分入力のアダプター（unified diff、パッチファイル、format-patch、PRのAPI取得、変更ファイル一覧）は作らない。headのツリー全体がなければプリプロセッサの結果を確定できない（FR-023の「推定しない」）。Gitのチェックアウトを入力とする。
+  - `analyze-diff`コマンド、影響範囲プランナー、`impact_kind`は作らない。`lcm compare`の行の`cache_status`（ADR-033で「常に`none`」として置いた列）は、値ごとのキャッシュ状態を持たないので、JSON・CSV・スキーマから消す（2つ目の実装で）。
+  - 関数単位のキャッシュ、ASTのキャッシュ、リモートキャッシュは作らない（ADR-009のまま）。
+  - `requirements.md`のFR-023・FR-025・FR-027・FR-028、`roadmap.md`のD1〜D4、`basic-design.md` §14、`diff-analysis.md`をこの決定に合わせて直す。
+- 実装の順:
+  - 1つ目（エンジン）: 翻訳単位の読み取りの記録を、ABIの結果に加える。存在しないパスの問い合わせを含む。
+  - 2つ目（CLI）: `lcm-cache`クレート、`source`のキャッシュ、管理（2 GiB・LRU・`--cache-dir`・`--cache-max-size`・`--no-cache`・`lcm cache info|verify|clean`）、統計。
+  - 3つ目（CLI）: 2段の`effective`のキャッシュ、`--cache-verify`、CIの例。
+  - 1つ目と2つ目は並行できる。

@@ -98,7 +98,7 @@ C ABIでC++解析エンジンを呼び出す。
 
 ### lcm-diff
 
-差分入力の正規化、ベーススナップショット照合、影響範囲計画、base/head照合を行う（§14）。
+ベーススナップショット照合とbase/head照合を行う（§14、ADR-033、ADR-056）。
 
 ### lcm-storage
 
@@ -491,7 +491,7 @@ metric_aggregate(
 
 | 事象 | 扱い |
 |---|---|
-| ソース構文エラー、include不足、非対応の拡張 | 影響範囲に診断を付け、独立して解析できる範囲は継続する |
+| ソース構文エラー、include不足、非対応の拡張 | 該当する翻訳単位・関数に診断を付け、独立して解析できる範囲は継続する |
 | ビルドプロファイルがない | 構成を与えない解析（`--compile-commands`なし）は、構成なしで測る値（S/P等）だけを出し、構成で測る値は出さない（どれが構成を要るかはカタログの`build_profile_required`で分かる、Issue #73）。構成を与えた解析で、あるファイルがその構成のdatabaseにない場合は、そのファイルの構成で測る値を`not_available/missing_build_profile`とする |
 | マクロ展開追跡不能 | 影響する値に未解決理由を保持する |
 | 不正な入力・設定や、解析結果のスキーマ不一致 | CLIのエラー契約に従う |
@@ -651,158 +651,38 @@ Clang診断は外部証跡ではなく、C++エンジンが解析結果JSONに�
 
 ## 14. 差分解析モジュール
 
-差分解析は既存スナップショットを再利用し、完全解析を避ける。
+差分解析は、headの完全な解析を翻訳単位キャッシュで速くし、baseのスナップショットと照合する（ADR-056）。
+変更から影響範囲を推定する仕組みは持たない。
 
 ```text
-Diff Ingest
-  -> Unified Diff / Git / PR Adapter
-  -> Base Snapshot Compatibility Check
-  -> Change Impact Planner
-  -> Incremental C++ Reanalysis
-  -> Metric Delta Engine
-  -> Verification / Cache Stats
-  -> JSON / SARIF / SQLite
+Git checkout (base, head)
+  -> lcm analyze (base)  -> base snapshot   # キャッシュに書く
+  -> lcm analyze (head)  -> head snapshot   # 変わらない翻訳単位はキャッシュから
+  -> lcm compare / lcm gate --base          # ADR-033 / ADR-036
 ```
 
-### Diff Input Adapters
+### Translation Unit Cache
 
-入力アダプターは外部差分形式を正規化する。
-
-```text
-NormalizedChange {
-  repository
-  base_commit
-  head_commit
-  file_path
-  status (added/modified/deleted/renamed)
-  old_path
-  new_path
-  old_range
-  new_range
-  old_hash
-  new_hash
-  patch
-}
-```
-
-対応ソース:
-
-- unified diff
-- git diffまたはgit format-patch
-- GitHub/GitLab PR差分API
-- base/headコミット間比較
-- 明示的な変更ファイル一覧
-
-PR入力は可能な場合、コミット単位ではなくベースコミットからヘッドコミットまでの最終差分へ正規化する。
-
-### Snapshot Compatibility Gate
-
-差分解析前にベーススナップショットを検証する。
-
-- リポジトリ識別子
-- ベースコミットハッシュまたはベーススナップショットID
-- ソースファイルハッシュ
-- ビルド構成ハッシュ
-- スキーマ・カタログ・式バージョン
-- 計数プロファイル
-
-検証後、変更ファイルごとにベース状態とヘッド状態のハッシュを保持する。
-互換性がない差分はエラーとして返し、自動で完全解析へ切り替えない（[差分解析仕様](diff-analysis.md) §3）。
-
-### Change Impact Planner
-
-影響範囲を次のインデックスから導出する。
-
-```text
-MacroReverseIndex
-IncludeReverseIndex
-FunctionRangeIndex
-CallGraphIndex
-SymbolReferenceIndex
-PreprocessorVariantIndex
-SourceHashIndex
-```
-
-影響規則:
-
-| 変更 | 影響判定の対象 |
-|---|---|
-| 関数本文 | 該当関数、同一ビルドプロファイル |
-| 関数シグネチャ | 関数本体、呼び出し側、型依存 |
-| マクロ定義 | マクロ逆参照から到達する関数・ファイル |
-| include変更 | include逆参照から到達する翻訳単位 |
-| `#if`変更 | 該当ファイルと関連ビルドプロファイル |
-| グローバル/staticシンボル | シンボル参照関数 |
-| 依存ヘッダー | fan-in翻訳単位 |
-| ファイル追加/削除 | 新旧モジュール依存グラフ |
-
-影響判定は保守的に行い、確認不能な依存は再解析対象へ含める。影響判定・照合に関数粒度を使っても、エンジンの再解析は該当ファイル・ビルド構成の翻訳単位で行う（ADR-010）。
-
-### Incremental Cache
-
-増分再解析とfull解析は`lcm-cache`の永続stage cacheを共有する（ADR-009）。
+full解析と差分解析は`lcm-cache`の永続stage cacheを共有する（ADR-009、ADR-056）。
 キャッシュ単位はC ABIの1呼び出し結果で、stageは`source`と`effective`の二つ。
-`effective`のキーには正規化build profileハッシュと、プリプロセッサが読んだ全ファイルの内容ハッシュを含める。
-エンジン内部のASTやトークン列はキャッシュしない。
+`effective`は、正規化したコンパイルコマンドと主ファイルで引き、エンジンが記録した
+ファイルシステムへの全問い合わせ（存在しなかったパスを含む）が同じ答えになるときだけ再利用する。
+エンジン内部のASTやトークン列はキャッシュしない。翻訳単位をまたぐ値はRust側で毎回作り直す。
 
-再利用した値には次を付ける。
+キャッシュの破損・不一致は診断付きのミスとして再解析する。
 
-```text
-cache_status=hit
-cache_key
-```
+### Base/Head Comparison
 
-キャッシュの破損・不一致はdiagnostic付きのmissとして再解析する。
-再解析不能な値はベース値へフォールバックせず、unknownまたはstaleとして返す。
-
-### Metric Delta Engine
-
-ベースとヘッドのメトリクスレコードをキーで照合する。
-
-照合キー:
-
-```text
-metric_id
-source_file
-function_id
-scope
-build_profile_id
-formula_version
-```
-
-関数の移動・リネームだけでIDが変わる場合は、シグネチャ、スコープ、ソース差分証拠で対応候補を提示する。
-自動名称推定は行わず、`matched_as`または`ambiguous`を記録する。
-
-出力:
-
-```text
-added
-removed
-modified
-unchanged
-ambiguous
-```
+照合は`lcm compare`（ADR-033）が行う。entityはIDで対応させ、移動はIDの一部と署名で対応させる。
+名前の推定はしない。
 
 ### Verification Modes
 
-| モード | 動作 | 用途 |
+| モード | `lcm analyze`のオプション | 動作 |
 |---|---|---|
-| `fast` | 差分影響範囲とキャッシュのみ再解析 | PRフィードバック、開発者向け |
-| `verified` | fast結果を完全再解析で検証 | 品質ゲート、リリース |
-| `full` | ベースとヘッドを完全再解析 | キャッシュ無効時、監査 |
-
-`verified`は差分結果と完全再解析結果が一致しない場合に、`verification_mismatch`を返す。
-
-### Parallel Flow
-
-1. Rust CLIが差分入力を正規化する
-2. Rustがベーススナップショットの互換性を検証する
-3. Rustが変更ファイルと逆参照インデックスを取得する
-4. 影響翻訳単位を並列ジョブへ分割する
-5. C++が展開前・プリプロセッサ・展開後解析を再実行する
-6. Rustがベース値とヘッド値を照合する
-7. `verified`または`full`の場合、完全再解析と比較する
-8. 差分レポートとキャッシュ統計を保存する
+| `fast` | 既定 | キャッシュを使う |
+| `verified` | `--cache-verify` | 全翻訳単位を解析し直し、キャッシュの結果と違えば`verification_mismatch`（終了コード31） |
+| `full` | `--no-cache` | キャッシュを読み書きしない |
 
 ## 15. グルーピング・集約モジュール
 

@@ -151,12 +151,8 @@ lcm report \
 差分:
 
 ```text
-lcm analyze-diff \
-  --base-snapshot <id> \
-  --git-base <ref> \
-  --git-head <ref> \
-  --group-by directory,module,build-profile \
-  --format sarif
+lcm compare --db metrics.db --base <base-id> --head <head-id>
+lcm gate --config lcm.toml --db metrics.db --snapshot <head-id> --base <base-id> --format sarif
 ```
 
 `--profile`を指定せず複数のprofileがある場合、E/Dの結果はprofile別に分割する。
