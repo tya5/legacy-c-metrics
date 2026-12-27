@@ -1176,3 +1176,15 @@ int f(int a, int b) {
 - カタログ: `HALSTEAD_VOLUME`はscope`S`、`MAINTAINABILITY_INDEX`はscope`C`、どちらもentityは`function`、構成必須false、式の版は`HALSTEAD_VOLUME/v1`と`MAINTAINABILITY_INDEX_V1`。定義をこの決定の文にする。
 - 補足（2026-12-27、S20から）: 量は字句の上の量で、構文は解かない。そのため宣言子の`*`（`int *p`）も演算子の`*`として数え、宣言子の括弧（`void (*fp)(int)`の`)`の後の`(`）も呼び出しの`()`として数える。関数自身の名前と、その後の`(`も範囲の中なので数える（`void f(void) {}`はN=2、n=2）。文字定数と整数のリテラルは、値が同じでも別のオペランドとする（`'a'`と`97`）。
 - この決定に含めないもの: Eの`HALSTEAD_VOLUME`（展開後のトークン）、ファイル・ディレクトリのHalstead量、Halsteadの難度・工数などほかの量、Mの寄与。
+
+## ADR-053: 展開後の複雑度に占めるマクロと条件アームの割合（`D_MACRO_SHARE`、`D_CONDITION_SHARE`、P2）
+
+### 決定（2026-12-27。カタログの定義の式のとおり、既にある値から作る比率。新しい計数はしない）
+
+- `D_MACRO_SHARE`（D、構成ごと）: 分子は同じエンティティ・構成の`E_MACRO_BODY`、分母は`E_COMPLEXITY`。
+- `D_CONDITION_SHARE`（D、構成ごと）: 分子は同じエンティティ・構成の`E_CONDITIONAL_ACTIVE_COUNT`、分母は`E_COMPLEXITY`。
+- エンティティは、分子と分母の両方が値を持つもの（関数とファイル）。
+- 可用性: 分子と分母がどちらも`available`のときだけ値を出す。どちらかが利用不可なら同じ可用性（分母、分子の順に最初に利用不可のものの理由）。分母が0なら`not_applicable`（数値null）。
+- 比率の指標として分子と分母を保存し、集計は`sum(分子) / sum(分母)`で再計算する（ADR-040）。二つの比率は起源の内訳が重なる（マクロの本体から来た点が条件アームの中にもある）ので、足し合わせない。
+- カタログ: `D_MACRO_SHARE`のscopeは`D`、`D_CONDITION_SHARE`のscopeは`D`（カタログの`M`・`P`は分子の面で、値の面ではないので外す）。entityは`function`と`file`、構成必須true、集計はratios。定義をこの決定の文にする。
+- この決定に含めないもの: マクロ定義ごとの割合、構成をまたぐ割合。
