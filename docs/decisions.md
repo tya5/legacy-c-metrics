@@ -1358,3 +1358,20 @@ int f(int a, int b) {
 - カタログ: scopeを`S`から`E`に変え、`build_profile_required`をtrue、`implemented`にする。説明文を上の定義に置き換える（「return、break等を含む」は`break`を数えないので外す）。Sは作らない（戻らない呼び出しと本体の終わりへの到達は展開前の字句では決まらないため）。集計はfunction distributionのまま。
 - 保存: 新しい表は作らない。関数のEの値として保存する。
 - この決定に含めないもの: `setjmp`から二度戻る経路、シグナル、`noreturn`でない関数の中で常に`exit`する関数の推論（宣言の属性だけを見る）、マクロ定義への帰属（`M_CONTINUATION_CONTRIBUTION`のような寄与の指標）、Sの値。
+
+## ADR-062: 型依存グラフ（`TYPE_FAN_OUT`、`TYPE_FAN_IN`、`TYPE_CYCLE_COUNT`、P2）
+
+### 決定（2026-12-28。ロードマップP2「型依存」。ADR-054・ADR-059のrecordエンティティの次）
+
+- グラフ（構成ごと）: ノードはrecordエンティティ（ADR-054、解析したファイルに書かれたstruct/unionの定義）。record Rからrecord Tへの辺は、その構成で、Rのmember（ADR-059で数える`FieldDecl`。匿名の入れ子のmemberを含む）の型が、正準型にして外側から配列とポインタをたどった先でTの定義になるときに引く。
+  - 辺の種類: たどる途中にポインタがなければ`value`、1段でもあれば`pointer`。関数型で止める（関数ポインタの引数・戻り値の型は辺にしない。ADR-059のポインタの段数と同じ止め方）。
+  - 行き先は、その翻訳単位でClangがTの定義を持ち（`RecordDecl::getDefinition()`）、その定義がrecordエンティティ（root内の解析したファイル、ADR-059と同じ位置の対応）であるもの。root外の型（システムヘッダーなど）と、定義の見えない型（不透明なポインタ`struct handle *`で、その翻訳単位に定義がないもの）は辺にしない。Cのタグは翻訳単位をまたいで名前で同じとは限らないため、名前で結ばない。
+  - 自分への辺（`struct node { struct node *next; }`）も辺とする。
+- `TYPE_FAN_OUT`（record、構成ごと、`scope`は`I`）: Rから出る辺の行き先のrecordの異なる数（自分を含む、種類は問わない）。値を決める翻訳単位と可用性は同じrecordの`TYPE_MEMBER_COUNT`のE（ADR-059）と同じ。ヘッダーのrecordで、読んだ翻訳単位によって行き先の集合が違えば`unknown/translation_unit_dependent`。
+- `TYPE_FAN_IN`（record、構成ごと、`scope`は`I`）: その構成のグラフで、Rへの辺を持つ、R以外のrecordの異なる数。
+- `TYPE_CYCLE_COUNT`（file、構成ごと、`scope`は`I`）: その構成のグラフで、このファイルに定義のあるrecordを含む強連結成分のうち、2つ以上のrecordからなるものの数と、このファイルのrecordで自分への辺を持ち、ほかのrecordと強連結成分をなさないものの数の和。
+- グラフを使う値（`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`）の可用性: その構成で、どれかのrecordの`TYPE_FAN_OUT`が`not_available`・`unknown`（`missing_build_profile`と`not_applicable`を除く）のとき、辺を見落とし得るので、その構成のすべての値を`unknown/incomplete_dependency_graph`とする（ADR-057と同じ。見つかった分を下限として出さない）。それ以外で、そのrecordのEが`missing_build_profile`・`not_applicable`ならその理由（`TYPE_CYCLE_COUNT`は、ファイルの`RECORD_TYPE_COUNT`のEがそうならその理由）。
+- カタログ: 3指標を`implemented`、scope `I`、構成必須true、`TYPE_FAN_OUT`・`TYPE_FAN_IN`はentity `record`、`TYPE_CYCLE_COUNT`はentity `file`、集計はgraph-derived。説明文を上の定義に置き換える。
+- `lcm report`: `TYPE_CYCLE_COUNT`は`--group-by file`の行だけ（ADR-055と同じ）。`TYPE_FAN_OUT`・`TYPE_FAN_IN`はどのグループでも`unsupported_aggregation`（recordの値はスナップショットと`lcm gate`で見る）。
+- 保存: 新しい表は作らない。値だけを保存し、辺は保存しない。
+- この決定に含めないもの: 辺の保存とグループのグラフ（ディレクトリ・モジュール）、種類ごとの値（`value`だけのファンアウトなど）、typedef・enumのノード、不透明な型を名前で結ぶこと、関数の引数・戻り値・ローカル変数の型の依存。
