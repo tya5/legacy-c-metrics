@@ -26,7 +26,7 @@ fn fixtures() -> PathBuf {
 /// (ADR-049) are the contract of `crates/lcm-cli/tests/statement_count.rs`,
 /// `cognitive_complexity.rs`, `e_nesting.rs`, `e_state.rs`,
 /// `continuation_count.rs` and `local_variable_count.rs`, so they are cleared
-/// here.
+/// here. The linkage of a definition (ADR-051) is that of `linkage.rs`.
 fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
     let mut effective = effective.clone();
     if let EffectiveMeasurement::Available {
@@ -108,6 +108,7 @@ fn effective_only(
         braces: braces.map(|[open, close]| WrittenBraces { open, close }),
         effective,
         macro_points: macro_points.to_vec(),
+        internal_linkage: false,
     }
 }
 
@@ -585,6 +586,8 @@ fn profile_effective_complexity_golden() {
             .map(|f| EffectiveOnlyFunction {
                 effective: adr002(&f.effective),
                 macro_points: adr026(&f.macro_points),
+                // ADR-051: the contract of `crates/lcm-cli/tests/linkage.rs`.
+                internal_linkage: false,
                 ..f.clone()
             })
             .collect();

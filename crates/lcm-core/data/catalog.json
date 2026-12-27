@@ -1382,10 +1382,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "`static`でない関数・公開シンボル数",
+      "definition": "ファイルに書かれた定義のうち、構成でClangが外部リンケージとする関数の定義（FUNCTION_COUNTのEで数える関数）と、ファイルスコープの変数の定義の数。extern だけの宣言は数えない。仮定義はその翻訳単位の定義として1つ。マクロで隠れるリンケージ（#define PRIVATE static）は展開後の判定で見る。ヘッダーの定義は翻訳単位をまたいでADR-024のまとめ方で1つ（ADR-051）",
       "formula_version": "PUBLIC_API_COUNT/v1",
-      "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "aggregation_class": "unique_source_additive",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "STATIC_FUNCTION_RATIO",
@@ -1395,10 +1399,14 @@
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "static関数数 / 関数総数",
+      "definition": "ファイルの関数の定義のうち、構成でClangが内部リンケージとするもの（static。static inlineを含む）の数 / 関数の定義の数（FUNCTION_COUNTのEで数えるものと同じ集合）。関数の定義が0ならnot_applicable（ADR-051）",
       "formula_version": "STATIC_FUNCTION_RATIO/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "RECORD_TYPE_COUNT",

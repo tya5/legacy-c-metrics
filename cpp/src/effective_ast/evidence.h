@@ -15,6 +15,7 @@
 namespace clang {
 class ASTContext;
 class FunctionDecl;
+class VarDecl;
 } // namespace clang
 
 namespace lcm {
@@ -81,6 +82,11 @@ struct AstEvidence {
   std::vector<FunctionEvidence> functions;
   // Outer expansion locations of points whose spelling origin is unresolved.
   std::vector<clang::SourceLocation> unresolved;
+  // ADR-051: the file-scope variable definitions with external linkage whose
+  // name is written in an analyzed file, one per variable (a tentative
+  // definition stands for its variable only where no definition follows), in
+  // TU order.
+  std::vector<const clang::VarDecl *> variables;
 };
 
 AstEvidence collectAstEvidence(clang::ASTContext &ctx, AnalyzedFile analyzed,

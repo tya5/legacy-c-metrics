@@ -102,6 +102,23 @@ SourceLocation originLocation(const FunctionDecl &fn,
   return body ? body->getLBracLoc() : SourceLocation();
 }
 
+// ADR-051: the declaration that is the variable's definition in this
+// translation unit: its definition or, where it has only tentative
+// definitions, the first of them. Null for a variable with no definition.
+const VarDecl *definitionOf(const VarDecl &var, ASTContext &ctx) {
+  if (const auto *definition = var.getDefinition(ctx))
+    return definition;
+  const auto &sm = ctx.getSourceManager();
+  const VarDecl *first = nullptr;
+  for (const auto *redecl : var.redecls())
+    if (redecl->isThisDeclarationADefinition(ctx) ==
+            VarDecl::TentativeDefinition &&
+        (!first || sm.isBeforeInTranslationUnit(redecl->getLocation(),
+                                                first->getLocation())))
+      first = redecl;
+  return first;
+}
+
 } // namespace
 
 AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
@@ -113,6 +130,14 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
   const Points points(sm, conditions);
   AstEvidence result;
   for (const auto *decl : ctx.getTranslationUnitDecl()->decls()) {
+    if (const auto *var = llvm::dyn_cast<VarDecl>(decl)) {
+      const auto at = sm.getExpansionLoc(var->getLocation());
+      if (!var->isImplicit() && var->hasExternalFormalLinkage() &&
+          at.isValid() && analyzed(sm.getFileID(at)) &&
+          definitionOf(*var, ctx) == var)
+        result.variables.push_back(var);
+      continue;
+    }
     const auto *fn = llvm::dyn_cast<FunctionDecl>(decl);
     if (!fn || !fn->doesThisDeclarationHaveABody())
       continue;

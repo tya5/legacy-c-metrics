@@ -158,6 +158,9 @@ struct SourceEffect {
   // E function corresponds.
   std::optional<std::string> name;
   std::vector<MacroContribution> macros;
+  // ADR-051: Clang gives the definition no external linkage (meaningful with
+  // a corresponding E function).
+  bool internalLinkage = false;
 };
 
 struct EffectiveOnlyFunction {
@@ -168,6 +171,7 @@ struct EffectiveOnlyFunction {
   std::optional<WrittenBraces> braces;
   EffectiveValue value;
   std::vector<MacroContribution> macros;
+  bool internalLinkage = false; // ADR-051.
 };
 
 enum class ProfileDiagnosticCode {
@@ -190,6 +194,19 @@ struct ProfileDependency {
   std::string sha256; // Lowercase hex.
 };
 
+// ADR-051: a file-scope variable definition with external linkage, by its
+// name and where the name is written in the file.
+struct VariableDefinition {
+  std::string name;
+  Position position;
+  bool operator<(const VariableDefinition &other) const {
+    return std::tie(position, name) < std::tie(other.position, other.name);
+  }
+  bool operator==(const VariableDefinition &other) const {
+    return position == other.position && name == other.name;
+  }
+};
+
 // E of the functions written in one analyzed file in this translation unit.
 struct FileEffects {
   std::vector<SourceEffect> source; // Aligned with the file's S index.
@@ -210,6 +227,9 @@ struct FileEffects {
   // ADR-035: the include directives written in the file that the unit
   // processed, sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<Include>> includes;
+  // ADR-051: the file-scope variable definitions with external linkage
+  // written in the file, sorted and distinct. Absent when an error withheld E.
+  std::optional<std::vector<VariableDefinition>> variables;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

@@ -15,7 +15,7 @@ use lcm_cpp_bridge::{
     ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
     EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro, MacroPoints, Measurement,
     ProfileAnalysis, ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult,
-    ProfileStatus, Severity, SourceOnlyResult, WrittenBraces,
+    ProfileStatus, Severity, SourceOnlyResult, VariableDefinition, WrittenBraces,
 };
 use lcm_storage::SnapshotWriter;
 
@@ -1227,6 +1227,9 @@ fn project_source_with(
     let mut s_complexity = Vec::new();
     let mut name_diagnostics = Vec::new();
     let mut dependent_diagnostics = Vec::new();
+    // ADR-051: for each function (source functions, then `effective_only`
+    // ones), its linkage in each profile.
+    let mut linkages: Vec<Vec<Linkage>> = Vec::new();
     let preprocessed = runs
         .iter()
         .map(preprocessed)
@@ -1295,19 +1298,34 @@ fn project_source_with(
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let mut names = Vec::new();
+            let mut function_linkage = Vec::with_capacity(runs.len());
             for (run, preprocessed) in runs.iter().zip(&preprocessed) {
                 let effect = match &run.built {
-                    Built::Missing => Effect::Missing,
+                    Built::Missing => {
+                        function_linkage.push(Linkage::None);
+                        Effect::Missing
+                    }
                     Built::Unit { profile, .. } => {
                         let effect = &profile.functions[index];
                         if let Some(name) = effect.name.as_deref() {
                             names.push((run.id, name));
                         }
+                        function_linkage.push(linkage_of(effect.internal_linkage));
                         Effect::Measured(effect.effective.clone())
                     }
                     Built::Header(header) => {
                         let function = &header.functions[index];
                         names.extend(function.names.iter().map(|name| (run.id, name.as_str())));
+                        function_linkage.push(agreed_linkage(
+                            &function.internal,
+                            &mut dependent_diagnostics,
+                            || Dependent {
+                                path: &relative,
+                                units,
+                                profile_id: run.id,
+                                source_range: Some(range),
+                            },
+                        ));
                         agreed(
                             &function.effective,
                             None,
@@ -1352,6 +1370,7 @@ fn project_source_with(
             if profile_stats {
                 push_profile_statistics(&mut values, &id)?;
             }
+            linkages.push(function_linkage);
             let effective_name = match effective_name(&names) {
                 Ok(name) => name.filter(|&name| Some(name) != function.name.as_deref()),
                 Err(()) => {
@@ -1470,16 +1489,46 @@ fn project_source_with(
         profile_stats,
         &mut name_diagnostics,
         &mut dependent_diagnostics,
+        &mut linkages,
     )?);
-    for run in &runs {
+    for (run_index, run) in runs.iter().enumerate() {
+        let counted = counted_functions(run, &functions)?;
         values.push(build_metric(
             "FUNCTION_COUNT",
             Scope::E,
             EntityKind::File,
             &file_entity,
             Some(run.id),
-            effective_function_count(run, &functions)?,
+            match &counted {
+                Counted::Functions(counted) => reading_of(Outcome::Value(counted.len() as i64)),
+                Counted::Unavailable(availability, reason) => {
+                    Reading::unavailable(*availability, *reason)
+                }
+            },
         )?);
+        // ADR-051: the same file, profile and set of functions.
+        let (public_api, static_ratio) = linkage_readings(
+            run,
+            &counted,
+            &linkages,
+            run_index,
+            &relative,
+            units,
+            &mut dependent_diagnostics,
+        )?;
+        for (metric_id, reading) in [
+            ("PUBLIC_API_COUNT", public_api),
+            ("STATIC_FUNCTION_RATIO", static_ratio),
+        ] {
+            values.push(build_metric(
+                metric_id,
+                Scope::I,
+                EntityKind::File,
+                &file_entity,
+                Some(run.id),
+                reading,
+            )?);
+        }
     }
 
     // A function that several names are given to (ADR-025 R3) is measured as
@@ -1988,6 +2037,7 @@ fn effective_only_functions(
     profile_stats: bool,
     diagnostics: &mut Vec<Diagnostic>,
     dependent_diagnostics: &mut Vec<Diagnostic>,
+    linkages: &mut Vec<Vec<Linkage>>,
 ) -> Result<Vec<FunctionSnapshot>, AnalyzeError> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
@@ -2051,6 +2101,17 @@ fn effective_only_functions(
                     &function.name,
                     index,
                 ))?;
+                linkages.push(
+                    runs.iter()
+                        .map(|run| {
+                            if run.id == profile_id {
+                                linkage_of(function.internal_linkage)
+                            } else {
+                                Linkage::None
+                            }
+                        })
+                        .collect(),
+                );
                 Ok(FunctionSnapshot {
                     values: effective_values(
                         &id,
@@ -2078,14 +2139,25 @@ fn effective_only_functions(
                     record.source_range.start,
                     &record.name,
                 ))?;
-                let effect = agreed(&record.effective, withheld, dependent_diagnostics, || {
-                    Dependent {
-                        path: relative,
-                        units,
-                        profile_id,
-                        source_range: Some(record.source_range),
-                    }
-                });
+                let at = || Dependent {
+                    path: relative,
+                    units,
+                    profile_id,
+                    source_range: Some(record.source_range),
+                };
+                let effect = agreed(&record.effective, withheld, dependent_diagnostics, at);
+                let linkage = agreed_linkage(&record.internal, dependent_diagnostics, at);
+                linkages.push(
+                    runs.iter()
+                        .map(|run| {
+                            if run.id == profile_id {
+                                linkage
+                            } else {
+                                Linkage::None
+                            }
+                        })
+                        .collect(),
+                );
                 Ok(FunctionSnapshot {
                     values: effective_values(&id, profile_id, effect, None)?,
                     id,
@@ -2104,9 +2176,13 @@ fn effective_only_functions(
                 let id = json_id(&("effective_only", relative, [braces.open, braces.close]))?;
                 let mut values = Vec::new();
                 let mut names = Vec::new();
+                let mut function_linkage = Vec::with_capacity(runs.len());
                 for run in runs {
                     let effect = match &run.built {
-                        Built::Missing => Effect::Missing,
+                        Built::Missing => {
+                            function_linkage.push(Linkage::None);
+                            Effect::Missing
+                        }
                         Built::Unit { profile, .. } => Effect::Measured(
                             match profile
                                 .effective_only
@@ -2115,12 +2191,16 @@ fn effective_only_functions(
                             {
                                 Some(function) => {
                                     names.push((run.id, function.name.as_str()));
+                                    function_linkage.push(linkage_of(function.internal_linkage));
                                     function.effective.clone()
                                 }
-                                None => EffectiveMeasurement::Unavailable {
-                                    reason: withheld(profile)?
-                                        .unwrap_or(EffectiveUnavailableReason::NotApplicable),
-                                },
+                                None => {
+                                    function_linkage.push(Linkage::None);
+                                    EffectiveMeasurement::Unavailable {
+                                        reason: withheld(profile)?
+                                            .unwrap_or(EffectiveUnavailableReason::NotApplicable),
+                                    }
+                                }
                             },
                         ),
                         Built::Header(header) => match header
@@ -2132,27 +2212,38 @@ fn effective_only_functions(
                                 names.extend(
                                     record.names.iter().map(|name| (run.id, name.as_str())),
                                 );
+                                let at = || Dependent {
+                                    path: relative,
+                                    units,
+                                    profile_id: run.id,
+                                    source_range: Some(record.source_range),
+                                };
+                                function_linkage.push(agreed_linkage(
+                                    &record.internal,
+                                    dependent_diagnostics,
+                                    at,
+                                ));
                                 agreed(
                                     &record.effective,
                                     header.withheld,
                                     dependent_diagnostics,
-                                    || Dependent {
-                                        path: relative,
-                                        units,
-                                        profile_id: run.id,
-                                        source_range: Some(record.source_range),
-                                    },
+                                    at,
                                 )
                             }
-                            None => Effect::Measured(EffectiveMeasurement::Unavailable {
-                                reason: header
-                                    .withheld
-                                    .map_or(EffectiveUnavailableReason::NotApplicable, |(_, r)| r),
-                            }),
+                            None => {
+                                function_linkage.push(Linkage::None);
+                                Effect::Measured(EffectiveMeasurement::Unavailable {
+                                    reason: header.withheld.map_or(
+                                        EffectiveUnavailableReason::NotApplicable,
+                                        |(_, r)| r,
+                                    ),
+                                })
+                            }
                         },
                     };
                     values.extend(effective_values(&id, run.id, effect, None)?);
                 }
+                linkages.push(function_linkage);
                 if profile_stats {
                     push_profile_statistics(&mut values, &id)?;
                 }
@@ -2282,13 +2373,13 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
 /// this one. `missing_build_profile` where no unit of the profile is or reads
 /// the file. An error that withheld the profile's E withholds the count for the same reason;
 /// a function that may or may not be compiled leaves it unknown for its reason.
-fn effective_function_count(
+fn counted_functions(
     run: &ProfileRun,
     functions: &[FunctionSnapshot],
-) -> Result<Reading, AnalyzeError> {
+) -> Result<Counted, AnalyzeError> {
     let withheld = match &run.built {
         Built::Missing => {
-            return Ok(Reading::unavailable(
+            return Ok(Counted::Unavailable(
                 Availability::NotAvailable,
                 UnavailableReason::MissingBuildProfile,
             ));
@@ -2298,10 +2389,10 @@ fn effective_function_count(
     };
     if let Some(reason) = withheld {
         let (availability, reason) = unavailable(reason);
-        return Ok(Reading::unavailable(availability, reason));
+        return Ok(Counted::Unavailable(availability, reason));
     }
-    let mut count = 0;
-    for function in functions {
+    let mut counted = Vec::new();
+    for (index, function) in functions.iter().enumerate() {
         let Some(value) = function.values.iter().find(|v| {
             v.metric_id == "E_COMPLEXITY" && v.build_profile_id.as_deref() == Some(run.id)
         }) else {
@@ -2310,7 +2401,7 @@ fn effective_function_count(
         match (value.availability, value.unavailable_reason) {
             (Availability::Available, _)
             | (Availability::Unknown, Some(UnavailableReason::UnresolvedEffectiveStructure)) => {
-                count += 1
+                counted.push(index)
             }
             (Availability::NotApplicable, _)
             | (Availability::NotAvailable, Some(UnavailableReason::MissingBuildProfile)) => {}
@@ -2320,7 +2411,7 @@ fn effective_function_count(
                     reason @ (UnavailableReason::UnmatchedFunction
                     | UnavailableReason::TranslationUnitDependent),
                 ),
-            ) => return Ok(Reading::unknown(reason)),
+            ) => return Ok(Counted::Unavailable(Availability::Unknown, reason)),
             (availability, reason) => {
                 return Err(AnalyzeError::Analysis(format!(
                     "a function of a complete analysis has E {availability:?} {reason:?}"
@@ -2328,7 +2419,160 @@ fn effective_function_count(
             }
         }
     }
-    Ok(reading_of(Outcome::Value(count)))
+    Ok(Counted::Functions(counted))
+}
+
+/// The functions `FUNCTION_COUNT` counts in E in one profile, or why the
+/// count is not known (ADR-041).
+enum Counted {
+    /// Their indexes among the file's function records.
+    Functions(Vec<usize>),
+    Unavailable(Availability, UnavailableReason),
+}
+
+/// ADR-051: the linkage Clang gave a function definition in one profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Linkage {
+    Internal,
+    External,
+    /// The units of the profile that read the header give different linkages
+    /// (ADR-024).
+    Dependent,
+    /// No unit of the profile compiled it.
+    None,
+}
+
+fn linkage_of(internal: bool) -> Linkage {
+    if internal {
+        Linkage::Internal
+    } else {
+        Linkage::External
+    }
+}
+
+/// The linkage the units of one profile gave a definition of a header
+/// (ADR-024), with the warning that names the units when they disagree.
+fn agreed_linkage<'a>(
+    agreement: &Agreement<bool>,
+    diagnostics: &mut Vec<Diagnostic>,
+    at: impl FnOnce() -> Dependent<'a>,
+) -> Linkage {
+    match agreement.verdict(None) {
+        Verdict::Agreed(&internal) => linkage_of(internal),
+        Verdict::Unavailable(_) | Verdict::NotApplicable => Linkage::None,
+        Verdict::Dependent(values) => {
+            diagnostics.push(dependent(at(), values, |&internal| {
+                if internal {
+                    "internal linkage".to_owned()
+                } else {
+                    "external linkage".to_owned()
+                }
+            }));
+            Linkage::Dependent
+        }
+    }
+}
+
+/// ADR-051: the number of file-scope variable definitions with external
+/// linkage of the file in one profile; `None` where the units that read the
+/// header give different sets (ADR-024), with the warning that names them.
+fn variable_definition_count(
+    run: &ProfileRun,
+    relative: &str,
+    units: &[String],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Option<i64>, AnalyzeError> {
+    let withheld = || {
+        AnalyzeError::Analysis(format!(
+            "{relative}: the engine gave no variable definitions of a complete analysis"
+        ))
+    };
+    match &run.built {
+        Built::Missing => Err(withheld()),
+        Built::Unit { profile, .. } => profile
+            .variable_definitions
+            .as_ref()
+            .map(|variables| Some(variables.len() as i64))
+            .ok_or_else(withheld),
+        Built::Header(header) => match header.variables.verdict(header.withheld) {
+            Verdict::Agreed(variables) => Ok(Some(variables.len() as i64)),
+            Verdict::Unavailable(_) | Verdict::NotApplicable => Err(withheld()),
+            Verdict::Dependent(values) => {
+                diagnostics.push(dependent(
+                    Dependent {
+                        path: relative,
+                        units,
+                        profile_id: run.id,
+                        source_range: None,
+                    },
+                    values,
+                    |variables| variables_text(variables),
+                ));
+                Ok(None)
+            }
+        },
+    }
+}
+
+fn variables_text(variables: &[VariableDefinition]) -> String {
+    let names: Vec<&str> = variables
+        .iter()
+        .map(|variable| variable.name.as_str())
+        .collect();
+    format!(
+        "{} external-linkage variable definitions ({})",
+        names.len(),
+        names.join(", ")
+    )
+}
+
+/// ADR-051 `PUBLIC_API_COUNT` and `STATIC_FUNCTION_RATIO` of the file in one
+/// profile (`run_index`th). Both are available where `FUNCTION_COUNT` in E is
+/// (`counted`); they are unknown (`translation_unit_dependent`) where the units
+/// that read a header give different linkages or variable definitions.
+fn linkage_readings(
+    run: &ProfileRun,
+    counted: &Counted,
+    linkages: &[Vec<Linkage>],
+    run_index: usize,
+    relative: &str,
+    units: &[String],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(Reading, Reading), AnalyzeError> {
+    let indexes = match counted {
+        Counted::Unavailable(availability, reason) => {
+            return Ok((
+                Reading::unavailable(*availability, *reason),
+                Reading::unavailable(*availability, *reason),
+            ));
+        }
+        Counted::Functions(indexes) => indexes,
+    };
+    let (mut external, mut internal, mut dependent_linkage) = (0, 0, false);
+    for &index in indexes {
+        match linkages[index][run_index] {
+            Linkage::External => external += 1,
+            Linkage::Internal => internal += 1,
+            Linkage::Dependent => dependent_linkage = true,
+            Linkage::None => {
+                return Err(AnalyzeError::Analysis(format!(
+                    "{relative}: a function counted in E has no linkage"
+                )));
+            }
+        }
+    }
+    let dependent = || Reading::unknown(UnavailableReason::TranslationUnitDependent);
+    let ratio = if dependent_linkage {
+        dependent()
+    } else {
+        source_metrics::ratio(internal, internal + external)
+    };
+    let variables = variable_definition_count(run, relative, units, diagnostics)?;
+    let public_api = match variables {
+        Some(variables) if !dependent_linkage => reading_of(Outcome::Value(external + variables)),
+        _ => dependent(),
+    };
+    Ok((public_api, ratio))
 }
 
 /// ADR-027: what the units of one profile selected and named in a file's

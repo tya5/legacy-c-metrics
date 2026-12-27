@@ -274,6 +274,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "RECURSIVE_INCLUDE_COUNT",
         "INCLUDE_FAN_IN",
         "CIRCULAR_INCLUDE_COUNT",
+        // ADR-051.
+        "PUBLIC_API_COUNT",
+        "STATIC_FUNCTION_RATIO",
     ];
     // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
     // with the two above.
@@ -340,7 +343,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 "PP_UNDEFINED_MACRO_COUNT" | "M_REDEFINITION_COUNT" | "M_UNUSED_COUNT"
             ) {
                 "M"
-            } else if id.contains("INCLUDE") {
+            } else if id.contains("INCLUDE")
+                || matches!(id, "PUBLIC_API_COUNT" | "STATIC_FUNCTION_RATIO")
+            {
                 "I"
             } else {
                 "E"

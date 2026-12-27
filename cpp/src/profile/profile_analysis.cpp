@@ -1021,9 +1021,9 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     if (found == candidates.end())
       throw std::logic_error("paired definition without E evidence");
     const auto &fn = evidence.functions[found->second];
-    result.source[pair.sourceIndex] = {effectiveValue(fn),
-                                       fn.definition->getNameAsString(),
-                                       contributions(fn)};
+    result.source[pair.sourceIndex] = {
+        effectiveValue(fn), fn.definition->getNameAsString(),
+        contributions(fn), !fn.definition->hasExternalFormalLinkage()};
     paired.insert(found->second);
   }
   // ADR-016: an unmatched S function that does not exist in this profile is
@@ -1062,8 +1062,18 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                                               file.bytes(), inclusions, fn),
                                     written,
                                     effectiveValue(evidence.functions[i]),
-                                    contributions(evidence.functions[i])});
+                                    contributions(evidence.functions[i]),
+                                    !fn.hasExternalFormalLinkage()});
   }
+  // ADR-051: where the definition's name is written in this file.
+  std::set<VariableDefinition> variables;
+  for (const auto *var : evidence.variables) {
+    const auto at = sm.getExpansionLoc(var->getLocation());
+    if (llvm::is_contained(inclusions, sm.getFileID(at)))
+      variables.insert({var->getNameAsString(),
+                        position(file.bytes(), sm.getFileOffset(at))});
+  }
+  result.variables.emplace(variables.begin(), variables.end());
   return result;
 }
 

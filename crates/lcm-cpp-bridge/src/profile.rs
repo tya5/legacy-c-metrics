@@ -64,6 +64,10 @@ pub struct ProfileResult {
     /// ADR-035: the `#include`/`#include_next` directives of the main file
     /// the unit processed; `None` when an error withheld E.
     pub includes: Option<Vec<Include>>,
+    /// ADR-051: the file-scope variable definitions with external linkage
+    /// written in the file, sorted and distinct; `None` when an error
+    /// withheld E.
+    pub variable_definitions: Option<Vec<VariableDefinition>>,
 }
 
 /// ADR-024: the E of the functions written in one header the unit read, as
@@ -95,6 +99,19 @@ pub struct HeaderEffects {
     /// ADR-035: the `#include`/`#include_next` directives of the header the
     /// unit processed; `None` when an error withheld E.
     pub includes: Option<Vec<Include>>,
+    /// ADR-051: the file-scope variable definitions with external linkage
+    /// written in the file, sorted and distinct; `None` when an error
+    /// withheld E.
+    pub variable_definitions: Option<Vec<VariableDefinition>>,
+}
+
+/// ADR-051: a file-scope variable definition with external linkage: its name
+/// and the `[line, column]` where the name is written.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VariableDefinition {
+    pub name: String,
+    pub position: [u32; 2],
 }
 
 /// ADR-035: one processed `#include`/`#include_next` directive: the
@@ -231,6 +248,9 @@ pub struct SourceEffect {
     pub effective: EffectiveMeasurement,
     /// ADR-026: its points per macro definition, by definition.
     pub macro_points: Vec<MacroPoints>,
+    /// ADR-051: Clang gives the definition no external linkage (`static`);
+    /// meaningful where an E function corresponds.
+    pub internal_linkage: bool,
 }
 
 /// ADR-002 E counts of one function, or why it has none in this profile.
@@ -308,6 +328,9 @@ pub struct EffectiveOnlyFunction {
     pub effective: EffectiveMeasurement,
     /// ADR-026: its points per macro definition, by definition.
     pub macro_points: Vec<MacroPoints>,
+    /// ADR-051: Clang gives the definition no external linkage (`static`);
+    /// meaningful where an E function corresponds.
+    pub internal_linkage: bool,
 }
 
 /// ADR-022: the written positions (line, byte column) of the body braces,

@@ -56,7 +56,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 31
+      "const": 32
     },
     "values": {
       "type": "array",
@@ -236,6 +236,10 @@
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
+        "internal_linkage": {
+          "description": "ADR-051: Clang gives the definition no external linkage (`static`);\nmeaningful where an E function corresponds.",
+          "type": "boolean"
+        },
         "macro_points": {
           "description": "ADR-026: its points per macro definition, by definition.",
           "type": "array",
@@ -256,7 +260,8 @@
         "name",
         "source_range",
         "effective",
-        "macro_points"
+        "macro_points",
+        "internal_linkage"
       ]
     },
     "EffectiveUnavailableReason": {
@@ -583,6 +588,16 @@
             "null"
           ],
           "format": "int64"
+        },
+        "variable_definitions": {
+          "description": "ADR-051: the file-scope variable definitions with external linkage\nwritten in the file, sorted and distinct; `None` when an error\nwithheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableDefinition"
+          }
         }
       },
       "additionalProperties": false,
@@ -1019,6 +1034,16 @@
             "null"
           ],
           "format": "int64"
+        },
+        "variable_definitions": {
+          "description": "ADR-051: the file-scope variable definitions with external linkage\nwritten in the file, sorted and distinct; `None` when an error\nwithheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableDefinition"
+          }
         }
       },
       "additionalProperties": false,
@@ -1086,6 +1111,10 @@
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
+        "internal_linkage": {
+          "description": "ADR-051: Clang gives the definition no external linkage (`static`);\nmeaningful where an E function corresponds.",
+          "type": "boolean"
+        },
         "macro_points": {
           "description": "ADR-026: its points per macro definition, by definition.",
           "type": "array",
@@ -1104,7 +1133,8 @@
       "additionalProperties": false,
       "required": [
         "effective",
-        "macro_points"
+        "macro_points",
+        "internal_linkage"
       ]
     },
     "SourceRange": {
@@ -1157,6 +1187,30 @@
         "tool_not_installed",
         "not_applicable",
         "translation_unit_dependent"
+      ]
+    },
+    "VariableDefinition": {
+      "description": "ADR-051: a file-scope variable definition with external linkage: its name\nand the `[line, column]` where the name is written.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "position"
       ]
     },
     "WrittenBraces": {

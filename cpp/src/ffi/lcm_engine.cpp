@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 31;
+constexpr int64_t kResultVersion = 32;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -315,6 +315,7 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
           j.value(nullptr);
         j.attributeEnd();
         effectiveAttribute(j, function.value);
+        j.attribute("internal_linkage", function.internalLinkage);
         macroPointsAttribute(j, function.macros);
         j.attribute("name", function.name);
         rangeAttribute(j, "source_range", function.range);
@@ -324,6 +325,7 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
     for (const auto &function : effects.source)
       j.object([&] {
         effectiveAttribute(j, function.value);
+        j.attribute("internal_linkage", function.internalLinkage);
         macroPointsAttribute(j, function.macros);
         j.attributeBegin("name");
         if (function.name)
@@ -400,6 +402,19 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
   j.attributeBegin("unresolved_expansion_count");
   if (effects.unresolvedExpansions)
     j.value(*effects.unresolvedExpansions);
+  else
+    j.value(nullptr);
+  j.attributeEnd();
+  // ADR-051.
+  j.attributeBegin("variable_definitions");
+  if (const auto &variables = effects.variables)
+    j.array([&] {
+      for (const auto &variable : *variables)
+        j.object([&] {
+          j.attribute("name", variable.name);
+          positionAttribute(j, "position", variable.position);
+        });
+    });
   else
     j.value(nullptr);
   j.attributeEnd();

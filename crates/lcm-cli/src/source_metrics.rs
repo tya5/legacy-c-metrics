@@ -107,16 +107,17 @@ pub(crate) fn average(inputs: &[Measurement]) -> Reading {
     })
 }
 
-/// PP_DIRECTIVE_DENSITY and PP_CONDITIONAL_RATIO over the file's SLOC: the
-/// counts are kept for recomputation (catalog §11).
-pub(crate) fn ratio(numerator: i64, sloc: i64) -> Reading {
-    let mut reading = if sloc == 0 {
+/// PP_DIRECTIVE_DENSITY and PP_CONDITIONAL_RATIO over the file's SLOC, and
+/// STATIC_FUNCTION_RATIO over its functions: the counts are kept for
+/// recomputation (catalog §11).
+pub(crate) fn ratio(numerator: i64, denominator: i64) -> Reading {
+    let mut reading = if denominator == 0 {
         Reading::empty()
     } else {
-        Reading::real(numerator as f64 / sloc as f64)
+        Reading::real(numerator as f64 / denominator as f64)
     };
     reading.numerator = Some(numerator);
-    reading.denominator = Some(sloc);
+    reading.denominator = Some(denominator);
     reading
 }
 

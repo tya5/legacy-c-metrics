@@ -144,12 +144,13 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // variables (ADR-049), D, the coverage and the selected arms; plus
     // the file's unresolved expansion count, selected arms, undefined names,
     // redefinitions, unused definitions, five include values and its
-    // FUNCTION_COUNT in E (ADR-041) — thirty-one values; and
+    // FUNCTION_COUNT in E (ADR-041) and the two linkage values (ADR-051) —
+    // thirty-three values; and
     // update.c's three include values that use the profile's graph (ADR-035)
     // — all not_available (missing_header).
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 31, "unknown": 0, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 33, "unknown": 0, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

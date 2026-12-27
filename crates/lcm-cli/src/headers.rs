@@ -9,7 +9,7 @@ use std::path::Path;
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, HeaderEffects,
-    MacroPoints, ProfileStatus, WrittenBraces,
+    MacroPoints, ProfileStatus, VariableDefinition, WrittenBraces,
 };
 
 use crate::analyze::AnalyzeError;
@@ -94,10 +94,34 @@ impl Agreement<EffectiveMeasurement> {
     }
 }
 
+impl Agreement<bool> {
+    /// ADR-051: whether a unit that compiled a definition (it has an E, or its
+    /// structure is unresolved: the functions `FUNCTION_COUNT` counts) gave it
+    /// internal linkage.
+    fn observe_linkage(
+        &mut self,
+        ordinal: usize,
+        effective: &EffectiveMeasurement,
+        internal: bool,
+    ) {
+        if matches!(
+            effective,
+            EffectiveMeasurement::Available { .. }
+                | EffectiveMeasurement::Unavailable {
+                    reason: EffectiveUnavailableReason::UnresolvedEffectiveStructure
+                }
+        ) {
+            self.value(ordinal, internal);
+        }
+    }
+}
+
 /// One source function of a header in one profile.
 #[derive(Default)]
 pub(crate) struct FunctionUse {
     pub(crate) effective: Agreement<EffectiveMeasurement>,
+    /// ADR-051: whether the units that compiled it gave it internal linkage.
+    pub(crate) internal: Agreement<bool>,
     /// ADR-022: the distinct Clang names the units gave it.
     pub(crate) names: Vec<String>,
     /// ADR-027: a unit had it in an arm it did not skip.
@@ -143,6 +167,8 @@ pub(crate) struct OnlyUse {
     pub(crate) name: String,
     pub(crate) source_range: SourceRange,
     pub(crate) effective: Agreement<EffectiveMeasurement>,
+    /// ADR-051, as for [`FunctionUse::internal`].
+    pub(crate) internal: Agreement<bool>,
     pub(crate) names: Vec<String>,
     pub(crate) points: Vec<Vec<MacroPoints>>,
 }
@@ -159,6 +185,9 @@ pub(crate) struct HeaderProfile {
     pub(crate) functions: Vec<FunctionUse>,
     pub(crate) effective_only: Vec<OnlyUse>,
     pub(crate) unresolved_expansions: Agreement<i64>,
+    /// ADR-051: the external-linkage variable definitions the units found in
+    /// the header.
+    pub(crate) variables: Agreement<Vec<VariableDefinition>>,
     /// ADR-027: the arms any unit selected (a union, not an agreement).
     pub(crate) selected_arms: BTreeSet<u32>,
     /// ADR-027: the names any unit evaluated as 0 in the file's conditions.
@@ -235,6 +264,7 @@ impl Headers {
                     .collect(),
                 effective_only: Vec::new(),
                 unresolved_expansions: Agreement::default(),
+                variables: Agreement::default(),
                 selected_arms: BTreeSet::new(),
                 undefined_macros: BTreeSet::new(),
                 redefined: BTreeSet::new(),
@@ -251,6 +281,11 @@ impl Headers {
             }
             for (function, effect) in merged.functions.iter_mut().zip(&header.functions) {
                 function.effective.observe(unit.ordinal, &effect.effective);
+                function.internal.observe_linkage(
+                    unit.ordinal,
+                    &effect.effective,
+                    effect.internal_linkage,
+                );
                 if let Some(name) = &effect.name {
                     remember(&mut function.names, name);
                 }
@@ -276,6 +311,16 @@ impl Headers {
                     .iter()
                     .flat_map(|uses| uses.redefined.iter().copied()),
             );
+            match (header.variable_definitions, unit.withheld) {
+                (Some(variables), _) => merged.variables.value(unit.ordinal, variables),
+                (None, Some(reason)) => merged.variables.unavailable(unit.ordinal, reason),
+                (None, None) => {
+                    return Err(AnalyzeError::Analysis(format!(
+                        "{}: the engine withheld the variables of {relative} without an error",
+                        unit.path
+                    )));
+                }
+            }
             match (header.unresolved_expansion_count, unit.withheld) {
                 (Some(count), _) => merged.unresolved_expansions.value(unit.ordinal, count),
                 (None, Some(reason)) => merged
@@ -319,6 +364,7 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
                 name: function.name.clone(),
                 source_range: function.source_range,
                 effective: Agreement::default(),
+                internal: Agreement::default(),
                 names: Vec::new(),
                 points: Vec::new(),
             });
@@ -326,6 +372,9 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
         }
     };
     record.effective.observe(unit.ordinal, &function.effective);
+    record
+        .internal
+        .observe_linkage(unit.ordinal, &function.effective, function.internal_linkage);
     remember(&mut record.names, &function.name);
     observe_points(
         &mut record.points,
