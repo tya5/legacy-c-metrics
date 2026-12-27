@@ -1382,6 +1382,12 @@ int f(int a, int b) {
   - エンジンの結果には、recordごとに行き先（解析したファイルとキーワードの位置）の集合だけを出す。辺の種類は出さない（使う指標ができたときに足す）。
   - `TYPE_CYCLE_COUNT`は、`incomplete_dependency_graph`の判定の後、そのファイル・構成の`RECORD_TYPE_COUNT`のEが利用不可なら、理由を問わずその理由で利用不可とする（同じファイルの`RECORD_TYPE_COUNT`と食い違わないため。recordのないファイルの翻訳単位が失敗した場合を含む）。
   - 行き先の対応はADR-059と同じキーワードのspelling位置で行い、マクロの中に書かれた定義（エンティティがない）は辺にしない。匿名の入れ子の暗黙のfieldは外側から匿名のrecordへの辺とし、宣言子のないタグ付きの入れ子はfieldがないので辺にしない。
+- 補足（2026-12-28、E32の実測から。行き先の一致の規則を改める）: 最初の版の「読んだ翻訳単位によって行き先の集合が違えば`translation_unit_dependent`」は、定義が見えるかどうかの違い（Cの不透明なハンドル）を型の違いとして扱っていた。FreeRTOSの`typedef struct tskTaskControlBlock * TaskHandle_t;`は定義が`tasks.c`にしかなく、lwIPの`altcp_pcb`の`fns`は`altcp_priv.h`を読む翻訳単位でだけ定義が見える。このためヘッダーのrecordの行き先が翻訳単位で食い違い、グラフ全体が`incomplete_dependency_graph`になって、`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`が実際のプロジェクトで出なかった。次のとおりに改める。
+  - エンジンの結果は、recordごとではなくmemberごとに行き先を出す（memberは宣言子の名前のspelling位置、匿名の入れ子の暗黙のfieldは入れ子のrecordのキーワードの位置で表す）。その翻訳単位で定義が見えないmemberは行き先なし。
+  - ヘッダーのrecordの行き先は、読んだ翻訳単位ごとのmemberの行き先の和集合とする。定義が見えない翻訳単位は、その辺を否定しない（見えないだけ）。
+  - 同じmemberが、翻訳単位によって別のrecordエンティティに解決されるとき（同じタグで別の定義が見える）だけ、そのrecordの`TYPE_FAN_OUT`を`unknown/translation_unit_dependent`とする。recordの形（ADR-059の4値）が翻訳単位で違うときは、ADR-059のとおり`TYPE_FAN_OUT`も同じ理由で利用不可（可用性は`TYPE_MEMBER_COUNT`のEと同じ）。
+  - グラフを使う値の`incomplete_dependency_graph`の規則（どれかのrecordの`TYPE_FAN_OUT`が`missing_build_profile`・`not_applicable`以外で利用不可なら、構成のすべて）は変えない。
+- 補足（2026-12-28、E32のWindowsの結果から）: WindowsのターゲットではClangのMicrosoft拡張が既定で有効で、宣言子のないタグ付きの入れ子のstruct/unionも匿名のmember（`FieldDecl`）になる。Eはその構成のClangのASTから求めるので、Windowsの構成ではそのmemberを`TYPE_MEMBER_COUNT`のEに1と数え、外側から入れ子への辺も引く（上の補足の「宣言子のないタグ付きの入れ子は辺にしない」はそれ以外のターゲットの場合）。Sはターゲットを見ないので変わらない（ADR-054）。
 - この決定に含めないもの: 辺の保存とグループのグラフ（ディレクトリ・モジュール）、辺の種類と種類ごとの値（値で持つものだけのファンアウトなど）、typedef・enumのノード、不透明な型を名前で結ぶこと、関数の引数・戻り値・ローカル変数の型の依存。
 
 ## ADR-063: 観測したプリプロセッサのバリアント数（`PP_VARIANT_COUNT`、P2）
