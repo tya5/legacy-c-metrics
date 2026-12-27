@@ -11,11 +11,12 @@ use serde_json::Value;
 use crate::failure::EXIT_OUTPUT;
 use crate::rows::Stop;
 
-/// `--format json|csv` of `lcm report` and `lcm compare`.
+/// `--format json|csv|html` of `lcm report` and `lcm compare`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum TableFormat {
     Json,
     Csv,
+    Html,
 }
 
 /// One step into a row.
@@ -98,7 +99,7 @@ pub(crate) fn per_stat(prefix: &str, stat: &str, parts: &[&str]) -> Vec<Column> 
 
 /// The field of a row: nothing for null or a missing key; a number as the JSON
 /// text; a string as it is; `true` or `false`; an array (or object) as its JSON text.
-fn field(row: &Value, column: &Column) -> String {
+pub(crate) fn field(row: &Value, column: &Column) -> String {
     let mut value = row;
     for step in &column.path {
         let next = match step {
@@ -172,7 +173,18 @@ pub(crate) fn emit(
         })?;
         out.flush().map_err(Stop::Visit)
     })();
-    // Discard our own pending bytes without a drop flush, as `emit_envelope` does.
+    conclude(out, stderr, result, exit)
+}
+
+/// End a streamed table (CSV or HTML): discard our own pending bytes without a drop
+/// flush, as `emit_envelope` does, and turn a failure into exit 40 with one line on
+/// stderr and no envelope.
+pub(crate) fn conclude(
+    out: BufWriter<impl Write>,
+    mut stderr: impl Write,
+    result: Result<(), Stop<io::Error>>,
+    exit: u8,
+) -> ExitCode {
     let _ = out.into_parts();
     match result {
         Ok(()) => ExitCode::from(exit),

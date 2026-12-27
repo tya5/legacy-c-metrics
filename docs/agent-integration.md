@@ -148,7 +148,7 @@ canonicalキーが重複すれば、両方の行番号を示して失敗する�
 確定までファイル結果・診断を全件保持し、従来どおりJSON全体を組み立てる。
 SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入口とは別の実装単位。
 
-### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv]`
+### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。
 
@@ -160,7 +160,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - `source_range`はheadの範囲（`removed`ならbase）で、ファイルの値ではnull。`cache_status`は常に`none`。
 - 二つのスナップショットのスキーマ版か、比べるmetric（`--metric`がなければ両方に値のあるすべてのmetric）の式の版が違えば、終了32の`base_snapshot_mismatch`。`--allow-incompatible`があれば実行し、違いを`result.incompatibilities`と、`diagnostics`の警告`incompatible_base`（`path`などの位置はnull）に残す。片側にしかないmetric（構成を与えない解析のE/Dなど）は版の違いではなく、`added`・`removed`になる。ソースのハッシュや構成の違いは比較の対象そのもので、エラーにしない。`--base`・`--head`が同じでもよい（行は空）。
 
-### 2.7 `gate --db PATH --config PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--format json|sarif|csv]`
+### 2.7 `gate --db PATH --config PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--format json|sarif|csv|html]`
 
 保存済みのスナップショット（既定はDBで最後のもの）の値を、`lcm.toml`の規則で検査する（ADR-036）。解析は再実行しない。`result`は`schemas/gate.schema.json`。終了コードは、失敗に数える違反が1件以上なら30、なければ0。設定やオプションの誤りは10、DBの失敗は40。`lcm analyze`は`[[gate.*]]`のキーを受け付けて使わない。
 
@@ -205,7 +205,16 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`cache_status`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
 - `lcm gate`: `arm_names`（配列はJSONテキスト）、`base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
 
-### 2.9 `report --db PATH --group-by LEVEL --metric ID[,...] [--stats STAT[,...]] [--worst-profile] [--config PATH] [--snapshot ID] [--format json|csv]`
+### 2.8.1 HTML出力（`--format html`、ADR-048）
+
+`lcm report`・`lcm compare`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`にHTMLはない。stdoutに、人が読む1つの自己完結したHTML5の文書を出す（UTF-8、`<meta charset="utf-8">`）。JavaScript・外部の資源・リンクは使わない。見た目は文書内の`<style>`だけ。
+
+- 内容の順: (1) 見出し（`lcm report`など）と要約（スナップショットのID、compareとgateはbaseとhead、gateは判定日`evaluated_on`、`lcm`の版。`<dl id="summary">`）、(2) 行の表（`<table id="rows">`）、(3) 警告の診断（CSVがstderrに出すもの。コードとメッセージ。`<ul id="warnings">`。なければ出さない）、(4) gateは規則ごとの集計（`checked`・`unchecked`・`violations`・`failing`。`<table id="rules">`）。
+- 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計は表の後に置く。
+- すべての文字列は`&` `<` `>` `"` `'`をエスケープする。ソースの内容は入れない。
+- バイト単位で決定的（生成日時は入れない。日付はgateの`evaluated_on`だけ）。終了コードはJSONと同じ。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出す。書き出し・読み出しの失敗は終了40でstderrに1行、第二の封筒はない。
+
+### 2.9 `report --db PATH --group-by LEVEL --metric ID[,...] [--stats STAT[,...]] [--worst-profile] [--config PATH] [--snapshot ID] [--format json|csv|html]`
 
 保存済みのスナップショット（既定はDBで最後のもの）を集計する（ADR-021、ADR-031、ADR-040）。解析は再実行しない。`result`は`schemas/report.schema.json`。`--format csv`は§2.8。
 

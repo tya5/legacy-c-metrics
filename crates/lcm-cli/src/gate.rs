@@ -26,6 +26,7 @@ pub(crate) enum Format {
     Json,
     Sarif,
     Csv,
+    Html,
 }
 
 /// The UTC date of the system clock: the day the exceptions are judged on.
@@ -492,6 +493,70 @@ impl Prepared {
         columns.extend(range("source_range"));
         columns.extend(keys(&[&["status"], &["symbol"], &["value"]]));
         columns
+    }
+
+    /// The document around the table of `--format html` (ADR-048): the summary, the
+    /// warnings with their codes, and the totals of each rule.
+    pub(crate) fn html_document(&self) -> crate::html::Document {
+        let mut summary = vec![("Snapshot", self.head.snapshot_id().to_string())];
+        if let Some(base) = &self.base {
+            summary.push(("Base snapshot", base.snapshot_id().to_string()));
+        }
+        summary.push(("Evaluated on", self.today.to_string()));
+        summary.push(("Tool version", env!("CARGO_PKG_VERSION").to_owned()));
+        let warnings = self
+            .warnings()
+            .into_iter()
+            .map(|(code, message, _)| {
+                let message = if code == "incompatible_base" {
+                    crate::compare::describe(&self.incompatibilities)
+                } else {
+                    message
+                };
+                (code.to_owned(), message)
+            })
+            .collect();
+        let rules = self
+            .totals
+            .rules
+            .iter()
+            .map(|rule| {
+                vec![
+                    rule.metric_id.clone(),
+                    serde_json::to_value(rule.entity)
+                        .expect("an entity serializes")
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    rule.profile.clone().unwrap_or_default(),
+                    rule.max.to_string(),
+                    rule.checked.to_string(),
+                    rule.unchecked.to_string(),
+                    rule.violations.to_string(),
+                    rule.failing.to_string(),
+                ]
+            })
+            .collect();
+        crate::html::Document {
+            command: "lcm gate",
+            summary,
+            warnings,
+            sections: vec![crate::html::Section {
+                id: "rules",
+                title: "Rules",
+                header: vec![
+                    "metric_id",
+                    "entity",
+                    "profile",
+                    "max",
+                    "checked",
+                    "unchecked",
+                    "violations",
+                    "failing",
+                ],
+                rows: rules,
+            }],
+        }
     }
 
     pub(crate) fn has_base(&self) -> bool {

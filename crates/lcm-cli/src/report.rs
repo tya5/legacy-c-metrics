@@ -188,6 +188,31 @@ impl Prepared {
             .collect()
     }
 
+    /// The document around the table of `--format html` (ADR-048).
+    pub(crate) fn html_document(&self) -> crate::html::Document {
+        crate::html::Document {
+            command: "lcm report",
+            summary: vec![
+                ("Snapshot", self.stored.snapshot_id().to_string()),
+                (
+                    "Group by",
+                    serde_json::to_value(self.level)
+                        .expect("a level serializes")
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+                ("Tool version", env!("CARGO_PKG_VERSION").to_owned()),
+            ],
+            warnings: self
+                .warnings()
+                .into_iter()
+                .map(|(code, message, _)| (code.to_owned(), message))
+                .collect(),
+            sections: Vec::new(),
+        }
+    }
+
     /// The `report` envelope. The rows are written as they become final, so a
     /// failure while aggregating or reading the snapshot ends the output like a
     /// write failure: exit 40 and no second envelope (ADR-015).

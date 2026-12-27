@@ -230,6 +230,24 @@ impl Prepared {
             .collect()
     }
 
+    /// The document around the table of `--format html` (ADR-048).
+    pub(crate) fn html_document(&self) -> crate::html::Document {
+        crate::html::Document {
+            command: "lcm compare",
+            summary: vec![
+                ("Base snapshot", self.base.snapshot_id().to_string()),
+                ("Head snapshot", self.head.snapshot_id().to_string()),
+                ("Tool version", env!("CARGO_PKG_VERSION").to_owned()),
+            ],
+            warnings: self
+                .warnings()
+                .into_iter()
+                .map(|(code, _)| (code.to_owned(), describe(&self.incompatibilities)))
+                .collect(),
+            sections: Vec::new(),
+        }
+    }
+
     /// The columns of `--format csv`: the keys of a row of `schemas/compare.schema.json`
     /// in order, a range in place (ADR-038).
     pub(crate) fn columns() -> Vec<crate::csv::Column> {

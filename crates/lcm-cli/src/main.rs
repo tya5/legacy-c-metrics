@@ -10,6 +10,7 @@ mod gate;
 mod gate_config;
 mod gate_sarif;
 mod headers;
+mod html;
 mod includes;
 mod macros;
 mod ordered_output;
@@ -83,7 +84,7 @@ enum Command {
         /// `[[modules]]`を持つlcm.toml（`--group-by module`のときだけ、必須）
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
-        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr）
+        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr。htmlは表・警告・要約を1つのHTML文書に出す）
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
@@ -104,7 +105,7 @@ enum Command {
         /// 式・スキーマの版が違っても、警告を付けて比べる
         #[arg(long)]
         allow_incompatible: bool,
-        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr）
+        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr。htmlは表・警告・要約を1つのHTML文書に出す）
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
@@ -126,7 +127,7 @@ enum Command {
         /// 式・スキーマの版が違っても、警告を付けて比べる（--baseのとき）
         #[arg(long, requires = "base")]
         allow_incompatible: bool,
-        /// 出力の形式
+        /// 出力の形式（csvは違反の行だけをRFC 4180で、htmlは表・警告・規則ごとの集計を1つのHTML文書で出す。警告はstderr（csv）または文書内（html））
         #[arg(long, value_enum, default_value = "json")]
         format: gate::Format,
     },
@@ -238,6 +239,11 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                         report.each_row(visit)
                     })
                 }
+                csv::TableFormat::Html => {
+                    write_html(&report.columns(), &report.html_document(), 0, |visit| {
+                        report.each_row(visit)
+                    })
+                }
             })
         }
         Command::Compare {
@@ -254,6 +260,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 csv::TableFormat::Csv => write_csv(
                     &compare::Prepared::columns(),
                     &compare.stderr_warnings(),
+                    0,
+                    |visit| compare.each_row(visit),
+                ),
+                csv::TableFormat::Html => write_html(
+                    &compare::Prepared::columns(),
+                    &compare.html_document(),
                     0,
                     |visit| compare.each_row(visit),
                 ),
@@ -282,6 +294,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 gate::Format::Csv => write_csv(
                     &gate::Prepared::columns(),
                     &gate.stderr_warnings(),
+                    exit,
+                    |visit| gate.each_row(visit),
+                ),
+                gate::Format::Html => write_html(
+                    &gate::Prepared::columns(),
+                    &gate.html_document(),
                     exit,
                     |visit| gate.each_row(visit),
                 ),
@@ -573,6 +591,25 @@ fn write_csv(
         std::io::stderr(),
         columns,
         warnings,
+        &mut |visit| rows(visit),
+        exit,
+    )
+}
+
+/// `--format html`: the table of the CSV and the rest of the document; see `html::emit`.
+fn write_html(
+    columns: &[csv::Column],
+    document: &html::Document,
+    exit: u8,
+    mut rows: impl FnMut(
+        &mut dyn FnMut(&serde_json::Value) -> std::io::Result<()>,
+    ) -> Result<(), rows::Stop<std::io::Error>>,
+) -> ExitCode {
+    html::emit(
+        std::io::stdout().lock(),
+        std::io::stderr(),
+        columns,
+        document,
         &mut |visit| rows(visit),
         exit,
     )
