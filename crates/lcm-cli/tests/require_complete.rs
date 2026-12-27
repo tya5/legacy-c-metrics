@@ -155,7 +155,7 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // (incomplete_call_graph): the profile has a partial unit (ADR-046).
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 43, "unknown": 2, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 44, "unknown": 2, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

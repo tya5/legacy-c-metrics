@@ -460,6 +460,8 @@ pub enum EffectiveMeasurement {
         continuation_count: i64,
         /// ADR-049 LOCAL_VARIABLE_COUNT.
         local_variable_count: i64,
+        /// ADR-061 EXIT_POINT_COUNT.
+        exit_point_count: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,

@@ -290,6 +290,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "GLOBAL_ACCESS_COUNT",
         // ADR-049: measured only in E.
         "LOCAL_VARIABLE_COUNT",
+        // ADR-061: measured only in E.
+        "EXIT_POINT_COUNT",
         // ADR-046: from the profile's call graph.
         "FAN_OUT",
         "FAN_IN",

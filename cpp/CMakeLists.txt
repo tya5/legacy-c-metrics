@@ -67,6 +67,7 @@ add_library(lcm_engine STATIC
   src/effective_ast/records.cpp
   src/effective_ast/cognitive.cpp
   src/effective_ast/statements.cpp
+  src/effective_ast/exits.cpp
   src/effective_ast/evaluation.cpp
   src/effective_ast/complexity.cpp
   ${LCM_SOURCE_INDEX_SOURCES}
@@ -80,7 +81,7 @@ set(LCM_TARGET_INFO_LIBS)
 foreach(target IN LISTS LLVM_TARGETS_TO_BUILD)
   list(APPEND LCM_TARGET_INFO_LIBS LLVM${target}Info)
 endforeach()
-target_link_libraries(lcm_engine PRIVATE clangFrontend clangDriver clangParse clangSema clangAST clangLex clangBasic ${LCM_TARGET_INFO_LIBS} LLVMSupport)
+target_link_libraries(lcm_engine PRIVATE clangFrontend clangDriver clangParse clangSema clangAnalysis clangAST clangLex clangBasic ${LCM_TARGET_INFO_LIBS} LLVMSupport)
 
 # ADR-037: `lcm` links the static engine itself. The link line for
 # lcm-cpp-bridge's build script: the engine, then every library it needs, each
@@ -197,7 +198,7 @@ if(LCM_BUILD_NATIVE_TESTS)
   list(REMOVE_ITEM LCM_PROFILE_TEST_SOURCES src/ffi/lcm_engine.cpp ${LCM_SOURCE_INDEX_SOURCES})
   lcm_source_test(lcm_ast_function_correspondence_test ../tests/cpp/ast_function_correspondence_test.cpp
     ${LCM_PROFILE_TEST_SOURCES})
-  target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangDriver clangParse clangSema clangAST ${LCM_TARGET_INFO_LIBS})
+  target_link_libraries(lcm_ast_function_correspondence_test PRIVATE clangFrontend clangDriver clangParse clangSema clangAnalysis clangAST ${LCM_TARGET_INFO_LIBS})
   add_test(NAME ast_function_correspondence
     COMMAND lcm_ast_function_correspondence_test "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/c/profile/correspondence")
   add_executable(lcm_effective_evaluation_test

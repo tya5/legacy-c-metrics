@@ -672,14 +672,18 @@
       "id": "EXIT_POINT_COUNT",
       "name": "終了地点数",
       "scopes": [
-        "S"
+        "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "return、break等を含む実効終了地点",
+      "definition": "展開後のASTのReturnStmtの数、呼び先が戻らない関数呼び出し（宣言または呼び先の式の関数型がnoreturn。sizeof等の評価されない式の中は除く）の数、本体の終わりまで落ちて戻る経路があれば1の和（Clang 18のCFGで判定）。break・continue・gotoは数えない。到達できないreturnと戻らない呼び出しも数える。構成ごと、Eだけ（ADR-061）",
       "formula_version": "EXIT_POINT_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "CONTINUATION_COUNT",

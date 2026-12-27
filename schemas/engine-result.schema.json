@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 38
+      "const": 39
     },
     "values": {
       "type": "array",
@@ -198,6 +198,11 @@
               "type": "integer",
               "format": "int64"
             },
+            "exit_point_count": {
+              "description": "ADR-061 EXIT_POINT_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
             "global_accesses": {
               "description": "ADR-044 GLOBAL_ACCESS_COUNT.",
               "type": "integer",
@@ -271,7 +276,8 @@
             "dereferences",
             "global_accesses",
             "continuation_count",
-            "local_variable_count"
+            "local_variable_count",
+            "exit_point_count"
           ]
         },
         {

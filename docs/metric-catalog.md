@@ -119,7 +119,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | GLOBAL_ACCESS_COUNT | グローバル参照数 | E | count | function | true | P2 | ファイルスコープの変数（externとファイルスコープのstaticを含み、関数内のstaticを除く）を参照する式の出現数。読み書きを区別しない（ADR-044） |
 | STATE_MUTATION_COUNT | 状態変更数 | E | count | function | true | P2 | 代入演算子（=と複合代入）と前置・後置の++・--の数。初期化子つきの宣言は数えない（ADR-044） |
 | RETURN_COUNT | return数 | S | count | function | false | P1 | 関数内return文数 |
-| EXIT_POINT_COUNT | 終了地点数 | S | count | — | — | P2 | return、break等を含む実効終了地点 |
+| EXIT_POINT_COUNT | 終了地点数 | E | count | function | true | P2 | 展開後のASTのReturnStmtの数、呼び先が戻らない関数呼び出し（宣言または呼び先の式の関数型がnoreturn。sizeof等の評価されない式の中は除く）の数、本体の終わりまで落ちて戻る経路があれば1の和（Clang 18のCFGで判定）。break・continue・gotoは数えない。到達できないreturnと戻らない呼び出しも数える。構成ごと、Eだけ（ADR-061） |
 | CONTINUATION_COUNT | 継続制御数 | S/E | count | function | true | P2 | 関数本体のreturn・break・continue・goto（計算型gotoも）の文の数。Sは展開前の字句、Eは構成ごとの展開後のAST（マクロ由来も数える）（ADR-043） |
 | POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | E | count | function | true | P2 | 単項*（関数を指すポインタへのものを除く）、->、ポインタ型の値への添字の数。配列型への添字と関数ポインタの呼び出しは数えない（ADR-044） |
 | FAN_OUT | ファンアウト | I | count | function | true | P2 | 構成の呼び出しグラフで、関数から直接の辺がある異なる呼び出し先のノード（解析した関数、名前だけの外部ノード、外部リンケージの定義が2つ以上ある名前）の数。関数ポインタを通した間接呼び出しは含めない（ADR-046） |

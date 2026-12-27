@@ -65,6 +65,8 @@ struct FunctionEvidence {
   int64_t statements;
   // ADR-043 CONTINUATION_COUNT.
   int64_t continuations;
+  // ADR-061 EXIT_POINT_COUNT.
+  int64_t exitPoints;
   // ADR-039 COGNITIVE_COMPLEXITY.
   int64_t cognitive;
   // ADR-041 NESTING_DEPTH.
