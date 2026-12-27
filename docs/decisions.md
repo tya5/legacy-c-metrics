@@ -1159,3 +1159,17 @@ int f(int a, int b) {
 - 可用性: 同じファイル・構成の`FUNCTION_COUNT`（E、ADR-041）と同じ。その構成でそのファイルを読む翻訳単位がなければ`not_applicable`。
 - カタログ: どちらもscopeは`I`、entityは`file`、構成必須true。定義をこの決定の文にする。集計は`PUBLIC_API_COUNT`がunique-source additive、`STATIC_FUNCTION_RATIO`がratios。
 - この決定に含めないもの: 型・列挙子・マクロの公開数、ヘッダーで宣言だけされた関数の数、`EXTERNAL_SYMBOL_COUNT`と各`*_COUPLING`。
+
+## ADR-052: 関数のHalstead量と保守性指数（`HALSTEAD_VOLUME`のS、`MAINTAINABILITY_INDEX`、P2）
+
+### 決定（2026-12-27。式は「Halstead・Maintainability Index」の節（この文書の前半）のとおり。この決定は、どのトークンをどの関数に数えるか、アームと可用性、集計を決める）
+
+- `HALSTEAD_VOLUME`（S、関数、構成不要）: 関数の範囲（ADR-022の頭部の始まりから本体の`}`まで）にある、書かれたままのトークン（ディレクティブの行とコメントを除く）を、前半の節の規則で演算子とオペランドに分ける。条件グループの各アームのトークンを1回ずつ数える（ADR-001。Sは展開前のすべてのアーム）。マクロの呼び出しは書かれたとおりに読む（名前は識別子としてオペランド、続く`(`は呼び出しの演算子）。
+  - 演算子の数え方: 演算子は綴りで区別する（単項と二項の`*`・`&`・`-`・`+`は同じ綴りなので1種類）。`(`は呼び出しのときだけ`()`として1つ（識別子・`)`・`]`の直後の`(`。制御構文の`if (`・`while (`・`for (`・`switch (`、キャスト、`sizeof (`の括弧と、まとめるための括弧は数えない）。`[`は添字の`[]`として1つ。`?`は`?:`として1つ（`:`は数えない）。`.`・`->`はメンバーの演算子。`,`・`;`・`{`・`}`・`...`は数えない。`sizeof`・`_Alignof`（`alignof`）は演算子。
+  - オペランドのリテラルは「型と正規化した値」で区別する（Clangの字句の解析で値を読む。`0x10`と`16`は同じ、接尾辞で型が違えば別。文字列は接頭辞とエスケープを解いた内容）。
+  - 可用性は同じ関数の`S_COMPLEXITY`と同じ。`n=0`なら`not_applicable`（数値null）。
+- `MAINTAINABILITY_INDEX`（C、関数、構成不要）: 前半の節の`MAINTAINABILITY_INDEX_V1`の式で、`Volume`は上の`HALSTEAD_VOLUME`、`BC`は同じ関数の`S_COMPLEXITY`、`SLOC`は関数の範囲の中のSLOCの行（コードトークンを持つ物理行、ADR-004）の数。3つのどれかが利用不可なら同じ可用性（最初に利用不可のものの理由。順は`HALSTEAD_VOLUME`・`S_COMPLEXITY`）。`Volume<=0`または`SLOC<=0`なら`not_applicable`。
+- 値は倍精度で保存し、出力では丸めない（JSONの数）。表示の丸めは読む側の仕事とする。
+- 集計: どちらもfunction distribution。カタログの「集約時は基礎カウントから再計算」は採らない（異なる演算子・オペランドの数は関数をまたいで足せず、ファイルの量は関数の量から作れないため）。カタログの集計の分類を直す。
+- カタログ: `HALSTEAD_VOLUME`はscope`S`、`MAINTAINABILITY_INDEX`はscope`C`、どちらもentityは`function`、構成必須false、式の版は`HALSTEAD_VOLUME/v1`と`MAINTAINABILITY_INDEX_V1`。定義をこの決定の文にする。
+- この決定に含めないもの: Eの`HALSTEAD_VOLUME`（展開後のトークン）、ファイル・ディレクトリのHalstead量、Halsteadの難度・工数などほかの量、Mの寄与。
