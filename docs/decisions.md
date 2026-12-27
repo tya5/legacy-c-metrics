@@ -1343,3 +1343,17 @@ int f(int a, int b) {
 - カタログ: 説明文を上の定義に置き換える（「共通ヘッダー依存数」「共通マクロ参照数」は、ファイル同士の組の値に読めるため使わない）。2指標を`implemented`、scope `I`（`MACRO_COUPLING`のカタログのscope `M`は外す。値の面は`I`）、entity `file`、構成必須true、集計はgraph-derived。`lcm report`は`--group-by file`の行だけを出し、ほかのグループは`unsupported_aggregation`（ADR-055と同じ）。
 - 保存: 新しい表は作らない。`HEADER_COUPLING`はincludeグラフ（ADR-035）と翻訳単位の読み取りから、`MACRO_COUPLING`はマクロ定義の参照位置から、解析の中で求めて値だけを保存する。
 - この決定に含めないもの: モジュールのグラフ（ADR-057）へのマクロの辺の追加、ヘッダーを読んだ翻訳単位の一覧の保存（数だけ）、`PP_VARIANT_COUNT`。
+
+## ADR-061: 終了地点数（`EXIT_POINT_COUNT`、P2）
+
+### 決定（2026-12-27。ロードマップP2。ADR-043で「実効終了地点の定義は別に決める」とした残り）
+
+- `EXIT_POINT_COUNT`（関数、構成ごと）: 制御が関数を出る地点（呼び出し元へ戻る地点と、戻らない呼び出しで制御を手放す地点）の数。構成の展開後のASTで、次の和とする。
+  1. `ReturnStmt`の数（マクロの展開から来たものも数える。ADR-043の`CONTINUATION_COUNT`のEと同じ数え方）。
+  2. 呼び先が戻らない関数呼び出し（`CallExpr`で、呼び先の宣言がClangの`FunctionDecl::isNoReturn()`、または呼び先の式の関数型が`noreturn`のもの。`_Noreturn`・`__attribute__((noreturn))`・`exit`・`abort`・`longjmp`など、システムヘッダーの宣言も含む）の数。`sizeof`・`_Alignof`・`typeof`など評価されない式の中の呼び出しは数えない。
+  3. 本体の終わり（閉じ括弧）まで落ちて戻る経路があれば1。Clang 18のCFG（`CFG::buildCFG`、既定の`BuildOptions`）で、出口ブロックの先行ブロックのうち入口から到達でき、`return`でも戻らない呼び出しでも終わらないものがあれば1とする。
+  - `break`・`continue`・`goto`は関数を出ないので数えない（それらは`CONTINUATION_COUNT`）。到達できない`return`や戻らない呼び出しも数える（1と2は書かれたものの数で、到達できるかを見るのは3だけ）。
+  - 可用性: 同じ関数・構成の`E_COMPLEXITY`と同じ。ヘッダーの関数は他のEの関数値と同じく翻訳単位の一致（ADR-024）による。
+- カタログ: scopeを`S`から`E`に変え、`build_profile_required`をtrue、`implemented`にする。説明文を上の定義に置き換える（「return、break等を含む」は`break`を数えないので外す）。Sは作らない（戻らない呼び出しと本体の終わりへの到達は展開前の字句では決まらないため）。集計はfunction distributionのまま。
+- 保存: 新しい表は作らない。関数のEの値として保存する。
+- この決定に含めないもの: `setjmp`から二度戻る経路、シグナル、`noreturn`でない関数の中で常に`exit`する関数の推論（宣言の属性だけを見る）、マクロ定義への帰属（`M_CONTINUATION_CONTRIBUTION`のような寄与の指標）、Sの値。
