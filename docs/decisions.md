@@ -1112,3 +1112,15 @@ int f(int a, int b) {
 - カタログ: scopeは`P`、entityは`file`、構成必須false。定義をこの決定の文にする。集計の分類はratios。
 - この決定に含めないもの: 関数ごとの値、構成ごとの「選ばれたアームの行」の比率、`PP_VARIANT_COUNT`。
 
+
+## ADR-048: HTML出力（`lcm report`・`lcm compare`・`lcm gate`の`--format html`）
+
+### 決定（2026-12-27、M3「CSV/SARIF/HTML」の残り。人がCIの成果物やローカルで読むための1つのファイル）
+
+- HTMLを出すのは、CSVと同じ三つのコマンド（ADR-038）: `lcm report`・`lcm compare`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`は出さない（理由はADR-038と同じ）。
+- 1つの自己完結したHTML5の文書をstdoutに出す。JavaScriptと外部の資源（CSS・フォント・画像・リンク先の取得）は使わない。見た目は文書の中の`<style>`だけで決める。文字コードはUTF-8（`<meta charset="utf-8">`）。
+- 内容は次の順: (1) 見出しと、結果の要約（コマンド、スナップショットのID（compareとgateはbaseとheadも）、ツールの版、gateは判定日`evaluated_on`）、(2) 行の表、(3) 警告の診断（CSVではstderrに出すもの。HTMLは人が読むので文書に入れる）、(4) gateは規則ごとの集計（`checked`・`unchecked`・`violations`・`failing`。CSVにはないもの）。表の行は逐次に書き出し（ADR-015）、集計と診断は表の後に置く。
+- 表: 列と列の順・行の順・値の文字列はCSVと同じ（ADR-038と補足。nullと利用不可の値は空のセルで、`availability`・`unavailable_reason`の列で状態を示す）。行がなくても見出しの行は出す。
+- すべての文字列（パス、関数名、マクロ名、除外の理由、診断のメッセージなど）はHTMLとしてエスケープする（`&` `<` `>` `"` `'`）。ソースの内容は埋め込まない。リンクは作らない（ソースの置き場所のURLを知らないため）。
+- 決定性: 同じ入力から同じバイト列（日時はgateの`evaluated_on`だけで、生成日時は入れない）。終了コードはJSONと同じ。エラー（終了10・32・40）は`--format`にかかわらずstdoutにFR-036のエラー封筒を出す（CSV・SARIFと同じ）。
+- この決定に含めないもの: `lcm analyze`のHTML、グラフ・図（include・呼び出しのグラフの可視化を含む）、並べ替えや絞り込みの操作、テーマ・テンプレートの選択、ソースへのリンク、複数のコマンドの結果をまとめた1つの報告書。
