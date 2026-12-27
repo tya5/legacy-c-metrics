@@ -938,6 +938,7 @@ expires = "2027-03-31"         # 必須。この日（UTC）を過ぎたら適�
   - SARIFの`region`は行だけ（`startLine`・`endLine`）とし、列は出さない。値の位置の列はADR-004のバイト位置で、SARIFの列の種類（UTF-16またはコードポイント）に正しく変換するにはソースが要る。ASCIIでない行（日本語のコメントなど）で位置がずれた列を出さないため。
   - 公式のSARIFスキーマはリポジトリに入れない（OASISのファイルに再配布の許諾の記述がない）。SARIFの形は必須の構造を確かめるテストで守り、公式スキーマでの検証はリポジトリの外で行う。
   - `entity_kinds`の値の根拠: ADR-026・ADR-031の「関数・ファイルのビュー」という書き方は不正確で、`MACRO_TRACE_COVERAGE`は関数とマクロ定義、`M_UNRESOLVED_EXPANSION_COUNT`はファイルとマクロ定義に値を持つ（ADR-002・ADR-026の定義どおり）。
+- 補足（2026-12-27、Issue #71の決定）: 名前がnullの関数（ADR-025のR3。アームごとに頭部が違う名前を付ける）は、アームの名前のどれかで除外できるようにする。関数レコードに`arm_names`（そのアームの頭部が付ける異なる名前を、読む順に並べた配列。`name`がnullのときだけ2つ以上の名前を持ち、`name`があるときはnull）を加え、スナップショットのJSONとSQLiteに保存する（スキーマの版を上げる）。除外の`symbol`は、関数の`name`に一致するか、`name`がnullで`arm_names`のどれかに一致すれば当たる。SとEのどちらの値の違反にも同じ規則を使う（構成ごとのClangの名前では選ばない。Sの値には構成がないため）。違反の行の`symbol`はnullのままとし、`arm_names`も出す。SARIFのメッセージには、アームの名前を`/`でつないで示す。
 - この決定に含めないもの: 品質プロファイル（FR-018の計数プロファイル・必須構成・未解決件数の許容値）、`min`や比率の下限、ディレクトリ・モジュールの集計値への閾値、差分入力（patch・PR）による範囲の限定（FR-023以降）、CSV・HTML出力、GitHub/GitLabの連携例。
 
 ## ADR-037: 配布はワンバイナリだけとする（リンク方式、SBOM、Windowsのランタイム）
@@ -1097,3 +1098,17 @@ int f(int a, int b) {
 - `FAN_IN`の可用性はこの順で決める。(1) その関数・構成の`E_COMPLEXITY`が`not_applicable`、`not_available/missing_build_profile`、`unknown/unmatched_function`なら、`FAN_IN`も同じ可用性と理由（その構成でコンパイルされた定義だと言えないため）。(2) `ambiguous`なら`unknown/ambiguous_call_target`。(3) 呼び出し元の側の完全性（上の規則）が欠ければ`unknown/incomplete_call_graph`。`static`の関数で定義のある翻訳単位が不完全なときも、その翻訳単位の理由ではなくこの理由にする。(4) それ以外は利用可能。`E_COMPLEXITY`が`unknown/translation_unit_dependent`・`unknown/unresolved_effective_structure`であることは`FAN_IN`を妨げない。
 - 呼び出し元の`E_COMPLEXITY`が`unknown/unresolved_effective_structure`でも、未対応の式の子はたどるので、その関数の辺は記録し、呼び出し先の`FAN_IN`を`unknown`にしない（呼び出し元の`FAN_OUT`は上の規則どおり`E_COMPLEXITY`と同じ`unknown`）。
 - 呼び出し先が`function`になるのは、同じ構成で外部リンケージを持ち、その構成でコンパイルされた（`E_COMPLEXITY`が`not_applicable`・`not_available/missing_build_profile`でない）解析した関数のレコードと、Clangの名前が一致するとき（`static`は定義のファイルと名前）。解析の対象外のファイル（システムヘッダーの`static inline`など）に定義がある呼び出し先は、`external`のノード（名前だけ）にする。
+
+## ADR-047: 条件付き行比率（`PP_CONDITIONAL_RATIO`、P2）
+
+### 決定（2026-12-27、ロードマップP2のプリプロセッサの指標。展開前の索引（ADR-018）で数え、構成を要さない）
+
+- `PP_CONDITIONAL_RATIO`（P、ファイル、構成不要）: 分子は、そのファイルのSLOCの行（コードトークンを持つ物理行、ADR-004）のうち、条件グループのどれかのアームの中にある行の数。分母はそのファイルの`SLOC`。行は、複数のアームの中にあっても1回だけ数える。
+  - アームの中: アームを始めるディレクティブ（`#if`・`#ifdef`・`#ifndef`・`#elif`・`#elifdef`・`#elifndef`・`#else`）の最後の物理行より後で、同じグループの次のディレクティブ（次のアームまたは`#endif`）の最初の物理行より前の行。中に入れ子になったグループのディレクティブの行も、外側のアームの中の行として数える。行の継続（`\`）でつながったディレクティブは、その全部の物理行をディレクティブの行とする。
+  - include guard（ADR-002の明確化と同じ判定。Clangがそのファイルの制御マクロと認める条件グループ）はアームとみなさない（ヘッダーがすべて条件付きになるのを避ける。activationの判定と同じ）。
+  - `#if 0`のアームも数える（使われないコードの割合を示すため）。
+  - 可用性: 同じファイルの`PP_BRANCH_COUNT`と同じ。`SLOC`が0なら`not_applicable`（数値null）。
+- 比率の指標として分子と分母を保存し、集計は`sum(分子) / sum(分母)`で再計算する（ADR-040、`PP_DIRECTIVE_DENSITY`と同じ）。
+- カタログ: scopeは`P`、entityは`file`、構成必須false。定義をこの決定の文にする。集計の分類はratios。
+- この決定に含めないもの: 関数ごとの値、構成ごとの「選ばれたアームの行」の比率、`PP_VARIANT_COUNT`。
+
