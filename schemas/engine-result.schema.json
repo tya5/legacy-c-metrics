@@ -56,7 +56,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 32
+      "const": 33
     },
     "values": {
       "type": "array",
@@ -361,6 +361,15 @@
           "description": "ADR-043: the same reason as `s_complexity`.",
           "$ref": "#/$defs/Measurement"
         },
+        "halstead_length": {
+          "description": "ADR-052: the operators and operands of the function's range, as\nwritten, and how many of them are distinct; HALSTEAD_VOLUME is\n`halstead_length * log2(halstead_vocabulary)` where S_COMPLEXITY is\nknown.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "halstead_vocabulary": {
+          "type": "integer",
+          "format": "int64"
+        },
         "name": {
           "description": "ADR-025 R3: `None` when the heads that meet at the body's `{` name the\nfunction differently.",
           "type": [
@@ -387,6 +396,11 @@
         },
         "pp_elif_count": {
           "$ref": "#/$defs/Measurement"
+        },
+        "range_sloc": {
+          "description": "ADR-052: the SLOC lines among the lines of the function's range.",
+          "type": "integer",
+          "format": "int64"
         },
         "return_count": {
           "$ref": "#/$defs/Measurement"
@@ -430,6 +444,9 @@
         "statement_count",
         "cognitive_complexity",
         "continuation_count",
+        "halstead_length",
+        "halstead_vocabulary",
+        "range_sloc",
         "pp_branch_count",
         "pp_elif_count",
         "pp_depth",

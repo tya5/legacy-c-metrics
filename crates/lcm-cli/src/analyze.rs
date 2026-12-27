@@ -1297,6 +1297,36 @@ fn project_source_with(
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            // ADR-052: the Halstead volume and the maintainability index.
+            for (metric_id, scope, reading) in [
+                (
+                    "HALSTEAD_VOLUME",
+                    Scope::S,
+                    source_metrics::halstead_volume(
+                        function.halstead_length,
+                        function.halstead_vocabulary,
+                        &s_measurement,
+                    ),
+                ),
+                (
+                    "MAINTAINABILITY_INDEX",
+                    Scope::C,
+                    source_metrics::maintainability_index(
+                        function.halstead_length,
+                        function.halstead_vocabulary,
+                        &s_measurement,
+                        function.range_sloc,
+                    ),
+                ),
+            ] {
+                values.push(metric(
+                    metric_id.into(),
+                    scope,
+                    EntityKind::Function,
+                    id.clone(),
+                    reading,
+                )?);
+            }
             let mut names = Vec::new();
             let mut function_linkage = Vec::with_capacity(runs.len());
             for (run, preprocessed) in runs.iter().zip(&preprocessed) {

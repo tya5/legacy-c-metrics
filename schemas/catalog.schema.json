@@ -36,7 +36,6 @@
         "graph_derived",
         "distinct_set",
         "extrema",
-        "derived_formula",
         "boolean_evidence",
         "artifact_size"
       ]

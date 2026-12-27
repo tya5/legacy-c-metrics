@@ -18,7 +18,7 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
-const RESULT_VERSION: u32 = 32;
+const RESULT_VERSION: u32 = 33;
 
 #[repr(C)]
 struct LcmStatus {
@@ -163,6 +163,14 @@ pub struct EngineFunction {
     pub cognitive_complexity: Measurement,
     /// ADR-043: the same reason as `s_complexity`.
     pub continuation_count: Measurement,
+    /// ADR-052: the operators and operands of the function's range, as
+    /// written, and how many of them are distinct; HALSTEAD_VOLUME is
+    /// `halstead_length * log2(halstead_vocabulary)` where S_COMPLEXITY is
+    /// known.
+    pub halstead_length: i64,
+    pub halstead_vocabulary: i64,
+    /// ADR-052: the SLOC lines among the lines of the function's range.
+    pub range_sloc: i64,
     /// The conditional directives physically inside the function's range
     /// (ADR-004); the same scan as the file's P metrics.
     pub pp_branch_count: Measurement,

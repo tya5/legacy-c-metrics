@@ -122,6 +122,11 @@ struct SourceFunction {
   DefinitionAnchors anchors;
   // Conditional directives inside the range; `directives` is not used here.
   PreprocessorMetrics pp;
+  // ADR-052 HALSTEAD_VOLUME: the operator and operand counts of the range.
+  int64_t halsteadLength = 0;
+  int64_t halsteadVocabulary = 0;
+  // ADR-052 MAINTAINABILITY_INDEX: the SLOC lines of the range's lines.
+  int64_t rangeSloc = 0;
   // ADR-027: the conditional arms that start inside the range, as indexes
   // [begin, end) into the file's `arms`.
   std::size_t armsBegin = 0;

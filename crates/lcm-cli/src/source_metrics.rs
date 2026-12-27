@@ -121,6 +121,47 @@ pub(crate) fn ratio(numerator: i64, denominator: i64) -> Reading {
     reading
 }
 
+/// ADR-052: N * log2(n); none without a vocabulary.
+fn halstead(length: i64, vocabulary: i64) -> Option<f64> {
+    (vocabulary > 0).then(|| length as f64 * (vocabulary as f64).log2())
+}
+
+/// HALSTEAD_VOLUME (ADR-052): the volume of the function's range, known where
+/// its S_COMPLEXITY is; the value is not rounded.
+pub(crate) fn halstead_volume(length: i64, vocabulary: i64, s_complexity: &Measurement) -> Reading {
+    match s_complexity {
+        Measurement::Unknown { reason } => Reading::unknown(*reason),
+        Measurement::Available { .. } => {
+            halstead(length, vocabulary).map_or_else(Reading::empty, Reading::real)
+        }
+    }
+}
+
+/// MAINTAINABILITY_INDEX_V1 (ADR-052) of the volume, S_COMPLEXITY and the SLOC
+/// lines of the function's range; the value is not rounded.
+pub(crate) fn maintainability_index(
+    length: i64,
+    vocabulary: i64,
+    s_complexity: &Measurement,
+    sloc: i64,
+) -> Reading {
+    match s_complexity {
+        Measurement::Unknown { reason } => Reading::unknown(*reason),
+        Measurement::Available { value: complexity } => match halstead(length, vocabulary) {
+            Some(volume) if volume > 0.0 && sloc > 0 => Reading::real(
+                (100.0
+                    * (171.0
+                        - 5.2 * volume.ln()
+                        - 0.23 * *complexity as f64
+                        - 16.2 * (sloc as f64).ln())
+                    / 171.0)
+                    .clamp(0.0, 100.0),
+            ),
+            _ => Reading::empty(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

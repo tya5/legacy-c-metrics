@@ -212,6 +212,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 ("PP_ELIF_COUNT", "P"),
                 ("PP_DEPTH", "P"),
                 ("P_COMPLEXITY", "P"),
+                ("HALSTEAD_VOLUME", "S"),
+                ("MAINTAINABILITY_INDEX", "C"),
             ],
         ));
     }

@@ -124,8 +124,8 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | POINTER_DEREFERENCE_COUNT | ポインタ間接参照数 | E | count | function | true | P2 | 単項*（関数を指すポインタへのものを除く）、->、ポインタ型の値への添字の数。配列型への添字と関数ポインタの呼び出しは数えない（ADR-044） |
 | FAN_OUT | ファンアウト | I | count | — | — | P2 | 呼び出し先関数・参照シンボル数 |
 | FAN_IN | ファンイン | I | count | — | — | P2 | 呼び出し元箇所数 |
-| HALSTEAD_VOLUME | Halstead量 | S | score | — | — | P2 | ISO Cトークンから標準volume式。集約時は基礎カウントから再計算 |
-| MAINTAINABILITY_INDEX | 保守性指数 | C | 0-100 | — | — | P2 | `MAINTAINABILITY_INDEX_V1`。group集約時は入力要素から再計算 |
+| HALSTEAD_VOLUME | Halstead量 | S | score | function | false | P2 | 関数の範囲（頭部の始まりから本体の`}`まで）にある書かれたままのトークン（ディレクティブとコメントを除く）を演算子とオペランドに分け、標準のvolume式で求める。条件グループの各アームを1回ずつ数え、マクロの呼び出しは書かれたとおりに読む。演算子は綴りで区別し（`(`は呼び出しのときだけ、`[`は`[]`、`?`は`?:`、`,`・`;`・`{`・`}`・`...`は数えない）、リテラルは型と正規化した値で区別する。可用性はS_COMPLEXITYと同じ、n=0ならnot_applicable（ADR-052） |
+| MAINTAINABILITY_INDEX | 保守性指数 | C | 0-100 | function | false | P2 | `MAINTAINABILITY_INDEX_V1`の式（Volumeは同じ関数のHALSTEAD_VOLUME、BCは同じ関数のS_COMPLEXITY、SLOCは関数の範囲の中のSLOCの行数）を関数ごとに0-100へ丸めずに求める。入力が利用不可なら同じ可用性、Volume<=0またはSLOC<=0ならnot_applicable。集約は関数の分布（ADR-052） |
 
 ## 6. プリプロセッサ・マクロ
 
@@ -250,7 +250,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | 集約分類 | 対象ID | 集約方法 |
 |---|---|---|
 | unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, PUBLIC_API_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_CONTINUATION_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
-| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, STATE_MUTATION_COUNT, RETURN_COUNT, CONTINUATION_COUNT, EXIT_POINT_COUNT, POINTER_DEREFERENCE_COUNT, FAN_IN, FAN_OUT, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
+| function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, STATE_MUTATION_COUNT, RETURN_COUNT, CONTINUATION_COUNT, EXIT_POINT_COUNT, POINTER_DEREFERENCE_COUNT, FAN_IN, FAN_OUT, HALSTEAD_VOLUME, MAINTAINABILITY_INDEX, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
 | type distribution | TYPE_MEMBER_COUNT | 対象record型の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
@@ -259,7 +259,6 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, RECURSIVE_CALL_COUNT, TYPE_FAN_IN, TYPE_FAN_OUT, TYPE_CYCLE_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
 | distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
 | extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |
-| derived formula | HALSTEAD_VOLUME, MAINTAINABILITY_INDEX | group raw operator/operand counts、SLOC、complexityから式を再実行。関数スコアのsum/meanを代用しない |
 | boolean/evidence | RECURSIVE_CALL_FEASIBLE | true/false/unknown件数と一意対象数。算術平均禁止 |
 | artifact size | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE, STACK_ALLOCATION_ESTIMATE, STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |
 | diagnostic | MISRA/CERT/clang diagnostics | ルールID/severity別count、重複抑制後unique finding count |

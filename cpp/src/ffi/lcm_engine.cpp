@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 32;
+constexpr int64_t kResultVersion = 33;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -505,6 +505,9 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
     });
     measurementAttribute(j, "continuation_count", metric.continuations,
                          structure);
+    // ADR-052: the counts the reader takes HALSTEAD_VOLUME from.
+    j.attribute("halstead_length", function.halsteadLength);
+    j.attribute("halstead_vocabulary", function.halsteadVocabulary);
     j.attributeBegin("name");
     if (function.name)
       j.value(*function.name);
@@ -522,6 +525,7 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
     measurementAttribute(j, "pp_branch_count", fp.branches);
     measurementAttribute(j, "pp_depth", fp.depth, fp.depthReason);
     measurementAttribute(j, "pp_elif_count", fp.elifs);
+    j.attribute("range_sloc", function.rangeSloc);
     measurementAttribute(j, "return_count", metric.returns, structure);
     measurementAttribute(j, "s_branch_count", metric.branches, structure);
     measurementAttribute(j, "s_complexity", metric.value.value_or(0),

@@ -544,7 +544,8 @@ fn source_metric_values_match_the_hand_derivation() {
                 .map(|value| value["metric_id"].as_str().unwrap())
                 .collect();
             // The function-level P values follow the S values (their numbers are
-            // owned by function_p_metrics.rs).
+            // owned by function_p_metrics.rs); HALSTEAD_VOLUME and MAINTAINABILITY_INDEX
+            // follow them (owned by halstead.rs).
             // STATEMENT_COUNT, COGNITIVE_COMPLEXITY and CONTINUATION_COUNT follow
             // PARAMETER_COUNT (their numbers are owned by statement_count.rs,
             // cognitive_complexity.rs and continuation_count.rs).
@@ -567,7 +568,9 @@ fn source_metric_values_match_the_hand_derivation() {
                     "PP_BRANCH_COUNT",
                     "PP_ELIF_COUNT",
                     "PP_DEPTH",
-                    "P_COMPLEXITY"
+                    "P_COMPLEXITY",
+                    "HALSTEAD_VOLUME",
+                    "MAINTAINABILITY_INDEX"
                 ],
                 "{name}"
             );

@@ -62,7 +62,6 @@ pub enum AggregationClass {
     GraphDerived,
     DistinctSet,
     Extrema,
-    DerivedFormula,
     BooleanEvidence,
     ArtifactSize,
 }

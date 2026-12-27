@@ -86,7 +86,6 @@ fn parse_doc() -> Vec<DocMetric> {
             "graph-derived" => "graph_derived",
             "distinct set" => "distinct_set",
             "extrema" => "extrema",
-            "derived formula" => "derived_formula",
             "boolean/evidence" => "boolean_evidence",
             "artifact size" => "artifact_size",
             _ => continue,

@@ -1,5 +1,6 @@
 #include "source_index/source_index.h"
 #include "source_index/function_boundaries.h"
+#include "source_index/halstead.h"
 #include "source_index/physical_token.h"
 
 #include "clang/Basic/Diagnostic.h"
@@ -182,8 +183,19 @@ SourceIndex indexSource(llvm::StringRef text) {
   result.macros = collectMacroDefinitions(tokens);
   result.arms = collectConditionalArms(tokens, text.size());
   findFunctions(tokens, result);
+  // ADR-052: the SLOC lines of a function's lines, from running counts.
+  std::vector<int64_t> codeLinesBefore(lineStarts.size() + 1, 0);
+  for (size_t line = 0; line < lineStarts.size(); ++line)
+    codeLinesBefore[line + 1] = codeLinesBefore[line] + (hasCode[line] ? 1 : 0);
+  HalsteadMeter halstead(sourceManager, sourceManager.getLocForStartOfFile(fileId),
+                         langOptions, diagnostics);
   for (auto &function : result.functions) {
     function.pp = measureFunctionPreprocessor(tokens, function.anchors);
+    const auto counts = halstead.measure(tokens, function.anchors);
+    function.halsteadLength = counts.length;
+    function.halsteadVocabulary = counts.vocabulary;
+    function.rangeSloc = codeLinesBefore[function.range.end[0]] -
+                         codeLinesBefore[function.range.start[0] - 1];
     // The same range as the function's P: arms whose `#` lies in it.
     const auto at = [&](std::size_t offset) {
       return static_cast<std::size_t>(
