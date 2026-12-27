@@ -146,6 +146,7 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
     }
     int64_t statements = 0;
     int64_t continuations = 0;
+    int64_t locals = 0;
     walkStatements(
         *fn,
         [&](SourceLocation first) {
@@ -161,14 +162,15 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
           ++continuations;
           if (const auto key = attribution.body(sm.getSpellingLoc(keyword)))
             ++macros[*key].continuations;
-        });
+        },
+        [&] { ++locals; });
     result.functions.push_back(
         {fn,
          summarizeEffective(counts, conditionalActive, unresolvedMacro,
                             physicalIssues(sm, evaluation.issues)),
          statements, continuations, cognitiveComplexity(*fn), evaluation.nesting,
          evaluation.mutations, evaluation.dereferences,
-         evaluation.globalAccesses, std::move(macros)});
+         evaluation.globalAccesses, locals, std::move(macros)});
   }
   return result;
 }

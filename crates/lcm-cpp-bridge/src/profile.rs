@@ -264,6 +264,8 @@ pub enum EffectiveMeasurement {
         global_accesses: i64,
         /// ADR-043 CONTINUATION_COUNT.
         continuation_count: i64,
+        /// ADR-049 LOCAL_VARIABLE_COUNT.
+        local_variable_count: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,

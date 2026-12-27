@@ -259,6 +259,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "STATE_MUTATION_COUNT",
         "POINTER_DEREFERENCE_COUNT",
         "GLOBAL_ACCESS_COUNT",
+        // ADR-049: measured only in E.
+        "LOCAL_VARIABLE_COUNT",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [

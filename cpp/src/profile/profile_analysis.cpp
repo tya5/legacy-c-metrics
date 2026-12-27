@@ -700,7 +700,8 @@ EffectiveValue effectiveValue(const FunctionEvidence &fn) {
                                fn.mutations,
                                fn.dereferences,
                                fn.globalAccesses,
-                               fn.continuations};
+                               fn.continuations,
+                               fn.locals};
   // ADR-002: E_TOTAL = E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED +
   // E_UNRESOLVED; E_CONDITIONAL_ACTIVE_COUNT is never added.
   if (counts.total != counts.source + counts.macroBody +

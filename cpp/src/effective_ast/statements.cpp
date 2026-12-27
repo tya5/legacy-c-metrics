@@ -59,6 +59,13 @@ std::optional<SourceLocation> continuationKeyword(const Stmt &stmt) {
   return std::nullopt;
 }
 
+// ADR-049: does the declaration define a variable of a block scope?
+bool localVariableDefinition(const Decl &decl) {
+  const auto *variable = llvm::dyn_cast<VarDecl>(&decl);
+  return variable && variable->isLocalVarDecl() &&
+         !variable->hasExternalStorage();
+}
+
 // ADR-030: the token that stands for an operator expression.
 std::optional<SourceLocation> operatorToken(const Stmt &stmt) {
   if (const auto *e = llvm::dyn_cast<UnaryOperator>(&stmt))
@@ -95,7 +102,8 @@ std::optional<SourceLocation> operatorToken(const Stmt &stmt) {
 void walkStatements(const FunctionDecl &fn,
                     llvm::function_ref<void(SourceLocation)> statement,
                     llvm::function_ref<void(SourceLocation)> operation,
-                    llvm::function_ref<void(SourceLocation)> continuation) {
+                    llvm::function_ref<void(SourceLocation)> continuation,
+                    llvm::function_ref<void()> variable) {
   // (node, written where a statement goes)
   llvm::SmallVector<std::pair<const Stmt *, bool>, 32> pending{
       {fn.getBody(), true}};
@@ -109,6 +117,10 @@ void walkStatements(const FunctionDecl &fn,
       operation(*token);
     if (const auto keyword = continuationKeyword(*stmt))
       continuation(*keyword);
+    if (const auto *declarations = llvm::dyn_cast<DeclStmt>(stmt))
+      for (const auto *decl : declarations->decls())
+        if (localVariableDefinition(*decl))
+          variable();
     for (const auto *child : stmt->children())
       pending.push_back({child, statementPosition(*stmt, child)});
   }

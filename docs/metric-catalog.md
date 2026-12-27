@@ -115,7 +115,7 @@ E_MAX、E_MIN、E_AVERAGE、E_RANGE、E_CONFIG_COUNT、D_POSITIVE_COUNT、D_NEGA
 | COGNITIVE_COMPLEXITY | 認知複雑度 | S/E | points | function | true | P2 | `LCM-COG-v1`。制御構造は1+深さ、`else`は1、論理演算子（&&と論理OR）の列は1つの式ごとに最初と種類の変わり目で加算（ADR-039） |
 | NESTING_DEPTH | 最大ネスト深度 | S/E | depth | function | true | P1 | if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0 |
 | PARAMETER_COUNT | 引数数 | S | count | function | false | P1 | 関数定義の仮引数数。`(void)`は0、`...`は数えない |
-| LOCAL_VARIABLE_COUNT | ローカル変数数 | S | count | — | — | P2 | スコープ内のローカル宣言数 |
+| LOCAL_VARIABLE_COUNT | ローカル変数数 | E | count | function | true | P2 | 関数本体のSTATEMENT_COUNTのEと同じ走査で出会う宣言文（forの初期化部と文式の中を含む）が定義するブロックスコープの変数の数。staticのローカル変数は数え、externのブロックスコープの宣言・関数の宣言・typedef・タグ・列挙子・仮引数は数えない。複数の宣言子はそれぞれ1つ。マクロの展開から来た宣言も数える（ADR-049） |
 | GLOBAL_ACCESS_COUNT | グローバル参照数 | E | count | function | true | P2 | ファイルスコープの変数（externとファイルスコープのstaticを含み、関数内のstaticを除く）を参照する式の出現数。読み書きを区別しない（ADR-044） |
 | STATE_MUTATION_COUNT | 状態変更数 | E | count | function | true | P2 | 代入演算子（=と複合代入）と前置・後置の++・--の数。初期化子つきの宣言は数えない（ADR-044） |
 | RETURN_COUNT | return数 | S | count | function | false | P1 | 関数内return文数 |

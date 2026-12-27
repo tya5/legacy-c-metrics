@@ -22,10 +22,11 @@ fn fixtures() -> PathBuf {
 
 /// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT, the
 /// ADR-030 contributions, COGNITIVE_COMPLEXITY, NESTING_DEPTH (ADR-041), the
-/// ADR-044 counts and CONTINUATION_COUNT (ADR-043) are the contract of
-/// `crates/lcm-cli/tests/statement_count.rs`, `cognitive_complexity.rs`,
-/// `e_nesting.rs`, `e_state.rs` and `continuation_count.rs`, so they are
-/// cleared here.
+/// ADR-044 counts, CONTINUATION_COUNT (ADR-043) and LOCAL_VARIABLE_COUNT
+/// (ADR-049) are the contract of `crates/lcm-cli/tests/statement_count.rs`,
+/// `cognitive_complexity.rs`, `e_nesting.rs`, `e_state.rs`,
+/// `continuation_count.rs` and `local_variable_count.rs`, so they are cleared
+/// here.
 fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
     let mut effective = effective.clone();
     if let EffectiveMeasurement::Available {
@@ -36,6 +37,7 @@ fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
         dereferences,
         global_accesses,
         continuation_count,
+        local_variable_count,
         ..
     } = &mut effective
     {
@@ -46,6 +48,7 @@ fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
         *dereferences = 0;
         *global_accesses = 0;
         *continuation_count = 0;
+        *local_variable_count = 0;
     }
     effective
 }
@@ -85,6 +88,7 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
         dereferences: 0,
         global_accesses: 0,
         continuation_count: 0,
+        local_variable_count: 0,
     }
 }
 

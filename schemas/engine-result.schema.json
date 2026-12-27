@@ -56,7 +56,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 30
+      "const": 31
     },
     "values": {
       "type": "array",
@@ -129,6 +129,11 @@
               "type": "integer",
               "format": "int64"
             },
+            "local_variable_count": {
+              "description": "ADR-049 LOCAL_VARIABLE_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
             "macro_body": {
               "type": "integer",
               "format": "int64"
@@ -191,7 +196,8 @@
             "mutations",
             "dereferences",
             "global_accesses",
-            "continuation_count"
+            "continuation_count",
+            "local_variable_count"
           ]
         },
         {

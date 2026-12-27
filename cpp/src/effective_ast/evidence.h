@@ -71,6 +71,8 @@ struct FunctionEvidence {
   int64_t mutations;
   int64_t dereferences;
   int64_t globalAccesses;
+  // ADR-049 LOCAL_VARIABLE_COUNT.
+  int64_t locals;
   std::map<MacroKey, MacroPoints> macros;
 };
 

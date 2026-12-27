@@ -46,6 +46,7 @@ struct EffectiveCounts {
   int64_t dereferences;    // ADR-044 POINTER_DEREFERENCE_COUNT.
   int64_t globalAccesses;  // ADR-044 GLOBAL_ACCESS_COUNT.
   int64_t continuations;   // ADR-043 CONTINUATION_COUNT.
+  int64_t locals;          // ADR-049 LOCAL_VARIABLE_COUNT.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.

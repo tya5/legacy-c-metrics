@@ -1725,6 +1725,7 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             dereferences,
             global_accesses,
             continuation_count,
+            local_variable_count,
         } => {
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
@@ -1739,7 +1740,8 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                  NESTING_DEPTH {nesting}, STATE_MUTATION_COUNT {mutations}, \
                  POINTER_DEREFERENCE_COUNT {dereferences}, \
                  GLOBAL_ACCESS_COUNT {global_accesses}, \
-                 CONTINUATION_COUNT {continuation_count}"
+                 CONTINUATION_COUNT {continuation_count}, \
+                 LOCAL_VARIABLE_COUNT {local_variable_count}"
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -1813,6 +1815,7 @@ fn effective_values(
             dereferences,
             global_accesses,
             continuation_count,
+            local_variable_count,
         }) => (
             Some((
                 [
@@ -1829,6 +1832,7 @@ fn effective_values(
                     *dereferences,
                     *global_accesses,
                     *continuation_count,
+                    *local_variable_count,
                 ],
                 *macro_trace_coverage,
             )),
@@ -1858,6 +1862,8 @@ fn effective_values(
         "GLOBAL_ACCESS_COUNT",
         // ADR-043: the return, break, continue and goto statements.
         "CONTINUATION_COUNT",
+        // ADR-049: the block-scope variables defined in the function body.
+        "LOCAL_VARIABLE_COUNT",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {

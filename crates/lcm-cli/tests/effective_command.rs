@@ -793,6 +793,7 @@ fn macro_generated_functions_are_effective_only_records() {
             "POINTER_DEREFERENCE_COUNT",
             "GLOBAL_ACCESS_COUNT",
             "CONTINUATION_COUNT",
+            "LOCAL_VARIABLE_COUNT",
             "MACRO_TRACE_COVERAGE",
         ]);
         assert_eq!(ids, expected_ids, "E values only");

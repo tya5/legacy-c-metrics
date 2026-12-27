@@ -598,14 +598,18 @@
       "id": "LOCAL_VARIABLE_COUNT",
       "name": "ローカル変数数",
       "scopes": [
-        "S"
+        "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "スコープ内のローカル宣言数",
+      "definition": "関数本体のSTATEMENT_COUNTのEと同じ走査で出会う宣言文（forの初期化部と文式の中を含む）が定義するブロックスコープの変数の数。staticのローカル変数は数え、externのブロックスコープの宣言・関数の宣言・typedef・タグ・列挙子・仮引数は数えない。複数の宣言子はそれぞれ1つ。マクロの展開から来た宣言も数える（ADR-049）",
       "formula_version": "LOCAL_VARIABLE_COUNT/v1",
       "aggregation_class": "function_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "GLOBAL_ACCESS_COUNT",
