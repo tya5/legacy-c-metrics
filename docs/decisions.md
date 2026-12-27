@@ -1364,7 +1364,7 @@ int f(int a, int b) {
 ### 決定（2026-12-28。ロードマップP2「型依存」。ADR-054・ADR-059のrecordエンティティの次）
 
 - グラフ（構成ごと）: ノードはrecordエンティティ（ADR-054、解析したファイルに書かれたstruct/unionの定義）。record Rからrecord Tへの辺は、その構成で、Rのmember（ADR-059で数える`FieldDecl`。匿名の入れ子のmemberを含む）の型が、正準型にして外側から配列とポインタをたどった先でTの定義になるときに引く。
-  - 辺の種類: たどる途中にポインタがなければ`value`、1段でもあれば`pointer`。関数型で止める（関数ポインタの引数・戻り値の型は辺にしない。ADR-059のポインタの段数と同じ止め方）。
+  - 関数型で止める（関数ポインタの引数・戻り値の型は辺にしない。ADR-059のポインタの段数と同じ止め方）。辺の種類（値で持つか、ポインタで持つか）は、どの値も使わないので求めない。
   - 行き先は、その翻訳単位でClangがTの定義を持ち（`RecordDecl::getDefinition()`）、その定義がrecordエンティティ（root内の解析したファイル、ADR-059と同じ位置の対応）であるもの。root外の型（システムヘッダーなど）と、定義の見えない型（不透明なポインタ`struct handle *`で、その翻訳単位に定義がないもの）は辺にしない。Cのタグは翻訳単位をまたいで名前で同じとは限らないため、名前で結ばない。
   - 自分への辺（`struct node { struct node *next; }`）も辺とする。
 - `TYPE_FAN_OUT`（record、構成ごと、`scope`は`I`）: Rから出る辺の行き先のrecordの異なる数（自分を含む、種類は問わない）。値を決める翻訳単位と可用性は同じrecordの`TYPE_MEMBER_COUNT`のE（ADR-059）と同じ。ヘッダーのrecordで、読んだ翻訳単位によって行き先の集合が違えば`unknown/translation_unit_dependent`。
@@ -1374,4 +1374,8 @@ int f(int a, int b) {
 - カタログ: 3指標を`implemented`、scope `I`、構成必須true、`TYPE_FAN_OUT`・`TYPE_FAN_IN`はentity `record`、`TYPE_CYCLE_COUNT`はentity `file`、集計はgraph-derived。説明文を上の定義に置き換える。
 - `lcm report`: `TYPE_CYCLE_COUNT`は`--group-by file`の行だけ（ADR-055と同じ）。`TYPE_FAN_OUT`・`TYPE_FAN_IN`はどのグループでも`unsupported_aggregation`（recordの値はスナップショットと`lcm gate`で見る）。
 - 保存: 新しい表は作らない。値だけを保存し、辺は保存しない。
-- この決定に含めないもの: 辺の保存とグループのグラフ（ディレクトリ・モジュール）、種類ごとの値（`value`だけのファンアウトなど）、typedef・enumのノード、不透明な型を名前で結ぶこと、関数の引数・戻り値・ローカル変数の型の依存。
+- 補足（2026-12-28、E32の質問への回答）:
+  - エンジンの結果には、recordごとに行き先（解析したファイルとキーワードの位置）の集合だけを出す。辺の種類は出さない（使う指標ができたときに足す）。
+  - `TYPE_CYCLE_COUNT`は、`incomplete_dependency_graph`の判定の後、そのファイル・構成の`RECORD_TYPE_COUNT`のEが利用不可なら、理由を問わずその理由で利用不可とする（同じファイルの`RECORD_TYPE_COUNT`と食い違わないため。recordのないファイルの翻訳単位が失敗した場合を含む）。
+  - 行き先の対応はADR-059と同じキーワードのspelling位置で行い、マクロの中に書かれた定義（エンティティがない）は辺にしない。匿名の入れ子の暗黙のfieldは外側から匿名のrecordへの辺とし、宣言子のないタグ付きの入れ子はfieldがないので辺にしない。
+- この決定に含めないもの: 辺の保存とグループのグラフ（ディレクトリ・モジュール）、辺の種類と種類ごとの値（値で持つものだけのファンアウトなど）、typedef・enumのノード、不透明な型を名前で結ぶこと、関数の引数・戻り値・ローカル変数の型の依存。
