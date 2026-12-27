@@ -146,15 +146,16 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // selected arms and FAN_OUT (ADR-046); plus the file's unresolved
     // expansion count, selected arms, undefined names, redefinitions, unused
     // definitions, five include values and its FUNCTION_COUNT in E (ADR-041),
-    // the two linkage values (ADR-051) and the three symbol dependency values
-    // (ADR-055) — thirty-nine values; and
-    // update.c's three include values that use the profile's graph (ADR-035)
-    // — all not_available (missing_header). The FAN_IN of `after` and of
+    // the two linkage values (ADR-051), the three symbol dependency values
+    // (ADR-055) and the two coupling values (ADR-060); and update.c's three
+    // include values that use the profile's graph (ADR-035) and its
+    // HEADER_COUPLING (ADR-060: the profile has a failed unit) — forty-two
+    // values, all not_available (missing_header). The FAN_IN of `after` and of
     // update.c's `update` (external linkage) are unknown
     // (incomplete_call_graph): the profile has a partial unit (ADR-046).
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 39, "unknown": 2, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 42, "unknown": 2, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

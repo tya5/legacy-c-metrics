@@ -16,7 +16,7 @@ use lcm_cpp_bridge::{
     VariableDefinition,
 };
 
-use crate::analyze::{AnalyzeError, build_metric};
+use crate::analyze::{AnalyzeError, build_metric, function_count_e};
 use crate::source_metrics::Reading;
 
 /// Where a unit says a reference's definition is.
@@ -212,16 +212,7 @@ impl SymbolLedger {
         let counted = self
             .profiles
             .iter()
-            .map(|profile| {
-                values
-                    .iter()
-                    .find(|value| {
-                        value.metric_id == "FUNCTION_COUNT"
-                            && value.scope == Scope::E
-                            && value.build_profile_id.as_deref() == Some(profile)
-                    })
-                    .map(|value| (value.availability, value.unavailable_reason))
-            })
+            .map(|profile| function_count_e(values, profile))
             .collect();
         self.stored.push(Stored {
             ordinal,

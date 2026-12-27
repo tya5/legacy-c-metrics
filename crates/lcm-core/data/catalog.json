@@ -1325,10 +1325,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "共通ヘッダー依存数",
+      "definition": "構成ごとに、その構成の翻訳単位のうち、プリプロセスでこのファイルを読んだもの（このファイルが主ファイルである翻訳単位を除く）の数。主ファイルとしてだけ使われるファイルは0（ADR-060）",
       "formula_version": "HEADER_COUPLING/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "DATA_COUPLING",
@@ -1368,15 +1372,18 @@
       "id": "MACRO_COUPLING",
       "name": "マクロ結合数",
       "scopes": [
-        "I",
-        "M"
+        "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "共通マクロ参照数",
+      "definition": "構成ごとに、このファイルに書かれた位置（呼び出しの名前トークンの位置。#if/#elifの式の中を含む）で展開されたマクロのうち、定義が別の解析したファイルにあるものの、定義のファイルの異なる数（-D・組み込み・--rootの外のマクロは数えない）（ADR-060）",
       "formula_version": "MACRO_COUPLING/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "CIRCULAR_INCLUDE_COUNT",

@@ -313,6 +313,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "EXTERNAL_SYMBOL_COUNT",
         "DATA_COUPLING",
         "CONTROL_COUPLING",
+        // ADR-060.
+        "HEADER_COUPLING",
+        "MACRO_COUPLING",
     ];
     // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
     // with the two above.
@@ -387,6 +390,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                         | "EXTERNAL_SYMBOL_COUNT"
                         | "DATA_COUPLING"
                         | "CONTROL_COUPLING"
+                        | "HEADER_COUPLING"
+                        | "MACRO_COUPLING"
                 )
             {
                 "I"

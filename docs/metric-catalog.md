@@ -169,10 +169,10 @@ P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関�
 | INCLUDE_FAN_OUT | includeファンアウト | I | count | file | true | P2 | 構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数 |
 | INCLUDE_FAN_IN | includeファンイン | I | count | file | true | P2 | 構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数 |
 | EXTERNAL_SYMBOL_COUNT | 外部シンボル数 | I | count | file | true | P2 | 構成ごとに、ファイルに書かれたコード（関数の本体とファイルスコープの変数の初期化子）が名前で参照するファイルスコープの関数・変数（call・address・data）のうち、外部リンケージで、参照先の定義がこのファイルにないものの異なる名前の数（外部ノード・ambiguous・他の解析したファイルの定義を含む）（ADR-055） |
-| HEADER_COUPLING | ヘッダー結合数 | I | count | — | — | P2 | 共通ヘッダー依存数 |
+| HEADER_COUPLING | ヘッダー結合数 | I | count | file | true | P2 | 構成ごとに、その構成の翻訳単位のうち、プリプロセスでこのファイルを読んだもの（このファイルが主ファイルである翻訳単位を除く）の数。主ファイルとしてだけ使われるファイルは0（ADR-060） |
 | DATA_COUPLING | データ結合数 | I | count | file | true | P2 | 構成ごとに、ファイルに書かれたコードのdataの参照（変数の読み書き・アドレス取得）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055） |
 | CONTROL_COUPLING | 制御結合数 | I | count | file | true | P2 | 構成ごとに、ファイルに書かれたコードのaddressの参照（関数を直接呼び出し以外で使う）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055） |
-| MACRO_COUPLING | マクロ結合数 | I/M | count | — | — | P2 | 共通マクロ参照数 |
+| MACRO_COUPLING | マクロ結合数 | I | count | file | true | P2 | 構成ごとに、このファイルに書かれた位置（呼び出しの名前トークンの位置。#if/#elifの式の中を含む）で展開されたマクロのうち、定義が別の解析したファイルにあるものの、定義のファイルの異なる数（-D・組み込み・--rootの外のマクロは数えない）（ADR-060） |
 | CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | file | true | P2 | 構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0 |
 | CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | — | — | P2 | モジュール依存で検出した循環数 |
 | PUBLIC_API_COUNT | 公開API数 | I | count | file | true | P2 | ファイルに書かれた定義のうち、構成でClangが外部リンケージとする関数の定義（FUNCTION_COUNTのEで数える関数）と、ファイルスコープの変数の定義の数。extern だけの宣言は数えない。仮定義はその翻訳単位の定義として1つ。マクロで隠れるリンケージ（#define PRIVATE static）は展開後の判定で見る。ヘッダーの定義は翻訳単位をまたいでADR-024のまとめ方で1つ（ADR-051） |

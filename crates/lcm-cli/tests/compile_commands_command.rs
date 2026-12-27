@@ -125,6 +125,8 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
                     "EXTERNAL_SYMBOL_COUNT",
                     "DATA_COUPLING",
                     "CONTROL_COUPLING",
+                    "HEADER_COUPLING",
+                    "MACRO_COUPLING",
                 ]
                 .contains(&value["metric_id"].as_str().unwrap())
             {

@@ -133,9 +133,16 @@ const RATIO_WITH_COUNTS: [&str; 7] = [
     "MACRO_TRACE_COVERAGE",
 ];
 
-/// ADR-055: graph-derived file values a `--group-by file` row gives as they
-/// are; a coarser group needs its graph rebuilt, which is not built yet.
-const FILE_ROWS: [&str; 3] = ["EXTERNAL_SYMBOL_COUNT", "DATA_COUPLING", "CONTROL_COUPLING"];
+/// ADR-055, ADR-060: graph-derived file values a `--group-by file` row gives
+/// as they are; a coarser group needs its graph rebuilt, which is not built
+/// yet.
+const FILE_ROWS: [&str; 5] = [
+    "EXTERNAL_SYMBOL_COUNT",
+    "DATA_COUPLING",
+    "CONTROL_COUPLING",
+    "HEADER_COUPLING",
+    "MACRO_COUPLING",
+];
 
 const MACRO_ONLY: [&str; 11] = [
     "M_REFERENCE_COUNT",

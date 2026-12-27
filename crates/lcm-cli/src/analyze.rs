@@ -1067,7 +1067,8 @@ impl<'a> Analyzer<'a> {
                 .iter()
                 .map(|definition| definition.id.clone())
                 .collect(),
-        );
+            &file.values,
+        )?;
         Ok(FileResult {
             file,
             diagnostics,
@@ -2687,6 +2688,22 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
         })
         .map(Some)
         .ok_or_else(|| AnalyzeError::Analysis("engine withheld E without an error".into()))
+}
+
+/// The availability of a file's `FUNCTION_COUNT` in E in `profile` among its
+/// `values` (ADR-041), which the file values of ADR-055 and ADR-060 share.
+pub(crate) fn function_count_e(
+    values: &[MetricValue],
+    profile: &str,
+) -> Option<(Availability, Option<UnavailableReason>)> {
+    values
+        .iter()
+        .find(|value| {
+            value.metric_id == "FUNCTION_COUNT"
+                && value.scope == Scope::E
+                && value.build_profile_id.as_deref() == Some(profile)
+        })
+        .map(|value| (value.availability, value.unavailable_reason))
 }
 
 /// ADR-041 `FUNCTION_COUNT` in E: the file's functions (source and

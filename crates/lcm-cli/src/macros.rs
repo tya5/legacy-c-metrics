@@ -11,6 +11,11 @@
 //! and are unavailable as their macro values are, so the ledger keeps them
 //! too; the include values of a file depend on the whole profile's graph and
 //! are written with them.
+//!
+//! ADR-060: `HEADER_COUPLING` counts the units that read a file other than as
+//! their main file, and `MACRO_COUPLING` the other files holding the
+//! definitions referenced from the file's positions; both are known once
+//! every unit has been analyzed, so they are written with the values above.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -20,7 +25,7 @@ use lcm_core::{
 };
 use lcm_cpp_bridge::{EffectiveUnavailableReason, Include, IncludeTarget, MacroPoints, MacroUses};
 
-use crate::analyze::{AnalyzeError, build_metric, unavailable};
+use crate::analyze::{AnalyzeError, build_metric, function_count_e, unavailable};
 use crate::includes::{Graph, Node};
 use crate::source_metrics::Reading;
 
@@ -82,6 +87,23 @@ struct ProfileUse {
     /// ADR-035: the include edges written in the file, as (position of the
     /// `#`, target), from every unit with an E.
     includes: BTreeSet<([u32; 2], Node)>,
+    /// ADR-060: the units that read the file other than as their main file.
+    readers: u32,
+    /// ADR-060: the other files whose definitions the units with an E
+    /// referenced from the file's positions.
+    coupled: Coupled,
+}
+
+/// ADR-060: the files holding the definitions referenced from one file's
+/// positions, as the units with an E saw them: its own unit (ADR-024: a unit
+/// decides its own file), or the units that read it as a header.
+#[derive(Default)]
+struct Coupled {
+    own: Option<BTreeSet<u32>>,
+    /// The set the first reading unit saw.
+    read: Option<BTreeSet<u32>>,
+    /// A later reading unit saw a different set.
+    read_dependent: bool,
 }
 
 impl ProfileUse {
@@ -100,9 +122,19 @@ impl ProfileUse {
 struct FileUse {
     /// Its root-relative path.
     path: String,
-    /// The stored file: its position, its path and its definitions' IDs.
-    stored: Option<(usize, String, Vec<String>)>,
+    stored: Option<Stored>,
     profiles: Vec<ProfileUse>,
+}
+
+/// A stored file.
+struct Stored {
+    ordinal: usize,
+    path: String,
+    /// Its definitions' IDs.
+    ids: Vec<String>,
+    /// ADR-060: `FUNCTION_COUNT` in E by profile number, whose availability
+    /// `MACRO_COUPLING` has.
+    counted: Vec<(Availability, Option<UnavailableReason>)>,
 }
 
 /// The analyzed files' definitions, as the units of each profile used them.
@@ -177,10 +209,14 @@ impl MacroLedger {
         uses: &[Option<&MacroUses>],
         withheld: Option<EffectiveUnavailableReason>,
     ) -> Result<(), AnalyzeError> {
-        for (file, uses) in files.iter().zip(uses) {
+        let own = files.first().copied().flatten();
+        for (at, (file, uses)) in files.iter().zip(uses).enumerate() {
             let Some(file) = *file else { continue };
             let read = &mut self.files[file as usize].profiles[profile];
             read.read = true;
+            if at != 0 && Some(file) != own {
+                read.readers += 1;
+            }
             let Some(uses) = uses else {
                 let reason = withheld.ok_or_else(|| {
                     AnalyzeError::Analysis("the engine withheld macro uses without an error".into())
@@ -232,7 +268,54 @@ impl MacroLedger {
                 }
             }
         }
+        if withheld.is_none() {
+            self.observe_coupling(profile, files, uses);
+        }
         Ok(())
+    }
+
+    /// ADR-060: the other files whose definitions one unit with an E
+    /// referenced from each of its analyzed files' positions (`#if`
+    /// expressions and replacement lists included, ADR-026).
+    fn observe_coupling(
+        &mut self,
+        profile: usize,
+        files: &[Option<u32>],
+        uses: &[Option<&MacroUses>],
+    ) {
+        let mut coupled: HashMap<u32, BTreeSet<u32>> = HashMap::new();
+        for (file, uses) in files.iter().zip(uses) {
+            let (Some(file), Some(uses)) = (*file, uses) else {
+                continue;
+            };
+            for &[_, at, _] in &uses.references {
+                // A reference written in an excluded file is not counted.
+                let Some(Some(at)) = files.get(at as usize).copied() else {
+                    continue;
+                };
+                if at != file {
+                    coupled.entry(at).or_default().insert(file);
+                }
+            }
+        }
+        let own = files.first().copied().flatten();
+        for (at, file) in files.iter().enumerate() {
+            let Some(file) = *file else { continue };
+            // The main file read again as a header is decided by its unit.
+            if at != 0 && Some(file) == own {
+                continue;
+            }
+            let set = coupled.get(&file).cloned().unwrap_or_default();
+            let seen = &mut self.files[file as usize].profiles[profile].coupled;
+            if at == 0 {
+                seen.own = Some(set);
+            } else {
+                match &seen.read {
+                    None => seen.read = Some(set),
+                    Some(first) => seen.read_dependent |= *first != set,
+                }
+            }
+        }
     }
 
     /// ADR-035: the include directives one unit of profile number `profile`
@@ -317,13 +400,35 @@ impl MacroLedger {
         }
     }
 
-    /// The file `path` is stored as the `ordinal`th with definitions `ids`.
-    pub(crate) fn stored(&mut self, path: &str, ordinal: usize, ids: Vec<String>) {
+    /// The file `path` is stored as the `ordinal`th with definitions `ids`
+    /// and file values `values`.
+    pub(crate) fn stored(
+        &mut self,
+        path: &str,
+        ordinal: usize,
+        ids: Vec<String>,
+        values: &[MetricValue],
+    ) -> Result<(), AnalyzeError> {
         if self.profiles.is_empty() {
-            return;
+            return Ok(());
         }
+        let counted = self
+            .profiles
+            .iter()
+            .map(|profile| {
+                function_count_e(values, profile).ok_or_else(|| {
+                    AnalyzeError::Analysis(format!("{path}: no FUNCTION_COUNT in E for {profile}"))
+                })
+            })
+            .collect::<Result<_, _>>()?;
         let file = self.file(path);
-        self.files[file as usize].stored = Some((ordinal, path.to_owned(), ids));
+        self.files[file as usize].stored = Some(Stored {
+            ordinal,
+            path: path.to_owned(),
+            ids,
+            counted,
+        });
+        Ok(())
     }
 
     /// The values of every stored file's definitions, and its include values
@@ -360,7 +465,12 @@ impl MacroLedger {
             .into_iter()
             .enumerate()
             .filter_map(move |(number, file)| {
-                let (ordinal, path, ids) = file.stored?;
+                let Stored {
+                    ordinal,
+                    path,
+                    ids,
+                    counted,
+                } = file.stored?;
                 let number = u32::try_from(number).expect("fewer than 2^32 files");
                 let values = || -> Result<_, AnalyzeError> {
                     let mut values = profiles
@@ -382,7 +492,15 @@ impl MacroLedger {
                     {
                         let readings =
                             include_readings(read, failed[index], &graphs[index], number);
-                        for (metric, reading) in INCLUDE_METRICS.into_iter().zip(readings) {
+                        let coupling = [
+                            header_coupling(read, failed[index]),
+                            macro_coupling(&path, read, counted[index])?,
+                        ];
+                        for (metric, reading) in INCLUDE_METRICS
+                            .into_iter()
+                            .zip(readings)
+                            .chain(COUPLING_METRICS.into_iter().zip(coupling))
+                        {
                             values.push(build_metric(
                                 metric,
                                 Scope::I,
@@ -476,6 +594,64 @@ fn include_readings(
         fan_in,
         circular,
     ]
+}
+
+/// ADR-060: a file's coupling metrics, in the order of [`header_coupling`]
+/// and [`macro_coupling`].
+const COUPLING_METRICS: [&str; 2] = ["HEADER_COUPLING", "MACRO_COUPLING"];
+
+/// ADR-060 `HEADER_COUPLING` of a file in one profile: the units that read it
+/// other than as their main file. A failed unit of the profile (`failed`: the
+/// first) may have stopped before reading it, so the value is unavailable for
+/// that reason; otherwise a file no unit read is `missing_build_profile`.
+fn header_coupling(read: &ProfileUse, failed: Option<EffectiveUnavailableReason>) -> Reading {
+    if let Some(reason) = failed {
+        let (availability, reason) = unavailable(reason);
+        return Reading::unavailable(availability, reason);
+    }
+    if !read.read {
+        return Reading::unavailable(
+            Availability::NotAvailable,
+            UnavailableReason::MissingBuildProfile,
+        );
+    }
+    Reading::available(i64::from(read.readers).into())
+}
+
+/// ADR-060 `MACRO_COUPLING` of the file `path` in one profile: the other
+/// files holding the definitions referenced from its positions, as the units
+/// that decide its E saw them (its own unit, or every unit that read it).
+/// Available as `FUNCTION_COUNT` in E is (`counted`); a header whose units saw
+/// different sets is `translation_unit_dependent`.
+fn macro_coupling(
+    path: &str,
+    read: &ProfileUse,
+    counted: (Availability, Option<UnavailableReason>),
+) -> Result<Reading, AnalyzeError> {
+    if counted.0 != Availability::Available {
+        let reason = counted.1.ok_or_else(|| {
+            AnalyzeError::Analysis(format!(
+                "{path}: an unavailable FUNCTION_COUNT without a reason"
+            ))
+        })?;
+        return Ok(Reading::unavailable(counted.0, reason));
+    }
+    let coupled = &read.coupled;
+    let set = match (&coupled.own, &coupled.read) {
+        (Some(own), _) => own,
+        (None, Some(_)) if coupled.read_dependent => {
+            return Ok(Reading::unknown(
+                UnavailableReason::TranslationUnitDependent,
+            ));
+        }
+        (None, Some(read)) => read,
+        (None, None) => {
+            return Err(AnalyzeError::Analysis(format!(
+                "{path}: FUNCTION_COUNT is known without a unit"
+            )));
+        }
+    };
+    Ok(Reading::available((set.len() as i64).into()))
 }
 
 /// ADR-032 `M_UNUSED_COUNT` of a file with `definitions` definitions in one
