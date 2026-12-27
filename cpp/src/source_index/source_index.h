@@ -135,6 +135,27 @@ struct SourceFunction {
   // make this pair a function.
   std::uint32_t condition = kNoCondition;
 };
+// ADR-054: what the members of a struct/union definition show in the
+// unexpanded source.
+struct RecordShape {
+  int64_t members = 0;
+  // The most `*` and the most `[ ... ]` written in one member's declarator.
+  int64_t pointers = 0;
+  int64_t dimensions = 0;
+};
+// A `struct`/`union` definition with a body (ADR-054), nested ones and those
+// inside function bodies included.
+struct SourceRecord {
+  bool isUnion = false;
+  // The tag; none when anonymous.
+  std::optional<std::string> name;
+  // The `struct`/`union` keyword, which with the file identifies the record.
+  Position position;
+  // The keyword to the body's `}`.
+  SourceRange range;
+  // None when a member's declarators cannot be told.
+  std::optional<RecordShape> shape;
+};
 struct SourceDiagnostic {
   const char *code;
   std::string message;
@@ -201,6 +222,10 @@ struct SourceIndex {
   std::vector<PairCondition> pairConditions;
   std::vector<SourceFunction> functions;
   BoundaryLoss boundaries = BoundaryLoss::None;
+  std::vector<SourceRecord> records;
+  // A definition's body braces do not pair the same way in every arm: it has
+  // no record, so the file's record set is not known (ADR-054).
+  bool recordsUndetermined = false;
   std::vector<SourceDiagnostic> diagnostics;
 };
 

@@ -170,6 +170,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
                 )],
             }],
             macros: vec![],
+            records: vec![],
             includes: vec![],
             symbol_references: Vec::new(),
         },

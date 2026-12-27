@@ -347,6 +347,8 @@ pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
         &["group", "macro", "name"],
         &["group", "module"],
         &["group", "path"],
+        &["group", "record", "id"],
+        &["group", "record", "name"],
         &["group", "scope"],
         &["metric_id"],
     ]);
@@ -417,6 +419,7 @@ fn level(group_by: &str) -> Result<GroupLevel, Failure> {
     match group_by {
         "function" => Ok(GroupLevel::Function),
         "macro" => Ok(GroupLevel::Macro),
+        "record" => Ok(GroupLevel::Record),
         "file" => Ok(GroupLevel::File),
         "directory" => Ok(GroupLevel::Directory),
         "repository" => Ok(GroupLevel::Repository),

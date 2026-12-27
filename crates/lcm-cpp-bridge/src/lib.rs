@@ -19,7 +19,7 @@ pub use profile::*;
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 35;
+pub const RESULT_VERSION: u32 = 36;
 
 #[repr(C)]
 struct LcmStatus {
@@ -106,6 +106,13 @@ pub struct SourceOnlyResult {
     pub functions: Vec<EngineFunction>,
     /// ADR-026: every `#define` with a name, in source order (all arms).
     pub macros: Vec<EngineMacro>,
+    /// ADR-054: the number of struct/union definitions in `records`, or unknown
+    /// when a body's braces pair differently in different arms (the definitions
+    /// with a determined range are still in `records`).
+    pub record_count: Measurement,
+    /// ADR-054: every struct/union definition with a body, nested ones
+    /// included (all arms), in source order.
+    pub records: Vec<EngineRecord>,
     pub diagnostics: Vec<EngineDiagnostic>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub profile: Option<ProfileResult>,
@@ -132,6 +139,32 @@ pub struct EngineMacro {
     /// more positions of the replacement list that are not operands of `#`
     /// or `##`; known, unknown and `None` as `parameter_count`.
     pub multiple_evaluation: Option<Measurement>,
+}
+
+/// ADR-054: one `struct`/`union` definition with a body.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EngineRecord {
+    /// The tag; `None` when anonymous.
+    pub name: Option<String>,
+    pub kind: EngineRecordKind,
+    /// The `struct`/`union` keyword's position (its ID with the file's path).
+    pub position: [u32; 2],
+    /// The keyword to the body's `}`.
+    pub source_range: SourceRange,
+    /// TYPE_MEMBER_COUNT, TYPE_POINTER_INDIRECTION_MAX and
+    /// TYPE_ARRAY_DIMENSION_MAX: all known, or all unknown for one reason when
+    /// the members' declarators cannot be told.
+    pub member_count: Measurement,
+    pub pointer_indirection_max: Measurement,
+    pub array_dimension_max: Measurement,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineRecordKind {
+    Struct,
+    Union,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

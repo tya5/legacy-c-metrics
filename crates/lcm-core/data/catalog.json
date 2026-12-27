@@ -1446,29 +1446,35 @@
       "id": "RECORD_TYPE_COUNT",
       "name": "record型定義数",
       "scopes": [
-        "S",
-        "E"
+      "S"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "struct/union定義数。匿名定義を含む。typedef aliasは数えない",
+      "definition": "ファイルに書かれた、本体を持つstruct/unionの定義の数。全条件アームの定義を数え、匿名・入れ子・関数の本体の中の定義も含む。typedef aliasは数えない。定義の本体の波括弧の対応がアームによって決まらないときはunknown（ADR-054）",
       "formula_version": "RECORD_TYPE_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": false
     },
     {
       "id": "TYPE_MEMBER_COUNT",
       "name": "member数",
       "scopes": [
-        "S",
-        "E"
+      "S"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "recordの直接member宣言数。匿名入れ子aggregateは1 memberとし、その中身は入れ子recordに帰属",
+      "definition": "recordの直接のmember宣言子の数（`int a, b;`は2）。全条件アームに書かれたものを一度ずつ数える。宣言子のない匿名の入れ子struct/unionは1 memberで、その中身は入れ子のrecordに帰属する。名前のないビットフィールドは数えない（ADR-054）",
       "formula_version": "TYPE_MEMBER_COUNT/v1",
       "aggregation_class": "type_distribution",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "record"
+      ],
+      "build_profile_required": false
     },
     {
       "id": "TYPE_NESTING_DEPTH",
@@ -1487,29 +1493,35 @@
       "id": "TYPE_POINTER_INDIRECTION_MAX",
       "name": "最大pointer段数",
       "scopes": [
-        "S",
-        "E"
+      "S"
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "member宣言子の最大pointer段数",
+      "definition": "memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054）",
       "formula_version": "TYPE_POINTER_INDIRECTION_MAX/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "record"
+      ],
+      "build_profile_required": false
     },
     {
       "id": "TYPE_ARRAY_DIMENSION_MAX",
       "name": "最大配列次元",
       "scopes": [
-        "S",
-        "E"
+      "S"
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "member宣言子の最大配列次元数",
+      "definition": "memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054）",
       "formula_version": "TYPE_ARRAY_DIMENSION_MAX/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "record"
+      ],
+      "build_profile_required": false
     },
     {
       "id": "TYPE_FAN_OUT",

@@ -54,9 +54,20 @@
         }
       ]
     },
+    "record_count": {
+      "description": "ADR-054: the number of struct/union definitions in `records`, or unknown\nwhen a body's braces pair differently in different arms (the definitions\nwith a determined range are still in `records`).",
+      "$ref": "#/$defs/Measurement"
+    },
+    "records": {
+      "description": "ADR-054: every struct/union definition with a body, nested ones\nincluded (all arms), in source order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EngineRecord"
+      }
+    },
     "result_version": {
       "type": "integer",
-      "const": 35
+      "const": 36
     },
     "values": {
       "type": "array",
@@ -76,6 +87,8 @@
     "function_count",
     "functions",
     "macros",
+    "record_count",
+    "records",
     "diagnostics"
   ],
   "$defs": {
@@ -574,6 +587,63 @@
         "name_position",
         "source_range",
         "function_like"
+      ]
+    },
+    "EngineRecord": {
+      "description": "ADR-054: one `struct`/`union` definition with a body.",
+      "type": "object",
+      "properties": {
+        "array_dimension_max": {
+          "$ref": "#/$defs/Measurement"
+        },
+        "kind": {
+          "$ref": "#/$defs/EngineRecordKind"
+        },
+        "member_count": {
+          "description": "TYPE_MEMBER_COUNT, TYPE_POINTER_INDIRECTION_MAX and\nTYPE_ARRAY_DIMENSION_MAX: all known, or all unknown for one reason when\nthe members' declarators cannot be told.",
+          "$ref": "#/$defs/Measurement"
+        },
+        "name": {
+          "description": "The tag; `None` when anonymous.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pointer_indirection_max": {
+          "$ref": "#/$defs/Measurement"
+        },
+        "position": {
+          "description": "The `struct`/`union` keyword's position (its ID with the file's path).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "source_range": {
+          "description": "The keyword to the body's `}`.",
+          "$ref": "#/$defs/SourceRange"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "position",
+        "source_range",
+        "member_count",
+        "pointer_indirection_max",
+        "array_dimension_max"
+      ]
+    },
+    "EngineRecordKind": {
+      "type": "string",
+      "enum": [
+        "struct",
+        "union"
       ]
     },
     "EngineValue": {

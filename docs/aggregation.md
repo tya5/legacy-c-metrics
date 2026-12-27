@@ -203,7 +203,7 @@ paths = ["src/boot/**"]
 }
 ```
 
-G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`macro`/`file`/`directory`/`repository`。`module`はADR-040（`--config`の`[[modules]]`）。`macro`はADR-031）だけを書く。
+G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`macro`/`record`/`file`/`directory`/`repository`。`module`はADR-040（`--config`の`[[modules]]`）。`macro`はADR-031、`record`はADR-054）だけを書く。
 
 ## 10. 増分差分との統合
 

@@ -219,7 +219,7 @@ fn formula_versions() {
 }
 
 /// 契約: metric-catalog §1。`entity_kinds`と`build_profile_required`は実装済みの指標だけが持つ
-/// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`の順に重複なく並べる。
+/// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`、`record`の順に重複なく並べる。
 #[test]
 fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
     use lcm_core::{CatalogStatus, EntityKind};
@@ -227,6 +227,7 @@ fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
         EntityKind::File => 0,
         EntityKind::Function => 1,
         EntityKind::Macro => 2,
+        EntityKind::Record => 3,
     };
     for metric in &catalog().metrics {
         assert_eq!(
@@ -239,7 +240,7 @@ fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
             (CatalogStatus::Implemented, Some(kinds)) => {
                 assert!(
                     !kinds.is_empty() && kinds.windows(2).all(|w| rank(&w[0]) < rank(&w[1])),
-                    "{}: entity_kinds must be non-empty, in the order file/function/macro",
+                    "{}: entity_kinds must be non-empty, in the order file/function/macro/record",
                     metric.id
                 );
             }

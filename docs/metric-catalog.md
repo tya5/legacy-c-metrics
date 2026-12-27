@@ -185,11 +185,11 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 
 | ID | 指標 | スコープ | 単位 | entity | 構成必須 | フェーズ | 定義 |
 |---|---|---|---|---|---|---|---|
-| RECORD_TYPE_COUNT | record型定義数 | S/E | count | — | — | P2 | struct/union定義数。匿名定義を含む。typedef aliasは数えない |
-| TYPE_MEMBER_COUNT | member数 | S/E | count | — | — | P2 | recordの直接member宣言数。匿名入れ子aggregateは1 memberとし、その中身は入れ子recordに帰属 |
+| RECORD_TYPE_COUNT | record型定義数 | S | count | file | false | P2 | ファイルに書かれた、本体を持つstruct/unionの定義の数。全条件アームの定義を数え、匿名・入れ子・関数の本体の中の定義も含む。typedef aliasは数えない。定義の本体の波括弧の対応がアームによって決まらないときはunknown（ADR-054） |
+| TYPE_MEMBER_COUNT | member数 | S | count | record | false | P2 | recordの直接のmember宣言子の数（`int a, b;`は2）。全条件アームに書かれたものを一度ずつ数える。宣言子のない匿名の入れ子struct/unionは1 memberで、その中身は入れ子のrecordに帰属する。名前のないビットフィールドは数えない（ADR-054） |
 | TYPE_NESTING_DEPTH | by-value入れ子深度 | E | depth | — | — | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない |
-| TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S/E | depth | — | — | P2 | member宣言子の最大pointer段数 |
-| TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S/E | depth | — | — | P2 | member宣言子の最大配列次元数 |
+| TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S | depth | record | false | P2 | memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054） |
+| TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S | depth | record | false | P2 | memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054） |
 | TYPE_FAN_OUT | 型ファンアウト | I | count | — | — | P2 | memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持 |
 | TYPE_FAN_IN | 型ファンイン | I | count | — | — | P2 | 当該recordをmemberで参照する異なるrecord型数 |
 | TYPE_CYCLE_COUNT | 型依存循環数 | I | count | — | — | P2 | 型依存グラフの非自明SCC数と自己参照record数の和 |
@@ -251,7 +251,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 |---|---|---|
 | unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, PUBLIC_API_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_CONTINUATION_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
 | function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, STATE_MUTATION_COUNT, RETURN_COUNT, CONTINUATION_COUNT, EXIT_POINT_COUNT, POINTER_DEREFERENCE_COUNT, FAN_IN, FAN_OUT, HALSTEAD_VOLUME, MAINTAINABILITY_INDEX, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
-| type distribution | TYPE_MEMBER_COUNT | 対象record型の値からsum/min/max/mean/median/p90/p95/top-Nを計算 |
+| type distribution | TYPE_MEMBER_COUNT | 対象recordの値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
 | profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |

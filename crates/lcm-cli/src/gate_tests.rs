@@ -64,6 +64,7 @@ fn database(dir: &Dir, name: Option<&str>) -> PathBuf {
             values: vec![value(id)],
         }],
         macros: Vec::new(),
+        records: Vec::new(),
         includes: Vec::new(),
         symbol_references: Vec::new(),
     };

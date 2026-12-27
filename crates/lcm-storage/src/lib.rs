@@ -9,15 +9,15 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::{
     CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
-    FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot,
-    SourceRange, SymbolReferenceRecord, ToolInfo,
+    FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
+    Snapshot, SourceRange, SymbolReferenceRecord, ToolInfo,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 13;
+const SCHEMA_VERSION: u32 = 14;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -229,6 +229,35 @@ impl SnapshotWriter {
                 file_id,
                 Owner::Macro(macro_id),
                 &definition.values,
+            )?;
+        }
+        for (position, record) in file.records.iter().enumerate() {
+            let range = record.source_range;
+            connection
+                .prepare_cached(
+                    "INSERT INTO record_definition (source_file_id, ordinal, record_id, name, kind, \
+                 start_line, start_column, end_line, end_column) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                )?
+                .execute(params![
+                    file_id,
+                    int(position)?,
+                    record.id,
+                    record.name,
+                    tag(&record.kind),
+                    range.start[0],
+                    range.start[1],
+                    range.end[0],
+                    range.end[1],
+                ])
+                .map_err(|err| duplicate(err, &file.path, &record.id))?;
+            let record_id = connection.last_insert_rowid();
+            insert_values(
+                connection,
+                snapshot_id,
+                file_id,
+                Owner::Record(record_id),
+                &record.values,
             )?;
         }
         insert_includes(connection, file_id, &file.includes)?;
@@ -474,6 +503,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 13 {
         migrate_to_13(connection)?;
+    }
+    if found < 14 {
+        migrate_to_14(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -826,6 +858,33 @@ fn migrate_to_13(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-054 版14: struct/unionの定義（ファイルごとに書かれた順）と、その値の所有関係。
+/// 版13までのスナップショットにはレコードの記録がなく、そのまま（推測しない）。
+fn migrate_to_14(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE record_definition (
+            id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            ordinal INTEGER NOT NULL,
+            record_id TEXT NOT NULL,
+            name TEXT,
+            kind TEXT NOT NULL,
+            start_line INTEGER NOT NULL,
+            start_column INTEGER NOT NULL,
+            end_line INTEGER NOT NULL,
+            end_column INTEGER NOT NULL,
+            UNIQUE (source_file_id, ordinal),
+            UNIQUE (source_file_id, record_id)
+        );
+        ALTER TABLE metric_value ADD COLUMN record_definition_id INTEGER
+            REFERENCES record_definition(id);
+        PRAGMA user_version = 14;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -915,6 +974,7 @@ enum Owner {
     File,
     Function(i64),
     Macro(i64),
+    Record(i64),
 }
 
 fn insert_values(
@@ -927,16 +987,18 @@ fn insert_values(
     if values.is_empty() {
         return Ok(());
     }
-    let (function_id, macro_id) = match owner {
-        Owner::File => (None, None),
-        Owner::Function(id) => (Some(id), None),
-        Owner::Macro(id) => (None, Some(id)),
+    let (function_id, macro_id, record_id) = match owner {
+        Owner::File => (None, None, None),
+        Owner::Function(id) => (Some(id), None, None),
+        Owner::Macro(id) => (None, Some(id), None),
+        Owner::Record(id) => (None, None, Some(id)),
     };
     let mut insert = connection.prepare_cached(
         "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, \
-         macro_definition_id, entity_kind, entity_id, build_profile_id, metric_id, scope, value, \
-         numerator, denominator, formula_version, availability, unavailable_reason) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+         macro_definition_id, record_definition_id, entity_kind, entity_id, build_profile_id, \
+         metric_id, scope, value, numerator, denominator, formula_version, availability, \
+         unavailable_reason) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
     for value in values {
         insert.execute(params![
@@ -944,6 +1006,7 @@ fn insert_values(
             file_id,
             function_id,
             macro_id,
+            record_id,
             tag(&value.entity_kind),
             value.entity_id,
             value.build_profile_id,
@@ -1258,11 +1321,31 @@ impl StoredSnapshot {
                 values: Vec::new(),
             });
         }
+        let mut records = Vec::new();
+        let mut record_rows = HashMap::new();
+        let mut select = connection.prepare_cached(
+            "SELECT id, record_id, name, kind, start_line, start_column, end_line, end_column \
+             FROM record_definition WHERE source_file_id = ?1 ORDER BY ordinal",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            record_rows.insert(row.get::<_, i64>(0)?, records.len());
+            records.push(RecordSnapshot {
+                id: row.get(1)?,
+                name: row.get(2)?,
+                kind: parse(&row.get::<_, String>(3)?)?,
+                source_range: SourceRange {
+                    start: [row.get(4)?, row.get(5)?],
+                    end: [row.get(6)?, row.get(7)?],
+                },
+                values: Vec::new(),
+            });
+        }
         let mut values = Vec::new();
         let mut select = connection.prepare_cached(
             "SELECT function_record_id, entity_kind, entity_id, build_profile_id, metric_id, \
              scope, value, numerator, denominator, formula_version, availability, \
-             unavailable_reason, macro_definition_id FROM metric_value WHERE source_file_id = ?1 \
+             unavailable_reason, macro_definition_id, record_definition_id FROM metric_value WHERE source_file_id = ?1 \
              ORDER BY rowid",
         )?;
         let mut rows = select.query([file_id])?;
@@ -1271,23 +1354,30 @@ impl StoredSnapshot {
             match (
                 row.get::<_, Option<i64>>(0)?,
                 row.get::<_, Option<i64>>(12)?,
+                row.get::<_, Option<i64>>(13)?,
             ) {
-                (None, None) => values.push(value),
-                (Some(function), None) => {
+                (None, None, None) => values.push(value),
+                (Some(function), None, None) => {
                     let index = function_rows.get(&function).ok_or_else(|| {
                         Error::Corrupt(format!("a value of {path} names an unknown function"))
                     })?;
                     functions[*index].values.push(value);
                 }
-                (None, Some(definition)) => {
+                (None, Some(definition), None) => {
                     let index = macro_rows.get(&definition).ok_or_else(|| {
                         Error::Corrupt(format!("a value of {path} names an unknown macro"))
                     })?;
                     macros[*index].values.push(value);
                 }
-                (Some(_), Some(_)) => {
+                (None, None, Some(definition)) => {
+                    let index = record_rows.get(&definition).ok_or_else(|| {
+                        Error::Corrupt(format!("a value of {path} names an unknown record"))
+                    })?;
+                    records[*index].values.push(value);
+                }
+                _ => {
                     return Err(Error::Corrupt(format!(
-                        "a value of {path} belongs to a function and a macro"
+                        "a value of {path} belongs to more than one kind of entity"
                     )));
                 }
             }
@@ -1331,6 +1421,7 @@ impl StoredSnapshot {
             values,
             functions,
             macros,
+            records,
             includes,
             symbol_references,
         })

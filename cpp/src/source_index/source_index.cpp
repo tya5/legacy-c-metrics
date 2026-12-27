@@ -2,6 +2,7 @@
 #include "source_index/function_boundaries.h"
 #include "source_index/halstead.h"
 #include "source_index/physical_token.h"
+#include "source_index/records.h"
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticIDs.h"
@@ -183,6 +184,7 @@ SourceIndex indexSource(llvm::StringRef text) {
   result.macros = collectMacroDefinitions(tokens);
   result.arms = collectConditionalArms(tokens, text.size());
   findFunctions(tokens, result);
+  findRecords(tokens, langOptions, result);
   // ADR-052: the SLOC lines of a function's lines, from running counts.
   std::vector<int64_t> codeLinesBefore(lineStarts.size() + 1, 0);
   for (size_t line = 0; line < lineStarts.size(); ++line)

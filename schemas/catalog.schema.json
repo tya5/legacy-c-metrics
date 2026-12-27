@@ -62,6 +62,11 @@
           "description": "ADR-026: マクロ定義。",
           "type": "string",
           "const": "macro"
+        },
+        {
+          "description": "ADR-054: struct/unionの定義。",
+          "type": "string",
+          "const": "record"
         }
       ]
     },

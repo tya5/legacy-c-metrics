@@ -5,7 +5,8 @@ use lcm_core::{
     AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,
     DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
     FunctionSnapshot, IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue,
-    ProfileSnapshot, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    ProfileSnapshot, RecordKind, RecordSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
+    UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -107,6 +108,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         values,
         functions,
         macros: vec![],
+        records: vec![],
         includes: vec![],
         symbol_references: Vec::new(),
     }
@@ -323,7 +325,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 13);
+    assert_eq!(version, 14);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -344,7 +346,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 13,
+            supported: 14,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -384,7 +386,9 @@ fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
     save_snapshot(&temp.0, &nameless).unwrap();
     temp.open()
         .execute_batch(
-            "DROP TABLE symbol_reference; DROP TABLE function_call;
+            "ALTER TABLE metric_value DROP COLUMN record_definition_id;
+             DROP TABLE record_definition;
+             DROP TABLE symbol_reference; DROP TABLE function_call;
              ALTER TABLE function_record DROP COLUMN arm_names;
              PRAGMA user_version = 10;",
         )
@@ -585,7 +589,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 13);
+    assert_eq!(version, 14);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -664,7 +668,8 @@ fn a_version_9_file_keeps_its_repeated_ids() {
     let temp = TempDb::new();
     save_snapshot(&temp.0, &snapshot()).unwrap();
     // Version 9 is version 10 without the two indexes (10 is 11 without `arm_names`,
-    // 11 is 12 without the call table, 12 is 13 without the symbol references).
+    // 11 is 12 without the call table, 12 is 13 without the symbol references, 13 is 14
+    // without the records).
     temp.open()
         .execute_batch(
             "DROP INDEX function_record_identity;
@@ -672,6 +677,8 @@ fn a_version_9_file_keeps_its_repeated_ids() {
              DROP TABLE function_call;
              DROP INDEX macro_definition_identity;
              ALTER TABLE function_record DROP COLUMN arm_names;
+             ALTER TABLE metric_value DROP COLUMN record_definition_id;
+             DROP TABLE record_definition;
              INSERT INTO function_record (source_file_id, ordinal, function_id, name, start_line,
                  start_column, end_line, end_column)
              SELECT source_file_id, 1, function_id, name, 3, 1, 12, 2 FROM function_record;
@@ -827,6 +834,59 @@ fn macro_definitions_and_their_later_values_read_back_with_the_file() {
     expected.macros[1].values.push(later("a-2", 4));
     assert_eq!(stored.read_file(0).unwrap(), expected);
     assert_eq!(stored.read_file(1).unwrap().macros, []);
+}
+
+/// ADR-054 版14: struct/unionの定義（匿名も）は値と一緒に書かれた順に読み戻り、同じIDの二つの定義は
+/// 拒まれる。
+#[test]
+fn records_read_back_with_the_file_and_their_ids_are_unique() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    let record = |id: &str, name: Option<&str>, kind, line| RecordSnapshot {
+        id: id.into(),
+        name: name.map(str::to_owned),
+        kind,
+        source_range: SourceRange {
+            start: [line, 1],
+            end: [line + 3, 1],
+        },
+        values: vec![
+            value(
+                EntityKind::Record,
+                id,
+                "TYPE_MEMBER_COUNT",
+                Some(3.into()),
+                None,
+            ),
+            value(
+                EntityKind::Record,
+                id,
+                "TYPE_POINTER_INDIRECTION_MAX",
+                None,
+                Some(UnavailableReason::UnprovenSourceStructure),
+            ),
+        ],
+    };
+    snapshot.files[0].records = vec![
+        record("r-1", Some("point"), RecordKind::Struct, 1),
+        record("r-2", None, RecordKind::Union, 5),
+    ];
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    for (ordinal, file) in snapshot.files.iter().enumerate() {
+        writer.write_file(ordinal, file, &[]).unwrap();
+    }
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
+    assert_eq!(stored.read_file(0).unwrap(), snapshot.files[0]);
+    assert_eq!(stored.read_file(1).unwrap().records, []);
+
+    let mut repeated = snapshot.clone();
+    repeated.files[0]
+        .records
+        .push(record("r-1", Some("again"), RecordKind::Struct, 9));
+    match save_snapshot(&temp.0, &repeated) {
+        Err(Error::DuplicateEntity { id, .. }) => assert_eq!(id, "r-1"),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// ADR-035 版8: includeの辺はファイルと一緒にも、あとからも書け、読み戻しは構成ID・位置・
@@ -1021,7 +1081,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 13
+            supported: 14
         })
     ));
     let version: i64 = temp

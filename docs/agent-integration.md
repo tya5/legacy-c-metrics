@@ -167,7 +167,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 
 設定（`lcm.toml.example`）:
 
-- `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
+- `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`・`record`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
 - `[[gate.exceptions]]`: `path`（ルート相対の完全一致）、`symbol`（関数名・マクロ名。ファイルのentityの違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
 - 誤りはすべて`invalid_config`（`details.key`が`gate.rules[0].max`のように指す）。
 

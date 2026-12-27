@@ -161,7 +161,13 @@ fn parse_rule(rule: &Value, index: usize, bad: Bad) -> Result<Rule, Failure> {
         "file" => EntityKind::File,
         "function" => EntityKind::Function,
         "macro" => EntityKind::Macro,
-        _ => return Err(bad(&at("entity"), "must be `function`, `file` or `macro`")),
+        "record" => EntityKind::Record,
+        _ => {
+            return Err(bad(
+                &at("entity"),
+                "must be `function`, `file`, `macro` or `record`",
+            ));
+        }
     };
     if !spec
         .entity_kinds

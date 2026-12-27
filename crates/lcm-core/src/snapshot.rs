@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 19;
+    pub const SCHEMA_VERSION: u32 = 20;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -73,6 +73,9 @@ pub struct FileSnapshot {
     pub functions: Vec<FunctionSnapshot>,
     /// ファイルに書かれた`#define`ディレクティブ。全条件アームを含み、書かれた順（ADR-026）。
     pub macros: Vec<MacroSnapshot>,
+    /// ファイルに書かれた本体を持つ`struct`/`union`の定義。全条件アームを含み、入れ子も含む。
+    /// キーワードの書かれた順（ADR-054）。
+    pub records: Vec<RecordSnapshot>,
     /// ADR-035: 構成で処理された、ファイルに書かれた`#include`・`#include_next`の辺。
     /// 構成ID・位置・解決先の順。
     pub includes: Vec<IncludeRecord>,
@@ -237,6 +240,27 @@ pub enum MacroKind {
     FunctionLike,
 }
 
+/// struct/unionの定義（本体を持つもの一つ、ADR-054）。構成をまたいで同じ位置の定義は同じ
+/// エンティティ。
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct RecordSnapshot {
+    /// （ルート相対パス、`struct`/`union`キーワードの[行,列]）の圧縮JSON配列。
+    pub id: String,
+    /// タグ。匿名ならnull。
+    pub name: Option<String>,
+    pub kind: RecordKind,
+    /// キーワードから本体の`}`まで。
+    pub source_range: SourceRange,
+    pub values: Vec<MetricValue>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordKind {
+    Struct,
+    Union,
+}
+
 /// 関数レコードの由来（ADR-016）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -292,6 +316,8 @@ pub enum EntityKind {
     Function,
     /// ADR-026: マクロ定義。
     Macro,
+    /// ADR-054: struct/unionの定義。
+    Record,
 }
 
 /// FR-035。

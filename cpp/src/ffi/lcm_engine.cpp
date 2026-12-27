@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 35;
+constexpr int64_t kResultVersion = 36;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -745,6 +745,43 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     else
       j.value(nullptr);
     j.attributeEnd();
+    // ADR-054: the struct/union definitions of the file (all arms), nested
+    // ones included; the count is unknown when a body's braces pair
+    // differently in different arms.
+    measurementAttribute(j, "record_count",
+                         static_cast<int64_t>(source.records.size()),
+                         source.recordsUndetermined
+                             ? "unproven_source_structure"
+                             : nullptr);
+    j.attributeArray("records", [&] {
+      for (const auto &record : source.records)
+        j.object([&] {
+          const auto shape = [&](int64_t lcm::RecordShape::*field) {
+            if (record.shape)
+              measurement(j, (*record.shape).*field);
+            else
+              measurement(j, 0, "unproven_source_structure");
+          };
+          j.attributeBegin("array_dimension_max");
+          shape(&lcm::RecordShape::dimensions);
+          j.attributeEnd();
+          j.attribute("kind", record.isUnion ? "union" : "struct");
+          j.attributeBegin("member_count");
+          shape(&lcm::RecordShape::members);
+          j.attributeEnd();
+          j.attributeBegin("name");
+          if (record.name)
+            j.value(*record.name);
+          else
+            j.value(nullptr);
+          j.attributeEnd();
+          j.attributeBegin("pointer_indirection_max");
+          shape(&lcm::RecordShape::pointers);
+          j.attributeEnd();
+          positionAttribute(j, "position", record.position);
+          rangeAttribute(j, "source_range", record.range);
+        });
+    });
     j.attribute("result_version", kResultVersion);
     j.attributeArray("values", [&] {
       sourceMetricValue(j, "LOC", "S", lines.loc);

@@ -482,6 +482,7 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
             })
             .collect(),
         macros: vec![],
+        records: vec![],
         includes: vec![],
         symbol_references: Vec::new(),
     };

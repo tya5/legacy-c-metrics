@@ -76,7 +76,7 @@ fn json_values(stdout: &[u8]) -> (Vec<Row>, Value) {
     };
     for file in json["result"]["files"].as_array().unwrap() {
         file["values"].as_array().unwrap().iter().for_each(&mut add);
-        for entity in ["functions", "macros"] {
+        for entity in ["functions", "macros", "records"] {
             for record in file[entity].as_array().unwrap() {
                 record["values"]
                     .as_array()

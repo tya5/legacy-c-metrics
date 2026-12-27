@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 19
+      "const": 20
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -190,6 +190,11 @@
           "description": "ADR-026: マクロ定義。",
           "type": "string",
           "const": "macro"
+        },
+        {
+          "description": "ADR-054: struct/unionの定義。",
+          "type": "string",
+          "const": "record"
         }
       ]
     },
@@ -278,6 +283,13 @@
             "$ref": "#/$defs/FileProfile"
           }
         },
+        "records": {
+          "description": "ファイルに書かれた本体を持つ`struct`/`union`の定義。全条件アームを含み、入れ子も含む。\nキーワードの書かれた順（ADR-054）。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordSnapshot"
+          }
+        },
         "symbol_references": {
           "description": "ADR-055: 構成ごとの、ファイルに書かれたコードの`address`・`data`の参照。構成ID・\n名前・種類・使い方・参照先の順。`call`はADR-046の辺から得られるので持たない。",
           "type": "array",
@@ -300,6 +312,7 @@
         "values",
         "functions",
         "macros",
+        "records",
         "includes",
         "symbol_references"
       ]
@@ -588,6 +601,50 @@
         "build_profile_id",
         "compile_commands",
         "entry_count"
+      ]
+    },
+    "RecordKind": {
+      "type": "string",
+      "enum": [
+        "struct",
+        "union"
+      ]
+    },
+    "RecordSnapshot": {
+      "description": "struct/unionの定義（本体を持つもの一つ、ADR-054）。構成をまたいで同じ位置の定義は同じ\nエンティティ。",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "（ルート相対パス、`struct`/`union`キーワードの[行,列]）の圧縮JSON配列。",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RecordKind"
+        },
+        "name": {
+          "description": "タグ。匿名ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_range": {
+          "description": "キーワードから本体の`}`まで。",
+          "$ref": "#/$defs/SourceRange"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricValue"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "source_range",
+        "values"
       ]
     },
     "Scope": {

@@ -9,14 +9,15 @@ use crate::source_cache::{CacheSettings, SourceCache, source_only};
 use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, Scope, SourceRange, ToolInfo,
-    UnavailableReason,
+    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, Scope,
+    SourceRange, ToolInfo, UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
-    EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro, MacroPoints, Measurement,
-    ProfileAnalysis, ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult,
-    ProfileStatus, Severity, SourceOnlyResult, VariableDefinition, WrittenBraces,
+    EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro, EngineRecord,
+    EngineRecordKind, MacroPoints, Measurement, ProfileAnalysis, ProfileDiagnostic,
+    ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus, Severity,
+    SourceOnlyResult, VariableDefinition, WrittenBraces,
 };
 use lcm_storage::SnapshotWriter;
 
@@ -1523,6 +1524,11 @@ fn project_source_with(
     for (metric_id, scope, reading) in [
         ("FUNCTION_COUNT", Scope::S, count.clone().into()),
         (
+            "RECORD_TYPE_COUNT",
+            Scope::S,
+            result.record_count.clone().into(),
+        ),
+        (
             "S_TOTAL",
             Scope::S,
             aggregate(source_metrics::total(&s_complexity)),
@@ -1773,6 +1779,11 @@ fn project_source_with(
         .into_iter()
         .map(|definition| macro_snapshot(&relative, definition))
         .collect::<Result<Vec<_>, _>>()?;
+    let records = result
+        .records
+        .into_iter()
+        .map(|record| record_snapshot(&relative, record))
+        .collect::<Result<Vec<_>, _>>()?;
     let snapshot = FileSnapshot {
         path: relative,
         input_hash: result.input_hash,
@@ -1781,6 +1792,7 @@ fn project_source_with(
         values,
         functions,
         macros,
+        records,
         // The edges are known once every unit has been analyzed (ADR-035).
         includes: Vec::new(),
         symbol_references: Vec::new(),
@@ -2474,6 +2486,41 @@ fn macro_snapshot(relative: &str, definition: EngineMacro) -> Result<MacroSnapsh
         name: definition.name,
         kind,
         source_range: definition.source_range,
+        values,
+    })
+}
+
+/// ADR-054: a definition with its S values.
+fn record_snapshot(relative: &str, record: EngineRecord) -> Result<RecordSnapshot, AnalyzeError> {
+    let id = json_id(&(relative, record.position))?;
+    let values = [
+        ("TYPE_MEMBER_COUNT", record.member_count),
+        (
+            "TYPE_POINTER_INDIRECTION_MAX",
+            record.pointer_indirection_max,
+        ),
+        ("TYPE_ARRAY_DIMENSION_MAX", record.array_dimension_max),
+    ]
+    .into_iter()
+    .map(|(metric, measurement)| {
+        build_metric(
+            metric,
+            Scope::S,
+            EntityKind::Record,
+            &id,
+            None,
+            measurement.into(),
+        )
+    })
+    .collect::<Result<_, _>>()?;
+    Ok(RecordSnapshot {
+        id,
+        name: record.name,
+        kind: match record.kind {
+            EngineRecordKind::Struct => RecordKind::Struct,
+            EngineRecordKind::Union => RecordKind::Union,
+        },
+        source_range: record.source_range,
         values,
     })
 }

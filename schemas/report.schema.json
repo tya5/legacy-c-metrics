@@ -133,6 +133,17 @@
             "null"
           ]
         },
+        "record": {
+          "description": "レコードグループの定義（スナップショットのレコードIDとタグ）。ほかのグループでは出さない。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "scope": {
           "$ref": "#/$defs/Scope"
         }
@@ -174,7 +185,8 @@
             "file",
             "directory",
             "repository",
-            "macro"
+            "macro",
+            "record"
           ]
         },
         {
@@ -192,6 +204,25 @@
         },
         "name": {
           "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "GroupRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "null: 匿名のrecord。",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

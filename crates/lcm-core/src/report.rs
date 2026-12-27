@@ -26,6 +26,8 @@ pub enum GroupLevel {
     Repository,
     // ADR-031: 行は定義一つ。
     Macro,
+    // ADR-054: 行は定義一つ。
+    Record,
     /// ADR-040: `lcm.toml`の`[[modules]]`で分けたファイルの集まり。
     Module,
 }
@@ -59,6 +61,9 @@ pub struct Group {
     /// マクログループの定義（スナップショットのマクロIDと名前）。ほかのグループでは出さない。
     #[serde(rename = "macro", skip_serializing_if = "Option::is_none")]
     pub macro_definition: Option<GroupMacro>,
+    /// レコードグループの定義（スナップショットのレコードIDとタグ）。ほかのグループでは出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<GroupRecord>,
     pub scope: Scope,
     /// E/D由来など構成ごとの値の行ではそのID。構成に依らない値ではnull。
     pub build_profile_id: Option<String>,
@@ -75,6 +80,13 @@ pub struct GroupFunction {
 pub struct GroupMacro {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct GroupRecord {
+    pub id: String,
+    /// null: 匿名のrecord。
+    pub name: Option<String>,
 }
 
 /// 対象集合の内訳。対象集合は、`not_applicable`の値と、profileのデータベースに

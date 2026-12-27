@@ -39,13 +39,13 @@ pub enum IncompatibilityKind {
 pub struct CompareRow {
     pub metric_id: String,
     pub scope: Scope,
-    /// 値のentityの種類（`file`、`function`、`macro`）。
+    /// 値のentityの種類（`file`、`function`、`macro`、`record`）。
     pub entity: EntityKind,
     /// entityのあるファイルのルート相対パス。
     pub source: String,
-    /// 関数名・マクロ名。ファイルではnull。
+    /// 関数名・マクロ名・レコードのタグ。ファイルと匿名のレコードではnull。
     pub symbol: Option<String>,
-    /// 関数ID、マクロID、ファイルのパス。
+    /// 関数ID、マクロID、レコードID、ファイルのパス。
     pub entity_id: String,
     pub build_profile_id: Option<String>,
     /// 値が利用不可、またはその側にないときはnull。

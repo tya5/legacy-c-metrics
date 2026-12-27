@@ -89,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 19);
+    assert_eq!(snapshot["snapshot_schema_version"], 20);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -181,6 +181,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             ("PP_DEPENDENCY_COUNT", "P"),
             ("M_DEFINITION_COUNT", "M"),
             ("FUNCTION_COUNT", "S"),
+            ("RECORD_TYPE_COUNT", "S"),
             ("S_TOTAL", "S"),
             ("S_MAX", "S"),
             ("S_AVERAGE", "S"),
@@ -239,6 +240,28 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             &[
                 ("M_PARAMETER_COUNT", "M"),
                 ("M_MULTIPLE_EVALUATION_COUNT", "M"),
+            ],
+        ));
+    }
+    // ADR-054: each struct/union definition carries its S values without a profile.
+    let records_root = fixtures().join("../records");
+    let records_file = records_root.join("shapes.c");
+    let records = analyze_ok(&[
+        "--root",
+        records_root.to_str().unwrap(),
+        records_file.to_str().unwrap(),
+    ]);
+    let definitions = records["result"]["files"][0]["records"].as_array().unwrap();
+    assert!(!definitions.is_empty());
+    for definition in definitions {
+        emitted.extend(assert_values(
+            definition,
+            "record",
+            &definition["id"],
+            &[
+                ("TYPE_MEMBER_COUNT", "S"),
+                ("TYPE_POINTER_INDIRECTION_MAX", "S"),
+                ("TYPE_ARRAY_DIMENSION_MAX", "S"),
             ],
         ));
     }

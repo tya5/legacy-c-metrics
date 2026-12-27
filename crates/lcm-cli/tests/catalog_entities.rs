@@ -45,14 +45,15 @@ fn sources(root: &Path, dir: &Path, found: &mut Vec<String>) {
     }
 }
 
-/// Every value of every file, function and macro definition of an analysis.
+/// Every value of every file, function, macro definition and record of an analysis.
 fn values_of(snapshot: &Value) -> Vec<&Value> {
     let mut found = Vec::new();
     for file in snapshot["result"]["files"].as_array().unwrap() {
         let entities = [file]
             .into_iter()
             .chain(file["functions"].as_array().unwrap())
-            .chain(file["macros"].as_array().unwrap());
+            .chain(file["macros"].as_array().unwrap())
+            .chain(file["records"].as_array().unwrap());
         for entity in entities {
             found.extend(entity["values"].as_array().unwrap());
         }

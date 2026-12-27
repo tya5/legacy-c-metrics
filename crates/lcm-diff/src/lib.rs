@@ -85,6 +85,7 @@ impl Item<'_> {
                 EntityKind::File => 0,
                 EntityKind::Function => 1,
                 EntityKind::Macro => 2,
+                EntityKind::Record => 3,
             },
             self.id,
             self.reused_id,
@@ -267,6 +268,8 @@ impl Matches {
             EntityKind::File => None,
             EntityKind::Function => Some(EntityKind2::Function),
             EntityKind::Macro => Some(EntityKind2::Macro),
+            // A record is matched by its ID only (ADR-054 does not match a moved one).
+            EntityKind::Record => None,
         }
     }
 
@@ -351,6 +354,22 @@ fn items<'a>(
                     symbol: Some(definition.name.as_str()),
                     arm_names: None,
                     range: Some(definition.source_range),
+                }),
+        );
+    }
+    for record in &file.records {
+        items.extend(
+            record
+                .values
+                .iter()
+                .filter(|v| wanted(v))
+                .map(|value| Item {
+                    value,
+                    id: id_of(value).0,
+                    reused_id: id_of(value).1,
+                    symbol: record.name.as_deref(),
+                    arm_names: None,
+                    range: Some(record.source_range),
                 }),
         );
     }

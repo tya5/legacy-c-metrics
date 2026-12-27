@@ -31,7 +31,8 @@ impl Completeness {
             .values
             .iter()
             .chain(file.functions.iter().flat_map(|f| &f.values))
-            .chain(file.macros.iter().flat_map(|m| &m.values));
+            .chain(file.macros.iter().flat_map(|m| &m.values))
+            .chain(file.records.iter().flat_map(|r| &r.values));
         for value in values {
             self.count(value);
         }

@@ -127,11 +127,11 @@
           "$ref": "#/$defs/DeltaType"
         },
         "entity": {
-          "description": "値のentityの種類（`file`、`function`、`macro`）。",
+          "description": "値のentityの種類（`file`、`function`、`macro`、`record`）。",
           "$ref": "#/$defs/EntityKind"
         },
         "entity_id": {
-          "description": "関数ID、マクロID、ファイルのパス。",
+          "description": "関数ID、マクロID、レコードID、ファイルのパス。",
           "type": "string"
         },
         "head_availability": {
@@ -192,7 +192,7 @@
           ]
         },
         "symbol": {
-          "description": "関数名・マクロ名。ファイルではnull。",
+          "description": "関数名・マクロ名・レコードのタグ。ファイルと匿名のレコードではnull。",
           "type": [
             "string",
             "null"
@@ -243,6 +243,11 @@
           "description": "ADR-026: マクロ定義。",
           "type": "string",
           "const": "macro"
+        },
+        {
+          "description": "ADR-054: struct/unionの定義。",
+          "type": "string",
+          "const": "record"
         }
       ]
     },

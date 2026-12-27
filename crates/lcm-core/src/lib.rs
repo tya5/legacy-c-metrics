@@ -14,12 +14,13 @@ pub use catalog::{
 pub use compare::{Compare, CompareRow, DeltaType, Incompatibility, IncompatibilityKind};
 pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
 pub use report::{
-    Evidence, Group, GroupFunction, GroupLevel, GroupMacro, Report, ReportRow, WorstProfile,
+    Evidence, Group, GroupFunction, GroupLevel, GroupMacro, GroupRecord, Report, ReportRow,
+    WorstProfile,
 };
 pub use snapshot::{
     AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,
     DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
     FunctionSnapshot, IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue,
-    ProfileSnapshot, Snapshot, SourceRange, SymbolKind, SymbolReferenceRecord, SymbolTargetKind,
-    SymbolUsage, ToolInfo, UnavailableReason,
+    ProfileSnapshot, RecordKind, RecordSnapshot, Snapshot, SourceRange, SymbolKind,
+    SymbolReferenceRecord, SymbolTargetKind, SymbolUsage, ToolInfo, UnavailableReason,
 };
