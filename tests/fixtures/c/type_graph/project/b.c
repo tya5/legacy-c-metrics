@@ -1,3 +1,6 @@
+struct detail {
+  char tag;
+};
 #include "shared.h"
 
 struct queue {

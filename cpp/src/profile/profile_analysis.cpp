@@ -926,9 +926,9 @@ struct Observed {
   const Conditionals &conditionals;
   const Expansions &expansions;
   const UndefinedNames &undefined;
-  // ADR-062: where a definition's keyword is spelled among the unit's
-  // analyzed files; none outside them.
-  std::function<std::optional<RecordTarget>(const RecordDecl &)> recordAt;
+  // ADR-062: where a file location is among the unit's analyzed files; none
+  // outside them.
+  std::function<std::optional<RecordTarget>(SourceLocation)> analyzedAt;
 };
 
 // ADR-025 R2: for each function of the file, whether the arms `selected` make
@@ -1094,14 +1094,24 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
   for (const auto &record : evidence.records) {
     if (!llvm::is_contained(inclusions, sm.getFileID(record.keyword)))
       continue;
-    std::set<RecordTarget> targets;
-    for (const auto *target : record.targets)
-      if (const auto at = observed.recordAt(*target))
-        targets.insert(*at);
+    // ADR-062: a definition by its keyword as ADR-059 places a record (one in
+    // a macro's replacement list is placed in the `#define`, where no record
+    // entity is); a member where its name is spelled, or, for a name spelled
+    // in a macro of a file that is not analyzed, where that macro is expanded.
+    std::set<MemberTarget> targets;
+    for (const auto &[member, target] : record.targets) {
+      const auto to =
+          observed.analyzedAt(sm.getSpellingLoc(target->getBeginLoc()));
+      auto from = observed.analyzedAt(sm.getSpellingLoc(member));
+      if (!from)
+        from = observed.analyzedAt(sm.getFileLoc(member));
+      if (to && from)
+        targets.insert({*from, *to});
+    }
     records.insert({position(file.bytes(), sm.getFileOffset(record.keyword)),
                     record.members, record.pointers, record.dimensions,
                     record.nesting,
-                    std::vector<RecordTarget>(targets.begin(), targets.end())});
+                    std::vector<MemberTarget>(targets.begin(), targets.end())});
   }
   result.records.emplace(records.begin(), records.end());
   return result;
@@ -1332,21 +1342,17 @@ ProfileAnalysis analyzeTranslationUnit(
     targets.try_emplace(header.file, target++);
   auto includes =
       includesOf(sm, includeEvents, analyzedIds, targets, indexes, root);
-  // ADR-062: a definition's keyword as ADR-059 places a record: spelled in an
-  // analyzed file (one in a macro's replacement list is placed in the
-  // `#define`, where no record entity is).
-  const auto recordAt =
-      [&](const RecordDecl &record) -> std::optional<RecordTarget> {
-    const auto keyword = sm.getSpellingLoc(record.getBeginLoc());
-    const auto found = analyzedIds.find(sm.getFileID(keyword));
+  const auto analyzedAt =
+      [&](SourceLocation at) -> std::optional<RecordTarget> {
+    const auto found = analyzedIds.find(sm.getFileID(at));
     if (found == analyzedIds.end())
       return std::nullopt;
-    const auto at =
-        position(indexes[found->second]->bytes(), sm.getFileOffset(keyword));
-    return RecordTarget{found->second, at[0], at[1]};
+    const auto placed =
+        position(indexes[found->second]->bytes(), sm.getFileOffset(at));
+    return RecordTarget{found->second, placed[0], placed[1]};
   };
   const Observed observed{ctx,        evidence,  conditionals,
-                          expansions, undefined, recordAt};
+                          expansions, undefined, analyzedAt};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions, 0, placed);

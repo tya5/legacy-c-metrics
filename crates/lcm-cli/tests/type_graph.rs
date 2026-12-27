@@ -72,16 +72,18 @@ fn cell(values: &Value, metric: &str, profile: &str, entity: &str) -> String {
 /// 契約: ADR-062と補足。recordのmemberの正準型を配列・ポインタでたどった先の定義が
 /// recordエンティティなら辺（自分への辺を含む、typedef越し、関数型で止める、root外・
 /// 不透明な型・マクロの中の定義は辺にしない、匿名の入れ子の暗黙のfieldは辺）。
-/// `TYPE_FAN_OUT`は行き先の数で可用性は`TYPE_MEMBER_COUNT`のE、翻訳単位で行き先が違う
-/// ヘッダーは`translation_unit_dependent`。`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`は構成の
+/// `TYPE_FAN_OUT`は行き先の数で可用性は`TYPE_MEMBER_COUNT`のE。ヘッダーのrecordの行き先は
+/// 翻訳単位ごとのmemberの行き先の和集合で（定義の見えない翻訳単位は辺を否定しない）、
+/// 同じmemberが翻訳単位で別のrecordエンティティに解決されるときだけ
+/// `translation_unit_dependent`。`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`は構成の
 /// グラフから求め、行き先を欠き得るrecordがあれば構成のすべてが
 /// `incomplete_dependency_graph`。`lcm report`は`TYPE_CYCLE_COUNT`の`--group-by file`の行
 /// だけを出し、`TYPE_FAN_OUT`・`TYPE_FAN_IN`はどのグループでも`unsupported_aggregation`。
 #[test]
 fn type_dependency_graph_per_profile() {
     let tree = Fixture::new();
-    let p = database(&tree, "p", &["main.c", "a.c", "b.c"]);
-    let q = database(&tree, "q", &["main.c", "a.c"]);
+    let p = database(&tree, "p", &["main.c", "a.c", "b.c", "task.c", "user.c"]);
+    let q = database(&tree, "q", &["main.c", "a.c", "task.c", "user.c"]);
     let db = tree.0.join("s.sqlite");
     let out = lcm(&[
         "analyze",
@@ -152,6 +154,8 @@ fn type_dependency_graph_per_profile() {
         ("main.c", "tagged", "0", tagged),
         ("main.c", "wrap", "0", "0, 0"),
         ("shared.h", "item", dependent, "2, 1"),
+        ("handle.h", "status", "1", "1, 1"),
+        ("task.c", "task", "1", "1, 1"),
     ];
     let mut expected: Vec<String> = expected_records
         .iter()
@@ -164,6 +168,8 @@ fn type_dependency_graph_per_profile() {
         .collect();
     expected.push(format!("b.c queue p | 1, {incomplete}"));
     expected.push(format!("b.c queue q | {missing}, {missing}"));
+    expected.push(format!("b.c detail p | 0, {incomplete}"));
+    expected.push(format!("b.c detail q | {missing}, {missing}"));
     expected.sort();
     records.sort();
     assert_eq!(records, expected);
@@ -173,10 +179,16 @@ fn type_dependency_graph_per_profile() {
         "a.c q | 0".to_owned(),
         format!("b.c p | {incomplete}"),
         format!("b.c q | {missing}"),
+        format!("handle.h p | {incomplete}"),
+        "handle.h q | 1".to_owned(),
         format!("main.c p | {incomplete}"),
         "main.c q | 2".to_owned(),
         format!("shared.h p | {incomplete}"),
         "shared.h q | 1".to_owned(),
+        format!("task.c p | {incomplete}"),
+        "task.c q | 1".to_owned(),
+        format!("user.c p | {incomplete}"),
+        "user.c q | 0".to_owned(),
     ];
     expected.sort();
     assert_eq!(files, expected);
@@ -217,10 +229,16 @@ fn type_dependency_graph_per_profile() {
         "a.c q | 0".to_owned(),
         format!("b.c p | {incomplete}"),
         "b.c q | not_applicable".to_owned(),
+        format!("handle.h p | {incomplete}"),
+        "handle.h q | 1".to_owned(),
         format!("main.c p | {incomplete}"),
         "main.c q | 2".to_owned(),
         format!("shared.h p | {incomplete}"),
         "shared.h q | 1".to_owned(),
+        format!("task.c p | {incomplete}"),
+        "task.c q | 1".to_owned(),
+        format!("user.c p | {incomplete}"),
+        "user.c q | 0".to_owned(),
     ];
     expected.sort();
     assert_eq!(rows, expected);

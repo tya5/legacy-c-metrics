@@ -143,14 +143,14 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // complexity, the nesting (ADR-041), the mutations, dereferences and
     // global accesses (ADR-044), the continuations (ADR-043), the local
     // variables (ADR-049), D, the two shares (ADR-053), the coverage, the
-    // selected arms and FAN_OUT (ADR-046); plus the file's unresolved
-    // expansion count, selected arms, undefined names, redefinitions, unused
-    // definitions, five include values and its FUNCTION_COUNT in E (ADR-041),
-    // the two linkage values (ADR-051), the three symbol dependency values
-    // (ADR-055), the two coupling values (ADR-060), the variant count
-    // (ADR-063), RECORD_TYPE_COUNT in E (ADR-059) and TYPE_CYCLE_COUNT
-    // (ADR-062: no record, so the graph is complete, and the reason is
-    // RECORD_TYPE_COUNT's); and update.c's three
+    // selected arms and FAN_OUT (ADR-046), the exit points (ADR-061); plus
+    // the file's unresolved expansion count, selected arms, undefined names,
+    // redefinitions, unused definitions, five include values and its
+    // FUNCTION_COUNT in E (ADR-041), the two linkage values (ADR-051), the
+    // three symbol dependency values (ADR-055), the two coupling values
+    // (ADR-060), the variant count (ADR-063), RECORD_TYPE_COUNT in E
+    // (ADR-059) and TYPE_CYCLE_COUNT (ADR-062: no record, so the graph is
+    // complete, and the reason is RECORD_TYPE_COUNT's); and update.c's three
     // include values that use the profile's graph (ADR-035) and its
     // HEADER_COUPLING (ADR-060: the profile has a failed unit) — forty-six
     // values, all not_available (missing_header). The FAN_IN of `after` and of

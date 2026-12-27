@@ -1555,7 +1555,7 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、recordのmember（FieldDecl。匿名の入れ子を含む）の正準型を外側から配列とポインタでたどった先（関数型で止める）の定義がrecordエンティティであるものの異なる数（自分を含む）。root外・定義の見えない型は数えない（ADR-062）",
+      "definition": "構成ごとに、recordのmember（FieldDecl。匿名の入れ子を含む）の正準型を外側から配列とポインタでたどった先（関数型で止める）の定義がrecordエンティティであるものの異なる数（自分を含む）。ヘッダーのrecordは読んだ翻訳単位ごとのmemberの行き先の和集合（定義の見えない翻訳単位は辺を否定しない）。root外・定義の見えない型は数えない（ADR-062）",
       "formula_version": "TYPE_FAN_OUT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",

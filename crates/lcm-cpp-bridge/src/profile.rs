@@ -201,11 +201,22 @@ pub struct RecordEffect {
     pub nesting_depth: i64,
     pub pointer_indirection_max: i64,
     pub position: [u32; 2],
-    /// ADR-062: the definitions its members' types reach through arrays and
-    /// pointers, as (the analysed file of this unit, 0: the main file,
-    /// `i + 1`: `headers[i]`; its keyword's line; column), sorted and
-    /// distinct. Definitions outside the analysed files are left out.
-    pub targets: Vec<[u32; 3]>,
+    /// ADR-062: its members whose types reach a definition through arrays
+    /// and pointers, sorted. A member without a visible definition, or with
+    /// one outside the analysed files, is left out.
+    pub targets: Vec<MemberTarget>,
+}
+
+/// ADR-062: a member and the definition its type reaches, each as (the
+/// analysed file of this unit, 0: the main file, `i + 1`: `headers[i]`;
+/// line; column). The member is where its name is spelled (an anonymous
+/// member: its nested record's keyword; a name from a macro of a file that is
+/// not analysed: where the macro is expanded); the definition is its keyword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemberTarget {
+    pub member: [u32; 3],
+    pub target: [u32; 3],
 }
 
 /// ADR-055: one distinct reference of the code written in a file (its

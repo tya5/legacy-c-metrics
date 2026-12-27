@@ -6,7 +6,6 @@
 #include "clang/Basic/SourceManager.h"
 
 #include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
 
@@ -92,9 +91,12 @@ public:
       shape.pointers = std::max(shape.pointers, pointerLevels(field->getType()));
       shape.dimensions =
           std::max(shape.dimensions, arrayLevels(field->getType()));
-      if (const auto *target = reachedRecord(field->getType());
-          target && !llvm::is_contained(shape.targets, target))
-        shape.targets.push_back(target);
+      if (const auto *target = reachedRecord(field->getType()))
+        shape.targets.push_back(
+            {field->getIdentifier()
+                 ? field->getLocation()
+                 : field->getType()->getAsRecordDecl()->getBeginLoc(),
+             target});
     }
     out.push_back(shape);
     return true;

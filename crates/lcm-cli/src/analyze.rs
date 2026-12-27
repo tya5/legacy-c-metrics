@@ -1016,7 +1016,8 @@ impl<'a> Analyzer<'a> {
             .observe_includes(profile, &files, &nodes, &includes, withheld)?;
         self.call_graph.observe_unit(profile, &files, result)?;
         self.symbol_deps.observe_unit(profile, &files, result)?;
-        self.type_graph.observe_unit(profile, &files, result)
+        self.type_graph
+            .observe_unit(profile, &files, &nodes, result)
     }
 
     /// ADR-026: the points of the file's functions, from the units that

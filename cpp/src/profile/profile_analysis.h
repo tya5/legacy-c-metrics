@@ -249,6 +249,21 @@ struct VariableDefinition {
 // spelled, and the keyword's [line, column] there.
 using RecordTarget = std::array<uint32_t, 3>;
 
+// ADR-062: a member (where its name is spelled, or the nested record's
+// keyword for an anonymous member, as a RecordTarget) and the definition its
+// type reaches.
+struct MemberTarget {
+  RecordTarget member;
+  RecordTarget target;
+  auto key() const { return std::tie(member, target); }
+  bool operator<(const MemberTarget &other) const {
+    return key() < other.key();
+  }
+  bool operator==(const MemberTarget &other) const {
+    return key() == other.key();
+  }
+};
+
 // ADR-059: a struct/union definition Clang read in an analyzed file: where
 // its keyword is spelled, and the E shape of its members.
 struct RecordEffect {
@@ -257,9 +272,9 @@ struct RecordEffect {
   int64_t pointers;
   int64_t dimensions;
   int64_t nesting;
-  // ADR-062: the definitions in analyzed files its members' types reach,
-  // sorted and distinct.
-  std::vector<RecordTarget> targets;
+  // ADR-062: its members whose type reaches a definition, both in analyzed
+  // files, sorted.
+  std::vector<MemberTarget> targets;
   auto key() const {
     return std::tie(position, members, pointers, dimensions, nesting, targets);
   }

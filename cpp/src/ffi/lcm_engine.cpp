@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 39;
+constexpr int64_t kResultVersion = 40;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -429,9 +429,14 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
           positionAttribute(j, "position", record.position);
           j.attributeArray("targets", [&] {
             for (const auto &target : record.targets)
-              j.array([&] {
-                for (const auto part : target)
-                  j.value(static_cast<int64_t>(part));
+              j.object([&] {
+                for (const auto &[name, at] :
+                     {std::pair{"member", target.member},
+                      std::pair{"target", target.target}})
+                  j.attributeArray(name, [&] {
+                    for (const auto part : at)
+                      j.value(static_cast<int64_t>(part));
+                  });
               });
           });
         });

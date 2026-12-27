@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 39
+      "const": 40
     },
     "values": {
       "type": "array",
@@ -1093,6 +1093,37 @@
         }
       ]
     },
+    "MemberTarget": {
+      "description": "ADR-062: a member and the definition its type reaches, each as (the\nanalysed file of this unit, 0: the main file, `i + 1`: `headers[i]`;\nline; column). The member is where its name is spelled (an anonymous\nmember: its nested record's keyword; a name from a macro of a file that is\nnot analysed: where the macro is expanded); the definition is its keyword.",
+      "type": "object",
+      "properties": {
+        "member": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "target": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "member",
+        "target"
+      ]
+    },
     "Probe": {
       "description": "ADR-056: one path the engine asked about and the answer.",
       "type": "object",
@@ -1501,17 +1532,10 @@
           "minItems": 2
         },
         "targets": {
-          "description": "ADR-062: the definitions its members' types reach through arrays and\npointers, as (the analysed file of this unit, 0: the main file,\n`i + 1`: `headers[i]`; its keyword's line; column), sorted and\ndistinct. Definitions outside the analysed files are left out.",
+          "description": "ADR-062: its members whose types reach a definition through arrays\nand pointers, sorted. A member without a visible definition, or with\none outside the analysed files, is left out.",
           "type": "array",
           "items": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
-            },
-            "maxItems": 3,
-            "minItems": 3
+            "$ref": "#/$defs/MemberTarget"
           }
         }
       },

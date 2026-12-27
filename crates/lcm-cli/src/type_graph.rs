@@ -1,9 +1,10 @@
 //! ADR-062: per profile, the type dependency graph of the record entities:
 //! an edge from a record to each record definition its members' types reach
-//! through arrays and pointers. A record's targets are known per unit, but
-//! whether a target is a record entity, and the graph values, only once every
-//! file is stored, so `TYPE_FAN_OUT`, `TYPE_FAN_IN` (record) and
-//! `TYPE_CYCLE_COUNT` (file) are written then. The edges are not stored.
+//! through arrays and pointers. A member's target is known per unit (none
+//! where the unit sees no definition), but whether a target is a record
+//! entity, and the graph values, only once every file is stored, so
+//! `TYPE_FAN_OUT`, `TYPE_FAN_IN` (record) and `TYPE_CYCLE_COUNT` (file) are
+//! written then. The edges are not stored.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -14,19 +15,22 @@ use crate::analyze::{AnalyzeError, build_metric};
 use crate::scc::components;
 use crate::source_metrics::Reading;
 
-/// A definition a unit placed: (file ledger number, its keyword's [line,
-/// column]).
+/// A position a unit placed: (file ledger number, [line, column]); a
+/// definition by its keyword, a member by its name.
 type Place = (u32, [u32; 2]);
 
-/// The targets of the records of one file in one profile, by the keyword
+/// The members of one record with a visible definition: each member's
+/// targets as each unit saw them, distinct (one target per member, except
+/// for members a macro expansion names together).
+type Members = BTreeMap<Place, BTreeSet<BTreeSet<Place>>>;
+
+/// The members of the records of one file in one profile, by the keyword
 /// position of each record: as its own unit saw them (ADR-024: a unit decides
 /// its own file), or as the units that read it as a header did.
 #[derive(Default)]
 struct FileTargets {
-    own: Option<BTreeMap<[u32; 2], BTreeSet<Place>>>,
-    /// The targets the first reading unit with the record saw, and whether a
-    /// later one saw others.
-    read: BTreeMap<[u32; 2], (BTreeSet<Place>, bool)>,
+    own: Option<BTreeMap<[u32; 2], Members>>,
+    read: BTreeMap<[u32; 2], Members>,
 }
 
 /// An availability and its reason, as a stored value states it.
@@ -105,13 +109,15 @@ impl TypeLedger {
         }
     }
 
-    /// The record targets one unit of profile number `profile` observed.
+    /// The member targets one unit of profile number `profile` observed.
     /// `files` are its analyzed files as ledger numbers (its own file, then
-    /// its headers; `None`: excluded, ADR-023, whose records are not entities).
+    /// its headers; `None`: excluded, ADR-023, whose records are not
+    /// entities), `nodes` the same with an excluded file's number too.
     pub(crate) fn observe_unit(
         &mut self,
         profile: usize,
         files: &[Option<u32>],
+        nodes: &[u32],
         result: &ProfileResult,
     ) -> Result<(), AnalyzeError> {
         let unit_records = std::iter::once(result.records.as_ref())
@@ -128,20 +134,15 @@ impl TypeLedger {
             // An error withheld the unit's E.
             let Some(records) = records else { continue };
             let seen = self.files[profile].entry(file).or_default();
-            let mut placed = BTreeMap::new();
-            for record in records {
-                placed.insert(record.position, places(record, files)?);
-            }
-            if at == 0 {
-                seen.own = Some(placed);
+            let placed = if at == 0 {
+                seen.own.insert(BTreeMap::new())
             } else {
-                for (position, targets) in placed {
-                    match seen.read.get_mut(&position) {
-                        None => {
-                            seen.read.insert(position, (targets, false));
-                        }
-                        Some((first, dependent)) => *dependent |= *first != targets,
-                    }
+                &mut seen.read
+            };
+            for record in records {
+                let members = placed.entry(record.position).or_default();
+                for (member, targets) in places(record, nodes)? {
+                    members.entry(member).or_default().insert(targets);
                 }
             }
         }
@@ -344,25 +345,32 @@ impl TypeLedger {
     }
 }
 
-/// The targets of `record` as ledger places; a target in an excluded file is
-/// no record entity and is left out.
-fn places(record: &RecordEffect, files: &[Option<u32>]) -> Result<BTreeSet<Place>, AnalyzeError> {
-    let mut placed = BTreeSet::new();
-    for &[at, line, column] in &record.targets {
-        let file = *files.get(at as usize).ok_or_else(|| {
-            AnalyzeError::Analysis("a record target names no analyzed file".into())
+/// The members of `record` with their targets as ledger places.
+fn places(
+    record: &RecordEffect,
+    nodes: &[u32],
+) -> Result<BTreeMap<Place, BTreeSet<Place>>, AnalyzeError> {
+    let place = |[at, line, column]: [u32; 3]| -> Result<Place, AnalyzeError> {
+        let file = nodes.get(at as usize).ok_or_else(|| {
+            AnalyzeError::Analysis("a record member names no analyzed file".into())
         })?;
-        if let Some(file) = file {
-            placed.insert((file, [line, column]));
-        }
+        Ok((*file, [line, column]))
+    };
+    let mut placed: BTreeMap<Place, BTreeSet<Place>> = BTreeMap::new();
+    for target in &record.targets {
+        placed
+            .entry(place(target.member)?)
+            .or_default()
+            .insert(place(target.target)?);
     }
     Ok(placed)
 }
 
 /// ADR-062 `TYPE_FAN_OUT` of `record` (of the file `stored`) in profile number
 /// `profile`: available as its `TYPE_MEMBER_COUNT` in E, decided by the
-/// file's own unit or by every unit that read it; the targets that are record
-/// entities (`node_of`).
+/// file's own unit or by every unit that read it; the union of its members'
+/// targets that are record entities (`node_of`), unknown where units resolve
+/// one member to different record entities.
 fn fan_out(
     stored: &Stored,
     record: &StoredRecord,
@@ -387,23 +395,37 @@ fn fan_out(
         ))
     };
     let seen = seen.ok_or_else(unseen)?;
-    let targets = match &seen.own {
-        Some(own) => own.get(&record.position).ok_or_else(unseen)?,
-        None => {
-            let (targets, dependent) = seen.read.get(&record.position).ok_or_else(unseen)?;
-            if *dependent {
-                return Ok(FanOut::Unavailable(
-                    Availability::Unknown,
-                    UnavailableReason::TranslationUnitDependent,
-                ));
-            }
-            targets
-        }
-    };
-    Ok(FanOut::Targets(
-        targets
+    let members = match &seen.own {
+        Some(own) => own.get(&record.position),
+        None => seen.read.get(&record.position),
+    }
+    .ok_or_else(unseen)?;
+    let mut union = BTreeSet::new();
+    for seen in members.values() {
+        // What each unit resolved the member to; a unit that sees a
+        // definition that is no record entity resolves it to none.
+        let resolved: Vec<BTreeSet<usize>> = seen
             .iter()
-            .filter_map(|place| node_of.get(place).copied())
-            .collect(),
-    ))
+            .map(|targets| {
+                targets
+                    .iter()
+                    .filter_map(|place| node_of.get(place).copied())
+                    .collect()
+            })
+            .filter(|resolved: &BTreeSet<usize>| !resolved.is_empty())
+            .collect();
+        let differ = resolved.iter().any(|one| {
+            resolved
+                .iter()
+                .any(|other| !one.is_subset(other) && !other.is_subset(one))
+        });
+        if differ {
+            return Ok(FanOut::Unavailable(
+                Availability::Unknown,
+                UnavailableReason::TranslationUnitDependent,
+            ));
+        }
+        union.extend(resolved.into_iter().flatten());
+    }
+    Ok(FanOut::Targets(union))
 }
