@@ -1280,3 +1280,19 @@ int f(int a, int b) {
   - 2つ目（CLI）: `lcm-cache`クレート、`source`のキャッシュ、管理（2 GiB・LRU・`--cache-dir`・`--cache-max-size`・`--no-cache`・`lcm cache info|verify|clean`）、統計。
   - 3つ目（CLI）: 2段の`effective`のキャッシュ、`--cache-verify`、CIの例。
   - 1つ目と2つ目は並行できる。
+
+## ADR-057: モジュールの依存グラフと`CIRCULAR_DEPENDENCY_COUNT`（P2、`lcm report --group-by module`）
+
+### 決定（2026-12-27。ロードマップP2「モジュール循環」と完了条件「関数・ファイル・モジュールの依存グラフを保存できる」。ADR-035・ADR-046・ADR-055の次）
+
+- グラフ（構成ごと）: ノードはモジュール（ADR-040の`[[modules]]`。モジュールは互いに重ならない）。モジュールM1からM2（M1≠M2）への辺は、M1のファイルが、その構成で次のどれかを持つときに引く。
+  - includeの辺で、行き先が解析したファイルでM2に属するもの（ADR-035）。
+  - 呼び出しの`function`の辺で、呼び出し先の定義がM2のファイルにあるもの（ADR-046）。
+  - `address`・`data`の参照で、参照先の種類が`file`で、そのファイルがM2に属するもの（ADR-055）。
+  - `external`・`ambiguous`・`indirect`は辺にしない。どのモジュールにも属さないファイル（ADR-040の`module_unassigned_files`）の辺は使わない。
+  - 辺は保存済みの表（includeグラフ、呼び出しの辺、参照）から`lcm report`が作る。スナップショットとSQLiteの形は変えない。
+- `CIRCULAR_DEPENDENCY_COUNT`（`scope`は`I`、モジュールのグループ、構成ごと）: そのモジュールと同じ強連結成分にある、ほかのモジュールの数（循環がなければ0）。行の証跡として、同じ強連結成分のモジュールのIDを昇順に並べた配列`cycle_modules`と、そのモジュールから出る辺（行き先のモジュールID、辺の種類`include`・`call`・`address`・`data`の集合）を出す。
+- 可用性: グラフを作る構成で、どれかのモジュールのファイルが、その構成で利用不可の理由で辺を欠き得るとき（そのファイルの`FUNCTION_COUNT`のEが`not_available`・`unknown`のうち`missing_build_profile`以外。例: `missing_header`）、その構成のすべてのモジュールの値を`unknown/incomplete_dependency_graph`とする（見落とした辺で循環が増え得るので、見つかった分を下限として出すことはしない）。`missing_build_profile`のファイルはその構成でコンパイルされないので、辺を持たないことが正しい。
+- `lcm report`: この指標は`--group-by module`だけで出す。`file`・`directory`・`repository`・`function`・`macro`・`record`のグループは`unsupported_aggregation`（ディレクトリのグループは累積で重なるため、同じ規則のグラフにならない）。`--worst-profile`は最大値を取る。
+- カタログ: `CIRCULAR_DEPENDENCY_COUNT`を`implemented`、scope `I`、構成必須true、集計はgraph-derived。`entity_kinds`は空（値はエンティティではなくモジュールのグループに付く）。カタログとレポートのスキーマがこの形を表せなければ、表せる形を決めて報告する。
+- この決定に含めないもの: ディレクトリ・リポジトリのグループのグラフ、`INCLUDE_*`・`EXTERNAL_SYMBOL_COUNT`・`DATA_COUPLING`・`CONTROL_COUPLING`のグループへの集計（ADR-035・ADR-055のまま`unsupported_aggregation`）、`HEADER_COUPLING`・`MACRO_COUPLING`、関数の呼び出しグラフの循環（`RECURSIVE_CALL_COUNT`、P3）。
