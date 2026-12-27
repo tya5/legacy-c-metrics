@@ -1135,3 +1135,17 @@ int f(int a, int b) {
 - カタログ: scopeを`E`、entityは`function`、構成必須true。定義をこの決定の文にする。集計はfunction distribution。
 - この決定に含めないもの: Sの値、同時に生きている変数の最大数、変数の型ごとの内訳、マクロの寄与（`M_*`）。
 
+
+## ADR-050: エージェント向けSkill（`.github/skills/legacy-c-metrics/SKILL.md`、FR-037）
+
+### 決定（2026-12-27。AIエージェント連携仕様 §3、Issue #8の「Skillの例が実装済みCLI helpと一致する」。マクロの利用の助言の試行で利用者と合意した読み方を、ここで規則にする）
+
+- Skillは1つのMarkdownファイルで、節は次の順: (1) 何を測る道具か（S・P・E・D・M・Iの面と、値の`availability`）、(2) 解析（source-only、`--compile-commands`、`--db`、`--require-complete`）、(3) 読み出し（`lcm catalog`、`lcm report`、`lcm compare`）、(4) ゲート（`lcm gate`、`examples/ci/`）、(5) 結果の読み方の規則、(6) 助言の読み方の規則。
+- 結果の読み方の規則（Skillにそのまま書く）: `not_available`・`unknown`・nullを0として扱わない。`partial`の結果を完全と言わない（利用不可の件数と理由を伝える）。値は構成ごとに別のもので、構成をまたいで足さない（集計は`lcm report`に任せる）。指標の意味はカタログの定義（`lcm catalog`）から読み、推測しない。値の計算をエージェントがやり直さない（基本原則5: AIは要約・説明・閾値の提案だけ）。
+- 助言の読み方の規則（Skillにそのまま書く）:
+  - Dが大きいこと（展開後が展開前より複雑）自体は悪くない。良い抽象化のマクロは展開前の読みやすさを上げる。
+  - マクロの利用の助言は2段に分ける。まず構造で候補を絞る: `M_CONTINUATION_CONTRIBUTION`が1以上（呼び出し元の制御を外へ移す、またはループ・`switch`に作用する）、`M_CONTROL_CONTRIBUTION`・`M_STATEMENT_CONTRIBUTION`が大きく使う関数が多い、`M_SIDE_EFFECT_COUNT`・`M_MULTIPLE_EVALUATION_COUNT`が1以上、`M_EXPANSION_DEPTH`が深い。次に、候補ごとにエージェントが名前・引数・定義の本文・使う箇所を読み、意図が名前から分かるか（`CHECK_`・`RETURN_IF_`のように制御の移動を名前が示すか）、エラー処理の共通化として妥当かを判断する。値だけで良し悪しを決めない。
+  - 助言は「候補」と「根拠（metricの値、定義の場所、使う関数の例）」と「判断（名前と意図を読んだ結果）」を分けて書き、判断がエージェントのものだと示す。
+- コマンドの例は、言語を`sh`としたコードブロックに1行1コマンドで書き、機械で取り出せる形にする。
+- 検証（CI、3 OS）: Skillのコードブロックを取り出し、(a) 各`lcm`のサブコマンドと各オプションが、そのサブコマンドの`--help`に現れることを確かめる（食い違えば失敗）。(b) 例を小さなfixtureのディレクトリで実行し、終了コードと、JSONの出力ならFR-036の封筒の形とコマンドのスキーマ（`schemas/`）を確かめる。fixtureに依らない部分は、Skillの例の中で決まった名前（`build/compile_commands.json`、`lcm.sqlite`、`lcm.toml`）を使い、fixtureがそれを用意する。
+- この決定に含めないもの: 差分入力（patch・PR）の手順（その決定の後に足す）、MCPサーバー、助言の自動生成（エージェントが判断する）、英語以外の版の同期（Skillは英語で書く）。
