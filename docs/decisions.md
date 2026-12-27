@@ -1218,6 +1218,10 @@ int f(int a, int b) {
   - マクロ呼び出しの形のmember宣言（`PACK_FIELD(unsigned char, ver);`）は1 member。括弧の中の`*`・`[ ]`は、括弧で囲んだ宣言子（`(*fp)`）と同じく数える。`)`の直後の`(`は仮引数リストとして数えない。
   - 構造体を値で返す関数の定義（`struct s make(int a) {`）は、上の形（識別子と括弧のグループの後の`{`）にも合うので、その`{`がADR-001の関数の走査で決まった関数の本体の`{`と同じ位置なら定義にしない（S21で追加）。
   - `lcm compare`はrecordをIDだけで対応させる。移動の対応付けはIssue #77。
+- 補足（2026-12-28、Issue #77の決定）: `lcm compare`と`lcm gate --base`のrecordの対応を、ADR-033のマクロ定義と同じ形にする。recordのIDは位置だけなので、行の挿入で別の定義が同じIDに載り得る。
+  - (1) ID・`kind`・`name`がすべて同じものを対応させる（`name`がどちらもnullのときも含む）。
+  - (2) 残りのうち、同じファイルで、`kind`と`name`（nullでないもの）が同じものがbaseとheadにそれぞれちょうど一つずつあれば対応させる。行は`entity_id`・`source_range`をheadのものとし、`base_entity_id`・`base_source_range`を付け、開始位置が違えば`moved: true`を付ける。
+  - どちらにも当たらなければ`added`・`removed`とする。同じファイルに同じ`kind`・`name`の`added`と`removed`があれば、ADR-033のとおり`ambiguous: true`と`candidates`を付ける。`name`がnull（匿名、またはタグが決まらない）のものは(2)にかけず、`ambiguous`も付けない。
   - カタログのscopeは、実装した値のscope（S）だけにする（Eは次の決定で加える）。型分布の集計にtop-Nは作らない（ADR-040）。
 - この決定に含めないもの: Eの値（構成で有効なmember、Clangの型）、typedef aliasの記録（型依存グラフで要るので、そこで決める）、`TYPE_FAN_IN`/`TYPE_FAN_OUT`/`TYPE_CYCLE_COUNT`、`clang_record_layout`証跡、`BIT_FIELD_COUNT`。
 
