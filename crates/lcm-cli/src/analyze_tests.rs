@@ -153,6 +153,8 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             functions: vec![FunctionSnapshot {
                 id: format!("{path}#f"),
                 name: Some("f".into()),
+                arm_names: None,
+
                 effective_name: None,
                 origin: FunctionOrigin::Source,
                 source_range: SourceRange {

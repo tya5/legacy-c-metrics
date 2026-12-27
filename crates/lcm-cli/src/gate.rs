@@ -260,7 +260,7 @@ impl Prepared {
             });
             // An exception names a function or macro; a violation of the file is
             // excused only by one without `symbol`. A function whose name varies by
-            // arm has no name (Issue #71): nothing excuses it yet.
+            // arm has no name: any of its arm names excuses it (Issue #71).
             let exception = self
                 .config
                 .exceptions
@@ -272,7 +272,13 @@ impl Prepared {
                         && e.metric == value.metric_id
                         && match value.entity_kind {
                             EntityKind::File => e.symbol.is_none(),
-                            _ => e.symbol.is_some() && e.symbol.as_deref() == found.symbol,
+                            _ => e.symbol.as_deref().is_some_and(|symbol| {
+                                found.symbol == Some(symbol)
+                                    || (found.symbol.is_none()
+                                        && found
+                                            .arm_names
+                                            .is_some_and(|names| names.iter().any(|n| n == symbol)))
+                            }),
                         }
                 });
             let applied = exception.map(|at| {
@@ -294,6 +300,7 @@ impl Prepared {
                     entity: value.entity_kind,
                     source: head.path.clone(),
                     symbol: found.symbol.map(str::to_owned),
+                    arm_names: found.arm_names.map(<[String]>::to_vec),
                     entity_id: value.entity_id.clone(),
                     build_profile_id: value.build_profile_id.clone(),
                     value: measured.clone(),
@@ -470,6 +477,7 @@ impl Prepared {
     pub(crate) fn columns() -> Vec<crate::csv::Column> {
         use crate::csv::{keys, range};
         let mut columns = keys(&[
+            &["arm_names"],
             &["base_value"],
             &["build_profile_id"],
             &["entity"],

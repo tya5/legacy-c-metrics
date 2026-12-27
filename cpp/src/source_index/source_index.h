@@ -107,6 +107,9 @@ struct SourceFunction {
   // ADR-025 R3: null when the heads that meet at the body's `{` name the
   // function differently.
   std::optional<std::string> name;
+  // The distinct names the heads give, in reading order, when `name` is null
+  // (two or more); empty otherwise (Issue #71).
+  std::vector<std::string> armNames;
   std::string signature;
   std::vector<Position> conditionPath;
   SourceRange range;

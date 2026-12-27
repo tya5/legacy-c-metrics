@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 10;
+const SCHEMA_VERSION: u32 = 11;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -171,8 +171,8 @@ impl SnapshotWriter {
             connection
                 .prepare_cached(
                     "INSERT INTO function_record (source_file_id, ordinal, function_id, name, \
-                 effective_name, origin, start_line, start_column, end_line, end_column) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 effective_name, origin, start_line, start_column, end_line, end_column, arm_names) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 )?
                 .execute(params![
                     file_id,
@@ -185,6 +185,10 @@ impl SnapshotWriter {
                     range.start[1],
                     range.end[0],
                     range.end[1],
+                    function
+                        .arm_names
+                        .as_ref()
+                        .map(|names| serde_json::to_string(names).expect("strings serialize")),
                 ])
                 .map_err(|err| duplicate(err, &file.path, &function.id))?;
             let function_id = connection.last_insert_rowid();
@@ -411,6 +415,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 10 {
         migrate_to_10(connection)?;
+    }
+    if found < 11 {
+        migrate_to_11(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -684,6 +691,18 @@ fn migrate_to_9(connection: &Connection) -> Result<(), Error> {
         DROP TABLE function_record;
         ALTER TABLE function_record_v9 RENAME TO function_record;
         PRAGMA user_version = 9;
+        ",
+    )?;
+    Ok(())
+}
+
+/// ADR-036 版11（Issue #71）: 名前がnullの関数のアームの名前（JSON配列の文字列）。
+/// 版10までに保存した関数は記録がなく、NULLのまま（推測しない）。
+fn migrate_to_11(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        ALTER TABLE function_record ADD COLUMN arm_names TEXT;
+        PRAGMA user_version = 11;
         ",
     )?;
     Ok(())
@@ -1033,7 +1052,7 @@ impl StoredSnapshot {
         let mut function_rows = HashMap::new();
         let mut select = connection.prepare_cached(
             "SELECT id, function_id, name, origin, start_line, start_column, end_line, \
-             end_column, effective_name FROM function_record WHERE source_file_id = ?1 ORDER BY ordinal",
+             end_column, effective_name, arm_names FROM function_record WHERE source_file_id = ?1 ORDER BY ordinal",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
@@ -1041,6 +1060,14 @@ impl StoredSnapshot {
             functions.push(FunctionSnapshot {
                 id: row.get(1)?,
                 name: row.get(2)?,
+                arm_names: row
+                    .get::<_, Option<String>>(9)?
+                    .map(|text| {
+                        serde_json::from_str(&text).map_err(|err| {
+                            Error::Corrupt(format!("the arm names of a function: {err}"))
+                        })
+                    })
+                    .transpose()?,
                 effective_name: row.get(8)?,
                 origin: parse(&row.get::<_, String>(3)?)?,
                 source_range: SourceRange {

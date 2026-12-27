@@ -78,6 +78,8 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             functions: vec![FunctionSnapshot {
                 id: "f".into(),
                 name: Some("f".into()),
+                arm_names: None,
+
                 effective_name: None,
                 origin: FunctionOrigin::Source,
                 source_range: SourceRange {
@@ -231,6 +233,8 @@ fn files(metric: &str, scope: Scope, files: &[(&str, Vec<MetricValue>)]) -> Snap
                     FunctionSnapshot {
                         id: format!("{path}:{at}"),
                         name: Some(format!("f{at}")),
+                        arm_names: None,
+
                         effective_name: None,
                         origin: FunctionOrigin::Source,
                         source_range: SourceRange {

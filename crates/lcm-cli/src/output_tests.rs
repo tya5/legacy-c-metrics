@@ -466,6 +466,8 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
                     ],
                     id,
                     name: Some(format!("f{k}")),
+                    arm_names: None,
+
                     effective_name: None,
                     origin: FunctionOrigin::Source,
                     source_range: SourceRange {

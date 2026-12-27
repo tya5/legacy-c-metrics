@@ -49,6 +49,8 @@ pub struct Violation {
     pub source: String,
     /// 関数名・マクロ名。ファイルではnull。
     pub symbol: Option<String>,
+    /// 名前がnullの関数（アームごとに頭部の名前が違う）のアームの名前。ほかはnull（Issue #71）。
+    pub arm_names: Option<Vec<String>>,
     pub entity_id: String,
     pub build_profile_id: Option<String>,
     pub value: serde_json::Number,

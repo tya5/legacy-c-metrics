@@ -173,18 +173,18 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 検査:
 
 - 違反は、規則のmetric・entity・構成に当たる`available`な値のうち`max`を超えるもの。`not_available`・`unknown`の値は違反にせず、規則ごとの`unchecked`に数える（`not_applicable`は数えない。完全性は`lcm analyze --require-complete`の役目）。
-- 除外は違反の（パス、symbol、metric）に一致すれば、その違反を除外済みとして`violations`に残し（`exception`に適用した`reason`と`expires`）、失敗に数えない。位置ではなく名前で一致するので、行がずれても外れない。アームごとに名前が違う関数（`name`がnull、ADR-025 R3）には、`symbol`のない除外も含め、どの除外も当たらない（Issue #71で決めるまで）。`expires`の日（UTC）までは適用し、その翌日からは適用せず警告`gate_exception_expired`を出す。期限内で、どの違反にも当たらなかった除外は警告`gate_exception_unused`を出す。判定の日付は`result.evaluated_on`。警告は`diagnostics`に、設定の順に出る。
+- 除外は違反の（パス、symbol、metric）に一致すれば、その違反を除外済みとして`violations`に残し（`exception`に適用した`reason`と`expires`）、失敗に数えない。位置ではなく名前で一致するので、行がずれても外れない。アームごとに頭部の名前が違う関数（`name`がnull、ADR-025 R3）は、除外の`symbol`がその関数の`arm_names`（アームの頭部が付ける異なる名前を読む順に並べたもの、2つ以上）のどれかに一致すれば当たる（SとEのどちらの値の違反も同じ規則で、構成ごとのClangの名前では選ばない。Issue #71）。同じ関数に複数の除外が当たるときは設定の先頭のものを適用し、ほかは`gate_exception_unused`になり得る。`expires`の日（UTC）までは適用し、その翌日からは適用せず警告`gate_exception_expired`を出す。期限内で、どの違反にも当たらなかった除外は警告`gate_exception_unused`を出す。判定の日付は`result.evaluated_on`。警告は`diagnostics`に、設定の順に出る。
 - `--base ID`: baseの値と`lcm compare`と同じ対応（ID、および位置だけが違う関数・マクロ定義の対応。§2.6）で突き合わせ、各違反に`status`を付ける。`new`（baseに対応する値がないか、baseでは違反でない）、`worsened`（baseでも違反で、値が増えた）、`existing`（baseでも違反で、値が増えていない）。失敗に数えるのは`new`と`worsened`だけ。`--base`がなければ`status`はnullで、除外済みでない違反がすべて失敗に数える。版の照合は§2.6と同じ（`--allow-incompatible`は`--base`と一緒にだけ指定でき、警告`incompatible_base`と`result.incompatibilities`を出す）。
 
 `result`:
 
 - `snapshot_id`、`base_snapshot_id`（`--base`がなければnull）、`evaluated_on`、`incompatibilities`、`rules`（設定の順。`metric_id`、`entity`、`profile`、`max`と、`checked`・`unchecked`・`violations`・`failing`の件数）、`violations`。
-- `violations`の各行は`metric_id`、`scope`、`entity`、`source`、`symbol`、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`（対応する値が`available`のときだけ）、`status`、`exception`、`source_range`（展開前の元ソースの範囲。ファイルのentityではnull）。失敗に数える違反は、`exception`がnullで`status`が`existing`でないもの。行は§2.6と同じ安定順（パス、entityの種類、ID、metric、scope、構成）で、ファイルごとに読んで書き出し、全体をメモリに持たない。出力はバイト単位で決定的（`evaluated_on`は日付による）。
+- `violations`の各行は`metric_id`、`scope`、`entity`、`source`、`symbol`（名前がnullの関数ではnull）、`arm_names`（名前がnullの関数のアームの名前の配列。ほかはnull）、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`（対応する値が`available`のときだけ）、`status`、`exception`、`source_range`（展開前の元ソースの範囲。ファイルのentityではnull）。失敗に数える違反は、`exception`がnullで`status`が`existing`でないもの。行は§2.6と同じ安定順（パス、entityの種類、ID、metric、scope、構成）で、ファイルごとに読んで書き出し、全体をメモリに持たない。出力はバイト単位で決定的（`evaluated_on`は日付による）。
 
 `--format sarif`（SARIF 2.1.0。`result`の封筒ではなく、ログそのものを出す）:
 
 - `runs[0].tool.driver.name`は`lcm`。`rules`は規則のmetricとentityごとに一つ（`id`は`S_COMPLEXITY/function`のような`METRIC/entity`。構成だけが違う規則は同じ`id`を共有する）。
-- 違反ごとに`result`を出す。`ruleId`・`ruleIndex`、`message.text`（metric、symbol、値、`max`、構成）、`locations[0].physicalLocation`は`artifactLocation`（`uriBaseId: "SRCROOT"`、ルート相対のパスをURIとして）と`region`（`source_range`の開始行・終了行だけ`startLine`・`endLine`に。列は出さない: 値の列はバイト位置（ADR-004）で、SARIFにバイトの列種別がなく、ASCIIでない行で別の位置を指すため。ファイルのentityは`region`なし）。
+- 違反ごとに`result`を出す。`ruleId`・`ruleIndex`、`message.text`（metric、symbol（名前がnullの関数は`arm_names`を`/`でつないだもの）、値、`max`、構成）、`locations[0].physicalLocation`は`artifactLocation`（`uriBaseId: "SRCROOT"`、ルート相対のパスをURIとして）と`region`（`source_range`の開始行・終了行だけ`startLine`・`endLine`に。列は出さない: 値の列はバイト位置（ADR-004）で、SARIFにバイトの列種別がなく、ASCIIでない行で別の位置を指すため。ファイルのentityは`region`なし）。
 - 失敗に数える違反の`level`は`error`、それ以外は`note`。除外した違反は`suppressions`（`kind: "external"`、`justification`は`reason`）を持つ。`--base`のときだけ`baselineState`を付け、`new`→`new`、`worsened`→`updated`、`existing`→`unchanged`とする。
 - `runs[0].invocations[0]`は`executionSuccessful: true`と終了コード`exitCode`を持ち、警告（`diagnostics`と同じもの）は`toolExecutionNotifications`に出す。
 - エラー（終了10・32・40）は`--format`にかかわらず§2.2のエラー封筒で、SARIFではない。
@@ -203,7 +203,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 
 - `lcm report`: `availability`、`evidence_denominator_sum`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_scope`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
 - `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`cache_status`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
-- `lcm gate`: `base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
+- `lcm gate`: `arm_names`（配列はJSONテキスト）、`base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
 
 ### 2.9 `report --db PATH --group-by LEVEL --metric ID[,...] [--stats STAT[,...]] [--worst-profile] [--config PATH] [--snapshot ID] [--format json|csv]`
 

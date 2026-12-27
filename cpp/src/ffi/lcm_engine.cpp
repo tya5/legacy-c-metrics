@@ -463,6 +463,16 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
       : metric.cognitiveVaries ? "unproven_source_structure"
                                : nullptr;
   j.object([&] {
+    j.attributeBegin("arm_names");
+    if (function.armNames.empty()) {
+      j.value(nullptr);
+    } else {
+      j.arrayBegin();
+      for (const auto &name : function.armNames)
+        j.value(name);
+      j.arrayEnd();
+    }
+    j.attributeEnd();
     j.attributeBegin("braces");
     braces(j, function.braces);
     j.attributeEnd();

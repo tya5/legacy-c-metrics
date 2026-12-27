@@ -52,6 +52,8 @@ fn database(dir: &Dir, name: Option<&str>) -> PathBuf {
         functions: vec![FunctionSnapshot {
             id: id.into(),
             name: name.map(str::to_owned),
+            arm_names: None,
+
             effective_name: None,
             origin: FunctionOrigin::Source,
             source_range: SourceRange {

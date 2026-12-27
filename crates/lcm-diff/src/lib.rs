@@ -70,6 +70,8 @@ struct Item<'a> {
     reused_id: bool,
     /// The function or macro name; none for the file.
     symbol: Option<&'a str>,
+    /// The names of a function whose name is null (Issue #71).
+    arm_names: Option<&'a [String]>,
     range: Option<SourceRange>,
 }
 
@@ -317,6 +319,7 @@ fn items<'a>(
         id: id_of(value).0,
         reused_id: id_of(value).1,
         symbol: None,
+        arm_names: None,
         range: None,
     }));
     for function in &file.functions {
@@ -330,6 +333,7 @@ fn items<'a>(
                     id: id_of(value).0,
                     reused_id: id_of(value).1,
                     symbol: function.name.as_deref(),
+                    arm_names: function.arm_names.as_deref(),
                     range: Some(function.source_range),
                 }),
         );
@@ -345,6 +349,7 @@ fn items<'a>(
                     id: id_of(value).0,
                     reused_id: id_of(value).1,
                     symbol: Some(definition.name.as_str()),
+                    arm_names: None,
                     range: Some(definition.source_range),
                 }),
         );
@@ -467,6 +472,8 @@ pub struct HeadValue<'a> {
     pub base: Option<&'a MetricValue>,
     /// The function or macro name; none for the file.
     pub symbol: Option<&'a str>,
+    /// The names of a function whose `symbol` is none (Issue #71).
+    pub arm_names: Option<&'a [String]>,
     /// The range in the head; none for the file.
     pub source_range: Option<SourceRange>,
 }
@@ -491,6 +498,7 @@ pub fn head_values(
                 value: head.value,
                 base: base.map(|item| item.value),
                 symbol: head.symbol,
+                arm_names: head.arm_names,
                 source_range: head.range,
             });
         }

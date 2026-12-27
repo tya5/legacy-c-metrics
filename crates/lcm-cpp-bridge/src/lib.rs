@@ -136,6 +136,9 @@ pub struct EngineFunction {
     /// ADR-025 R3: `None` when the heads that meet at the body's `{` name the
     /// function differently.
     pub name: Option<String>,
+    /// The distinct names those heads give, in reading order: two or more when
+    /// `name` is `None`, otherwise `None` (Issue #71).
+    pub arm_names: Option<Vec<String>>,
     pub signature: String,
     pub condition_path: Vec<[u32; 2]>,
     pub source_range: SourceRange,

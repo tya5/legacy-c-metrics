@@ -1,0 +1,32 @@
+[[gate.rules]]
+metric = "S_COMPLEXITY"
+entity = "function"
+max = 3
+
+[[gate.rules]]
+metric = "COGNITIVE_COMPLEXITY"
+entity = "function"
+max = 2
+
+# The function of the arms is named first_name or second_name, so either excuses it.
+[[gate.exceptions]]
+path = "arms.c"
+symbol = "first_name"
+metric = "S_COMPLEXITY"
+reason = "excused by the name of the first arm"
+expires = "2999-12-31"
+
+[[gate.exceptions]]
+path = "arms.c"
+symbol = "second_name"
+metric = "COGNITIVE_COMPLEXITY"
+reason = "excused by the name of the second arm"
+expires = "2999-12-31"
+
+# Neither arm has this name: it excuses nothing (warning gate_exception_unused).
+[[gate.exceptions]]
+path = "arms.c"
+symbol = "other_name"
+metric = "S_COMPLEXITY"
+reason = "no arm is named so"
+expires = "2999-12-31"

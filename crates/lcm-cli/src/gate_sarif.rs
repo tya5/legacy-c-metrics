@@ -143,6 +143,9 @@ fn result(ids: &[String], violation: &Violation, failing: bool, has_base: bool) 
     let mut message = format!("{} ", violation.metric_id);
     if let Some(symbol) = &violation.symbol {
         message.push_str(&format!("of {symbol} "));
+    } else if let Some(names) = &violation.arm_names {
+        // A function whose arms name it differently (Issue #71).
+        message.push_str(&format!("of {} ", names.join("/")));
     }
     message.push_str(&format!(
         "is {}, above max {}",

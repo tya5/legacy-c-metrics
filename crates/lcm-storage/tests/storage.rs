@@ -114,6 +114,8 @@ fn snapshot() -> Snapshot {
     let function = FunctionSnapshot {
         id: "f-id".into(),
         name: Some("f".into()),
+        arm_names: None,
+
         effective_name: None,
         origin: FunctionOrigin::Source,
         source_range: SourceRange {
@@ -317,7 +319,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -338,7 +340,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 10,
+            supported: 11,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -353,16 +355,50 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
 }
 
 /// ADR-017/ADR-015: 書き込みの途中で失敗したら、何も残らない（原子的公開）。
-/// 契約: ADR-025 R3。アームごとに名前が違う関数は名前なしで保存され、そのまま読み戻される。
+/// 契約: ADR-025 R3、Issue #71。アームごとに名前が違う関数は、名前なしと`arm_names`（読む順）で
+/// 保存され、そのまま読み戻される。
 #[test]
-fn a_function_without_a_name_reads_back_without_one() {
+fn a_function_without_a_name_reads_back_with_its_arm_names() {
     let temp = TempDb::new();
     let mut snapshot = snapshot();
     snapshot.files[0].functions[0].name = None;
+    snapshot.files[0].functions[0].arm_names =
+        Some(vec!["second_name".into(), "first_name".into()]);
     let id = save_snapshot(&temp.0, &snapshot).unwrap();
     let (_, loaded) = load_snapshot(&temp.0, Some(id)).unwrap();
     assert_eq!(loaded.files[0].functions[0].name, None);
     assert_eq!(loaded, snapshot);
+}
+
+/// 契約: Issue #71。版10のファイルの関数は`arm_names`の記録がなく、移行後もNULL（推測しない）で、
+/// 移行後に書くスナップショットは名前を持つ。
+#[test]
+fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
+    let temp = TempDb::new();
+    let mut nameless = snapshot();
+    nameless.files[0].functions[0].name = None;
+    save_snapshot(&temp.0, &nameless).unwrap();
+    temp.open()
+        .execute_batch(
+            "ALTER TABLE function_record DROP COLUMN arm_names; PRAGMA user_version = 10;",
+        )
+        .unwrap();
+    let old = StoredSnapshot::open(&temp.0, Some(1))
+        .unwrap()
+        .read_file(0)
+        .unwrap();
+    assert_eq!(old.functions[0].name, None);
+    assert_eq!(old.functions[0].arm_names, None);
+    nameless.files[0].functions[0].arm_names = Some(vec!["a".into(), "b".into()]);
+    assert_eq!(save_snapshot(&temp.0, &nameless).unwrap(), 2);
+    let new = StoredSnapshot::open(&temp.0, Some(2))
+        .unwrap()
+        .read_file(0)
+        .unwrap();
+    assert_eq!(
+        new.functions[0].arm_names,
+        Some(vec!["a".into(), "b".into()])
+    );
 }
 
 #[test]
@@ -413,6 +449,8 @@ fn profile_records_and_function_origin_are_stored() {
     a.functions.push(FunctionSnapshot {
         id: "only".into(),
         name: Some("generated".into()),
+        arm_names: None,
+
         effective_name: None,
         origin: FunctionOrigin::EffectiveOnly,
         source_range: SourceRange {
@@ -540,7 +578,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -618,11 +656,12 @@ fn two_entities_of_a_file_with_one_id_are_refused() {
 fn a_version_9_file_keeps_its_repeated_ids() {
     let temp = TempDb::new();
     save_snapshot(&temp.0, &snapshot()).unwrap();
-    // Version 9 is version 10 without the two indexes.
+    // Version 9 is version 10 without the two indexes (and 10 is 11 without `arm_names`).
     temp.open()
         .execute_batch(
             "DROP INDEX function_record_identity;
              DROP INDEX macro_definition_identity;
+             ALTER TABLE function_record DROP COLUMN arm_names;
              INSERT INTO function_record (source_file_id, ordinal, function_id, name, start_line,
                  start_column, end_line, end_column)
              SELECT source_file_id, 1, function_id, name, 3, 1, 12, 2 FROM function_record;
@@ -919,7 +958,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 10
+            supported: 11
         })
     ));
     let version: i64 = temp

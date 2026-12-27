@@ -298,6 +298,16 @@
     "EngineFunction": {
       "type": "object",
       "properties": {
+        "arm_names": {
+          "description": "The distinct names those heads give, in reading order: two or more when\n`name` is `None`, otherwise `None` (Issue #71).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "braces": {
           "description": "Where the body's braces are written; part of the function's ID (ADR-025).",
           "$ref": "#/$defs/WrittenBraces"

@@ -834,8 +834,9 @@ fn csv_is_the_violations_of_the_absolute_check() {
          lcm: warning: the exception for S_COMPLEXITY of removed_fn in legacy/parser.c excuses \
          no violation\n"
     );
-    // 17 fields per row, in the order of the header.
-    let line = |fields: [&str; 17]| fields.join(",");
+    // 17 fields per row after the empty `arm_names` (no function here has none), in the
+    // order of the header.
+    let line = |fields: [&str; 17]| format!(",{}", fields.join(","));
     let function = |source: &str,
                     id: String,
                     range: [&str; 4],
@@ -864,8 +865,8 @@ fn csv_is_the_violations_of_the_absolute_check() {
     };
     let none = ["", ""];
     let expected = [
-        "base_value,build_profile_id,entity,entity_id,exception_reason,exception_expires,max,\
-         metric_id,scope,source,source_range_start_line,source_range_start_column,\
+        "arm_names,base_value,build_profile_id,entity,entity_id,exception_reason,exception_expires,\
+         max,metric_id,scope,source,source_range_start_line,source_range_start_column,\
          source_range_end_line,source_range_end_column,status,symbol,value"
             .to_owned(),
         // funcs.c: S_TOTAL of the file, 4+6+4+1+4 = 19 above 18, no range.
@@ -1015,4 +1016,118 @@ fn errors_stay_the_json_envelope_under_csv() {
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(envelope["status"], "error");
     assert_eq!(envelope["command"], "gate");
+}
+
+/// 契約: ADR-036の補足（Issue #71）。アームごとに頭部の名前が違う関数（`name`がnull）は、
+/// `arm_names`のどの名前でも除外できる。違反の行は`symbol`がnullで`arm_names`を持ち、SARIFの
+/// メッセージはアームの名前を`/`でつなぐ。期待値は`tests/fixtures/c/gate-arms/README.md`の手計算。
+/// 構成つきの解析のE値も同じ規則で除外される。
+#[test]
+fn a_function_named_by_its_arms_is_excepted_by_any_of_its_arm_names() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c/gate-arms");
+    let config = fixtures.join("lcm.toml");
+    let tree = Fixture::new();
+    tree.write(
+        "cc/compile_commands.json",
+        format!(
+            r#"[{{"directory":{},"file":"arms.c","arguments":["cc","-c","-DFIRST","arms.c"]}}]"#,
+            serde_json::to_string(fixtures.to_str().unwrap()).unwrap()
+        )
+        .as_bytes(),
+    );
+    let analyze = |db: &Path, extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+            .args(["analyze", "--root", fixtures.to_str().unwrap()])
+            .args(["--db", db.to_str().unwrap()])
+            .args(extra)
+            .arg("arms.c")
+            .current_dir(&fixtures)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    };
+    let source_only = tree.0.join("source.sqlite");
+    analyze(&source_only, &[]);
+    let with_profile = tree.0.join("profile.sqlite");
+    analyze(
+        &with_profile,
+        &[
+            "--compile-commands",
+            tree.0.join("cc/compile_commands.json").to_str().unwrap(),
+        ],
+    );
+    let check = |db: &Path, extra: &[&str]| {
+        lcm(&[
+            &[
+                "gate",
+                "--db",
+                db.to_str().unwrap(),
+                "--config",
+                config.to_str().unwrap(),
+            ][..],
+            extra,
+        ]
+        .concat())
+    };
+
+    for (db, with_e_values) in [(&source_only, false), (&with_profile, true)] {
+        let envelope = parsed(&check(db, &[]), 30);
+        let arms: Vec<_> = envelope["result"]["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["symbol"].is_null())
+            .collect();
+        // The two metrics of the arms function in S, and with a profile also in E.
+        let scopes = |scope: &str| arms.iter().filter(|row| row["scope"] == scope).count();
+        assert_eq!(scopes("S"), 2, "{arms:?}");
+        assert_eq!(scopes("E") > 0, with_e_values, "{arms:?}");
+        for row in &arms {
+            assert_eq!(row["arm_names"], json!(["first_name", "second_name"]));
+            let expected = match row["metric_id"].as_str().unwrap() {
+                "S_COMPLEXITY" => "excused by the name of the first arm",
+                "COGNITIVE_COMPLEXITY" => "excused by the name of the second arm",
+                other => panic!("{other}"),
+            };
+            assert_eq!(row["exception"]["reason"], expected, "{row}");
+        }
+        // The named function has no arm names, and nothing excuses it: that is the failure.
+        let failing: Vec<_> = envelope["result"]["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["exception"].is_null())
+            .collect();
+        assert!(!failing.is_empty());
+        for row in failing {
+            assert_eq!(row["symbol"], "plain", "{row}");
+            assert!(row["arm_names"].is_null(), "{row}");
+        }
+        // The exception of a name no arm has excuses nothing.
+        assert_eq!(
+            warnings(&envelope),
+            [("gate_exception_unused".to_owned(), "arms.c".to_owned())]
+        );
+    }
+
+    let sarif: Value =
+        serde_json::from_slice(&check(&source_only, &["--format", "sarif"]).stdout).unwrap();
+    let messages: Vec<_> = sarif["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["message"]["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        messages.contains(&"S_COMPLEXITY of first_name/second_name is 4, above max 3"),
+        "{messages:?}"
+    );
+    assert!(
+        messages.contains(&"COGNITIVE_COMPLEXITY of first_name/second_name is 3, above max 2"),
+        "{messages:?}"
+    );
 }

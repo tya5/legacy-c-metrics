@@ -1303,6 +1303,7 @@ private:
           result.functions.push_back(
               {body.names.size() == 1 ? std::optional(body.names.front())
                                       : std::nullopt,
+               body.names.size() > 1 ? body.names : std::vector<std::string>{},
                body.signature,
                std::move(conditionPath),
                range(body.start, close),

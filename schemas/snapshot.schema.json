@@ -44,7 +44,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 15
+      "const": 16
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -234,6 +234,16 @@
     "FunctionSnapshot": {
       "type": "object",
       "properties": {
+        "arm_names": {
+          "description": "`name`がnullのとき、アームの頭部が付ける異なる名前を読む順に並べたもの（2つ以上）。\n`name`があるとき、および版15までに保存された関数ではnull（Issue #71）。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "effective_name": {
           "description": "対応したE関数のClangの名前が`name`と異なり、関数をコンパイルする全構成で\n同じときのその名前。構成によって異なるとき（警告の診断が付く）と、\n`effective_only`レコードではnull（ADR-022）。",
           "type": [
@@ -268,6 +278,7 @@
       "required": [
         "id",
         "name",
+        "arm_names",
         "effective_name",
         "origin",
         "source_range",

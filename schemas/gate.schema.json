@@ -225,6 +225,16 @@
     "Violation": {
       "type": "object",
       "properties": {
+        "arm_names": {
+          "description": "名前がnullの関数（アームごとに頭部の名前が違う）のアームの名前。ほかはnull（Issue #71）。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "base_value": {
           "description": "`--base`で対応した値が`available`のとき、baseの値。",
           "type": [
@@ -307,6 +317,7 @@
         "entity",
         "source",
         "symbol",
+        "arm_names",
         "entity_id",
         "build_profile_id",
         "value",
