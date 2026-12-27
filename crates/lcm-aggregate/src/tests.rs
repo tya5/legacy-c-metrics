@@ -4,7 +4,8 @@ use std::sync::Arc;
 use lcm_core::{
     AggregationClass, AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot,
     FunctionOrigin, FunctionSnapshot, GroupLevel, IncludeRecord, IncludeTargetKind, MetricValue,
-    ProfileSnapshot, ReportRow, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason, catalog,
+    ProfileSnapshot, RecordKind, RecordSnapshot, ReportRow, Scope, Snapshot, SourceRange, ToolInfo,
+    UnavailableReason, catalog,
 };
 
 use super::{Aggregator, Error, Request, Stat};
@@ -580,6 +581,72 @@ fn the_worst_profile_of_a_module_is_its_own() {
             ("n", "b", 0, 1, "a"),
             ("o", "a", 0, 2, "b"),
             ("o", "b", 2, 2, "b"),
+        ]
+    );
+}
+
+/// ADR-021 `--worst-profile` at record groups: the worst profile of a struct is its own greatest
+/// value, never that of another struct of the same file. In `s.h`, `A` has 5 members in profile
+/// a and 2 in b, `B` has 2 in a and 7 in b, so the worst profile of `A` is a and that of `B` is b.
+#[test]
+fn the_worst_profile_of_a_record_is_its_own() {
+    let record = |ordinal: u32, name: &str, counts: [i64; 2]| {
+        let id = format!("[\"s.h\",{ordinal},1]");
+        let values = ["a", "b"]
+            .into_iter()
+            .zip(counts)
+            .map(|(profile, n)| {
+                let mut count = value("TYPE_MEMBER_COUNT", Scope::E, EntityKind::Record, &id, n);
+                count.build_profile_id = Some(profile.into());
+                count
+            })
+            .collect();
+        RecordSnapshot {
+            id,
+            name: Some(name.into()),
+            kind: RecordKind::Struct,
+            source_range: SourceRange {
+                start: [ordinal, 1],
+                end: [ordinal, 20],
+            },
+            values,
+        }
+    };
+    let mut snapshot = snapshot([known(1), known(1)]);
+    let mut file = snapshot_file("s.h");
+    file.records = vec![record(1, "A", [5, 2]), record(2, "B", [2, 7])];
+    snapshot.files = vec![file];
+    let rows = aggregate(
+        &snapshot,
+        &Request {
+            level: GroupLevel::Record,
+            metrics: vec!["TYPE_MEMBER_COUNT".into()],
+            stats: vec![Stat::Max],
+            worst_profile: true,
+            modules: None,
+        },
+    )
+    .unwrap();
+    let short: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let worst = &row.worst_profile.as_ref().unwrap()[0];
+            (
+                row.group.record.as_ref().unwrap().name.as_deref().unwrap(),
+                row.group.build_profile_id.as_deref().unwrap(),
+                stat(row, "max").unwrap(),
+                worst.value.as_ref().and_then(|n| n.as_i64()).unwrap(),
+                worst.build_profile_id.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        short,
+        [
+            ("A", "a", 5, 5, "a"),
+            ("A", "b", 2, 5, "a"),
+            ("B", "a", 2, 7, "b"),
+            ("B", "b", 7, 7, "b"),
         ]
     );
 }
