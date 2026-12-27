@@ -29,6 +29,7 @@ fn key(path: &str, content: &str) -> Key {
     Key {
         path: path.to_owned(),
         content: format!("sha256:{content}"),
+        context: String::new(),
         engine: "engine-1".to_owned(),
         formulas: "formulas-1".to_owned(),
         schema_version: 1,
@@ -258,7 +259,7 @@ fn another_layout_of_the_directory_is_never_touched() {
     fs::write(other.join("index.sqlite-wal"), b"its journal").unwrap();
     fs::write(other.join("artifacts/file"), b"its artifact").unwrap();
     let cache = Cache::open(&dir.0, DEFAULT_MAX_SIZE).unwrap();
-    assert_eq!(cache.directory(), dir.0.join("v1"));
+    assert_eq!(cache.directory(), dir.0.join(LAYOUT));
     cache.put(&key("a.c", "1"), b"aaaa").unwrap();
     cache.verify().unwrap();
     cache.clean().unwrap();
@@ -266,4 +267,82 @@ fn another_layout_of_the_directory_is_never_touched() {
     assert_eq!(files("index.sqlite"), b"another version's index");
     assert_eq!(files("index.sqlite-wal"), b"its journal");
     assert_eq!(files("artifacts/file"), b"its artifact");
+}
+
+/// 契約: ADR-056。1つのキーの下に、記録の違う結果を複数置ける。引くときは、記録を呼び出し側の
+/// 検査に見せ、受け入れた記録の結果だけを返す。どれも受け入れなければprobe_changed、受け入れた
+/// 記録の結果が壊れていればcache_corrupt。同じ記録の結果を置き直すと、その1つだけ置き換わる。
+#[test]
+fn the_entries_of_a_key_are_chosen_by_their_record() {
+    let dir = Dir::new();
+    let cache = Cache::open(&dir.0, DEFAULT_MAX_SIZE).unwrap();
+    let a = key("a.c", "1");
+    cache.put_with_record(&a, b"r1", b"result 1").unwrap();
+    cache.put_with_record(&a, b"r2", b"result 2").unwrap();
+    let only = |wanted: &'static [u8]| move |record: &[u8]| record == wanted;
+    assert_eq!(
+        cache.lookup(&a, only(b"r2")).unwrap(),
+        Lookup::Hit(b"result 2".to_vec())
+    );
+    assert_eq!(
+        cache.lookup(&a, only(b"r1")).unwrap(),
+        Lookup::Hit(b"result 1".to_vec())
+    );
+    assert_eq!(
+        cache.lookup(&a, only(b"r3")).unwrap(),
+        Lookup::Miss(Miss::ProbeChanged)
+    );
+    // The most recently used candidate is asked first.
+    let mut asked = Vec::new();
+    cache
+        .lookup(&a, |record| {
+            asked.push(record.to_vec());
+            false
+        })
+        .unwrap();
+    assert_eq!(asked, [b"r1".to_vec(), b"r2".to_vec()]);
+    // Another input, and another version of this one, share none of them.
+    assert_eq!(
+        cache.lookup(&key("a.c", "2"), |_| true).unwrap(),
+        Lookup::Miss(Miss::NotFound)
+    );
+    let newer = Key {
+        engine: "engine-2".into(),
+        ..a.clone()
+    };
+    assert_eq!(
+        cache.lookup(&newer, |_| true).unwrap(),
+        Lookup::Miss(Miss::Stale)
+    );
+
+    // The same record again replaces its entry and keeps the other.
+    cache.put_with_record(&a, b"r1", b"result 1b").unwrap();
+    assert_eq!(cache.info().unwrap().entries, 2);
+    assert_eq!(
+        cache.lookup(&a, only(b"r1")).unwrap(),
+        Lookup::Hit(b"result 1b".to_vec())
+    );
+    assert_eq!(artifacts(&dir).len(), 2, "the replaced artifact is gone");
+
+    // A damaged result of the accepted record is a corrupt miss, and only that entry goes.
+    let damaged = artifacts(&dir)
+        .into_iter()
+        .find(|file| fs::read(file).unwrap() == b"result 2")
+        .unwrap();
+    fs::write(damaged, b"RESULT 2").unwrap();
+    assert_eq!(
+        cache.lookup(&a, only(b"r2")).unwrap(),
+        Lookup::Miss(Miss::Corrupt)
+    );
+    assert_eq!(
+        cache.lookup(&a, only(b"r2")).unwrap(),
+        Lookup::Miss(Miss::ProbeChanged)
+    );
+    assert_eq!(
+        cache.lookup(&a, only(b"r1")).unwrap(),
+        Lookup::Hit(b"result 1b".to_vec())
+    );
+    cache.discard(&a, b"r1").unwrap();
+    assert_eq!(cache.get(&a).unwrap(), Lookup::Miss(Miss::NotFound));
+    assert!(artifacts(&dir).is_empty());
 }

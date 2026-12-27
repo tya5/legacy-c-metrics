@@ -12,6 +12,8 @@ pub(crate) const EXIT_USAGE: u8 = 10;
 pub(crate) const EXIT_ANALYSIS: u8 = 20;
 /// 品質ゲート違反（`--require-complete`の未完了）。
 pub(crate) const EXIT_GATE: u8 = 30;
+/// `--cache-verify`で、キャッシュの結果が解析し直した結果と違う（ADR-056）。
+pub(crate) const EXIT_VERIFICATION: u8 = 31;
 /// ベーススナップショット不一致（FR-024）。
 pub(crate) const EXIT_BASE_MISMATCH: u8 = 32;
 /// 保存・出力エラー。
@@ -108,6 +110,26 @@ impl Failure {
             code: "cache_error",
             message: message.into(),
             details: json!({}),
+        }
+    }
+
+    /// `--cache-verify`: the cache's result of a unit differs from the engine's
+    /// (ADR-056). The cache's entry is replaced by the engine's result.
+    pub(crate) fn verification_mismatch(
+        stage: &str,
+        path: &str,
+        build_profile_id: Option<&str>,
+    ) -> Self {
+        let profile = build_profile_id
+            .map(|id| format!(" in build profile {id}"))
+            .unwrap_or_default();
+        Self {
+            exit: EXIT_VERIFICATION,
+            code: "verification_mismatch",
+            message: format!(
+                "--cache-verify: the cached result of {path}{profile} differs from the analysis (stage {stage})"
+            ),
+            details: json!({"stage": stage, "path": path, "build_profile_id": build_profile_id}),
         }
     }
 

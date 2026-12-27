@@ -48,9 +48,10 @@ assert log["runs"][0]["invocations"][0]["exitCode"] == 30
 PY
 }
 
+# run_gate NAME COMPILE_COMMANDS [CACHE_DIR]: the gate with the cache in CACHE_DIR, if given.
 run_gate() {
-  local sarif=$1 compile_commands=$2 status=0
-  LCM=$lcm sh "$repo/examples/ci/lcm-pr-gate.sh" "$base" "$head" "$compile_commands" \
+  local sarif=$1 compile_commands=$2 cache=${3:-} status=0
+  LCM_CACHE_DIR=$cache LCM=$lcm sh "$repo/examples/ci/lcm-pr-gate.sh" "$base" "$head" "$compile_commands" \
     "$fixture/lcm.toml" "$work/$sarif.sqlite" "$work/$sarif.sarif" || status=$?
   test "$status" -eq 30 || { echo "$sarif: expected exit 30, got $status" >&2; exit 1; }
   check_sarif "$work/$sarif.sarif"
@@ -58,8 +59,26 @@ run_gate() {
   echo "$sarif: exit 30, only new_fn fails"
 }
 
+# The number of entries of the cache in $1.
+cache_entries() {
+  "$lcm" cache info --cache-dir "$1" | grep -oE '"entries": *[0-9]+' | grep -oE '[0-9]+'
+}
+
+# A run that finds everything in the cache stores nothing new (ADR-056: the head
+# analysis and the next run reuse the translation units that did not change).
+check_cache_reuse() {
+  local name=$1 compile_commands=$2 cache=$work/cache-$1 before
+  run_gate "$name-cached" "$compile_commands" "$cache"
+  before=$(cache_entries "$cache")
+  test "$before" -gt 0 || { echo "$name: the cache is empty" >&2; exit 1; }
+  run_gate "$name-cached-again" "$compile_commands" "$cache"
+  test "$(cache_entries "$cache")" = "$before" || { echo "$name: the second run stored new results" >&2; exit 1; }
+  echo "$name: $before cache entries, none added by the second run"
+}
+
 # Source only.
 run_gate source-only ""
+check_cache_reuse source-only ""
 
 # With a build profile: a compilation database of the tree (absolute paths, so
 # not on Windows, where the shell and the compiler spell paths differently).
@@ -76,6 +95,7 @@ case "$(uname -s)" in
       echo "]"
     } > "$work/compile_commands.json"
     run_gate with-profile "$work/compile_commands.json"
+    check_cache_reuse with-profile "$work/compile_commands.json"
     ;;
 esac
 

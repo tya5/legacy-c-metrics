@@ -19,7 +19,7 @@ pub use profile::*;
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 41;
+pub const RESULT_VERSION: u32 = 42;
 
 #[repr(C)]
 struct LcmStatus {
@@ -293,61 +293,31 @@ impl Engine {
         &self,
         request: &ProfileRequest,
     ) -> Result<ProfileAnalysis, BridgeError> {
-        let mut source = Self::analyze_request(
-            EngineRequest::Profile {
-                request_version: PROFILE_REQUEST_VERSION,
-                path: utf8(&request.path)?,
-                directory: utf8(&request.directory)?,
-                arguments: request.arguments.clone(),
-                system_include: request
-                    .system_include
-                    .iter()
-                    .map(|dir| utf8(dir))
-                    .collect::<Result<_, _>>()?,
-                root: utf8(&request.root)?,
-            },
-            Self::call_abi,
-        )?;
-        let profile = source.profile.take().expect("checked by analyze_request");
-        if profile.functions.len() != source.functions.len() {
-            return Err(BridgeError::InvalidResult(
-                "profile entries do not align with the source functions".into(),
-            ));
-        }
-        let count = source.macros.len();
-        if profile.macros.as_ref().is_some_and(|uses| {
-            uses.skipped
-                .iter()
-                .chain(uses.references.iter().map(|[definition, ..]| definition))
-                .chain(
-                    uses.unresolved_expansions
-                        .iter()
-                        .map(|[definition, ..]| definition),
-                )
-                .chain(uses.expansions.iter().map(|(definition, ..)| definition))
-                .chain(&uses.redefined)
-                .chain(&uses.tested)
-                .any(|&definition| definition as usize >= count)
-        }) {
-            return Err(BridgeError::InvalidResult(
-                "profile macro uses name no source macro".into(),
-            ));
-        }
-        if !profile.headers.is_sorted_by(|a, b| a.path < b.path) {
-            return Err(BridgeError::InvalidResult(
-                "profile headers are not sorted by path".into(),
-            ));
-        }
-        Ok(ProfileAnalysis { source, profile })
+        parse_profile(&Self::call_abi(&Self::profile_request(request)?)?)
     }
 
-    fn analyze_request(
-        request: EngineRequest,
-        call: impl FnOnce(&str) -> Result<String, BridgeError>,
-    ) -> Result<SourceOnlyResult, BridgeError> {
-        let with_profile = matches!(request, EngineRequest::Profile { .. });
-        let json = serde_json::to_string(&request).expect("request serializes");
-        parse_result(&call(&json)?, with_profile)
+    /// The engine's result for a profile request as it came, after checking
+    /// that it can be read (ADR-056: the cache keeps these bytes).
+    pub fn analyze_profile_json(&self, request: &ProfileRequest) -> Result<String, BridgeError> {
+        let text = Self::call_abi(&Self::profile_request(request)?)?;
+        parse_profile(&text)?;
+        Ok(text)
+    }
+
+    fn profile_request(request: &ProfileRequest) -> Result<String, BridgeError> {
+        Ok(serde_json::to_string(&EngineRequest::Profile {
+            request_version: PROFILE_REQUEST_VERSION,
+            path: utf8(&request.path)?,
+            directory: utf8(&request.directory)?,
+            arguments: request.arguments.clone(),
+            system_include: request
+                .system_include
+                .iter()
+                .map(|dir| utf8(dir))
+                .collect::<Result<_, _>>()?,
+            root: utf8(&request.root)?,
+        })
+        .expect("request serializes"))
     }
 
     fn call_abi(json: &str) -> Result<String, BridgeError> {
@@ -389,6 +359,43 @@ impl Engine {
 /// bridge reads, or an error saying why not.
 pub fn parse_source_only(text: &str) -> Result<SourceOnlyResult, BridgeError> {
     parse_result(text, false)
+}
+
+/// A profile result as the engine wrote it: the text of a result this bridge
+/// reads, or an error saying why not.
+pub fn parse_profile(text: &str) -> Result<ProfileAnalysis, BridgeError> {
+    let mut source = parse_result(text, true)?;
+    let profile = source.profile.take().expect("checked by parse_result");
+    if profile.functions.len() != source.functions.len() {
+        return Err(BridgeError::InvalidResult(
+            "profile entries do not align with the source functions".into(),
+        ));
+    }
+    let count = source.macros.len();
+    if profile.macros.as_ref().is_some_and(|uses| {
+        uses.skipped
+            .iter()
+            .chain(uses.references.iter().map(|[definition, ..]| definition))
+            .chain(
+                uses.unresolved_expansions
+                    .iter()
+                    .map(|[definition, ..]| definition),
+            )
+            .chain(uses.expansions.iter().map(|(definition, ..)| definition))
+            .chain(&uses.redefined)
+            .chain(&uses.tested)
+            .any(|&definition| definition as usize >= count)
+    }) {
+        return Err(BridgeError::InvalidResult(
+            "profile macro uses name no source macro".into(),
+        ));
+    }
+    if !profile.headers.is_sorted_by(|a, b| a.path < b.path) {
+        return Err(BridgeError::InvalidResult(
+            "profile headers are not sorted by path".into(),
+        ));
+    }
+    Ok(ProfileAnalysis { source, profile })
 }
 
 fn parse_result(text: &str, with_profile: bool) -> Result<SourceOnlyResult, BridgeError> {

@@ -536,7 +536,7 @@ Eおよび外部証跡metricは必要なprofile/evidenceがある場合のみ算
 ### NFR-008 キャッシュ透過性
 
 キャッシュの有無（`--no-cache`を含む）で、メトリクス値、availability、unavailable_reason、解析diagnosticsが一致する。
-差は`cache_status`等のキャッシュ証跡と、`cache_corrupt`／`cache_stale`等のキャッシュ運用診断に限る。これらは解析診断とは区別する。キャッシュはネットワークへ送信せず、remote cacheを持たない。
+差は、結果の`cache`（再利用・再解析の件数とミスの理由の件数。ADR-056）に限る。値ごとのキャッシュ証跡は持たない。`cache_corrupt`／`cache_stale`はミスの理由であり、解析診断ではない。キャッシュはネットワークへ送信せず、remote cacheを持たない。
 
 ## 5. メトリクス定義
 

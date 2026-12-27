@@ -21,7 +21,9 @@ namespace {
 
 // ADR-056: the variables Clang 18's driver reads in a way that can change
 // preprocessing (the Darwin SDK and deployment target, the date of
-// __DATE__/__TIME__/__TIMESTAMP__). The engine reads no other variable.
+// __DATE__/__TIME__/__TIMESTAMP__). The engine reads no other variable. The
+// record names each of them, set or not, so that a reader of the record needs
+// no list of its own.
 constexpr llvm::StringLiteral kEnvironment[] = {
     "DRIVERKIT_DEPLOYMENT_TARGET", "IPHONEOS_DEPLOYMENT_TARGET",
     "MACOSX_DEPLOYMENT_TARGET",    "SDKROOT",
@@ -95,8 +97,6 @@ public:
       record.uncacheable.insert(Uncacheable::Time);
     else if (spelled == "__TIMESTAMP__")
       record.uncacheable.insert(Uncacheable::Timestamp);
-    else if (spelled == "__FILE__" || spelled == "__BASE_FILE__")
-      record.absolutePath = true;
   }
 
 private:
@@ -249,8 +249,7 @@ void RecordingFileSystem::complete(ReadRecord &record, llvm::StringRef root,
   record.probes.erase(std::unique(record.probes.begin(), record.probes.end()),
                       record.probes.end());
   for (const auto name : kEnvironment)
-    if (auto value = llvm::sys::Process::GetEnv(name))
-      record.environment.push_back({name.str(), std::move(*value)});
+    record.environment.push_back({name.str(), llvm::sys::Process::GetEnv(name)});
 }
 
 std::unique_ptr<clang::PPCallbacks> readRecordCallbacks(ReadRecord &record) {

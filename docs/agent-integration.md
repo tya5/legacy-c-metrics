@@ -52,7 +52,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 | 10 | 入力・設定・使用法エラー（未知metric ID、未知オプション、スキーマ不一致を含む） |
 | 20 | 解析エラー |
 | 30 | 品質ゲート違反（`--require-complete`の未完了、`lcm gate`の失敗に数える違反を含む） |
-| 31 | fast/verified不一致 |
+| 31 | `--cache-verify`で、キャッシュの結果が解析し直した結果と違う（`verification_mismatch`） |
 | 32 | ベーススナップショット不一致 |
 | 40 | 保存・出力エラー |
 
@@ -93,6 +93,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、および`lcm gate --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`）、`metric_id`（式の版のとき。それ以外は`null`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
+| `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
 | `cache_error` | 40 | なし | 翻訳単位のキャッシュ（ADR-056）を開けない、読み書きできない。`--no-cache`で使わずに解析できる |
 | `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
@@ -231,11 +232,14 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 
 - `--cache-dir DIR`: キャッシュの場所（既定: OSのユーザーキャッシュディレクトリの`lcm`。macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`（なければ`~/.cache/lcm`）、Windows `%LOCALAPPDATA%\lcm\cache`）。環境が場所を決められなければ入力エラー`cache_dir_unknown`（10）。
 - `--cache-max-size SIZE`: 上限（既定2GiB）。整数に`KiB`・`MiB`・`GiB`・`TiB`（省略でバイト）。超えたら最後に使った時刻の古いエントリから消す。書き方の誤りは終了10。
-- `--no-cache`: キャッシュを読みも書きもしない（ディレクトリも作らない）。`--cache-dir`・`--cache-max-size`とは併用できない（10）。
-- キャッシュするのは、構成を使わないエンジン呼び出し（`source`: ファイル単位のS/P）の結果で、キーは（root相対パス、内容のSHA-256、エンジン版、式の版の集合、結果のスキーマ版）。構成つきの翻訳単位（`effective`）は今はキャッシュしない。エンジンが書いた結果のバイト列を保存し、読み出すたびにチェックサムとスキーマ版を確かめ、通常の結果と同じに読み直す。値・可用性・解析診断は、キャッシュの有無で変わらない。
-- `result.cache`（`--no-cache`ならnull。`--db`には保存しない）: `source.reused`（再利用した件数）、`source.reanalyzed`（解析し直した件数）、`source.misses`（`not_found`、`cache_corrupt`、`cache_stale`の件数。`reanalyzed`はその合計）。`cache_corrupt`（artifactが壊れている・結果として読めない）と`cache_stale`（別のエンジン・式・スキーマの版の結果しかない）はキャッシュ運用の事情で、解析診断には出さない。
+- `--no-cache`: キャッシュを読みも書きもしない（ディレクトリも作らない。`full`）。`--cache-dir`・`--cache-max-size`・`--cache-verify`とは併用できない（10）。
+- `--cache-verify`（`verified`）: すべての翻訳単位でエンジンを動かし、キャッシュが返すはずだった結果と等しいことを確かめる。違えば`verification_mismatch`（終了31。スナップショットは保存も出力もしない）。キャッシュにない翻訳単位は通常どおり解析して置く。PRのゲートで使える。
+- キャッシュするのは、エンジン呼び出しの結果の2つのstage。エンジンが書いた結果のバイト列を保存し、読み出すたびにチェックサムとスキーマ版を確かめ、通常の結果と同じに読み直す。値・可用性・解析診断は、キャッシュの有無で変わらない（NFR-008）。
+  - `source`（構成を使わないファイル単位のS/P）: キーは（root相対パス、内容のSHA-256、エンジン版、式の版の集合、結果のスキーマ版）。
+  - `effective`（翻訳単位とビルド構成のE/D）: 1段目のキーは（`--root`の絶対パス、コンパイルコマンドの`directory`の絶対パス、コマンドの引数（書かれたまま）、`--system-include`のディレクトリ、主ファイルのroot相対パスと内容のSHA-256、エンジン版、式の版の集合、結果のスキーマ版）。別の場所に置いたチェックアウトは再利用せず、解析し直す（結果にそのチェックアウトの絶対パスが入るため。推定はしない）。1段目の下に、結果ごとにエンジンの「読み取りの記録」（その翻訳単位でファイルシステムに問い合わせたすべてのパスと答え。内容のSHA-256、なし、ディレクトリ、実パス、ディレクトリの一覧。前処理に効く環境変数の値）を置き、記録のすべての問い合わせが今のファイルシステムで同じ答えになる結果だけを再利用する。探索パスの前の方にヘッダーが増えた、ヘッダーの内容が変わった、環境変数が変わった、はミス（`probe_changed`）になる。`__DATE__`・`__TIME__`・`__TIMESTAMP__`を使う翻訳単位は置かない（`uncacheable`）。
+- `result.cache`（`--no-cache`ならnull。`--db`には保存しない）: `source`と`effective`のそれぞれに、`reused`（再利用した件数）、`reanalyzed`（解析し直した件数）、`misses`（`not_found`、`probe_changed`、`cache_corrupt`、`cache_stale`、`uncacheable`の件数。`reanalyzed`はその合計。`probe_changed`・`uncacheable`は`effective`だけ）。`--cache-verify`では、エンジンはすべての翻訳単位で動くが、件数はキャッシュを使うときと同じ（`reused`は、返すはずだった結果と等しいと確かめた件数）。`cache_corrupt`（artifactが壊れている・結果として読めない）と`cache_stale`（別のエンジン・式・スキーマの版の結果しかない）はキャッシュ運用の事情で、解析診断には出さない。
 - キャッシュの読み書きができなければ`cache_error`（終了40）。
-- キャッシュのディレクトリの下には、索引とファイルの配置の版のディレクトリ（`<cache-dir>/v1`）を作る。配置が変わると新しい名前になり、版の違う`lcm`が同じ`--cache-dir`を使っても互いのファイルに触らない（消す・作り直すことはしない）。
+- キャッシュのディレクトリの下には、索引とファイルの配置の版のディレクトリ（`<cache-dir>/v2`）を作る。配置が変わると新しい名前になり、版の違う`lcm`が同じ`--cache-dir`を使っても互いのファイルに触らない（消す・作り直すことはしない）。
 - `lcm cache info|verify|clean [--cache-dir DIR] [--cache-max-size SIZE]`（`result`は`schemas/cache.schema.json`。`directory`は自分の版のディレクトリ。ほかの版のディレクトリには触らない）: `info`はエントリ数・大きさの合計・上限、`verify`は全エントリのartifactを調べて壊れたものと参照されないartifactの数を出す（何も変更しない。壊れたものがあれば`status`は`partial`、終了コードは0）、`clean`は全エントリとartifactを消す。
 
 ### 2.10 CIでの使い方（ADR-045）
@@ -244,11 +248,11 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 | ファイル | 内容 |
 |---|---|
-| `examples/ci/lcm-pr-gate.sh` | POSIX shell。`lcm-pr-gate.sh BASE HEAD COMPILE_COMMANDS CONFIG DB SARIF`。解析するファイルは、どちらのモードでもcheckoutしたコミットで追跡している`*.c`（`--source-list`）。`COMPILE_COMMANDS`は構成を与えるだけで、空文字ならsource-only（headのビルドで作った`compile_commands.json`が、PRで足したファイルのエントリを持っていてもbaseの解析は失敗しない）。baseとheadを順にcheckoutして同じ`--db`へ`lcm analyze`し、各封筒の`result.snapshot_id`を読んで`lcm gate --snapshot HEAD --base BASE --format sarif`を実行し、その終了コードで終わる（30: 新しい・悪化した違反あり） |
-| `examples/ci/github-actions.yml` | リリースの`lcm`を版固定で取得、`SHA256SUMS`で検証、ビルド（置き場所だけ）、スクリプト、`github/codeql-action/upload-sarif` |
-| `examples/ci/gitlab-ci.yml` | 同じ流れで、SARIFはジョブの成果物 |
+| `examples/ci/lcm-pr-gate.sh` | POSIX shell。`lcm-pr-gate.sh BASE HEAD COMPILE_COMMANDS CONFIG DB SARIF`（環境変数`LCM_CACHE_DIR`があれば、2つの`lcm analyze`に`--cache-dir`として渡す）。解析するファイルは、どちらのモードでもcheckoutしたコミットで追跡している`*.c`（`--source-list`）。`COMPILE_COMMANDS`は構成を与えるだけで、空文字ならsource-only（headのビルドで作った`compile_commands.json`が、PRで足したファイルのエントリを持っていてもbaseの解析は失敗しない）。baseとheadを順にcheckoutして同じ`--db`へ`lcm analyze`し、各封筒の`result.snapshot_id`を読んで`lcm gate --snapshot HEAD --base BASE --format sarif`を実行し、その終了コードで終わる（30: 新しい・悪化した違反あり） |
+| `examples/ci/github-actions.yml` | リリースの`lcm`を版固定で取得、`SHA256SUMS`で検証、キャッシュの復元（`actions/cache`）、ビルド（置き場所だけ）、スクリプト、`github/codeql-action/upload-sarif` |
+| `examples/ci/gitlab-ci.yml` | 同じ流れで、キャッシュはGitLabの`cache`、SARIFはジョブの成果物 |
 
-流れ: (1) リリースの`lcm`を取得して`SHA256SUMS`で検証（ADR-042）、(2) プロジェクトをビルドして`compile_commands.json`を作る（利用者の手順。例では1行の置き場所）、(3) `lcm-pr-gate.sh`、(4) SARIFをCIの表示へ。ゲートの設定（`lcm.toml`の`[[gate.rules]]`）は利用者のリポジトリに置く（`lcm.toml.example`）。`lcm analyze`が失敗したとき、および`lcm gate`が0・30以外（10・32・40）で終わったときは、エラー封筒（§2.2）を標準エラーに出して終了コードを返し、SARIFのファイルは残さない（SARIFでないファイルをCIの表示に渡さないため）。
+流れ: (1) リリースの`lcm`を取得して`SHA256SUMS`で検証（ADR-042）、(2) プロジェクトをビルドして`compile_commands.json`を作る（利用者の手順。例では1行の置き場所）、(3) `lcm-pr-gate.sh`、(4) SARIFをCIの表示へ。キャッシュ（ADR-056）: `LCM_CACHE_DIR`をCIのキャッシュ（GitHub Actionsは`actions/cache`、GitLabは`cache`）で保存・復元すると、baseの解析と前回までの実行が置いた結果を、headの解析が、変わらない翻訳単位について再利用する。`effective`のキーには`--root`とコンパイルコマンドの`directory`の絶対パスが入るので、実行ごとに同じ場所へチェックアウトする（どちらの例も同じ）。ゲートの設定（`lcm.toml`の`[[gate.rules]]`）は利用者のリポジトリに置く（`lcm.toml.example`）。`lcm analyze`が失敗したとき、および`lcm gate`が0・30以外（10・32・40）で終わったときは、エラー封筒（§2.2）を標準エラーに出して終了コードを返し、SARIFのファイルは残さない（SARIFでないファイルをCIの表示に渡さないため）。
 
 ## 3. Skill
 

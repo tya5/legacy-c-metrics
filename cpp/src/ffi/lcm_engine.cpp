@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 41;
+constexpr int64_t kResultVersion = 42;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -525,12 +525,16 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
 // depends on.
 void readRecord(OStream &j, const lcm::ReadRecord &record) {
   j.attributeObject("read_record", [&] {
-    j.attribute("absolute_path", record.absolutePath);
     j.attributeArray("environment", [&] {
       for (const auto &variable : record.environment)
         j.object([&] {
           j.attribute("name", variable.name);
-          j.attribute("value", variable.value);
+          j.attributeBegin("value");
+          if (variable.value)
+            j.value(*variable.value);
+          else
+            j.value(nullptr);
+          j.attributeEnd();
         });
     });
     j.attributeArray("probes", [&] {

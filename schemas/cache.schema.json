@@ -18,7 +18,7 @@
           "minimum": 0
         },
         "directory": {
-          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v1`）。",
+          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v2`）。",
           "type": "string"
         },
         "entries": {
@@ -56,7 +56,7 @@
           "minimum": 0
         },
         "directory": {
-          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v1`）。",
+          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v2`）。",
           "type": "string"
         },
         "entries": {
@@ -88,7 +88,7 @@
           "const": "clean"
         },
         "directory": {
-          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v1`）。",
+          "description": "キャッシュのディレクトリの下の、このツールが使う配置の版のディレクトリ（`<cache-dir>/v2`）。",
           "type": "string"
         },
         "removed_bytes": {

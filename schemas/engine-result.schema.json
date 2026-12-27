@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 41
+      "const": 42
     },
     "values": {
       "type": "array",
@@ -685,13 +685,16 @@
           "type": "string"
         },
         "value": {
-          "type": "string"
+          "description": "`None`: the variable is not set.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
-        "name",
-        "value"
+        "name"
       ]
     },
     "FunctionCalls": {
@@ -1495,12 +1498,8 @@
       "description": "ADR-056: every file-system question the engine asked for the\ntranslation unit (the driver's included, the embedded builtin headers\nnot), and the other inputs its result can depend on.",
       "type": "object",
       "properties": {
-        "absolute_path": {
-          "description": "`__FILE__` or `__BASE_FILE__` was expanded: the result can depend on\nthe absolute paths of the root and the compile directory.",
-          "type": "boolean"
-        },
         "environment": {
-          "description": "The set variables of Clang's driver that can change preprocessing,\nsorted by name.",
+          "description": "Every variable of Clang's driver that can change preprocessing (set or\nnot), sorted by name.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/EnvironmentValue"
@@ -1525,8 +1524,7 @@
       "required": [
         "probes",
         "environment",
-        "uncacheable",
-        "absolute_path"
+        "uncacheable"
       ]
     },
     "RecordEffect": {

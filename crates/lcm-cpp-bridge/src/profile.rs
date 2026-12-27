@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use lcm_core::SourceRange;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// One `compile_commands.json` entry of one build profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,32 +85,29 @@ pub struct ProfileResult {
 /// ADR-056: every file-system question the engine asked for the
 /// translation unit (the driver's included, the embedded builtin headers
 /// not), and the other inputs its result can depend on.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadRecord {
     /// The questions and their answers, sorted and distinct. A path below the
     /// root is relative to it, any other absolute; native separators.
     pub probes: Vec<Probe>,
-    /// The set variables of Clang's driver that can change preprocessing,
-    /// sorted by name.
+    /// Every variable of Clang's driver that can change preprocessing (set or
+    /// not), sorted by name.
     pub environment: Vec<EnvironmentValue>,
     /// Why the result can depend on inputs no answer covers, sorted; empty
     /// when the result can be cached.
     pub uncacheable: Vec<Uncacheable>,
-    /// `__FILE__` or `__BASE_FILE__` was expanded: the result can depend on
-    /// the absolute paths of the root and the compile directory.
-    pub absolute_path: bool,
 }
 
 /// ADR-056: one path the engine asked about and the answer.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Probe {
     pub path: String,
     pub answer: ProbeAnswer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProbeAnswer {
     /// A file; `sha256:<hex>` of its bytes (of the main file: the bytes the
@@ -133,14 +130,17 @@ pub enum ProbeAnswer {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentValue {
     pub name: String,
-    pub value: String,
+    /// `None`: the variable is not set.
+    pub value: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Uncacheable {
     /// `__DATE__` was expanded.

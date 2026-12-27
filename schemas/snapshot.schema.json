@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 23
+      "const": 24
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -94,13 +94,18 @@
       "description": "キャッシュの使われ方（ADR-056）。stageごとの件数。",
       "type": "object",
       "properties": {
+        "effective": {
+          "description": "`effective`: 翻訳単位とビルド構成ごとのE/Dの結果（構成を使うエンジン呼び出し）。",
+          "$ref": "#/$defs/StageReport"
+        },
         "source": {
           "description": "`source`: ファイル単位のS/Pの結果（構成を使わないエンジン呼び出し）。",
           "$ref": "#/$defs/StageReport"
         }
       },
       "required": [
-        "source"
+        "source",
+        "effective"
       ]
     },
     "CallRecord": {
@@ -609,12 +614,26 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "probe_changed": {
+          "description": "その入力の結果はあるが、どの結果の読み取りの記録も、今のファイルシステムの答えと違っていた\n（`effective`のみ。`source`は常に0）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "uncacheable": {
+          "description": "エンジンが、結果をキャッシュできない入力（`__DATE__`・`__TIME__`・`__TIMESTAMP__`）に\n依ると記録した（`effective`のみ。`source`は常に0）。結果はキャッシュに置かない。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
         "cache_corrupt",
         "cache_stale",
-        "not_found"
+        "not_found",
+        "probe_changed",
+        "uncacheable"
       ]
     },
     "ProfileSnapshot": {
@@ -747,7 +766,7 @@
           "minimum": 0
         },
         "reused": {
-          "description": "キャッシュの結果を使った件数。",
+          "description": "キャッシュの結果を使った件数。`--cache-verify`では、使うはずだった結果を解析し直して、一致を確かめた件数\n（エンジンはすべての翻訳単位に対して走るが、件数は使う場合と同じ）。",
           "type": "integer",
           "format": "uint64",
           "minimum": 0

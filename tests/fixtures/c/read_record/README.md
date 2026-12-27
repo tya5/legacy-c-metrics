@@ -35,13 +35,13 @@ the entries' names, sorted bytewise, each followed by a NUL byte; the Darwin and
 drivers list none. The test checks that the record of `main.c` holds listings on Linux and
 none elsewhere.
 
-`environment` holds those of `SDKROOT`, the six `*_DEPLOYMENT_TARGET` variables and
-`SOURCE_DATE_EPOCH` that are set. Nothing makes the unit uncacheable and no `__FILE__` is
-expanded.
+`environment` names each of `SDKROOT`, the six `*_DEPLOYMENT_TARGET` variables and
+`SOURCE_DATE_EPOCH`, with its value, or null when it is not set (so a reader of the record
+needs no list of its own). Nothing makes the unit uncacheable and no `__FILE__` is expanded.
 
 ## `date.c` and `where.c`
 
-| File | `uncacheable` | `absolute_path` | Why |
-|---|---|---|---|
-| `date.c` | `date` | false | `__DATE__` is expanded |
-| `where.c` | none | true | `__FILE__` is expanded |
+| File | `uncacheable` | Why |
+|---|---|---|
+| `date.c` | `date` | `__DATE__` is expanded |
+| `where.c` | none | `__FILE__` is expanded; its value is the spelled path, which the cache key holds (the absolute root and compile directory), so there is no mark |

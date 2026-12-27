@@ -12,6 +12,13 @@
 #   DB                the SQLite file both analyses are stored in (created)
 #   SARIF             where the SARIF log of `lcm gate` is written
 #
+# With LCM_CACHE_DIR set, both analyses use that directory as the translation-unit
+# cache (`--cache-dir`, ADR-056): the head analysis reuses what the base analysis
+# stored for the translation units the head does not change, and a CI cache that
+# saves and restores the directory (see github-actions.yml) carries it from run to
+# run. The cache key holds the absolute path of the checkout, so give every run the
+# same one. Without it `lcm` uses its default cache directory.
+#
 # Run it at the root of the git checkout, with `lcm` on PATH (or in $LCM). BASE and
 # HEAD are checked out in turn (detached) and the checkout is put back at the end;
 # the working tree must be clean. Build the project first, once, for the compile
@@ -51,6 +58,9 @@ analyze() {
   set -- --source-list "$work/sources.txt"
   if [ -n "$compile_commands" ]; then
     set -- "$@" --compile-commands "$compile_commands"
+  fi
+  if [ -n "${LCM_CACHE_DIR:-}" ]; then
+    set -- "$@" --cache-dir "$LCM_CACHE_DIR"
   fi
   code=0
   "$lcm" analyze --root . "$@" --db "$db" > "$work/envelope.json" || code=$?

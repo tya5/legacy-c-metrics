@@ -40,21 +40,19 @@ struct Probe {
 // ADR-056: why the result can depend on inputs no recorded answer covers.
 enum class Uncacheable { Date, Time, Timestamp };
 
-// ADR-056: a variable of Clang's driver that is set, and its value.
+// ADR-056: a variable of Clang's driver that can change preprocessing, and its
+// value; none when it is not set.
 struct EnvironmentValue {
   std::string name;
-  std::string value;
+  std::optional<std::string> value;
 };
 
 // ADR-056: what one translation unit's result depends on besides its
 // compile command.
 struct ReadRecord {
   std::vector<Probe> probes;                 // Sorted and distinct.
-  std::vector<EnvironmentValue> environment; // Sorted by name.
+  std::vector<EnvironmentValue> environment; // Every such variable, by name.
   std::set<Uncacheable> uncacheable;
-  // __FILE__ or __BASE_FILE__ was expanded: the result can depend on where
-  // the root and the compile directory are.
-  bool absolutePath = false;
 };
 
 // The analysis file system `base`, recording every question about a path

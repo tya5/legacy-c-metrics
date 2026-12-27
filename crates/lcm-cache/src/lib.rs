@@ -4,6 +4,12 @@
 //! engine result and nothing else; the snapshot store (`lcm-storage`) is
 //! separate and never touched by the cache's eviction or deletion.
 //!
+//! An entry may carry a record: bytes the cache holds in its index and shows
+//! to the caller's check before it reads the artifact (the effective stage's
+//! read record, ADR-056). Several entries of one key, each with its own
+//! record, are the candidates of a lookup; the first one whose record the
+//! check accepts is the hit.
+//!
 //! A reader trusts nothing it finds: the artifact must exist and its bytes
 //! must hash to the name the index gives, else the lookup is a miss
 //! ([`Miss::Corrupt`]) and the entry is dropped. Writers publish an artifact
@@ -27,7 +33,7 @@ pub const DEFAULT_MAX_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 /// change of the index or of the artifacts' layout takes a new name, so tool
 /// versions that share a cache directory each keep to their own and never
 /// touch another's index or files.
-const LAYOUT: &str = "v1";
+const LAYOUT: &str = "v2";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -44,13 +50,17 @@ pub enum Error {
 }
 
 /// What a cached result is for: the root-relative path and content of the
-/// input, and what the result depends on besides (the engine, the formulas of
-/// the metrics, the result's schema).
+/// input, what else the stage's key holds, and what the result depends on
+/// besides (the engine, the formulas of the metrics, the result's schema).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub path: String,
     /// `sha256:<hex>` of the file content, as the engine reports it.
     pub content: String,
+    /// The rest of the stage's key, as the stage writes it: empty for the
+    /// source stage; for the effective stage the absolute root, the compile
+    /// directory and the compile command.
+    pub context: String,
     pub engine: String,
     pub formulas: String,
     pub schema_version: u32,
@@ -62,6 +72,7 @@ impl Key {
         digest(&[
             &self.path,
             &self.content,
+            &self.context,
             &self.engine,
             &self.formulas,
             &self.schema_version.to_string(),
@@ -71,7 +82,7 @@ impl Key {
     /// What stays the same when only the versions change: the same input
     /// analyzed by another tool version leaves a stale entry.
     fn identity(&self) -> String {
-        digest(&[&self.path, &self.content])
+        digest(&[&self.path, &self.content, &self.context])
     }
 }
 
@@ -82,6 +93,8 @@ pub enum Miss {
     NotFound,
     /// The entry's artifact is missing or does not hash to its name.
     Corrupt,
+    /// The key has entries, and the check accepted the record of none.
+    ProbeChanged,
     /// The input has an entry made under other versions of the engine,
     /// formulas or schema.
     Stale,
@@ -103,7 +116,8 @@ pub struct Cache {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
     pub entries: u64,
-    /// The sum of the entries' sizes (an artifact two entries share counts twice).
+    /// The sum of the entries' sizes, records included (an artifact two
+    /// entries share counts twice).
     pub bytes: u64,
     pub max_size: u64,
 }
@@ -169,6 +183,11 @@ fn digest(parts: &[&str]) -> String {
     hex(&hasher.finalize())
 }
 
+/// What tells the entries of one key apart: the digest of their record.
+fn variant(record: &[u8]) -> String {
+    hex(&Sha256::digest(record))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -208,11 +227,14 @@ impl Cache {
             connection.pragma_update(None, "journal_mode", "WAL")?;
             connection.execute_batch(
                 "CREATE TABLE IF NOT EXISTS entry (
-                    key TEXT PRIMARY KEY,
+                    key TEXT NOT NULL,
+                    variant TEXT NOT NULL,
+                    record BLOB NOT NULL,
                     identity TEXT NOT NULL,
                     artifact TEXT NOT NULL,
                     size INTEGER NOT NULL,
-                    last_access INTEGER NOT NULL
+                    last_access INTEGER NOT NULL,
+                    PRIMARY KEY (key, variant)
                 );
                 CREATE INDEX IF NOT EXISTS entry_identity ON entry (identity);
                 CREATE INDEX IF NOT EXISTS entry_access ON entry (last_access);",
@@ -257,19 +279,37 @@ impl Cache {
         self.index.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The result stored for `key`, if there is one that is whole.
+    /// The result stored for `key` without a record, if there is one that is
+    /// whole.
     pub fn get(&self, key: &Key) -> Result<Lookup, Error> {
+        self.lookup(key, |_| true)
+    }
+
+    /// The result of the first entry of `key` (the most recently used first)
+    /// whose record `accept`s and whose artifact is whole. The check runs
+    /// without the index held.
+    pub fn lookup(
+        &self,
+        key: &Key,
+        mut accept: impl FnMut(&[u8]) -> bool,
+    ) -> Result<Lookup, Error> {
         let digest = key.digest();
-        let entry: Option<(String, i64)> = self
-            .connection()
-            .query_row(
-                "SELECT artifact, size FROM entry WHERE key = ?1",
-                [&digest],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|err| self.index_error(err))?;
-        let Some((artifact, size)) = entry else {
+        let candidates: Vec<(String, Vec<u8>, String, i64)> = {
+            let connection = self.connection();
+            let mut statement = connection
+                .prepare(
+                    "SELECT variant, record, artifact, size FROM entry WHERE key = ?1 \
+                     ORDER BY last_access DESC, rowid DESC",
+                )
+                .map_err(|err| self.index_error(err))?;
+            statement
+                .query_map([&digest], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .and_then(|rows| rows.collect())
+                .map_err(|err| self.index_error(err))?
+        };
+        if candidates.is_empty() {
             let stale: bool = self
                 .connection()
                 .query_row(
@@ -283,22 +323,33 @@ impl Cache {
             } else {
                 Miss::NotFound
             }));
-        };
-        match self.read_artifact(&artifact, size) {
-            Some(bytes) => {
-                self.connection()
-                    .execute(
-                        "UPDATE entry SET last_access = ?1 WHERE key = ?2",
-                        params![now(), digest],
-                    )
-                    .map_err(|err| self.index_error(err))?;
-                Ok(Lookup::Hit(bytes))
+        }
+        let mut corrupt = false;
+        for (variant, record, artifact, size) in candidates {
+            if !accept(&record) {
+                continue;
             }
-            None => {
-                self.discard(key)?;
-                Ok(Lookup::Miss(Miss::Corrupt))
+            match self.read_artifact(&artifact, size) {
+                Some(bytes) => {
+                    self.connection()
+                        .execute(
+                            "UPDATE entry SET last_access = ?1 WHERE key = ?2 AND variant = ?3",
+                            params![now(), digest, variant],
+                        )
+                        .map_err(|err| self.index_error(err))?;
+                    return Ok(Lookup::Hit(bytes));
+                }
+                None => {
+                    self.discard_variant(&digest, &variant)?;
+                    corrupt = true;
+                }
             }
         }
+        Ok(Lookup::Miss(if corrupt {
+            Miss::Corrupt
+        } else {
+            Miss::ProbeChanged
+        }))
     }
 
     /// The artifact's bytes when the file is there and hashes to its name.
@@ -307,14 +358,19 @@ impl Cache {
         (bytes.len() as i64 == size && hex(&Sha256::digest(&bytes)) == artifact).then_some(bytes)
     }
 
-    /// Drop the entry of `key` and its artifact when no other entry names it:
-    /// what the caller found wrong with a result the cache gave.
-    pub fn discard(&self, key: &Key) -> Result<(), Error> {
+    /// Drop the entry of `key` with `record` and its artifact when no other
+    /// entry names it: what the caller found wrong with a result the cache
+    /// gave.
+    pub fn discard(&self, key: &Key, record: &[u8]) -> Result<(), Error> {
+        self.discard_variant(&key.digest(), &variant(record))
+    }
+
+    fn discard_variant(&self, key: &str, variant: &str) -> Result<(), Error> {
         let connection = self.connection();
         let artifact: Option<String> = connection
             .query_row(
-                "DELETE FROM entry WHERE key = ?1 RETURNING artifact",
-                [key.digest()],
+                "DELETE FROM entry WHERE key = ?1 AND variant = ?2 RETURNING artifact",
+                [key, variant],
                 |row| row.get(0),
             )
             .optional()
@@ -339,10 +395,16 @@ impl Cache {
         Ok(())
     }
 
-    /// Store `bytes` as the result for `key`, replacing the entries the same
-    /// input has under other versions, then evict the least recently used
-    /// entries while the total is over the bound.
+    /// Store `bytes` as the result for `key` without a record.
     pub fn put(&self, key: &Key, bytes: &[u8]) -> Result<(), Error> {
+        self.put_with_record(key, &[], bytes)
+    }
+
+    /// Store `bytes` as the result for `key` under `record`, replacing the
+    /// entries the same input has under other versions and the entry of the
+    /// same record, then evict the least recently used entries while the
+    /// total is over the bound. The entries of `key` with other records stay.
+    pub fn put_with_record(&self, key: &Key, record: &[u8], bytes: &[u8]) -> Result<(), Error> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let artifact = hex(&Sha256::digest(bytes));
         let directory = self.root.join("artifacts").join(&artifact[..2]);
@@ -368,21 +430,29 @@ impl Cache {
             }
         }
         let connection = self.connection();
+        let variant = variant(record);
         let replaced: Vec<String> = {
             let mut statement = connection
-                .prepare("DELETE FROM entry WHERE identity = ?1 AND key <> ?2 RETURNING artifact")
+                .prepare(
+                    "DELETE FROM entry WHERE identity = ?1 \
+                     AND (key <> ?2 OR variant = ?3) RETURNING artifact",
+                )
                 .map_err(|err| self.index_error(err))?;
             statement
-                .query_map(params![key.identity(), key.digest()], |row| row.get(0))
+                .query_map(params![key.identity(), key.digest(), variant], |row| {
+                    row.get(0)
+                })
                 .and_then(|rows| rows.collect())
                 .map_err(|err| self.index_error(err))?
         };
         connection
             .execute(
-                "INSERT OR REPLACE INTO entry (key, identity, artifact, size, last_access) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR REPLACE INTO entry (key, variant, record, identity, artifact, size, last_access) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     key.digest(),
+                    variant,
+                    record,
                     key.identity(),
                     artifact,
                     bytes.len() as i64,
@@ -399,16 +469,18 @@ impl Cache {
     fn evict(&self, connection: &Connection) -> Result<(), Error> {
         loop {
             let total: i64 = connection
-                .query_row("SELECT COALESCE(SUM(size), 0) FROM entry", [], |row| {
-                    row.get(0)
-                })
+                .query_row(
+                    "SELECT COALESCE(SUM(size + LENGTH(record)), 0) FROM entry",
+                    [],
+                    |row| row.get(0),
+                )
                 .map_err(|err| self.index_error(err))?;
             if total as u64 <= self.max_size {
                 return Ok(());
             }
             let artifact: Option<String> = connection
                 .query_row(
-                    "DELETE FROM entry WHERE key = (SELECT key FROM entry \
+                    "DELETE FROM entry WHERE rowid = (SELECT rowid FROM entry \
                      ORDER BY last_access, rowid LIMIT 1) RETURNING artifact",
                     [],
                     |row| row.get(0),
@@ -426,7 +498,7 @@ impl Cache {
         let (entries, bytes): (i64, i64) = self
             .connection()
             .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM entry",
+                "SELECT COUNT(*), COALESCE(SUM(size + LENGTH(record)), 0) FROM entry",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -495,7 +567,7 @@ impl Cache {
             let connection = self.connection();
             let info = connection
                 .query_row(
-                    "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM entry",
+                    "SELECT COUNT(*), COALESCE(SUM(size + LENGTH(record)), 0) FROM entry",
                     [],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
                 )

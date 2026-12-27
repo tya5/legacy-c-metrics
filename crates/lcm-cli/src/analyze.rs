@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::source_cache::{CacheSettings, SourceCache, source_only};
+use crate::unit_cache::{CacheSettings, UnitCache, profile as cached_profile, source_only};
 use lcm_core::{
     AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
@@ -52,6 +52,13 @@ pub enum AnalyzeError {
     /// 翻訳単位のキャッシュを読み書きできない（終了コード40）。
     #[error("{0}")]
     Cache(String),
+    /// `--cache-verify`: キャッシュの結果が、解析し直した結果と違う（終了コード31）。
+    #[error("cache verification failed for {path} (stage {stage})")]
+    Verification {
+        stage: &'static str,
+        path: String,
+        build_profile_id: Option<String>,
+    },
 }
 
 impl From<AnalyzeError> for crate::failure::Failure {
@@ -64,6 +71,11 @@ impl From<AnalyzeError> for crate::failure::Failure {
             } => Self::input(code, message, details),
             AnalyzeError::Analysis(message) => Self::analysis(message),
             AnalyzeError::Cache(message) => Self::cache(message),
+            AnalyzeError::Verification {
+                stage,
+                path,
+                build_profile_id,
+            } => Self::verification_mismatch(stage, &path, build_profile_id.as_deref()),
         }
     }
 }
@@ -302,10 +314,7 @@ pub(crate) fn run_jobs(
     let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
     // After the inputs, the database and the engine: a failure of the cache
     // is the last thing that can stop an analysis before it starts.
-    let cache = destination
-        .cache
-        .map(|settings| SourceCache::open(&settings.dir, settings.max_size))
-        .transpose()?;
+    let cache = destination.cache.map(UnitCache::open).transpose()?;
     let mut stored = run_jobs_with(
         jobs,
         input.profiles.iter().map(|p| p.snapshot()).collect(),
@@ -314,9 +323,7 @@ pub(crate) fn run_jobs(
         &Pending::new(PENDING_RESULTS),
         Analyzer::new(&engine, input, root, excluder, cache.as_ref()),
     )?;
-    stored.cache = cache.map(|cache| lcm_core::CacheReport {
-        source: cache.report(),
-    });
+    stored.cache = cache.map(|cache| cache.report());
     Ok(stored)
 }
 
@@ -636,7 +643,7 @@ struct Calls<'a> {
     engine: &'a Engine,
     input: &'a Input,
     root: Option<&'a Path>,
-    cache: Option<&'a SourceCache>,
+    cache: Option<&'a UnitCache>,
     /// Tests: runs when a job's engine call is over, before the job is done.
     #[cfg(test)]
     finished: Option<&'a (dyn Fn(&Job<'a>) + Sync)>,
@@ -720,16 +727,21 @@ impl<'a> Calls<'a> {
                 let root = self
                     .root
                     .expect("an analysis with build profiles has a root");
-                self.engine
-                    .analyze_profile(&ProfileRequest {
+                let profile = &self.input.profiles[*index];
+                cached_profile(
+                    self.engine,
+                    self.cache,
+                    &ProfileRequest {
                         path: entry.file.clone(),
                         directory: entry.directory.clone(),
                         arguments: entry.arguments.clone(),
-                        system_include: self.input.profiles[*index].system_includes.clone(),
+                        system_include: profile.system_includes.clone(),
                         root: root.to_path_buf(),
-                    })
-                    .map(|analysis| Done::Unit(Box::new(analysis)))
-                    .map_err(|err| AnalyzeError::Analysis(format!("{}: {err}", job.relative)))
+                    },
+                    &job.relative,
+                    &profile.id,
+                )
+                .map(|analysis| Done::Unit(Box::new(analysis)))
             }
             Step::Source => {
                 analyze_source(self.engine, self.cache, &job.absolute, job.relative.clone())
@@ -794,7 +806,7 @@ impl<'a> Analyzer<'a> {
         input: &'a Input,
         root: Option<&'a Path>,
         excluder: Excluder<'a>,
-        cache: Option<&'a SourceCache>,
+        cache: Option<&'a UnitCache>,
     ) -> Self {
         Self {
             calls: Calls {
@@ -1302,7 +1314,7 @@ impl<'a> Analyzer<'a> {
 /// A file's result without build profiles (source-only analysis).
 pub(crate) fn analyze_source(
     engine: &Engine,
-    cache: Option<&SourceCache>,
+    cache: Option<&UnitCache>,
     absolute: &Path,
     relative: String,
 ) -> Result<FileResult, AnalyzeError> {

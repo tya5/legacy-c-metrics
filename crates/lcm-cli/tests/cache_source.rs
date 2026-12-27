@@ -65,12 +65,18 @@ fn report(reused: u64, not_found: u64, corrupt: u64, stale: u64) -> Value {
     json!({
         "reused": reused,
         "reanalyzed": not_found + corrupt + stale,
-        "misses": {"not_found": not_found, "cache_corrupt": corrupt, "cache_stale": stale},
+        "misses": {
+            "not_found": not_found,
+            "cache_corrupt": corrupt,
+            "cache_stale": stale,
+            "probe_changed": 0,
+            "uncacheable": 0,
+        },
     })
 }
 
 fn artifacts(cache: &str) -> Vec<PathBuf> {
-    fs::read_dir(Path::new(cache).join("v1/artifacts"))
+    fs::read_dir(Path::new(cache).join("v2/artifacts"))
         .unwrap()
         .flat_map(|shard| fs::read_dir(shard.unwrap().path()).unwrap())
         .map(|file| file.unwrap().path())
@@ -208,7 +214,7 @@ fn the_cache_commands_report_and_clean_the_cache() {
     assert_eq!(verified["status"], "complete");
     assert_eq!(
         verified["result"],
-        json!({"action": "verify", "directory": Path::new(&cache).join("v1"), "entries": 3, "corrupt": 0, "orphans": 0})
+        json!({"action": "verify", "directory": Path::new(&cache).join("v2"), "entries": 3, "corrupt": 0, "orphans": 0})
     );
     let file = artifacts(&cache).remove(0);
     fs::write(file, b"damaged").unwrap();

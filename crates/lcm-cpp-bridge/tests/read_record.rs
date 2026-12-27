@@ -122,11 +122,9 @@ fn environment() -> Vec<EnvironmentValue> {
         "XROS_DEPLOYMENT_TARGET",
     ]
     .into_iter()
-    .filter_map(|name| {
-        std::env::var(name).ok().map(|value| EnvironmentValue {
-            name: name.to_string(),
-            value,
-        })
+    .map(|name| EnvironmentValue {
+        name: name.to_string(),
+        value: std::env::var(name).ok(),
     })
     .collect()
 }
@@ -170,7 +168,6 @@ fn the_record_holds_every_question_about_the_unit_paths() {
     );
     assert_eq!(record.environment, environment());
     assert_eq!(record.uncacheable, vec![]);
-    assert!(!record.absolute_path);
 }
 
 /// Clang 18's Linux driver lists the GCC installation directories (on any
@@ -212,12 +209,11 @@ fn a_listing_is_answered_by_the_entry_names() {
 fn date_makes_the_unit_uncacheable() {
     let record = record("date.c");
     assert_eq!(record.uncacheable, vec![Uncacheable::Date]);
-    assert!(!record.absolute_path);
 }
 
+/// The spelled path of `__FILE__` is covered by the cache key (the absolute
+/// root and compile directory, ADR-056), so the expansion leaves no mark.
 #[test]
-fn file_marks_the_unit_as_depending_on_absolute_paths() {
-    let record = record("where.c");
-    assert_eq!(record.uncacheable, vec![]);
-    assert!(record.absolute_path);
+fn file_leaves_the_unit_cacheable() {
+    assert_eq!(record("where.c").uncacheable, vec![]);
 }

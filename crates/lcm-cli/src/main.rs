@@ -17,15 +17,16 @@ mod macros;
 mod ordered_output;
 mod parallel;
 mod pending;
+mod probes;
 mod profile_stats;
 mod report;
 mod rows;
 mod scc;
-mod source_cache;
 mod source_list;
 mod source_metrics;
 mod symbol_deps;
 mod type_graph;
+mod unit_cache;
 
 #[cfg(test)]
 mod output_tests;
@@ -43,7 +44,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use serde_json::json;
 
-use source_cache::CacheSettings;
+use unit_cache::CacheSettings;
 
 use failure::{EXIT_OUTPUT, Failure};
 
@@ -228,6 +229,10 @@ enum Command {
         /// キャッシュを読みも書きもせず、すべて解析する（値・可用性・診断はキャッシュありと同じ）
         #[arg(long, conflicts_with_all = ["cache_dir", "cache_max_size"])]
         no_cache: bool,
+        /// すべての翻訳単位を解析し直し、キャッシュが返すはずだった結果と比べる。違えば
+        /// verification_mismatchで終了31（キャッシュの結果はエンジンの結果に置き換える）
+        #[arg(long, conflicts_with = "no_cache")]
+        cache_verify: bool,
         /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
@@ -384,10 +389,11 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             jobs,
             cache,
             no_cache,
+            cache_verify,
             ..
         } => {
             let config = config::load(config.as_deref(), root.as_deref())?;
-            let cache_settings = cache_settings(&cache, no_cache)?;
+            let cache_settings = cache_settings(&cache, no_cache, cache_verify)?;
             // The list selects the files; `--compile-commands` only gives the build
             // profiles (ADR-045). `--source-list` does not use `[[profiles]]`.
             let profiles = if compile_commands.is_empty() {
@@ -433,9 +439,10 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             db,
             cache,
             no_cache,
+            cache_verify,
         } => {
             let config = config::load(config.as_deref(), root.as_deref())?;
-            let cache_settings = cache_settings(&cache, no_cache)?;
+            let cache_settings = cache_settings(&cache, no_cache, cache_verify)?;
             // CLI items replace the configuration's whole item (ADR-023).
             let compile_commands_from_config = compile_commands.is_empty()
                 && config.as_ref().is_some_and(|c| !c.profiles.is_empty());
@@ -508,13 +515,18 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
 
 /// The cache of an analysis, or `None` with `--no-cache`. Nothing is opened
 /// here: the analysis opens it when its inputs have been checked.
-fn cache_settings(args: &CacheArgs, no_cache: bool) -> Result<Option<CacheSettings>, Failure> {
+fn cache_settings(
+    args: &CacheArgs,
+    no_cache: bool,
+    verify: bool,
+) -> Result<Option<CacheSettings>, Failure> {
     if no_cache {
         return Ok(None);
     }
     Ok(Some(CacheSettings {
         dir: cache_dir(args)?,
         max_size: args.cache_max_size.unwrap_or(lcm_cache::DEFAULT_MAX_SIZE),
+        verify,
     }))
 }
 

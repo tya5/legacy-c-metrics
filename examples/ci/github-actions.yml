@@ -31,9 +31,21 @@ jobs:
           mv "lcm-$LCM_VERSION-$LCM_HOST" lcm
           chmod +x lcm
           echo "$RUNNER_TEMP/lcm" >> "$GITHUB_PATH"
+      # The translation-unit cache (ADR-056): the head analysis reuses what the base
+      # analysis, or the last run, stored for the translation units that did not change.
+      # The cache key holds the absolute path of the checkout, which is the same on
+      # every run of this job.
+      - name: Restore the lcm cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lcm-cache
+          key: lcm-${{ env.LCM_VERSION }}-${{ github.run_id }} # a new entry per run, so the cache is saved
+          restore-keys: lcm-${{ env.LCM_VERSION }}-
       - name: Build (your project; produces build/compile_commands.json)
         run: echo "replace with your build, e.g. cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
       - name: Gate the new violations
+        env:
+          LCM_CACHE_DIR: ${{ runner.temp }}/lcm-cache
         run: |
           sh examples/ci/lcm-pr-gate.sh \
             "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" \
