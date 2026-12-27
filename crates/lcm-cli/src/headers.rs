@@ -9,20 +9,21 @@ use std::path::Path;
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, HeaderEffects,
-    MacroPoints, ProfileStatus, RecordEffect, VariableDefinition, WrittenBraces,
+    MacroPoints, ProfileStatus, RecordEffect, TypeDeclarations, VariableDefinition, WrittenBraces,
 };
 
 use crate::analyze::AnalyzeError;
 
 /// ADR-059: the E values of a record: `TYPE_MEMBER_COUNT`,
-/// `TYPE_POINTER_INDIRECTION_MAX`, `TYPE_ARRAY_DIMENSION_MAX` and
-/// `TYPE_NESTING_DEPTH`.
+/// `TYPE_POINTER_INDIRECTION_MAX`, `TYPE_ARRAY_DIMENSION_MAX`,
+/// `TYPE_NESTING_DEPTH` and (ADR-064) `BIT_FIELD_COUNT`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordShape {
     pub(crate) members: i64,
     pub(crate) pointers: i64,
     pub(crate) dimensions: i64,
     pub(crate) nesting: i64,
+    pub(crate) bit_fields: i64,
 }
 
 impl From<&RecordEffect> for RecordShape {
@@ -32,6 +33,7 @@ impl From<&RecordEffect> for RecordShape {
             pointers: record.pointer_indirection_max,
             dimensions: record.array_dimension_max,
             nesting: record.nesting_depth,
+            bit_fields: record.bit_field_count,
         }
     }
 }
@@ -217,6 +219,8 @@ pub(crate) struct HeaderProfile {
     /// the header, by where its keyword is spelled; a definition no unit read
     /// has no entry.
     pub(crate) records: BTreeMap<[u32; 2], Agreement<RecordShape>>,
+    /// ADR-064: the integer declarations written in the header, by unit.
+    pub(crate) type_declarations: Agreement<TypeDeclarations>,
     /// ADR-027: the arms any unit selected (a union, not an agreement).
     pub(crate) selected_arms: BTreeSet<u32>,
     /// ADR-063: the distinct sets of arms the units selected, one set per
@@ -298,6 +302,7 @@ impl Headers {
                 unresolved_expansions: Agreement::default(),
                 variables: Agreement::default(),
                 records: BTreeMap::new(),
+                type_declarations: Agreement::default(),
                 selected_arms: BTreeSet::new(),
                 arm_sets: BTreeSet::new(),
                 undefined_macros: BTreeSet::new(),
@@ -374,6 +379,16 @@ impl Headers {
                 (None, None) => {
                     return Err(AnalyzeError::Analysis(format!(
                         "{}: the engine withheld the records of {relative} without an error",
+                        unit.path
+                    )));
+                }
+            }
+            match (header.type_declarations, unit.withheld) {
+                (Some(types), _) => merged.type_declarations.value(unit.ordinal, types),
+                (None, Some(reason)) => merged.type_declarations.unavailable(unit.ordinal, reason),
+                (None, None) => {
+                    return Err(AnalyzeError::Analysis(format!(
+                        "{}: the engine withheld the type declarations of {relative} without an error",
                         unit.path
                     )));
                 }

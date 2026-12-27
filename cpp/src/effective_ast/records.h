@@ -40,6 +40,8 @@ struct RecordEvidence {
   // 1 + the greatest depth of a by-value member's record (an array's element
   // included), 1 without one.
   int64_t nesting;
+  // ADR-064: the FieldDecls that are bit-fields, unnamed ones included.
+  int64_t bitFields;
   // ADR-062: the members with a visible definition, in member order.
   std::vector<ReachingMember> targets;
 };

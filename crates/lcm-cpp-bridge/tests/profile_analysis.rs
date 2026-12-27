@@ -23,11 +23,11 @@ fn fixtures() -> PathBuf {
 /// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT, the
 /// ADR-030 contributions, COGNITIVE_COMPLEXITY, NESTING_DEPTH (ADR-041), the
 /// ADR-044 counts, CONTINUATION_COUNT (ADR-043), LOCAL_VARIABLE_COUNT
-/// (ADR-049) and EXIT_POINT_COUNT (ADR-061) are the contract of `crates/lcm-cli/tests/statement_count.rs`,
+/// (ADR-049), EXIT_POINT_COUNT (ADR-061) and BITWISE_EXPRESSION_COUNT
+/// (ADR-064) are the contract of `crates/lcm-cli/tests/statement_count.rs`,
 /// `cognitive_complexity.rs`, `e_nesting.rs`, `e_state.rs`,
-/// `continuation_count.rs`, `local_variable_count.rs` and `exit_point_count.rs`,
-/// so they are cleared
-/// here. The linkage of a definition (ADR-051) is that of `linkage.rs`.
+/// `continuation_count.rs`, `local_variable_count.rs`, `exit_point_count.rs`
+/// and `bit_metrics.rs`, so they are cleared here. The linkage of a definition (ADR-051) is that of `linkage.rs`.
 fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
     let mut effective = effective.clone();
     if let EffectiveMeasurement::Available {
@@ -40,6 +40,7 @@ fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
         continuation_count,
         local_variable_count,
         exit_point_count,
+        bitwise_expression_count,
         ..
     } = &mut effective
     {
@@ -52,6 +53,7 @@ fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
         *continuation_count = 0;
         *local_variable_count = 0;
         *exit_point_count = 0;
+        *bitwise_expression_count = 0;
     }
     effective
 }
@@ -93,6 +95,7 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
         continuation_count: 0,
         local_variable_count: 0,
         exit_point_count: 0,
+        bitwise_expression_count: 0,
     }
 }
 

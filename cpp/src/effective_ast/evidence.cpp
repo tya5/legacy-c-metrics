@@ -1,5 +1,6 @@
 #include "effective_ast/evidence.h"
 #include "effective_ast/cognitive.h"
+#include "effective_ast/declarations.h"
 #include "effective_ast/evaluation.h"
 #include "effective_ast/exits.h"
 #include "effective_ast/records.h"
@@ -129,11 +130,14 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
   const Points points(sm, conditions);
   AstEvidence result;
   for (auto *decl : ctx.getTranslationUnitDecl()->decls()) {
-    // ADR-059: the definitions of every declaration written in an analyzed
-    // file, nested ones and those in function bodies included.
+    // ADR-059, ADR-064: the definitions and the integer declarations of every
+    // declaration written in an analyzed file, nested ones and those in
+    // function bodies included.
     if (const auto written = sm.getExpansionLoc(decl->getLocation());
-        written.isValid() && analyzed(sm.getFileID(written)))
+        written.isValid() && analyzed(sm.getFileID(written))) {
       collectRecords(ctx, *decl, result.records);
+      collectIntegerDeclarations(ctx, *decl, result.integerDeclarations);
+    }
     if (const auto *var = llvm::dyn_cast<VarDecl>(decl)) {
       const auto at = sm.getExpansionLoc(var->getLocation());
       if (var->isImplicit() || at.isInvalid() || !analyzed(sm.getFileID(at)))
@@ -203,7 +207,8 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
          statements, continuations, exitPoints(ctx, *fn),
          cognitiveComplexity(*fn),
          evaluation.nesting, evaluation.mutations, evaluation.dereferences,
-         evaluation.globalAccesses, locals, evaluation.calls,
+         evaluation.globalAccesses, locals, evaluation.bitwise,
+         evaluation.calls,
          evaluation.indirectCalls, std::move(macros), evaluation.references});
   }
   return result;

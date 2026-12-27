@@ -202,9 +202,9 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 | ISR_COMPLEXITY | ISR複雑度 | EMB/E | points | — | — | P3 | ISRの展開後複雑度 |
 | VOLATILE_ACCESS_COUNT | volatile参照数 | EMB/E | count | — | — | P3 | volatile変数への読み書き数 |
 | REGISTER_ACCESS_COUNT | レジスタ操作数 | EMB/E | count | — | — | P3 | レジスタ型・MMIO参照数 |
-| BIT_FIELD_COUNT | ビットフィールド数 | EMB | count | — | — | P3 | ビットフィールド宣言数 |
-| BITWISE_EXPRESSION_COUNT | ビット演算式数 | EMB/E | count | — | — | P3 | ビット演算式数 |
-| FIXED_WIDTH_TYPE_RATIO | 固定幅型比率 | EMB | ratio | — | — | P3 | 固定幅型宣言数 / 整数型宣言数 |
+| BIT_FIELD_COUNT | ビットフィールド数 | E | count | record | true | P3 | その構成でClangが読んだstruct/unionの定義の、ビットフィールドのFieldDeclの数。名前のないビットフィールド（unsigned : 3; や : 0）も数える。匿名の入れ子の中のビットフィールドは入れ子のrecordに属する。構成ごと、Eだけ（ADR-064） |
+| BITWISE_EXPRESSION_COUNT | ビット演算式数 | E | count | function | true | P3 | 関数本体の、ビットAND・ビットOR・ビットXORと左シフト・右シフトの二項演算子、それらの複合代入、単項のビットNOT（~）の数（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除く。マクロ由来も数える）。論理演算子（論理AND・論理OR・論理NOT）とアドレス取得の&は数えない。構成ごと、Eだけ（ADR-064） |
+| FIXED_WIDTH_TYPE_RATIO | 固定幅型比率 | E | ratio | file | true | P3 | そのファイルに書かれた整数型の宣言（変数・関数の仮引数・struct/unionのmember。配列は要素型。_Bool・enum・ポインタは除き、charは含む）のうち、書かれた型のtypedefの連鎖にint8_t〜uint64_tの8つの名前のどれかがあるものの割合。整数型の宣言が0ならnot_applicable。構成ごと、Eだけ（ADR-064） |
 | HEAP_API_COUNT | heap API使用数 | EMB | count | — | — | P3 | malloc/free等の検出数 |
 | RECURSIVE_CALL_COUNT | 再帰呼び出し数 | EMB/I | count | — | — | P3 | 直接・間接再帰の検出数 |
 | BLOCKING_CALL_COUNT | ブロッキング呼び出し数 | EMB/I | count | — | — | P3 | プロファイル登録APIの使用数 |
@@ -255,7 +255,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
 | profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |
-| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存。`lcm report`は実装済みの`D_MACRO_SHARE`・`D_CONDITION_SHARE`・`PP_DIRECTIVE_DENSITY`・`PP_CONDITIONAL_RATIO`・`STATIC_FUNCTION_RATIO`・`M_SOURCE_EXPANSION_RATIO`・`MACRO_TRACE_COVERAGE`の値の`numerator`・`denominator`の和から`ratio`を出し、分母の和が0ならnull（ADR-040） |
+| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存。`lcm report`は実装済みの`D_MACRO_SHARE`・`D_CONDITION_SHARE`・`PP_DIRECTIVE_DENSITY`・`PP_CONDITIONAL_RATIO`・`STATIC_FUNCTION_RATIO`・`FIXED_WIDTH_TYPE_RATIO`・`M_SOURCE_EXPANSION_RATIO`・`MACRO_TRACE_COVERAGE`の値の`numerator`・`denominator`の和から`ratio`を出し、分母の和が0ならnull（ADR-040） |
 | graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, RECURSIVE_CALL_COUNT, TYPE_FAN_IN, TYPE_FAN_OUT, TYPE_CYCLE_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
 | distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
 | extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |

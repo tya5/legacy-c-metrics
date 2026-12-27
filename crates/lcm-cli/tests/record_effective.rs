@@ -232,7 +232,12 @@ fn headers_take_their_value_from_the_units_that_read_them() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|d| d["code"] == "translation_unit_dependent" && d["path"] == "shared.h")
+        .filter(|d| {
+            d["code"] == "translation_unit_dependent"
+                && d["path"] == "shared.h"
+                // The file's FIXED_WIDTH_TYPE_RATIO (ADR-064) has its own.
+                && d["message"].as_str().unwrap().contains("TYPE_MEMBER_COUNT")
+        })
         .collect();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0]["severity"], "warning");

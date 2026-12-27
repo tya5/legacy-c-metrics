@@ -126,7 +126,7 @@ struct Plan {
 /// The ratio metrics whose stored values keep their numerator and denominator
 /// (ADR-040). A ratio metric without them is not aggregated: the counts are not
 /// guessed from the ratio.
-const RATIO_WITH_COUNTS: [&str; 7] = [
+const RATIO_WITH_COUNTS: [&str; 8] = [
     "D_MACRO_SHARE",
     "D_CONDITION_SHARE",
     "PP_DIRECTIVE_DENSITY",
@@ -134,6 +134,7 @@ const RATIO_WITH_COUNTS: [&str; 7] = [
     "STATIC_FUNCTION_RATIO",
     "M_SOURCE_EXPANSION_RATIO",
     "MACRO_TRACE_COVERAGE",
+    "FIXED_WIDTH_TYPE_RATIO",
 ];
 
 /// ADR-055, ADR-060, ADR-062, ADR-063: file values a `--group-by file` row
@@ -164,12 +165,13 @@ const MACRO_ONLY: [&str; 11] = [
 ];
 
 /// The metrics whose values are only on struct/union definitions (ADR-054,
-/// ADR-059).
-const RECORD_ONLY: [&str; 4] = [
+/// ADR-059, ADR-064).
+const RECORD_ONLY: [&str; 5] = [
     "TYPE_MEMBER_COUNT",
     "TYPE_NESTING_DEPTH",
     "TYPE_POINTER_INDIRECTION_MAX",
     "TYPE_ARRAY_DIMENSION_MAX",
+    "BIT_FIELD_COUNT",
 ];
 
 /// The statistics of a distribution (ADR-021, ADR-040), in the order of the rows.

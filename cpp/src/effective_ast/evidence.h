@@ -2,6 +2,7 @@
 #define LCM_EFFECTIVE_AST_EVIDENCE_H
 
 #include "effective_ast/complexity.h"
+#include "effective_ast/declarations.h"
 #include "effective_ast/evaluation.h"
 #include "effective_ast/records.h"
 
@@ -78,6 +79,8 @@ struct FunctionEvidence {
   int64_t globalAccesses;
   // ADR-049 LOCAL_VARIABLE_COUNT.
   int64_t locals;
+  // ADR-064 BITWISE_EXPRESSION_COUNT.
+  int64_t bitwise;
   // ADR-046 (see FunctionEvaluation).
   std::vector<const clang::FunctionDecl *> calls;
   int64_t indirectCalls;
@@ -108,6 +111,9 @@ struct AstEvidence {
   // ADR-059: the struct/union definitions of the declarations written in an
   // analyzed file, in TU order.
   std::vector<RecordEvidence> records;
+  // ADR-064: the integer declarations written in an analyzed file, in TU
+  // order.
+  std::vector<IntegerDeclaration> integerDeclarations;
 };
 
 // ADR-051: the declaration that is the variable's definition in this

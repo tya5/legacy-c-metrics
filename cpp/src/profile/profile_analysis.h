@@ -50,6 +50,7 @@ struct EffectiveCounts {
   int64_t continuations;   // ADR-043 CONTINUATION_COUNT.
   int64_t locals;          // ADR-049 LOCAL_VARIABLE_COUNT.
   int64_t exitPoints;      // ADR-061 EXIT_POINT_COUNT.
+  int64_t bitwise;         // ADR-064 BITWISE_EXPRESSION_COUNT.
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.
@@ -264,6 +265,13 @@ struct MemberTarget {
   }
 };
 
+// ADR-064: the integer declarations written in a file, and those among them
+// whose written type has a fixed-width name in its typedef chain.
+struct TypeDeclarations {
+  int64_t integers;
+  int64_t fixedWidth;
+};
+
 // ADR-059: a struct/union definition Clang read in an analyzed file: where
 // its keyword is spelled, and the E shape of its members.
 struct RecordEffect {
@@ -272,11 +280,13 @@ struct RecordEffect {
   int64_t pointers;
   int64_t dimensions;
   int64_t nesting;
+  int64_t bitFields; // ADR-064.
   // ADR-062: its members whose type reaches a definition, both in analyzed
   // files, sorted.
   std::vector<MemberTarget> targets;
   auto key() const {
-    return std::tie(position, members, pointers, dimensions, nesting, targets);
+    return std::tie(position, members, pointers, dimensions, nesting, bitFields,
+                    targets);
   }
   bool operator<(const RecordEffect &other) const { return key() < other.key(); }
   bool operator==(const RecordEffect &other) const {
@@ -338,6 +348,8 @@ struct FileEffects {
   // ADR-059: the definitions Clang read whose keyword is spelled in the file,
   // sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<RecordEffect>> records;
+  // ADR-064. Absent when an error withheld E.
+  std::optional<TypeDeclarations> typeDeclarations;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

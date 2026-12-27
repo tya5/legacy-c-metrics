@@ -68,6 +68,7 @@ add_library(lcm_engine STATIC
   src/effective_ast/cognitive.cpp
   src/effective_ast/statements.cpp
   src/effective_ast/exits.cpp
+  src/effective_ast/declarations.cpp
   src/effective_ast/evaluation.cpp
   src/effective_ast/complexity.cpp
   ${LCM_SOURCE_INDEX_SOURCES}

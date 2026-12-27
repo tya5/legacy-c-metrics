@@ -1657,41 +1657,52 @@
       "id": "BIT_FIELD_COUNT",
       "name": "ビットフィールド数",
       "scopes": [
-        "EMB"
+        "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "ビットフィールド宣言数",
+      "definition": "その構成でClangが読んだstruct/unionの定義の、ビットフィールドのFieldDeclの数。名前のないビットフィールド（unsigned : 3; や : 0）も数える。匿名の入れ子の中のビットフィールドは入れ子のrecordに属する。構成ごと、Eだけ（ADR-064）",
       "formula_version": "BIT_FIELD_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "record"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "BITWISE_EXPRESSION_COUNT",
       "name": "ビット演算式数",
       "scopes": [
-        "EMB",
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "ビット演算式数",
+      "definition": "関数本体の、ビットAND・ビットOR・ビットXORと左シフト・右シフトの二項演算子、それらの複合代入、単項のビットNOT（~）の数（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除く。マクロ由来も数える）。論理演算子（論理AND・論理OR・論理NOT）とアドレス取得の&は数えない。構成ごと、Eだけ（ADR-064）",
       "formula_version": "BITWISE_EXPRESSION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "FIXED_WIDTH_TYPE_RATIO",
       "name": "固定幅型比率",
       "scopes": [
-        "EMB"
+        "E"
       ],
       "unit": "ratio",
       "phase": "P3",
-      "definition": "固定幅型宣言数 / 整数型宣言数",
+      "definition": "そのファイルに書かれた整数型の宣言（変数・関数の仮引数・struct/unionのmember。配列は要素型。_Bool・enum・ポインタは除き、charは含む）のうち、書かれた型のtypedefの連鎖にint8_t〜uint64_tの8つの名前のどれかがあるものの割合。整数型の宣言が0ならnot_applicable。構成ごと、Eだけ（ADR-064）",
       "formula_version": "FIXED_WIDTH_TYPE_RATIO/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "HEAP_API_COUNT",

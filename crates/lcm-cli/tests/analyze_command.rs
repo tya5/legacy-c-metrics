@@ -292,6 +292,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "LOCAL_VARIABLE_COUNT",
         // ADR-061: measured only in E.
         "EXIT_POINT_COUNT",
+        // ADR-064: measured only in E.
+        "BITWISE_EXPRESSION_COUNT",
         // ADR-046: from the profile's call graph.
         "FAN_OUT",
         "FAN_IN",
@@ -322,11 +324,18 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "MACRO_COUPLING",
         // ADR-062.
         "TYPE_CYCLE_COUNT",
+        // ADR-064.
+        "FIXED_WIDTH_TYPE_RATIO",
     ];
     // ADR-059: per struct/union definition and profile; the other record
     // values are in E too, beside their S values. ADR-062: the type graph's
     // record values, in I.
-    let record_effective = ["TYPE_NESTING_DEPTH", "TYPE_FAN_OUT", "TYPE_FAN_IN"];
+    let record_effective = [
+        "TYPE_NESTING_DEPTH",
+        "BIT_FIELD_COUNT",
+        "TYPE_FAN_OUT",
+        "TYPE_FAN_IN",
+    ];
     // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
     // with the two above.
     let macro_effective = [

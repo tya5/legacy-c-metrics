@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 40
+      "const": 41
     },
     "values": {
       "type": "array",
@@ -175,6 +175,11 @@
           "description": "`total = source + macro_body + builtin_or_generated + unresolved`;\n`conditional_active` is a separate count, not part of `total`.",
           "type": "object",
           "properties": {
+            "bitwise_expression_count": {
+              "description": "ADR-064 BITWISE_EXPRESSION_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
             "builtin_or_generated": {
               "type": "integer",
               "format": "int64"
@@ -277,7 +282,8 @@
             "global_accesses",
             "continuation_count",
             "local_variable_count",
-            "exit_point_count"
+            "exit_point_count",
+            "bitwise_expression_count"
           ]
         },
         {
@@ -793,6 +799,17 @@
           "items": {
             "$ref": "#/$defs/SymbolReference"
           }
+        },
+        "type_declarations": {
+          "description": "ADR-064: the integer declarations written in the file; `None` when an\nerror withheld E.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TypeDeclarations"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "undefined_macros": {
           "description": "ADR-027: the identifiers written in the file's `#if`/`#elif`\nexpressions that Clang evaluated as 0 (the `-Wundef` set); `None` when\nan error withheld E.",
@@ -1397,6 +1414,17 @@
             "$ref": "#/$defs/SymbolReference"
           }
         },
+        "type_declarations": {
+          "description": "ADR-064: the integer declarations written in the file; `None` when an\nerror withheld E.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TypeDeclarations"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "undefined_macros": {
           "description": "ADR-027: the identifiers written in the file's `#if`/`#elif`\nexpressions that Clang evaluated as 0 (the `-Wundef` set); `None` when\nan error withheld E.",
           "type": [
@@ -1509,6 +1537,11 @@
           "type": "integer",
           "format": "int64"
         },
+        "bit_field_count": {
+          "description": "ADR-064: the bit-field `FieldDecl`s, unnamed ones included.",
+          "type": "integer",
+          "format": "int64"
+        },
         "member_count": {
           "type": "integer",
           "format": "int64"
@@ -1542,6 +1575,7 @@
       "additionalProperties": false,
       "required": [
         "array_dimension_max",
+        "bit_field_count",
         "member_count",
         "nesting_depth",
         "pointer_indirection_max",
@@ -1696,6 +1730,25 @@
         "call",
         "address",
         "data"
+      ]
+    },
+    "TypeDeclarations": {
+      "description": "ADR-064: the declarations of an integer type written in a file (variables,\nparameters of function declarations, members; an array by its element type,\nno `_Bool`, enum or pointer), and how many of them have a fixed-width name\n(`int8_t` to `uint64_t`) in the typedef chain of the written type.",
+      "type": "object",
+      "properties": {
+        "fixed_width": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "integers": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fixed_width",
+        "integers"
       ]
     },
     "UnavailableReason": {

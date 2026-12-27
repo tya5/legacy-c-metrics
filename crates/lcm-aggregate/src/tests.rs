@@ -440,7 +440,8 @@ fn every_implemented_ratio_metric_keeps_its_counts() {
             "M_SOURCE_EXPANSION_RATIO",
             "MACRO_TRACE_COVERAGE",
             "PP_CONDITIONAL_RATIO",
-            "STATIC_FUNCTION_RATIO"
+            "STATIC_FUNCTION_RATIO",
+            "FIXED_WIDTH_TYPE_RATIO"
         ]
     );
 }

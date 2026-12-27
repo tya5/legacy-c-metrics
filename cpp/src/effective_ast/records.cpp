@@ -84,10 +84,13 @@ public:
         0,
         0,
         nesting(record),
+        0,
         {}};
     for (const auto *field : record->fields()) {
       if (!field->isUnnamedBitfield())
         ++shape.members;
+      if (field->isBitField())
+        ++shape.bitFields;
       shape.pointers = std::max(shape.pointers, pointerLevels(field->getType()));
       shape.dimensions =
           std::max(shape.dimensions, arrayLevels(field->getType()));

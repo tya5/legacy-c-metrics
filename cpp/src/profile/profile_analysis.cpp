@@ -703,7 +703,8 @@ EffectiveValue effectiveValue(const FunctionEvidence &fn) {
                                fn.globalAccesses,
                                fn.continuations,
                                fn.locals,
-                               fn.exitPoints};
+                               fn.exitPoints,
+                               fn.bitwise};
   // ADR-002: E_TOTAL = E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED +
   // E_UNRESOLVED; E_CONDITIONAL_ACTIVE_COUNT is never added.
   if (counts.total != counts.source + counts.macroBody +
@@ -1110,10 +1111,35 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     }
     records.insert({position(file.bytes(), sm.getFileOffset(record.keyword)),
                     record.members, record.pointers, record.dimensions,
-                    record.nesting,
+                    record.nesting, record.bitFields,
                     std::vector<MemberTarget>(targets.begin(), targets.end())});
   }
   result.records.emplace(records.begin(), records.end());
+  // ADR-064: the integer declarations written in this file. One written
+  // where the unit read the file several times counts once per distinct
+  // (position, fixed width) entry, as often as the reading with the most
+  // such declarations has them (declarations from one macro expansion share
+  // a position).
+  using Declared = std::pair<Position, bool>;
+  std::map<FileID, std::map<Declared, int64_t>> perInclusion;
+  for (const auto &declaration : evidence.integerDeclarations) {
+    const auto id = sm.getFileID(declaration.at);
+    if (llvm::is_contained(inclusions, id))
+      ++perInclusion[id][{position(file.bytes(),
+                                   sm.getFileOffset(declaration.at)),
+                          declaration.fixedWidth}];
+  }
+  std::map<Declared, int64_t> declared;
+  for (const auto &[id, entries] : perInclusion)
+    for (const auto &[entry, count] : entries)
+      declared[entry] = std::max(declared[entry], count);
+  TypeDeclarations types{0, 0};
+  for (const auto &[entry, count] : declared) {
+    types.integers += count;
+    if (entry.second)
+      types.fixedWidth += count;
+  }
+  result.typeDeclarations = types;
   return result;
 }
 

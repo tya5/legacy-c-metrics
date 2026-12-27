@@ -1728,6 +1728,15 @@ fn project_source_with(
             Some(run.id),
             record_runs[run_index].count(),
         )?);
+        // ADR-064: the same file and profile, available where FUNCTION_COUNT is.
+        values.push(build_metric(
+            "FIXED_WIDTH_TYPE_RATIO",
+            Scope::E,
+            EntityKind::File,
+            &file_entity,
+            Some(run.id),
+            fixed_width_ratio(run, &counted, &relative, units, &mut dependent_diagnostics)?,
+        )?);
         // ADR-051: the same file, profile and set of functions.
         let (public_api, static_ratio) = linkage_readings(
             run,
@@ -2009,6 +2018,7 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             continuation_count,
             local_variable_count,
             exit_point_count,
+            bitwise_expression_count,
         } => {
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
@@ -2025,7 +2035,8 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                  GLOBAL_ACCESS_COUNT {global_accesses}, \
                  CONTINUATION_COUNT {continuation_count}, \
                  LOCAL_VARIABLE_COUNT {local_variable_count}, \
-                 EXIT_POINT_COUNT {exit_point_count}"
+                 EXIT_POINT_COUNT {exit_point_count}, \
+                 BITWISE_EXPRESSION_COUNT {bitwise_expression_count}"
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -2164,6 +2175,7 @@ fn effective_values(
             continuation_count,
             local_variable_count,
             exit_point_count,
+            bitwise_expression_count,
         }) => (
             Some((
                 [
@@ -2182,6 +2194,7 @@ fn effective_values(
                     *continuation_count,
                     *local_variable_count,
                     *exit_point_count,
+                    *bitwise_expression_count,
                 ],
                 *macro_trace_coverage,
             )),
@@ -2216,6 +2229,8 @@ fn effective_values(
         // ADR-061: the returns, the calls that do not return and the fall off
         // the end of the body.
         "EXIT_POINT_COUNT",
+        // ADR-064: the bitwise operators of the function's expanded AST.
+        "BITWISE_EXPRESSION_COUNT",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {
@@ -2752,12 +2767,13 @@ struct RecordRun {
 
 impl RecordRun {
     /// The four E values of definition `index`, by metric.
-    fn shape_readings(&self, index: usize) -> [(&'static str, Reading); 4] {
+    fn shape_readings(&self, index: usize) -> [(&'static str, Reading); 5] {
         let metrics = [
             "TYPE_MEMBER_COUNT",
             "TYPE_POINTER_INDIRECTION_MAX",
             "TYPE_ARRAY_DIMENSION_MAX",
             "TYPE_NESTING_DEPTH",
+            "BIT_FIELD_COUNT",
         ];
         let reading = |at: usize| -> Reading {
             if let Some((availability, reason)) = self.whole {
@@ -2770,6 +2786,7 @@ impl RecordRun {
                         shape.pointers,
                         shape.dimensions,
                         shape.nesting,
+                        shape.bit_fields,
                     ][at],
                 )),
                 RecordReading::NotApplicable => Reading::unavailable(
@@ -2895,8 +2912,8 @@ fn record_run(
 fn record_text(shape: &RecordShape) -> String {
     format!(
         "TYPE_MEMBER_COUNT {}, TYPE_POINTER_INDIRECTION_MAX {}, TYPE_ARRAY_DIMENSION_MAX {}, \
-         TYPE_NESTING_DEPTH {}",
-        shape.members, shape.pointers, shape.dimensions, shape.nesting
+         TYPE_NESTING_DEPTH {}, BIT_FIELD_COUNT {}",
+        shape.members, shape.pointers, shape.dimensions, shape.nesting, shape.bit_fields
     )
 }
 
@@ -3130,6 +3147,56 @@ fn variables_text(variables: &[VariableDefinition]) -> String {
         names.len(),
         names.join(", ")
     )
+}
+
+/// ADR-064 `FIXED_WIDTH_TYPE_RATIO` of the file in one profile: available where
+/// `FUNCTION_COUNT` in E is (`counted`), not applicable without an integer
+/// declaration, unknown (`translation_unit_dependent`) where the units that
+/// read a header count differently (ADR-024).
+fn fixed_width_ratio(
+    run: &ProfileRun,
+    counted: &Counted,
+    relative: &str,
+    units: &[String],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Reading, AnalyzeError> {
+    if let Counted::Unavailable(availability, reason) = counted {
+        return Ok(Reading::unavailable(*availability, *reason));
+    }
+    let withheld = || {
+        AnalyzeError::Analysis(format!(
+            "{relative}: the engine gave no type declarations of a complete analysis"
+        ))
+    };
+    let types = match &run.built {
+        Built::Missing => return Err(withheld()),
+        Built::Unit { profile, .. } => profile.type_declarations.ok_or_else(withheld)?,
+        Built::Header(header) => match header.type_declarations.verdict(header.withheld) {
+            Verdict::Agreed(types) => *types,
+            Verdict::Unavailable(_) | Verdict::NotApplicable => return Err(withheld()),
+            Verdict::Dependent(values) => {
+                diagnostics.push(dependent(
+                    Dependent {
+                        path: relative,
+                        units,
+                        profile_id: run.id,
+                        source_range: None,
+                    },
+                    values,
+                    |types| {
+                        format!(
+                            "{} integer declarations, {} of fixed width",
+                            types.integers, types.fixed_width
+                        )
+                    },
+                ));
+                return Ok(Reading::unknown(
+                    UnavailableReason::TranslationUnitDependent,
+                ));
+            }
+        },
+    };
+    Ok(source_metrics::ratio(types.fixed_width, types.integers))
 }
 
 /// ADR-051 `PUBLIC_API_COUNT` and `STATIC_FUNCTION_RATIO` of the file in one

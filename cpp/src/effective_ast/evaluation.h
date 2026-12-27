@@ -61,6 +61,9 @@ struct FunctionEvaluation {
   int64_t mutations = 0;
   int64_t dereferences = 0;
   int64_t globalAccesses = 0;
+  // ADR-064 BITWISE_EXPRESSION_COUNT: binary `&` `|` `^` `<<` `>>`, their
+  // compound assignments and unary `~`.
+  int64_t bitwise = 0;
   // ADR-046: the callee of each evaluated call that names a function (`f(x)`,
   // `(*f)(x)`), in walk order, Clang's `__builtin_` functions left out; and
   // the calls whose callee is no function declaration (through a pointer).

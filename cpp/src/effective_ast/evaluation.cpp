@@ -18,6 +18,27 @@ namespace lcm {
 namespace {
 
 using namespace clang;
+
+// ADR-064: `&` `|` `^` `<<` `>>` and their compound assignments. Not `&&`,
+// `||`, and not the unary operators.
+bool bitwiseOperator(BinaryOperatorKind kind) {
+  switch (kind) {
+  case BO_And:
+  case BO_Or:
+  case BO_Xor:
+  case BO_Shl:
+  case BO_Shr:
+  case BO_AndAssign:
+  case BO_OrAssign:
+  case BO_XorAssign:
+  case BO_ShlAssign:
+  case BO_ShrAssign:
+    return true;
+  default:
+    return false;
+  }
+}
+
 using Worklist = llvm::SmallVector<const Stmt *, 32>;
 
 void collectPoint(const Stmt &stmt, std::vector<EvaluatedPoint> &points) {
@@ -221,9 +242,13 @@ private:
     if (const auto *op = llvm::dyn_cast<BinaryOperator>(&stmt)) {
       if (op->isAssignmentOp())
         ++result.mutations;
+      if (bitwiseOperator(op->getOpcode()))
+        ++result.bitwise;
     } else if (const auto *op = llvm::dyn_cast<UnaryOperator>(&stmt)) {
       if (op->isIncrementDecrementOp())
         ++result.mutations;
+      else if (op->getOpcode() == UO_Not)
+        ++result.bitwise;
       // Through a function pointer `(*fp)(x)` is the call `fp(x)`.
       else if (op->getOpcode() == UO_Deref && !op->getType()->isFunctionType())
         ++result.dereferences;

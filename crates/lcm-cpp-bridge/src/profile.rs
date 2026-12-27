@@ -75,6 +75,9 @@ pub struct ProfileResult {
     /// spelled in the file, sorted and distinct; `None` when an error withheld
     /// E.
     pub records: Option<Vec<RecordEffect>>,
+    /// ADR-064: the integer declarations written in the file; `None` when an
+    /// error withheld E.
+    pub type_declarations: Option<TypeDeclarations>,
     /// ADR-056: what the result depends on besides the compile command.
     pub read_record: ReadRecord,
 }
@@ -189,6 +192,9 @@ pub struct HeaderEffects {
     /// spelled in the file, sorted and distinct; `None` when an error withheld
     /// E.
     pub records: Option<Vec<RecordEffect>>,
+    /// ADR-064: the integer declarations written in the file; `None` when an
+    /// error withheld E.
+    pub type_declarations: Option<TypeDeclarations>,
 }
 
 /// ADR-059: the E shape of a struct/union definition: where its keyword is
@@ -197,6 +203,8 @@ pub struct HeaderEffects {
 #[serde(deny_unknown_fields)]
 pub struct RecordEffect {
     pub array_dimension_max: i64,
+    /// ADR-064: the bit-field `FieldDecl`s, unnamed ones included.
+    pub bit_field_count: i64,
     pub member_count: i64,
     pub nesting_depth: i64,
     pub pointer_indirection_max: i64,
@@ -217,6 +225,17 @@ pub struct RecordEffect {
 pub struct MemberTarget {
     pub member: [u32; 3],
     pub target: [u32; 3],
+}
+
+/// ADR-064: the declarations of an integer type written in a file (variables,
+/// parameters of function declarations, members; an array by its element type,
+/// no `_Bool`, enum or pointer), and how many of them have a fixed-width name
+/// (`int8_t` to `uint64_t`) in the typedef chain of the written type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TypeDeclarations {
+    pub fixed_width: i64,
+    pub integers: i64,
 }
 
 /// ADR-055: one distinct reference of the code written in a file (its
@@ -478,6 +497,8 @@ pub enum EffectiveMeasurement {
         local_variable_count: i64,
         /// ADR-061 EXIT_POINT_COUNT.
         exit_point_count: i64,
+        /// ADR-064 BITWISE_EXPRESSION_COUNT.
+        bitwise_expression_count: i64,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,

@@ -796,6 +796,7 @@ fn macro_generated_functions_are_effective_only_records() {
             "CONTINUATION_COUNT",
             "LOCAL_VARIABLE_COUNT",
             "EXIT_POINT_COUNT",
+            "BITWISE_EXPRESSION_COUNT",
             "D_MACRO_SHARE",
             "D_CONDITION_SHARE",
             "MACRO_TRACE_COVERAGE",

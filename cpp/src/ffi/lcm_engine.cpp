@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 40;
+constexpr int64_t kResultVersion = 41;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -219,6 +219,7 @@ void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
       return;
     }
     const auto &counts = std::get<lcm::EffectiveCounts>(value);
+    j.attribute("bitwise_expression_count", counts.bitwise);
     j.attribute("builtin_or_generated", counts.builtinOrGenerated);
     j.attribute("cognitive_complexity", counts.cognitive);
     j.attribute("conditional_active", counts.conditionalActive);
@@ -423,6 +424,7 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
       for (const auto &record : *records)
         j.object([&] {
           j.attribute("array_dimension_max", record.dimensions);
+          j.attribute("bit_field_count", record.bitFields);
           j.attribute("member_count", record.members);
           j.attribute("nesting_depth", record.nesting);
           j.attribute("pointer_indirection_max", record.pointers);
@@ -475,6 +477,16 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
                                  ? "address"
                                  : "data");
         });
+    });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
+  // ADR-064.
+  j.attributeBegin("type_declarations");
+  if (const auto &types = effects.typeDeclarations)
+    j.object([&] {
+      j.attribute("fixed_width", types->fixedWidth);
+      j.attribute("integers", types->integers);
     });
   else
     j.value(nullptr);
