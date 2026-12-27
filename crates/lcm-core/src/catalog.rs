@@ -98,6 +98,19 @@ pub struct MetricSpec {
     pub build_profile_required: Option<bool>,
 }
 
+impl MetricSpec {
+    /// スナップショットがこの指標の値を持つか。実装済みで`entity_kinds`が空でない指標。
+    /// 空の指標（`CIRCULAR_DEPENDENCY_COUNT`、ADR-057）の値は`lcm report`が保存済みの表から
+    /// モジュールのグループに付けて出し、スナップショットには入らない。
+    pub fn has_snapshot_values(&self) -> bool {
+        self.catalog_status == CatalogStatus::Implemented
+            && self
+                .entity_kinds
+                .as_ref()
+                .is_some_and(|kinds| !kinds.is_empty())
+    }
+}
+
 /// `lcm catalog` の出力、およびデータファイルと同形のカタログ全体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

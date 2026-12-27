@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use lcm_core::{
     AggregationClass, AnalysisStatus, Availability, CatalogStatus, EntityKind, FileSnapshot,
-    FunctionOrigin, FunctionSnapshot, GroupLevel, MetricValue, ProfileSnapshot, ReportRow, Scope,
-    Snapshot, SourceRange, ToolInfo, UnavailableReason, catalog,
+    FunctionOrigin, FunctionSnapshot, GroupLevel, IncludeRecord, IncludeTargetKind, MetricValue,
+    ProfileSnapshot, ReportRow, Scope, Snapshot, SourceRange, ToolInfo, UnavailableReason, catalog,
 };
 
 use super::{Aggregator, Error, Request, Stat};
@@ -496,6 +496,90 @@ fn a_module_collects_the_values_of_its_files_and_unassigned_files_are_in_no_grou
         [
             (Some("boot"), None, Some(2), Some(2), Some(1)),
             (Some("hal"), None, Some(14), Some(9), Some(3)),
+        ]
+    );
+}
+
+/// A file of the profiles a and b whose `FUNCTION_COUNT` in E is known, with the
+/// `#include` edges `(profile, target)`.
+fn including(path: &str, includes: &[(&str, &str)]) -> FileSnapshot {
+    let mut file = snapshot_file(path);
+    for profile in ["a", "b"] {
+        let mut count = value("FUNCTION_COUNT", Scope::E, EntityKind::File, path, 1);
+        count.build_profile_id = Some(profile.into());
+        file.values.push(count);
+    }
+    file.includes = includes
+        .iter()
+        .map(|(profile, target)| IncludeRecord {
+            build_profile_id: (*profile).into(),
+            position: [1, 1],
+            target: (*target).into(),
+            target_kind: IncludeTargetKind::File,
+        })
+        .collect();
+    file
+}
+
+/// ADR-057 with `--worst-profile`: each module's worst profile is its own greatest value, never
+/// another module's. Profile a has the cycle m, n (1 each) and profile b the cycle k, l, o (2 each).
+#[test]
+fn the_worst_profile_of_a_module_is_its_own() {
+    let mut snapshot = snapshot([known(1), known(1)]);
+    snapshot.files = vec![
+        including("m/f.c", &[("a", "n/g.c")]),
+        including("n/g.c", &[("a", "m/f.c")]),
+        including("k/h.c", &[("b", "l/i.c")]),
+        including("l/i.c", &[("b", "o/j.c")]),
+        including("o/j.c", &[("b", "k/h.c")]),
+    ];
+    let modules: BTreeMap<String, String> = [
+        ("m/f.c", "m"),
+        ("n/g.c", "n"),
+        ("k/h.c", "k"),
+        ("l/i.c", "l"),
+        ("o/j.c", "o"),
+    ]
+    .into_iter()
+    .map(|(path, module)| (path.to_owned(), module.to_owned()))
+    .collect();
+    let rows = aggregate(
+        &snapshot,
+        &Request {
+            level: GroupLevel::Module,
+            metrics: vec!["CIRCULAR_DEPENDENCY_COUNT".into()],
+            stats: Vec::new(),
+            worst_profile: true,
+            modules: Some(Arc::new(modules)),
+        },
+    )
+    .unwrap();
+    let short: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let worst = &row.worst_profile.as_ref().unwrap()[0];
+            (
+                row.group.module.as_deref().unwrap(),
+                row.group.build_profile_id.as_deref().unwrap(),
+                stat(row, "sum").unwrap(),
+                worst.value.as_ref().and_then(|n| n.as_i64()).unwrap(),
+                worst.build_profile_id.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        short,
+        [
+            ("k", "a", 0, 2, "b"),
+            ("k", "b", 2, 2, "b"),
+            ("l", "a", 0, 2, "b"),
+            ("l", "b", 2, 2, "b"),
+            ("m", "a", 1, 1, "a"),
+            ("m", "b", 0, 1, "a"),
+            ("n", "a", 1, 1, "a"),
+            ("n", "b", 0, 1, "a"),
+            ("o", "a", 0, 2, "b"),
+            ("o", "b", 2, 2, "b"),
         ]
     );
 }

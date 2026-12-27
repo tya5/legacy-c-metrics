@@ -14,8 +14,8 @@ pub use catalog::{
 pub use compare::{Compare, CompareRow, DeltaType, Incompatibility, IncompatibilityKind};
 pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
 pub use report::{
-    Evidence, Group, GroupFunction, GroupLevel, GroupMacro, GroupRecord, Report, ReportRow,
-    WorstProfile,
+    DependencyKind, Evidence, Group, GroupFunction, GroupLevel, GroupMacro, GroupRecord,
+    ModuleEdge, Report, ReportRow, WorstProfile,
 };
 pub use snapshot::{
     AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,

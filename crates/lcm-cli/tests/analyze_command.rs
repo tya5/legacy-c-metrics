@@ -268,7 +268,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     let implemented: BTreeSet<String> = lcm_core::catalog()
         .metrics
         .iter()
-        .filter(|metric| metric.catalog_status == lcm_core::CatalogStatus::Implemented)
+        .filter(|metric| metric.has_snapshot_values())
         .map(|metric| metric.id.clone())
         .collect();
     let effective = [

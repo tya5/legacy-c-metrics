@@ -44,7 +44,7 @@ D_COMPLEXITYは`LCM-BC-v1`、P_COMPLEXITYは`LCM-PC-v1`、COGNITIVE_COMPLEXITY�
 MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric ID>/v1`とする。定義を変更したら版を上げる。
 不確実性・未解決数は定義ではなく値レコードに持つ。
 
-`entity_kinds`は、そのmetricが値を持つentityの種類（`file`、`function`、`macro`をこの順に）。§3-§9の表では「entity」列に`/`でつなぐ。`implemented`のmetricだけが持ち、`planned`のmetricは決まっていないので`—`とする（JSONでは持たない）。スナップショットの値の`entity_kind`は、そのmetricの`entity_kinds`に含まれるものだけである（テストで確かめる）。
+`entity_kinds`は、そのmetricが値を持つentityの種類（`file`、`function`、`macro`をこの順に）。§3-§9の表では「entity」列に`/`でつなぐ。`implemented`のmetricだけが持ち、`planned`のmetricは決まっていないので`—`とする（JSONでは持たない）。値がentityではなくモジュールのグループに付く`CIRCULAR_DEPENDENCY_COUNT`（ADR-057）は、スナップショットに値を持たないので空の配列（JSONは`[]`）で、表では`なし`と書く。スナップショットの値の`entity_kind`は、そのmetricの`entity_kinds`に含まれるものだけである（テストで確かめる）。
 `catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
 解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
 `S_COMPLEXITY`（`LCM-BC-v1`）は範囲を確定した各関数に1件出力する。E/D（E_COMPLEXITY、起源内訳、E_CONDITIONAL_ACTIVE_COUNT、D_COMPLEXITY）は`--compile-commands`で与えたビルド構成ごとに、`build_profile_id`つきで関数単位に出力する（ADR-016）。
@@ -174,7 +174,7 @@ P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関�
 | CONTROL_COUPLING | 制御結合数 | I | count | file | true | P2 | 構成ごとに、ファイルに書かれたコードのaddressの参照（関数を直接呼び出し以外で使う）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055） |
 | MACRO_COUPLING | マクロ結合数 | I | count | file | true | P2 | 構成ごとに、このファイルに書かれた位置（呼び出しの名前トークンの位置。#if/#elifの式の中を含む）で展開されたマクロのうち、定義が別の解析したファイルにあるものの、定義のファイルの異なる数（-D・組み込み・--rootの外のマクロは数えない）（ADR-060） |
 | CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | file | true | P2 | 構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0 |
-| CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | — | — | P2 | モジュール依存で検出した循環数 |
+| CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | なし | true | P2 | 構成ごとのモジュールの依存グラフ（モジュールのファイルが、`#include`・関数の呼び出し・関数のaddress参照・変数のdata参照で別のモジュールのファイルを指す辺）で、そのモジュールと同じ強連結成分にあるほかのモジュールの数（循環がなければ0）。値はファイルではなくモジュールのグループに付き、`lcm report --group-by module`だけが出す（ADR-057） |
 | PUBLIC_API_COUNT | 公開API数 | I | count | file | true | P2 | ファイルに書かれた定義のうち、構成でClangが外部リンケージとする関数の定義（FUNCTION_COUNTのEで数える関数）と、ファイルスコープの変数の定義の数。extern だけの宣言は数えない。仮定義はその翻訳単位の定義として1つ。マクロで隠れるリンケージ（#define PRIVATE static）は展開後の判定で見る。ヘッダーの定義は翻訳単位をまたいでADR-024のまとめ方で1つ（ADR-051） |
 | STATIC_FUNCTION_RATIO | static関数比率 | I | ratio | file | true | P2 | ファイルの関数の定義のうち、構成でClangが内部リンケージとするもの（static。static inlineを含む）の数 / 関数の定義の数（FUNCTION_COUNTのEで数えるものと同じ集合）。関数の定義が0ならnot_applicable（ADR-051） |
 

@@ -1,0 +1,51 @@
+[[modules]]
+id = "inc_a"
+paths = ["inc_a/**"]
+
+[[modules]]
+id = "inc_b"
+paths = ["inc_b/**"]
+
+[[modules]]
+id = "call_a"
+paths = ["call_a/**"]
+
+[[modules]]
+id = "call_b"
+paths = ["call_b/**"]
+
+[[modules]]
+id = "x"
+paths = ["x/**"]
+
+[[modules]]
+id = "y"
+paths = ["y/**"]
+
+[[modules]]
+id = "z"
+paths = ["z/**"]
+
+[[modules]]
+id = "top"
+paths = ["top/**"]
+
+[[modules]]
+id = "leaf"
+paths = ["leaf/**"]
+
+[[modules]]
+id = "lone"
+paths = ["lone/**"]
+
+[[modules]]
+id = "p"
+paths = ["p/**"]
+
+[[modules]]
+id = "q"
+paths = ["q/**"]
+
+[[modules]]
+id = "bad"
+paths = ["bad/**"]

@@ -536,7 +536,7 @@ fn unsupported_and_invalid_requests_are_error_envelopes() {
     analyze(&root, &db, &["a.c"]);
     let db = db.to_str().unwrap();
     // (args after `report --db`, error code, details)
-    let cases: [(&[&str], &str, Value); 11] = [
+    let cases: [(&[&str], &str, Value); 14] = [
         (
             &["--group-by", "module", "--metric", "S_COMPLEXITY"],
             "invalid_report_option",
@@ -578,6 +578,37 @@ fn unsupported_and_invalid_requests_are_error_envelopes() {
             ],
             "invalid_report_option",
             json!({"option": "stats", "value": "ratio"}),
+        ),
+        // ADR-057: the graph is of modules; no other group has it.
+        (
+            &[
+                "--group-by",
+                "directory",
+                "--metric",
+                "CIRCULAR_DEPENDENCY_COUNT",
+            ],
+            "unsupported_aggregation",
+            json!({"option": "metric", "value": "CIRCULAR_DEPENDENCY_COUNT"}),
+        ),
+        (
+            &[
+                "--group-by",
+                "file",
+                "--metric",
+                "CIRCULAR_DEPENDENCY_COUNT",
+            ],
+            "unsupported_aggregation",
+            json!({"option": "metric", "value": "CIRCULAR_DEPENDENCY_COUNT"}),
+        ),
+        (
+            &[
+                "--group-by",
+                "record",
+                "--metric",
+                "CIRCULAR_DEPENDENCY_COUNT",
+            ],
+            "unsupported_aggregation",
+            json!({"option": "metric", "value": "CIRCULAR_DEPENDENCY_COUNT"}),
         ),
         // A ratio that is not implemented has no counts to recompute from.
         (
@@ -667,11 +698,13 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     let out = report_csv(&db, &args);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
-    // 23 fields per row, in the order of the header.
-    let line = |fields: [&str; 23]| fields.join(",");
+    // 25 fields per row, in the order of the header.
+    let line = |fields: [&str; 25]| fields.join(",");
     let directory = |path: &str, count: &str, max: &str, sum: &str| {
         line([
             "available",
+            "",
+            "",
             "",
             "0",
             count,
@@ -697,8 +730,8 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         ])
     };
     let expected = [
-        "availability,evidence_denominator_sum,evidence_excluded_count,\
-         evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
+        "availability,evidence_cycle_modules,evidence_denominator_sum,evidence_edges,\
+         evidence_excluded_count,evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
          evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
          group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
          group_record_id,group_record_name,group_scope,metric_id,stats_entity_count,stats_max,stats_sum,unavailable_reason"
@@ -754,7 +787,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         .stdout,
     );
     assert_eq!(
-        functions.header[19..],
+        functions.header[21..],
         ["stats_entity_count", "stats_min", "unavailable_reason"]
     );
     assert_eq!(functions.rows.len(), 4);
@@ -817,7 +850,7 @@ fn csv_worst_profile_has_four_columns_per_requested_statistic() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let table = csv_table::parse(&out.stdout);
     assert_eq!(
-        table.header[22..],
+        table.header[24..],
         [
             "unavailable_reason",
             "worst_profile_max_value",
@@ -1145,17 +1178,19 @@ fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
         "lcm: warning: 2 files belong to no module and are in no group; the first is \
          src/misc/util.c\n"
     );
-    let header = "availability,evidence_denominator_sum,evidence_excluded_count,\
-        evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
+    let header = "availability,evidence_cycle_modules,evidence_denominator_sum,evidence_edges,\
+        evidence_excluded_count,evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
         evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
         group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
         group_record_id,group_record_name,group_scope,metric_id,stats_entity_count,stats_median,stats_sum,unavailable_reason";
-    // 23 fields per row, in the order of the header.
-    let line = |fields: [&str; 23]| fields.join(",");
+    // 25 fields per row, in the order of the header.
+    let line = |fields: [&str; 25]| fields.join(",");
     let expected = [
         header.to_owned(),
         line([
             "available",
+            "",
+            "",
             "",
             "0",
             "1",
@@ -1181,6 +1216,8 @@ fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
         ]),
         line([
             "available",
+            "",
+            "",
             "",
             "0",
             "3",

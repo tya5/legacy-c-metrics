@@ -107,6 +107,37 @@ pub struct Evidence {
     /// 比率の指標で、対象集合の分母の和。ほかの指標では出さない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub denominator_sum: Option<i64>,
+    /// モジュールの循環の指標（ADR-057）で、値が確定した行に付く。同じ強連結成分のモジュールのID
+    /// （このモジュールを含む）を昇順に並べたもの。循環がなければ空。ほかの指標では出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_modules: Option<Vec<String>>,
+    /// モジュールの循環の指標で、値が確定した行に付く。このモジュールから出る辺を行き先のモジュールID
+    /// の昇順に並べたもの。ほかの指標では出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edges: Option<Vec<ModuleEdge>>,
+}
+
+/// ADR-057: モジュールから別のモジュールへの辺。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ModuleEdge {
+    /// 行き先のモジュールID。
+    pub module: String,
+    /// 辺を引いた依存の種類。この順に並べ、重複しない。
+    pub kinds: Vec<DependencyKind>,
+}
+
+/// ADR-057: モジュールの辺を引く依存の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyKind {
+    /// ファイルの`#include`（ADR-035）。
+    Include,
+    /// 関数の呼び出し（ADR-046）。
+    Call,
+    /// 関数を直接呼び出し以外で使う参照（ADR-055）。
+    Address,
+    /// 変数の参照（ADR-055）。
+    Data,
 }
 
 /// 統計ごとに、構成をまたいで値が最大のビルド構成（ADR-021）。

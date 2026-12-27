@@ -35,10 +35,45 @@
         "not_applicable"
       ]
     },
+    "DependencyKind": {
+      "description": "ADR-057: モジュールの辺を引く依存の種類。",
+      "oneOf": [
+        {
+          "description": "ファイルの`#include`（ADR-035）。",
+          "type": "string",
+          "const": "include"
+        },
+        {
+          "description": "関数の呼び出し（ADR-046）。",
+          "type": "string",
+          "const": "call"
+        },
+        {
+          "description": "関数を直接呼び出し以外で使う参照（ADR-055）。",
+          "type": "string",
+          "const": "address"
+        },
+        {
+          "description": "変数の参照（ADR-055）。",
+          "type": "string",
+          "const": "data"
+        }
+      ]
+    },
     "Evidence": {
       "description": "対象集合の内訳。対象集合は、`not_applicable`の値と、profileのデータベースに\nエントリのないファイルの`missing_build_profile`を除いたもの（ADR-021）。",
       "type": "object",
       "properties": {
+        "cycle_modules": {
+          "description": "モジュールの循環の指標（ADR-057）で、値が確定した行に付く。同じ強連結成分のモジュールのID\n（このモジュールを含む）を昇順に並べたもの。循環がなければ空。ほかの指標では出さない。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "denominator_sum": {
           "description": "比率の指標で、対象集合の分母の和。ほかの指標では出さない。",
           "type": [
@@ -46,6 +81,16 @@
             "null"
           ],
           "format": "int64"
+        },
+        "edges": {
+          "description": "モジュールの循環の指標で、値が確定した行に付く。このモジュールから出る辺を行き先のモジュールID\nの昇順に並べたもの。ほかの指標では出さない。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ModuleEdge"
+          }
         },
         "excluded_count": {
           "description": "対象集合から外した値の件数。",
@@ -235,6 +280,27 @@
         "name"
       ]
     },
+    "ModuleEdge": {
+      "description": "ADR-057: モジュールから別のモジュールへの辺。",
+      "type": "object",
+      "properties": {
+        "kinds": {
+          "description": "辺を引いた依存の種類。この順に並べ、重複しない。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencyKind"
+          }
+        },
+        "module": {
+          "description": "行き先のモジュールID。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module",
+        "kinds"
+      ]
+    },
     "ReportRow": {
       "description": "1つのグループ・metric・scope・ビルド構成の集計値。",
       "type": "object",
@@ -327,7 +393,8 @@
         "not_applicable",
         "translation_unit_dependent",
         "ambiguous_call_target",
-        "incomplete_call_graph"
+        "incomplete_call_graph",
+        "incomplete_dependency_graph"
       ]
     },
     "WorstProfile": {

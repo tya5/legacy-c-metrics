@@ -333,7 +333,9 @@ impl Prepared {
 pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
     let mut columns = keys(&[
         &["availability"],
+        &["evidence", "cycle_modules"],
         &["evidence", "denominator_sum"],
+        &["evidence", "edges"],
         &["evidence", "excluded_count"],
         &["evidence", "measured_count"],
         &["evidence", "not_available_count"],

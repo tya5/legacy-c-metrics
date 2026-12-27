@@ -377,6 +377,9 @@ pub enum UnavailableReason {
     AmbiguousCallTarget,
     // ADR-046: 呼び出しを見落とし得る翻訳単位がある。
     IncompleteCallGraph,
+    // ADR-057: モジュールのファイルに、依存の辺を見落とし得るもの（利用不可の理由が
+    // `missing_build_profile`以外）がある。`lcm report`の行にだけ出る。
+    IncompleteDependencyGraph,
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと

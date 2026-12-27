@@ -158,11 +158,11 @@ fn catalog_matches_metric_catalog_doc() {
         assert_eq!(
             data.entity_kinds
                 .as_ref()
-                .map_or("—".to_string(), |kinds| kinds
-                    .iter()
-                    .map(json_name)
-                    .collect::<Vec<_>>()
-                    .join("/")),
+                .map_or("—".to_string(), |kinds| if kinds.is_empty() {
+                    "なし".to_string()
+                } else {
+                    kinds.iter().map(json_name).collect::<Vec<_>>().join("/")
+                }),
             doc.entity_kinds,
             "{id}: entity_kinds"
         );
@@ -218,8 +218,12 @@ fn formula_versions() {
     }
 }
 
+/// 値がentityではなくグループに付く指標（`entity_kinds`は空、ADR-057）。
+const GROUP_VALUED: [&str; 1] = ["CIRCULAR_DEPENDENCY_COUNT"];
+
 /// 契約: metric-catalog §1。`entity_kinds`と`build_profile_required`は実装済みの指標だけが持つ
 /// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`、`record`の順に重複なく並べる。
+/// 空にできるのは、値がentityでなくグループに付く指標（ADR-057）だけ。
 #[test]
 fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
     use lcm_core::{CatalogStatus, EntityKind};
@@ -238,9 +242,15 @@ fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
         );
         match (&metric.catalog_status, &metric.entity_kinds) {
             (CatalogStatus::Implemented, Some(kinds)) => {
+                assert_eq!(
+                    kinds.is_empty(),
+                    GROUP_VALUED.contains(&metric.id.as_str()),
+                    "{}: entity_kinds is empty exactly for the metrics valued on a group",
+                    metric.id
+                );
                 assert!(
-                    !kinds.is_empty() && kinds.windows(2).all(|w| rank(&w[0]) < rank(&w[1])),
-                    "{}: entity_kinds must be non-empty, in the order file/function/macro/record",
+                    kinds.windows(2).all(|w| rank(&w[0]) < rank(&w[1])),
+                    "{}: entity_kinds must be in the order file/function/macro/record",
                     metric.id
                 );
             }

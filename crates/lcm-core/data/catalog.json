@@ -1414,10 +1414,12 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "モジュール依存で検出した循環数",
+      "definition": "構成ごとのモジュールの依存グラフ（モジュールのファイルが、`#include`・関数の呼び出し・関数のaddress参照・変数のdata参照で別のモジュールのファイルを指す辺）で、そのモジュールと同じ強連結成分にあるほかのモジュールの数（循環がなければ0）。値はファイルではなくモジュールのグループに付き、`lcm report --group-by module`だけが出す（ADR-057）",
       "formula_version": "CIRCULAR_DEPENDENCY_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [],
+      "build_profile_required": true
     },
     {
       "id": "PUBLIC_API_COUNT",

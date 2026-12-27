@@ -17,6 +17,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+mod module_graph;
+use module_graph::ModuleGraph;
+
 use lcm_core::{
     AggregationClass, Availability, CatalogStatus, EntityKind, Evidence, FileSnapshot, Group,
     GroupFunction, GroupLevel, GroupMacro, GroupRecord, MetricValue, ProfileSnapshot, ReportRow,
@@ -280,6 +283,20 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
                 stats: vec![Stat::Sum],
             })
         }
+        // ADR-057: the graph of the modules, one value per module and profile.
+        AggregationClass::GraphDerived if metric_id == module_graph::METRIC_ID => {
+            if level == GroupLevel::Module {
+                Ok(Plan {
+                    source: metric_id.to_owned(),
+                    entities: Source::Coarsest,
+                    stats: vec![Stat::Sum],
+                })
+            } else {
+                Err(unsupported(
+                    "its graph is of modules: only --group-by module".into(),
+                ))
+            }
+        }
         class => Err(unsupported(format!("aggregation class {class:?}"))),
     }
 }
@@ -516,6 +533,8 @@ pub struct Aggregator {
     cells: BTreeMap<(Key, usize, usize), Acc>,
     scopes: BTreeMap<usize, Scope>,
     modules: Option<Arc<BTreeMap<String, String>>>,
+    /// The metric is valued on the graph of the modules (ADR-057), not on the values of the files.
+    graph: Option<ModuleGraph>,
 }
 
 impl Aggregator {
@@ -553,6 +572,8 @@ impl Aggregator {
                     cells: BTreeMap::new(),
                     scopes: BTreeMap::new(),
                     modules: request.modules.clone(),
+                    graph: (metric_id == module_graph::METRIC_ID)
+                        .then(|| ModuleGraph::new(request.modules.clone(), profiles.len())),
                 })
             })
             .collect()
@@ -566,6 +587,9 @@ impl Aggregator {
 
     /// Adds one file's values to the running statistics.
     pub fn add_file(&mut self, file: &FileSnapshot) -> Result<(), Error> {
+        if let Some(graph) = &mut self.graph {
+            return graph.add_file(file, &self.profiles);
+        }
         for feed in feeds(file, self.level, &self.plan) {
             let scope = feed.value.scope;
             let profile = match &feed.value.build_profile_id {
@@ -617,6 +641,13 @@ impl Aggregator {
     /// Every profile row of a group is held together, so the worst profile is
     /// known whenever the rows are taken.
     fn take_rows(&mut self) -> Result<Vec<ReportRow>, Error> {
+        if let Some(graph) = &mut self.graph {
+            let mut rows = graph.take_rows(&self.metric_id, &self.profiles);
+            if self.worst_profile {
+                attach_worst_profiles(&mut rows, &self.metric_id, &self.plan);
+            }
+            return Ok(rows);
+        }
         let cells = std::mem::take(&mut self.cells);
         let mut rows = cells
             .iter()
@@ -889,6 +920,8 @@ fn row(
         excluded_count: acc.excluded,
         numerator_sum: acc.track.ratio.then_some(acc.numerator_sum),
         denominator_sum: acc.track.ratio.then_some(acc.denominator_sum),
+        cycle_modules: None,
+        edges: None,
     };
     let mut stats: BTreeMap<String, Option<Number>> = plan
         .stats
@@ -967,14 +1000,23 @@ fn row(
 /// of the group has no value for it. Profiles whose set is empty do not take part.
 fn attach_worst_profiles(rows: &mut [ReportRow], metric_id: &str, plan: &Plan) {
     // The rows of one group (path, function or macro, scope) that differ by profile.
-    type GroupId = (Option<String>, Option<String>, Option<String>, usize);
+    type GroupId = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        usize,
+    );
     let mut groups: BTreeMap<GroupId, Vec<usize>> = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
         if row.group.build_profile_id.is_some() {
             let id = (
                 row.group.path.clone(),
+                row.group.module.clone(),
                 row.group.function.as_ref().map(|f| f.id.clone()),
                 row.group.macro_definition.as_ref().map(|m| m.id.clone()),
+                row.group.record.as_ref().map(|r| r.id.clone()),
                 row.group.scope as usize,
             );
             groups.entry(id).or_default().push(index);

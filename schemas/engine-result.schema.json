@@ -1679,7 +1679,8 @@
         "not_applicable",
         "translation_unit_dependent",
         "ambiguous_call_target",
-        "incomplete_call_graph"
+        "incomplete_call_graph",
+        "incomplete_dependency_graph"
       ]
     },
     "Uncacheable": {

@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use capture_fixture::Fixture;
-use lcm_core::{AggregationClass, CatalogStatus};
+use lcm_core::AggregationClass;
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {
@@ -223,7 +223,7 @@ fn analyzed_scopes_are_the_declared_scopes() {
     let declared = lcm_core::catalog()
         .metrics
         .iter()
-        .filter(|metric| metric.catalog_status == CatalogStatus::Implemented)
+        .filter(|metric| metric.has_snapshot_values())
         .flat_map(|metric| {
             metric
                 .scopes
@@ -247,7 +247,7 @@ fn build_profile_required_matches_the_values() {
         lcm_core::catalog()
             .metrics
             .iter()
-            .filter(|metric| metric.catalog_status == CatalogStatus::Implemented)
+            .filter(|metric| metric.has_snapshot_values())
     };
     let with_id: Vec<&Value> = analyses
         .profile
