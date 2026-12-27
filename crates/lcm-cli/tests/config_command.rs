@@ -123,7 +123,7 @@ fn the_configuration_alone_defines_two_profiles() {
         json!({"path": "lcm.toml", "sha256": format!("sha256:{:x}", Sha256::digest(&bytes))})
     );
     assert_eq!(json["result"]["excluded_file_count"], 0);
-    assert_eq!(json["result"]["snapshot_schema_version"], 22);
+    assert_eq!(json["result"]["snapshot_schema_version"], 23);
 }
 
 /// 契約: ADR-023。CLIで同じ項目を指定したらCLIが優先し、項目ごとに丸ごと置き換える
@@ -218,7 +218,7 @@ fn exclude_applies_to_every_input_mode_and_is_counted() {
 /// details: path、key）で拒否する。構文エラーと、`--config`が読めないときはkeyがnull。
 #[test]
 fn unknown_keys_and_wrong_types_are_invalid_config() {
-    let cases: [(&str, Option<&str>); 10] = [
+    let cases: [(&str, Option<&str>); 16] = [
         ("[bogus]\nx = 1\n", Some("bogus")),
         ("[analysis]\nfoo = 1\n", Some("analysis.foo")),
         (
@@ -250,6 +250,24 @@ fn unknown_keys_and_wrong_types_are_invalid_config() {
             Some("modules[0].bogus"),
         ),
         ("[analysis\n", None),
+        ("[embedded]\nfoo = 1\n", Some("embedded.foo")),
+        (
+            "[embedded]\nheap_apis = \"malloc\"\n",
+            Some("embedded.heap_apis"),
+        ),
+        (
+            "[embedded]\nheap_apis = [\"ok\", \"9lives\"]\n",
+            Some("embedded.heap_apis[1]"),
+        ),
+        (
+            "[embedded]\nblocking_apis = [\"os-delay\"]\n",
+            Some("embedded.blocking_apis[0]"),
+        ),
+        (
+            "[embedded]\nblocking_apis = [\"\"]\n",
+            Some("embedded.blocking_apis[0]"),
+        ),
+        ("embedded = 1\n", Some("embedded")),
     ];
     for (config, key) in cases {
         let tree = project(config);

@@ -17,6 +17,7 @@ use lcm_cpp_bridge::{
 };
 
 use crate::analyze::{AnalyzeError, build_metric};
+use crate::config::Embedded;
 use crate::scc;
 use crate::source_metrics::Reading;
 
@@ -104,7 +105,15 @@ pub(crate) struct CallLedger {
     /// By profile: a unit of the profile is `partial`.
     partial: Vec<bool>,
     stored: Vec<Stored>,
+    /// ADR-067: the names `HEAP_API_COUNT` counts calls to.
+    heap_apis: BTreeSet<String>,
+    /// ADR-067: the names `BLOCKING_CALL_COUNT` counts calls to; `None`
+    /// without `blocking_apis` in the configuration.
+    blocking_apis: Option<BTreeSet<String>>,
 }
+
+/// ADR-067: the standard heap functions, before the configuration's `heap_apis`.
+const STANDARD_HEAP_APIS: [&str; 5] = ["malloc", "calloc", "realloc", "free", "aligned_alloc"];
 
 /// The edges and `FAN_OUT`/`FAN_IN` of one stored function.
 pub(crate) struct FunctionCallValues {
@@ -168,13 +177,19 @@ fn number(index: usize) -> u32 {
 }
 
 impl CallLedger {
-    pub(crate) fn new(profiles: Vec<String>) -> Self {
+    pub(crate) fn new(profiles: Vec<String>, embedded: &Embedded) -> Self {
         let count = profiles.len();
         Self {
             profiles,
             files: (0..count).map(|_| HashMap::new()).collect(),
             partial: vec![false; count],
             stored: Vec::new(),
+            heap_apis: STANDARD_HEAP_APIS
+                .iter()
+                .map(|name| (*name).to_owned())
+                .chain(embedded.heap_apis.iter().cloned())
+                .collect(),
+            blocking_apis: embedded.blocking_apis.clone(),
         }
     }
 
@@ -360,10 +375,14 @@ impl CallLedger {
                     number,
                     edges.is_some(),
                 )?;
+                let heap = api_calls(graph, effective, edges, Some(&self.heap_apis))?;
+                let blocking = api_calls(graph, effective, edges, self.blocking_apis.as_ref())?;
                 for (metric, reading) in [
                     ("FAN_OUT", fan_out),
                     ("FAN_IN", fan_in),
                     ("RECURSIVE_CALL_COUNT", recursive),
+                    ("HEAP_API_COUNT", heap),
+                    ("BLOCKING_CALL_COUNT", blocking),
                 ] {
                     values.push(build_metric(
                         metric,
@@ -498,6 +517,43 @@ impl CallLedger {
     }
 }
 
+/// ADR-067: the calls of a function whose callee's name is in `apis`, with the
+/// availability of its `FAN_OUT`; where that is a number but there is no list
+/// (`None`), `not_available/missing_api_list`.
+fn api_calls(
+    graph: &Graph,
+    effective: (Availability, Option<UnavailableReason>),
+    edges: Option<&BTreeMap<Target, i64>>,
+    apis: Option<&BTreeSet<String>>,
+) -> Result<Reading, AnalyzeError> {
+    if let (availability, Some(reason)) = effective {
+        return Ok(Reading::unavailable(availability, reason));
+    }
+    let Some(apis) = apis else {
+        return Ok(Reading::unavailable(
+            Availability::NotAvailable,
+            UnavailableReason::MissingApiList,
+        ));
+    };
+    let edges = edges.ok_or_else(|| {
+        AnalyzeError::Analysis("the engine gave a compiled function without its calls".into())
+    })?;
+    let mut count = 0;
+    for (target, &calls) in edges {
+        let name = match target {
+            Target::Function(record) => graph.names.get(record).ok_or_else(|| {
+                AnalyzeError::Analysis("a call names a function that was not analyzed".into())
+            })?,
+            Target::External(name) | Target::Ambiguous(name) => name,
+            Target::Indirect => continue,
+        };
+        if apis.contains(name) {
+            count += calls;
+        }
+    }
+    Ok(Reading::available(count.into()))
+}
+
 fn no_calls(id: &str) -> AnalyzeError {
     AnalyzeError::Analysis(format!(
         "{id}: the engine gave a compiled function without its calls"
@@ -531,6 +587,8 @@ struct Graph {
     fan_in: HashMap<Record, i64>,
     /// The stored records' IDs.
     ids: HashMap<Record, String>,
+    /// The Clang name of every analyzed function.
+    names: HashMap<Record, String>,
 }
 
 impl Graph {
@@ -548,6 +606,7 @@ impl Graph {
             }
         }
         let mut edges = HashMap::new();
+        let mut names = HashMap::new();
         let mut fan_in: HashMap<Record, i64> = HashMap::new();
         let mut ambiguous = HashSet::new();
         for (&file, calls) in files {
@@ -579,6 +638,7 @@ impl Graph {
                 if observed.indirect > 0 {
                     targets.insert(Target::Indirect, observed.indirect);
                 }
+                names.insert((file, key.clone()), observed.name.clone());
                 edges.insert((file, key.clone()), targets);
             }
         }
@@ -595,6 +655,7 @@ impl Graph {
             edges,
             fan_in,
             ids,
+            names,
         }
     }
     /// ADR-066: the sum of the counts of each function's `function` edges to

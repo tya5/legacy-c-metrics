@@ -394,7 +394,8 @@
         "translation_unit_dependent",
         "ambiguous_call_target",
         "incomplete_call_graph",
-        "incomplete_dependency_graph"
+        "incomplete_dependency_graph",
+        "missing_api_list"
       ]
     },
     "WorstProfile": {

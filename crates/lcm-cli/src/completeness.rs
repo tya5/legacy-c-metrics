@@ -6,8 +6,10 @@
 //! result, not a gap. So is a profile whose database has no entry for a file
 //! (`not_available`/`missing_build_profile`): the file is not built in that
 //! configuration, so it is outside the required scope (ADR-006); the value is
-//! still output. The envelope `status` and `--require-complete` both use
-//! this.
+//! still output. So is a list the user did not register
+//! (`not_available`/`missing_api_list`, ADR-067): `BLOCKING_CALL_COUNT` is
+//! outside what was asked for, and the value is still output. The envelope
+//! `status` and `--require-complete` both use this.
 
 use lcm_core::{AnalysisStatus, Availability, FileSnapshot, MetricValue, UnavailableReason};
 
@@ -65,7 +67,10 @@ impl Completeness {
     }
 
     fn count(&mut self, value: &MetricValue) {
-        if value.unavailable_reason == Some(UnavailableReason::MissingBuildProfile) {
+        if matches!(
+            value.unavailable_reason,
+            Some(UnavailableReason::MissingBuildProfile | UnavailableReason::MissingApiList)
+        ) {
             return;
         }
         match value.availability {

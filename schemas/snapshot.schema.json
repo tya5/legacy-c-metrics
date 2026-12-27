@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 22
+      "const": 23
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -882,7 +882,8 @@
         "translation_unit_dependent",
         "ambiguous_call_target",
         "incomplete_call_graph",
-        "incomplete_dependency_graph"
+        "incomplete_dependency_graph",
+        "missing_api_list"
       ]
     }
   }

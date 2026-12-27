@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 22;
+    pub const SCHEMA_VERSION: u32 = 23;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -382,6 +382,8 @@ pub enum UnavailableReason {
     // recordに、`TYPE_FAN_OUT`の利用不可の理由が`missing_build_profile`・`not_applicable`
     // 以外のものがある（`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`の値に出る）。
     IncompleteDependencyGraph,
+    // ADR-067: `lcm.toml`の`[embedded]`に`blocking_apis`がない（`BLOCKING_CALL_COUNT`）。
+    MissingApiList,
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと

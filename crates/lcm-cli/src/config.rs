@@ -135,6 +135,16 @@ impl ConfigModule {
     }
 }
 
+/// `[embedded]` (ADR-067): the names `HEAP_API_COUNT` and `BLOCKING_CALL_COUNT`
+/// look for among the calls.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Embedded {
+    /// `heap_apis`: added to the standard heap functions.
+    pub(crate) heap_apis: BTreeSet<String>,
+    /// `blocking_apis`; `None` when the key is absent (an empty array is a list).
+    pub(crate) blocking_apis: Option<BTreeSet<String>>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Config {
     /// Where it is recorded in the snapshot: root-relative POSIX under the
@@ -149,6 +159,8 @@ pub(crate) struct Config {
     /// `[[modules]]`; `lcm report --group-by module` only (`lcm analyze` and
     /// `lcm gate` accept them and do not use them).
     pub(crate) modules: Vec<ConfigModule>,
+    /// `[embedded]` (ADR-067).
+    pub(crate) embedded: Embedded,
     /// `[[gate.rules]]` and `[[gate.exceptions]]` (ADR-036); `lcm gate` only.
     pub(crate) gate: crate::gate_config::GateConfig,
 }
@@ -226,7 +238,7 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
     };
     unknown_keys(
         table,
-        &["analysis", "gate", "modules", "profiles"],
+        &["analysis", "embedded", "gate", "modules", "profiles"],
         "",
         &bad,
     )?;
@@ -237,6 +249,7 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
         require_complete: false,
         profiles: Vec::new(),
         modules: Vec::new(),
+        embedded: Embedded::default(),
         gate: crate::gate_config::GateConfig::default(),
     };
     if let Some(gate) = table.get("gate") {
@@ -267,6 +280,32 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                 .as_bool()
                 .ok_or_else(|| bad("analysis.require_complete", "must be a boolean"))?;
         }
+    }
+    if let Some(embedded) = table.get("embedded") {
+        let embedded = embedded
+            .as_table()
+            .ok_or_else(|| bad("embedded", "must be a table"))?;
+        unknown_keys(embedded, &["blocking_apis", "heap_apis"], "embedded.", &bad)?;
+        let names = |key: &str| -> Result<Option<BTreeSet<String>>, Failure> {
+            let Some(value) = embedded.get(key) else {
+                return Ok(None);
+            };
+            let at = format!("embedded.{key}");
+            let names = strings(value).ok_or_else(|| bad(&at, "must be an array of strings"))?;
+            for (index, name) in names.iter().enumerate() {
+                if !is_identifier(name) {
+                    return Err(bad(
+                        &format!("{at}[{index}]"),
+                        "must be a C identifier ([A-Za-z_][A-Za-z0-9_]*)",
+                    ));
+                }
+            }
+            Ok(Some(names.into_iter().map(str::to_owned).collect()))
+        };
+        config.embedded = Embedded {
+            heap_apis: names("heap_apis")?.unwrap_or_default(),
+            blocking_apis: names("blocking_apis")?,
+        };
     }
     if let Some(profiles) = table.get("profiles") {
         let profiles = profiles
@@ -364,6 +403,15 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
         }
     }
     Ok(config)
+}
+
+/// A C identifier: ASCII letters, digits and `_`, not starting with a digit.
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// A relative path is relative to the configuration file's directory.

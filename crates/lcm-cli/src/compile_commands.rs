@@ -26,6 +26,8 @@ pub(crate) struct Input {
     pub(crate) profile_stats: bool,
     /// The configuration's `exclude`: files left out of the analysis (ADR-023).
     pub(crate) exclude: Vec<crate::config::Glob>,
+    /// The configuration's `[embedded]` lists (ADR-067).
+    pub(crate) embedded: crate::config::Embedded,
 }
 
 /// One build profile: a database's entries by file.
@@ -135,6 +137,7 @@ impl Input {
             files,
             profile_stats: false,
             exclude: Vec::new(),
+            embedded: crate::config::Embedded::default(),
         })
     }
 }

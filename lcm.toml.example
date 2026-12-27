@@ -31,6 +31,19 @@ exclude = ["third_party/**", "build/**"]
 # unknown value is neither stored nor printed (exit 30).
 require_complete = false
 
+# `HEAP_API_COUNT` and `BLOCKING_CALL_COUNT` (ADR-067) count the calls of a function whose
+# callee's name is in a list: the name after macro expansion, so a project function of the
+# same name counts too; a call through a pointer does not. Each name is a C identifier
+# (anything else is `invalid_config`). The recorded SHA-256 of this file tells that the
+# lists changed.
+[embedded]
+# Added to the standard `malloc`, `calloc`, `realloc`, `free` and `aligned_alloc`.
+heap_apis = ["pvPortMalloc", "vPortFree"]
+# There is no default list (what blocks depends on the RTOS and the project). Without
+# this key `BLOCKING_CALL_COUNT` is `not_available` (`missing_api_list`) for every
+# function; an empty array is a list and counts 0.
+blocking_apis = ["vTaskDelay", "xQueueReceive", "xSemaphoreTake"]
+
 # One build profile per table, like `--compile-commands NAME=PATH`. The first
 # one is analyzed first, and profile statistics and `--worst-profile` follow
 # this order. A `name` may be used once. `compile_commands` is recorded in the

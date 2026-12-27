@@ -401,6 +401,10 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             } else {
                 let mut input = compile_commands::Input::load(&compile_commands, &system_include)?;
                 input.profile_stats = profile_stats;
+                input.embedded = config
+                    .as_ref()
+                    .map(|config| config.embedded.clone())
+                    .unwrap_or_default();
                 Some(input)
             };
             analyze_source_list(
@@ -458,6 +462,10 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             input.exclude = config
                 .as_ref()
                 .map(|config| config.exclude.clone())
+                .unwrap_or_default();
+            input.embedded = config
+                .as_ref()
+                .map(|config| config.embedded.clone())
                 .unwrap_or_default();
             // ADR-016: FILE arguments select the files; without them the
             // databases do. S/P are per file, so each file appears once.

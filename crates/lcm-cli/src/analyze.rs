@@ -825,6 +825,7 @@ impl<'a> Analyzer<'a> {
                     .iter()
                     .map(|profile| profile.id.clone())
                     .collect(),
+                &input.embedded,
             ),
             symbol_deps: SymbolLedger::new(
                 input

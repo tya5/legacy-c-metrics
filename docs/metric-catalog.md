@@ -205,9 +205,9 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 | BIT_FIELD_COUNT | ビットフィールド数 | E | count | record | true | P3 | その構成でClangが読んだstruct/unionの定義の、ビットフィールドのFieldDeclの数。名前のないビットフィールド（unsigned : 3; や : 0）も数える。匿名の入れ子の中のビットフィールドは入れ子のrecordに属する。構成ごと、Eだけ（ADR-064） |
 | BITWISE_EXPRESSION_COUNT | ビット演算式数 | E | count | function | true | P3 | 関数本体の、ビットAND・ビットOR・ビットXORと左シフト・右シフトの二項演算子、それらの複合代入、単項のビットNOT（~）の数（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除く。マクロ由来も数える）。論理演算子（論理AND・論理OR・論理NOT）とアドレス取得の&は数えない。構成ごと、Eだけ（ADR-064） |
 | FIXED_WIDTH_TYPE_RATIO | 固定幅型比率 | E | ratio | file | true | P3 | そのファイルに書かれた整数型の宣言（変数・関数の仮引数・struct/unionのmember。配列は要素型。_Bool・enum・ポインタは除き、charは含む）のうち、書かれた型のtypedefの連鎖にint8_t〜uint64_tの8つの名前のどれかがあるものの割合。整数型の宣言が0ならnot_applicable。構成ごと、Eだけ（ADR-064） |
-| HEAP_API_COUNT | heap API使用数 | EMB | count | — | — | P3 | malloc/free等の検出数 |
+| HEAP_API_COUNT | heap API使用数 | I | count | function | true | P3 | その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先が標準のmalloc・calloc・realloc・free・aligned_allocか、lcm.tomlの[embedded]のheap_apisにある名前のものの数（呼び出し箇所の数）。プロジェクトが同じ名前の関数を定義していても数える。可用性はFAN_OUTと同じ（ADR-067） |
 | RECURSIVE_CALL_COUNT | 再帰呼び出し数 | I | count | function | true | P3 | この関数から、構成の呼び出しグラフで同じ強連結成分の関数（自分を含む）への直接の呼び出しの数（呼び出し箇所の数）。直接再帰と間接再帰を含み、成分に入らない関数は0。関数ポインタを通した呼び出しは数えない（ADR-066） |
-| BLOCKING_CALL_COUNT | ブロッキング呼び出し数 | EMB/I | count | — | — | P3 | プロファイル登録APIの使用数 |
+| BLOCKING_CALL_COUNT | ブロッキング呼び出し数 | I | count | function | true | P3 | その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先がlcm.tomlの[embedded]のblocking_apisにある名前のものの数（呼び出し箇所の数）。既定の一覧はなく、可用性はFAN_OUTと同じで、blocking_apisがなければ値が数になる関数でnot_available/missing_api_list、空の配列は0（ADR-067） |
 | CALL_CHAIN_DEPTH | コールチェーン深度 | I/EXT | depth | — | — | P4 | コールグラフ上の最大深度 |
 | REALTIME_PATH_DEPTH | リアルタイム経路深度 | EMB/I | depth | — | — | P4 | ISR等から到達する最大経路 |
 

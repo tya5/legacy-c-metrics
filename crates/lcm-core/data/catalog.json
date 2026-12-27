@@ -1708,14 +1708,18 @@
       "id": "HEAP_API_COUNT",
       "name": "heap API使用数",
       "scopes": [
-        "EMB"
+        "I"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "malloc/free等の検出数",
+      "definition": "その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先が標準のmalloc・calloc・realloc・free・aligned_allocか、lcm.tomlの[embedded]のheap_apisにある名前のものの数（呼び出し箇所の数）。プロジェクトが同じ名前の関数を定義していても数える。可用性はFAN_OUTと同じ（ADR-067）",
       "formula_version": "HEAP_API_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "RECURSIVE_CALL_COUNT",
@@ -1738,15 +1742,18 @@
       "id": "BLOCKING_CALL_COUNT",
       "name": "ブロッキング呼び出し数",
       "scopes": [
-        "EMB",
         "I"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "プロファイル登録APIの使用数",
+      "definition": "その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先がlcm.tomlの[embedded]のblocking_apisにある名前のものの数（呼び出し箇所の数）。既定の一覧はなく、可用性はFAN_OUTと同じで、blocking_apisがなければ値が数になる関数でnot_available/missing_api_list、空の配列は0（ADR-067）",
       "formula_version": "BLOCKING_CALL_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "CALL_CHAIN_DEPTH",
