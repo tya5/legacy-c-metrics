@@ -1306,4 +1306,10 @@ int f(int a, int b) {
 - 保存: スナップショットの関数に、構成ごとの`translation_units`（翻訳単位のパスの昇順の配列）と、違う場合だけ`translation_unit_values`（翻訳単位ごとの値）を加える。SQLiteに同じ形の表を加える。版を上げる。
 - `lcm report --group-by translation-unit`: グループは構成ごとの翻訳単位一つ（行は主ファイルのパスと構成）。グループに入るのは、その翻訳単位がコンパイルした関数（主ファイルの関数と、読んだヘッダーの関数）の、その翻訳単位から見た値（一致する関数はその値、違う関数はその翻訳単位の値）。関数のEのメトリクス（scope `E`・`D`、`entity_kinds`に`function`があるもの）だけを扱い、統計・欠損・`evidence`の規則は`function`の値の集計（ADR-021・ADR-040）と同じ。ファイル・マクロ定義・recordの値、S・P・Iのメトリクスは`unsupported_aggregation`（翻訳単位から見た形がまだない）。
 - 構成のない解析（source-only）では、翻訳単位のグループは作らない（`--group-by translation-unit`は空のグループの一覧ではなく、構成がないことを示す`unsupported_aggregation`）。
+- 補足（2026-12-27、E29の質問への回答）:
+  - `PP_ACTIVE_BRANCH_COUNT`のヘッダーの関数の値は、翻訳単位の一致ではなく、どれかの翻訳単位が選んだアームの和集合から数える（ADR-027）。翻訳単位から見た値ではないので、`--group-by translation-unit`では`unsupported_aggregation`とする。
+  - 関数をコンパイルした翻訳単位は、その関数のEが`not_applicable`でなかった翻訳単位（Eを出せなかった翻訳単位を含む）。主ファイルの関数はその翻訳単位だけ、`effective_only`の関数はそれを定義した翻訳単位。
+  - 翻訳単位ごとの値は、翻訳単位の一致を判定する関数のEの値一式（ADR-024）。値が違うのはどの翻訳単位もEを出せたときだけなので、翻訳単位ごとの値はすべて`available`になる。
+  - スナップショットでは、関数の`translation_units`に、コンパイルした構成ごとの（構成、翻訳単位の昇順の配列、違うときだけ翻訳単位ごとの値）を構成の順に並べる。SQLiteは、関数・構成・翻訳単位の表と、その行ごとの値の表（列は`metric_value`と同じ）の2つ。
+  - グループの行の`entity`は`translation_unit`、`path`は主ファイルのパス。構成のない値（Sの値など）は入れない。
 - この決定に含めないもの: 翻訳単位から見たファイル・マクロ定義の値、`lcm compare`・`lcm gate`での翻訳単位の値の扱い、ヘッダーの`static`関数の翻訳単位ごとの別エンティティ化。
