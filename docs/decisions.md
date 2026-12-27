@@ -1098,6 +1098,7 @@ int f(int a, int b) {
 - `FAN_IN`の可用性はこの順で決める。(1) その関数・構成の`E_COMPLEXITY`が`not_applicable`、`not_available/missing_build_profile`、`unknown/unmatched_function`なら、`FAN_IN`も同じ可用性と理由（その構成でコンパイルされた定義だと言えないため）。(2) `ambiguous`なら`unknown/ambiguous_call_target`。(3) 呼び出し元の側の完全性（上の規則）が欠ければ`unknown/incomplete_call_graph`。`static`の関数で定義のある翻訳単位が不完全なときも、その翻訳単位の理由ではなくこの理由にする。(4) それ以外は利用可能。`E_COMPLEXITY`が`unknown/translation_unit_dependent`・`unknown/unresolved_effective_structure`であることは`FAN_IN`を妨げない。
 - 呼び出し元の`E_COMPLEXITY`が`unknown/unresolved_effective_structure`でも、未対応の式の子はたどるので、その関数の辺は記録し、呼び出し先の`FAN_IN`を`unknown`にしない（呼び出し元の`FAN_OUT`は上の規則どおり`E_COMPLEXITY`と同じ`unknown`）。
 - 補足（2026-12-27、E26のレビューから）: 曖昧さが値を決められなくするのは、その名前への呼び出しがあるときだけである。同じ構成に同じ名前の外部リンケージの定義が2つ以上あっても、その構成のどの関数からもその名前への辺（`ambiguous`）がなければ、どの定義の`FAN_IN`も0と決まるので`unknown/ambiguous_call_target`にしない（ほかの規則（自分のE、完全性）は変わらない）。複数のプログラムを1つの`compile_commands.json`で解析すると`main`などの同名の定義が並ぶが、呼ばれない名前で結果が`partial`にならないようにするため。
+- 補足（2026-12-27、E26の質問から。上の補足をさらに絞る）: 呼び出しのある翻訳単位の中に、その名前の外部リンケージの定義（ヘッダーから入ったものを含む）があれば、辺はその定義（`function`）に向ける。Cでは、その翻訳単位の呼び出しはリンクのときその定義に結び付く（同じプログラムに別の定義があればリンクエラーになる）ため。辺が`ambiguous`になるのは、呼び出す翻訳単位に定義がなく、構成に同じ名前の外部リンケージの定義が2つ以上あるときだけとする。各プログラムが同じ名前の補助関数を定義して自分の中で呼ぶ`compile_commands.json`（`#if`の腕ごとに定義を持つヘッダーを含む）で、決まる呼び出しを曖昧にしないため。共有ライブラリでの実行時の差し替え（interposition）は扱わない。
 - 呼び出し先が`function`になるのは、同じ構成で外部リンケージを持ち、その構成でコンパイルされた（`E_COMPLEXITY`が`not_applicable`・`not_available/missing_build_profile`でない）解析した関数のレコードと、Clangの名前が一致するとき（`static`は定義のファイルと名前）。解析の対象外のファイル（システムヘッダーの`static inline`など）に定義がある呼び出し先は、`external`のノード（名前だけ）にする。
 
 ## ADR-047: 条件付き行比率（`PP_CONDITIONAL_RATIO`、P2）
@@ -1157,7 +1158,7 @@ int f(int a, int b) {
 
 - `PUBLIC_API_COUNT`（I、ファイル、構成ごと）: そのファイルに書かれた定義のうち、その構成でClangが外部リンケージとする関数の定義（解析した関数のレコード）と、ファイルスコープの変数の定義（`extern`だけの宣言と仮定義でない宣言は数えない。仮定義はその翻訳単位の定義として1つ）の数。同じ定義をヘッダーとして複数の翻訳単位が読む場合は、ADR-024のまとめ方で1つと数える。
 - `STATIC_FUNCTION_RATIO`（I、ファイル、構成ごと）: 分子はそのファイルの関数の定義のうち、その構成でClangが内部リンケージとするもの（`static`。`static inline`を含む）の数、分母はそのファイルの関数の定義の数（`FUNCTION_COUNT`のEで数えるものと同じ集合）。比率の指標として分子と分母を保存し、集計は`sum(分子) / sum(分母)`で再計算する（ADR-040）。分母が0なら`not_applicable`。
-- 可用性: 同じファイル・構成の`FUNCTION_COUNT`（E、ADR-041）と同じ。その構成でそのファイルを読む翻訳単位がなければ`not_applicable`。
+- 可用性: 同じファイル・構成の`FUNCTION_COUNT`（E、ADR-041）と同じ（その構成でそのファイルを読む翻訳単位がなければ、`FUNCTION_COUNT`と同じく`not_available/missing_build_profile`。2026-12-27、C28から: 最初の版の「`not_applicable`」は`FUNCTION_COUNT`と食い違っていたので直した）。ヘッダーで翻訳単位によってリンケージや変数の定義の集合が違えば`unknown/translation_unit_dependent`（ADR-024）。
 - カタログ: どちらもscopeは`I`、entityは`file`、構成必須true。定義をこの決定の文にする。集計は`PUBLIC_API_COUNT`がunique-source additive、`STATIC_FUNCTION_RATIO`がratios。
 - この決定に含めないもの: 型・列挙子・マクロの公開数、ヘッダーで宣言だけされた関数の数、`EXTERNAL_SYMBOL_COUNT`と各`*_COUPLING`。
 
