@@ -34,15 +34,24 @@
         "$ref": "#/$defs/ProfileSnapshot"
       }
     },
+    "snapshot_id": {
+      "description": "`--db`に保存したスナップショットの整数ID（`lcm gate --snapshot`・`--base`などに渡す）。`--db`がなければnull（ADR-045）。",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 14
+      "const": 15
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
     }
   },
   "required": [
+    "snapshot_id",
     "snapshot_schema_version",
     "tool",
     "profiles",

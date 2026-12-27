@@ -287,6 +287,7 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         .collect();
     let files: Vec<FileSnapshot> = results.into_iter().map(|r| r.file).collect();
     let snapshot = Snapshot {
+        snapshot_id: None,
         snapshot_schema_version: Snapshot::SCHEMA_VERSION,
         tool: ToolInfo {
             lcm_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -316,6 +317,7 @@ fn streamed(run: &Run) -> impl serde::Serialize + '_ {
     ordered_output::analyze(
         &run.stored.snapshot,
         &run.header,
+        None,
         run.stored.completeness.is_complete(),
     )
 }

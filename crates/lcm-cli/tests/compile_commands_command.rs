@@ -91,7 +91,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 14);
+    assert_eq!(json["result"]["snapshot_schema_version"], 15);
     assert_eq!(
         json["result"]["profiles"],
         json!([
@@ -127,6 +127,39 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
             }
         }
     }
+}
+
+/// ADR-045: `--source-list`は位置引数と同じく`--compile-commands`と併用でき、一覧のファイルだけを
+/// 解析する（データベースにあって一覧にないファイルは解析しない。一覧にあってデータベースにない
+/// ファイルは`missing_build_profile`）。結果は同じファイルを位置引数で渡したときと同じバイト列。
+#[test]
+fn a_source_list_selects_the_files_and_the_databases_give_only_the_profiles() {
+    let tree = tree();
+    // a.c is in the database and not in the list; d.c is in the list and not in the database.
+    tree.write("list.txt", b"b.c\nd.c\n");
+    let common = [
+        "--root",
+        "root",
+        "--compile-commands",
+        "dbs/one/compile_commands.json",
+    ];
+    let listed = analyze(
+        &tree.0,
+        &[&common[..], &["--source-list", "list.txt"]].concat(),
+    );
+    let positional = analyze(&tree.0, &[&common[..], &["root/b.c", "root/d.c"]].concat());
+    assert_eq!(listed.stdout, positional.stdout, "{listed:?}");
+    let json = ok(listed);
+    assert_eq!(paths(&json), ["b.c", "d.c"]);
+    assert_eq!(json["result"]["profiles"][0]["entry_count"], 2);
+    assert!(
+        json["result"]["files"][1]["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value["unavailable_reason"] == "missing_build_profile"),
+        "d.c has no entry: {json}"
+    );
 }
 
 /// ADR-016 入力: FILEを指定すればそのファイルだけ。どのデータベースにもないFILEもS/Pを得る。
@@ -165,9 +198,8 @@ fn bad_compile_commands_input_exits_with_10() {
         )
         .as_bytes(),
     );
-    tree.write("list.txt", b"a.c\n");
     let one = "dbs/one/compile_commands.json";
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 6] = [
         (
             &["--compile-commands", "dbs/dup/compile_commands.json"],
             "entries 0 and 1",
@@ -189,10 +221,6 @@ fn bad_compile_commands_input_exits_with_10() {
         (
             &["--compile-commands", one, "--system-include", "other=dbs"],
             "`other`",
-        ),
-        (
-            &["--compile-commands", one, "--source-list", "list.txt"],
-            "--source-list",
         ),
         (&["--system-include", "dbs"], "--compile-commands"),
     ];

@@ -82,22 +82,6 @@ fn every_failure_is_one_error_envelope_with_a_stable_code() {
             vec![],
         ),
         (
-            [
-                &a[..],
-                &[
-                    "--source-list",
-                    "dup-list.txt",
-                    "--compile-commands",
-                    "good/compile_commands.json",
-                ],
-            ]
-            .concat(),
-            Some("analyze"),
-            10,
-            "conflicting_options",
-            vec![],
-        ),
-        (
             ["analyze", "--root", "no-such-root", "a.c"].to_vec(),
             Some("analyze"),
             10,

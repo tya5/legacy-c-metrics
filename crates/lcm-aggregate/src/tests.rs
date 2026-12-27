@@ -52,6 +52,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
         })
         .collect();
     Snapshot {
+        snapshot_id: None,
         snapshot_schema_version: Snapshot::SCHEMA_VERSION,
         tool: ToolInfo {
             lcm_version: "0".into(),

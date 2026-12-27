@@ -199,7 +199,12 @@ fn envelope_of_arrival(results: &[FileResult], order: &[usize]) -> (Vec<u8>, Vec
     let mut bytes = Vec::new();
     crate::write_document(
         &mut bytes,
-        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+        &ordered_output::analyze(
+            &stored.snapshot,
+            &header,
+            None,
+            stored.completeness.is_complete(),
+        ),
     )
     .unwrap();
     (bytes, stored.completeness.files)
@@ -375,7 +380,12 @@ fn bytes_of(stored: &super::Stored) -> Vec<u8> {
     let mut bytes = Vec::new();
     crate::write_document(
         &mut bytes,
-        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+        &ordered_output::analyze(
+            &stored.snapshot,
+            &header,
+            None,
+            stored.completeness.is_complete(),
+        ),
     )
     .unwrap();
     bytes

@@ -88,7 +88,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 14);
+    assert_eq!(snapshot["snapshot_schema_version"], 15);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -112,6 +112,30 @@ fn analyze_prints_envelope_with_snapshot() {
             "unavailable_reason": null
         })
     );
+}
+
+/// 契約: ADR-045。`--db`で保存したときだけ`result.snapshot_id`に保存したスナップショットのIDが入る。
+/// 封筒で`snapshot_id`というキーは`result`のこの1か所だけ（スクリプトが文字列として読める）。
+#[test]
+fn analyze_reports_the_stored_snapshot_id() {
+    let dir = std::env::temp_dir().join(format!("lcm-snapshot-id-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("c.sqlite");
+    let root = fixtures();
+    let run = |extra: &[&str]| {
+        let out = analyze(&[&["--root", root.to_str().unwrap(), "empty.c"], extra].concat());
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for expected in [1, 2] {
+        let text = run(&["--db", db.to_str().unwrap()]);
+        assert_eq!(text.matches("\"snapshot_id\"").count(), 1);
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["result"]["snapshot_id"], expected);
+    }
+    let without: Value = serde_json::from_str(&run(&[])).unwrap();
+    assert!(without["result"]["snapshot_id"].is_null());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 契約: FR-011。`lcm analyze` が出すmetric IDの集合は、カタログのimplementedの集合と一致する。

@@ -146,13 +146,13 @@ enum Command {
         #[arg(long, value_name = "PATH")]
         db: Option<PathBuf>,
         /// ビルド構成を与えるcompile_commands.json（複数可）。NAMEの既定は親ディレクトリ名
-        #[arg(long, value_name = "[NAME=]PATH", conflicts_with = "source_list")]
+        #[arg(long, value_name = "[NAME=]PATH")]
         compile_commands: Vec<String>,
         /// システムヘッダーの場所（複数可）。NAMEを付けるとその構成だけ、付けなければ全構成に適用
-        #[arg(long, value_name = "[NAME=]DIR", conflicts_with = "source_list")]
+        #[arg(long, value_name = "[NAME=]DIR")]
         system_include: Vec<String>,
         /// 関数ごとにビルド構成をまたぐ統計（E_MAX、E_MIN、E_AVERAGE等）も出す
-        #[arg(long, conflicts_with = "source_list")]
+        #[arg(long)]
         profile_stats: bool,
         /// not_availableまたはunknownの値が一つでもあれば、公開・出力せず終了30にする
         #[arg(long)]
@@ -291,15 +291,34 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             root,
             config,
             source_list: Some(list),
+            compile_commands,
+            system_include,
+            profile_stats,
             db,
             require_complete,
             jobs,
             ..
         } => {
             let config = config::load(config.as_deref(), root.as_deref())?;
+            // The list selects the files; `--compile-commands` only gives the build
+            // profiles (ADR-045). `--source-list` does not use `[[profiles]]`.
+            let profiles = if compile_commands.is_empty() {
+                if !system_include.is_empty() {
+                    return Err(profile_option_needs_profiles("--system-include"));
+                }
+                if profile_stats {
+                    return Err(profile_option_needs_profiles("--profile-stats"));
+                }
+                None
+            } else {
+                let mut input = compile_commands::Input::load(&compile_commands, &system_include)?;
+                input.profile_stats = profile_stats;
+                Some(input)
+            };
             analyze_source_list(
                 root.as_deref(),
                 &list,
+                profiles.as_ref(),
                 db.as_deref(),
                 require_complete,
                 jobs.get(),
@@ -439,6 +458,7 @@ fn config_snapshot(config: &config::Config) -> lcm_core::ConfigSnapshot {
 fn analyze_source_list(
     root: Option<&Path>,
     list: &Path,
+    profiles: Option<&compile_commands::Input>,
     db: Option<&Path>,
     require_complete: bool,
     workers: usize,
@@ -458,11 +478,22 @@ fn analyze_source_list(
         excluded_file_count: excluded,
         jobs: workers,
     };
-    let jobs = jobs
-        .into_iter()
-        .map(|job| (job.path, job.display.to_string()))
-        .collect::<Vec<_>>();
-    let stored = analyze::run_list_jobs(jobs.into_iter(), destination)?;
+    let stored = match profiles {
+        // The files of the list, analyzed like FILE arguments: each in every
+        // profile with an entry for it, `missing_build_profile` for the others. The
+        // list has applied `exclude` already.
+        Some(input) => {
+            let files = jobs.into_iter().map(|job| job.path).collect::<Vec<_>>();
+            analyze::run(root, &files, input, destination)?
+        }
+        None => {
+            let jobs = jobs
+                .into_iter()
+                .map(|job| (job.path, job.display.to_string()))
+                .collect::<Vec<_>>();
+            analyze::run_list_jobs(jobs.into_iter(), destination)?
+        }
+    };
     print_analysis(&stored, db)
 }
 
@@ -473,7 +504,12 @@ fn print_analysis(stored: &analyze::Stored, db: Option<&Path>) -> Result<ExitCod
     let header = ordered_output::Header::read(&stored.snapshot)
         .map_err(|err| Failure::storage_at(db, "read the stored snapshot", &err))?;
     Ok(write_envelope(
-        &ordered_output::analyze(&stored.snapshot, &header, stored.completeness.is_complete()),
+        &ordered_output::analyze(
+            &stored.snapshot,
+            &header,
+            db.map(|_| stored.snapshot.snapshot_id()),
+            stored.completeness.is_complete(),
+        ),
         0,
     ))
 }
