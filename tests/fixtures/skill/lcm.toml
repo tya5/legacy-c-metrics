@@ -1,0 +1,5 @@
+# The gate rules of the Skill fixture: `classify` has complexity above 3.
+[[gate.rules]]
+metric = "S_COMPLEXITY"
+entity = "function"
+max = 3
