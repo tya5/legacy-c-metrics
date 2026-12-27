@@ -125,6 +125,14 @@ fn type_dependency_graph_per_profile() {
     let incomplete = "incomplete_dependency_graph";
     let missing = "missing_build_profile";
     let dependent = "translation_unit_dependent";
+    // Clang's Microsoft extensions (on by default for the Windows target) make
+    // a tagged nested definition without a declarator an anonymous member: a
+    // field of `outer`, so an edge to `tagged`.
+    let (outer, tagged) = if cfg!(windows) {
+        (("3", "3, 0"), "0, 1")
+    } else {
+        (("2", "2, 0"), "0, 0")
+    };
     // (file, record, FAN_OUT in p, FAN_OUT and FAN_IN in q).
     let expected_records = [
         ("a.c", "detail", "0", "0, 1"),
@@ -135,13 +143,13 @@ fn type_dependency_graph_per_profile() {
         ("main.c", "holder", "0", "0, 0"),
         ("main.c", "left", "1", "1, 1"),
         ("main.c", "node", "1", "1, 0"),
-        ("main.c", "outer", "2", "2, 0"),
+        ("main.c", "outer", outer.0, outer.1),
         ("main.c", "owner", "0", "0, 0"),
         ("main.c", "point", "0", "0, 2"),
         ("main.c", "ops", "0", "0, 0"),
         ("main.c", "rect", "1", "1, 0"),
         ("main.c", "right", "2", "2, 1"),
-        ("main.c", "tagged", "0", "0, 0"),
+        ("main.c", "tagged", "0", tagged),
         ("main.c", "wrap", "0", "0, 0"),
         ("shared.h", "item", dependent, "2, 1"),
     ];

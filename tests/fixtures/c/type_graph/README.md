@@ -20,7 +20,7 @@ arrays and pointers (a function type ends it), when that definition is a record 
 | `owner` | none | `struct handle` has no definition in the unit (opaque) |
 | `wrap` | none | `struct vendor_box` is defined outside the root |
 | `ops` | none | function pointer members: the parameter and return types are no edges |
-| `outer` | `named` → anonymous struct (line 50), the anonymous member → anonymous struct (line 53) | the anonymous nested member is an implicit field; `struct tagged` has no declarator, so no field and no edge |
+| `outer` | `named` → anonymous struct (line 50), the anonymous member → anonymous struct (line 53) | the anonymous nested member is an implicit field; `struct tagged` has no declarator, so no field and no edge (on Windows see below) |
 | `holder` | none | `struct pair` is defined in `DECLARE_PAIR`'s replacement list: no record entity |
 | `detail` (`a.c`) | none | |
 | `list` (`a.c`) | `head` → `item` | |
@@ -58,6 +58,11 @@ in no such component.
 `TYPE_CYCLE_COUNT` in `q`: `main.c` 2 (the component {`left`, `right`}; `node`'s self edge;
 `right`'s self edge is inside the component, so not counted again), `a.c` 0, `shared.h` 1
 (`item`'s self edge), `b.c` `missing_build_profile` (`RECORD_TYPE_COUNT` in E).
+
+On Windows, Clang's Microsoft extensions (on by default for the Windows target) make
+`struct tagged { … };` without a declarator an anonymous member of `outer`: a field, so
+`outer` → `tagged` is an edge. There `outer` has `TYPE_FAN_OUT` 3 and `tagged`
+`TYPE_FAN_IN` 1 in `q`; every other value is the same.
 
 ## `lcm report`
 
