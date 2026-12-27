@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 37;
+constexpr int64_t kResultVersion = 38;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -415,6 +415,22 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
 template <typename Between>
 void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
                       Between between) {
+  // ADR-059.
+  j.attributeBegin("records");
+  if (const auto &records = effects.records)
+    j.array([&] {
+      for (const auto &record : *records)
+        j.object([&] {
+          j.attribute("array_dimension_max", record.dimensions);
+          j.attribute("member_count", record.members);
+          j.attribute("nesting_depth", record.nesting);
+          j.attribute("pointer_indirection_max", record.pointers);
+          positionAttribute(j, "position", record.position);
+        });
+    });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
   j.attributeBegin("selected_arms");
   if (effects.selectedArms)
     j.array([&] {

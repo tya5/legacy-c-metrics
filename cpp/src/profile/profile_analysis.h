@@ -242,6 +242,23 @@ struct VariableDefinition {
   }
 };
 
+// ADR-059: a struct/union definition Clang read in an analyzed file: where
+// its keyword is spelled, and the E shape of its members.
+struct RecordEffect {
+  Position position;
+  int64_t members;
+  int64_t pointers;
+  int64_t dimensions;
+  int64_t nesting;
+  auto key() const {
+    return std::tie(position, members, pointers, dimensions, nesting);
+  }
+  bool operator<(const RecordEffect &other) const { return key() < other.key(); }
+  bool operator==(const RecordEffect &other) const {
+    return key() == other.key();
+  }
+};
+
 // ADR-055: one distinct reference of the code written in an analyzed file
 // (its functions' bodies and its file-scope initializers) to a file-scope
 // function or variable: its name, whether it is a variable, how it is used,
@@ -293,6 +310,9 @@ struct FileEffects {
   // ADR-055: the file's references, sorted and distinct. Absent when an error
   // withheld E.
   std::optional<std::vector<FileReference>> references;
+  // ADR-059: the definitions Clang read whose keyword is spelled in the file,
+  // sorted and distinct. Absent when an error withheld E.
+  std::optional<std::vector<RecordEffect>> records;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

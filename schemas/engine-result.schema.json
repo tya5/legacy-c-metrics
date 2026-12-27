@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 37
+      "const": 38
     },
     "values": {
       "type": "array",
@@ -752,6 +752,16 @@
           "description": "Absolute real path (symlinks resolved), native separators.",
           "type": "string"
         },
+        "records": {
+          "description": "ADR-059: the struct/union definitions Clang read whose keyword is\nspelled in the file, sorted and distinct; `None` when an error withheld\nE.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/RecordEffect"
+          }
+        },
         "selected_arms": {
           "description": "ADR-027: the conditional arms of the file (in source order) the unit\nselected in some inclusion; `None` when an error withheld E.",
           "type": [
@@ -1314,6 +1324,16 @@
           "description": "ADR-056: what the result depends on besides the compile command.",
           "$ref": "#/$defs/ReadRecord"
         },
+        "records": {
+          "description": "ADR-059: the struct/union definitions Clang read whose keyword is\nspelled in the file, sorted and distinct; `None` when an error withheld\nE.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/RecordEffect"
+          }
+        },
         "selected_arms": {
           "description": "ADR-027: the conditional arms of the file (in source order) the unit\nselected in some inclusion; `None` when an error withheld E.",
           "type": [
@@ -1442,6 +1462,46 @@
         "environment",
         "uncacheable",
         "absolute_path"
+      ]
+    },
+    "RecordEffect": {
+      "description": "ADR-059: the E shape of a struct/union definition: where its keyword is\nspelled (`[line, column]`) and the values of its members.",
+      "type": "object",
+      "properties": {
+        "array_dimension_max": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "member_count": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "nesting_depth": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "pointer_indirection_max": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "array_dimension_max",
+        "member_count",
+        "nesting_depth",
+        "pointer_indirection_max",
+        "position"
       ]
     },
     "Scope": {

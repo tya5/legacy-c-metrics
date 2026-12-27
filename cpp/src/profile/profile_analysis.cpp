@@ -1082,6 +1082,17 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                         position(file.bytes(), sm.getFileOffset(at))});
   }
   result.variables.emplace(variables.begin(), variables.end());
+  // ADR-059: where each definition's keyword is spelled in this file. One
+  // spelled in a macro's replacement list is at a position the file's S index
+  // has no entity for; the consumer leaves it out.
+  std::set<RecordEffect> records;
+  for (const auto &record : evidence.records) {
+    if (llvm::is_contained(inclusions, sm.getFileID(record.keyword)))
+      records.insert({position(file.bytes(), sm.getFileOffset(record.keyword)),
+                      record.members, record.pointers, record.dimensions,
+                      record.nesting});
+  }
+  result.records.emplace(records.begin(), records.end());
   return result;
 }
 

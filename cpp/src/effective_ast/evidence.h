@@ -3,6 +3,7 @@
 
 #include "effective_ast/complexity.h"
 #include "effective_ast/evaluation.h"
+#include "effective_ast/records.h"
 
 #include "clang/Basic/SourceLocation.h"
 
@@ -102,6 +103,9 @@ struct AstEvidence {
   std::vector<const clang::VarDecl *> variables;
   // ADR-055: in TU order.
   std::vector<InitializerEvidence> initializers;
+  // ADR-059: the struct/union definitions of the declarations written in an
+  // analyzed file, in TU order.
+  std::vector<RecordEvidence> records;
 };
 
 // ADR-051: the declaration that is the variable's definition in this

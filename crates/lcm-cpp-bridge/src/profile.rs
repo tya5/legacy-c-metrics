@@ -71,6 +71,10 @@ pub struct ProfileResult {
     /// ADR-055: the file's references to file-scope functions and variables,
     /// sorted and distinct; `None` when an error withheld E.
     pub symbol_references: Option<Vec<SymbolReference>>,
+    /// ADR-059: the struct/union definitions Clang read whose keyword is
+    /// spelled in the file, sorted and distinct; `None` when an error withheld
+    /// E.
+    pub records: Option<Vec<RecordEffect>>,
     /// ADR-056: what the result depends on besides the compile command.
     pub read_record: ReadRecord,
 }
@@ -181,6 +185,22 @@ pub struct HeaderEffects {
     /// ADR-055: the file's references to file-scope functions and variables,
     /// sorted and distinct; `None` when an error withheld E.
     pub symbol_references: Option<Vec<SymbolReference>>,
+    /// ADR-059: the struct/union definitions Clang read whose keyword is
+    /// spelled in the file, sorted and distinct; `None` when an error withheld
+    /// E.
+    pub records: Option<Vec<RecordEffect>>,
+}
+
+/// ADR-059: the E shape of a struct/union definition: where its keyword is
+/// spelled (`[line, column]`) and the values of its members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordEffect {
+    pub array_dimension_max: i64,
+    pub member_count: i64,
+    pub nesting_depth: i64,
+    pub pointer_indirection_max: i64,
+    pub position: [u32; 2],
 }
 
 /// ADR-055: one distinct reference of the code written in a file (its

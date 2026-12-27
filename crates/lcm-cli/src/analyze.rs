@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -26,7 +26,9 @@ use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
 use crate::config::Excluder;
 use crate::failure::Failure;
-use crate::headers::{self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, Verdict};
+use crate::headers::{
+    self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, RecordShape, Verdict,
+};
 use crate::macros::{FileMacroValues, MacroLedger, agreed_points};
 use crate::parallel::ordered;
 use crate::pending::{Pending, pipelined};
@@ -1630,6 +1632,19 @@ fn project_source_with(
             )?);
         }
     }
+    // ADR-059: the E of the file's struct/union definitions in each profile.
+    let record_runs = runs
+        .iter()
+        .map(|run| {
+            record_run(
+                run,
+                &relative,
+                units,
+                &result.records,
+                &mut dependent_diagnostics,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut functions = functions;
     // ADR-046: how each function is identified in the units' results.
     let mut keys: Vec<FunctionKey> = (0..functions.len())
@@ -1661,6 +1676,15 @@ fn project_source_with(
                     Reading::unavailable(*availability, *reason)
                 }
             },
+        )?);
+        // ADR-059: the definitions the profile read.
+        values.push(build_metric(
+            "RECORD_TYPE_COUNT",
+            Scope::E,
+            EntityKind::File,
+            &file_entity,
+            Some(run.id),
+            record_runs[run_index].count(),
         )?);
         // ADR-051: the same file, profile and set of functions.
         let (public_api, static_ratio) = linkage_readings(
@@ -1711,6 +1735,7 @@ fn project_source_with(
     } else {
         AnalysisStatus::Complete
     };
+    let profile_ids: Vec<&str> = runs.iter().map(|run| run.id).collect();
     let mut file_profiles = Vec::with_capacity(runs.len());
     for run in runs {
         file_profiles.push(match run.built {
@@ -1801,7 +1826,10 @@ fn project_source_with(
     let records = result
         .records
         .into_iter()
-        .map(|record| record_snapshot(&relative, record))
+        .enumerate()
+        .map(|(index, record)| {
+            record_snapshot(&relative, record, &profile_ids, &record_runs, index)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let snapshot = FileSnapshot {
         path: relative,
@@ -2601,10 +2629,17 @@ fn macro_snapshot(relative: &str, definition: EngineMacro) -> Result<MacroSnapsh
     })
 }
 
-/// ADR-054: a definition with its S values.
-fn record_snapshot(relative: &str, record: EngineRecord) -> Result<RecordSnapshot, AnalyzeError> {
+/// ADR-054, ADR-059: a definition with its S values and its E values in each
+/// profile (`profiles` and `runs` by profile; `index` the definition's).
+fn record_snapshot(
+    relative: &str,
+    record: EngineRecord,
+    profiles: &[&str],
+    runs: &[RecordRun],
+    index: usize,
+) -> Result<RecordSnapshot, AnalyzeError> {
     let id = json_id(&(relative, record.position))?;
-    let values = [
+    let mut values = [
         ("TYPE_MEMBER_COUNT", record.member_count),
         (
             "TYPE_POINTER_INDIRECTION_MAX",
@@ -2623,7 +2658,19 @@ fn record_snapshot(relative: &str, record: EngineRecord) -> Result<RecordSnapsho
             measurement.into(),
         )
     })
-    .collect::<Result<_, _>>()?;
+    .collect::<Result<Vec<_>, _>>()?;
+    for (profile, run) in profiles.iter().zip(runs) {
+        for (metric, reading) in run.shape_readings(index) {
+            values.push(build_metric(
+                metric,
+                Scope::E,
+                EntityKind::Record,
+                &id,
+                Some(profile),
+                reading,
+            )?);
+        }
+    }
     Ok(RecordSnapshot {
         id,
         name: record.name,
@@ -2634,6 +2681,174 @@ fn record_snapshot(relative: &str, record: EngineRecord) -> Result<RecordSnapsho
         source_range: record.source_range,
         values,
     })
+}
+
+/// ADR-059: what one profile gives one struct/union definition.
+enum RecordReading {
+    Shape(RecordShape),
+    /// No unit that read the file defined it: its arm is skipped.
+    NotApplicable,
+    /// The units that read the header give different shapes.
+    Dependent,
+}
+
+/// ADR-059: the E of the struct/union definitions of one file in one profile.
+struct RecordRun {
+    /// Why the profile has no E for any definition (and the count): no unit
+    /// of it is or reads the file, or an error withheld E.
+    whole: Option<(Availability, UnavailableReason)>,
+    /// By definition, in the file's order.
+    readings: Vec<RecordReading>,
+}
+
+impl RecordRun {
+    /// The four E values of definition `index`, by metric.
+    fn shape_readings(&self, index: usize) -> [(&'static str, Reading); 4] {
+        let metrics = [
+            "TYPE_MEMBER_COUNT",
+            "TYPE_POINTER_INDIRECTION_MAX",
+            "TYPE_ARRAY_DIMENSION_MAX",
+            "TYPE_NESTING_DEPTH",
+        ];
+        let reading = |at: usize| -> Reading {
+            if let Some((availability, reason)) = self.whole {
+                return Reading::unavailable(availability, reason);
+            }
+            match &self.readings[index] {
+                RecordReading::Shape(shape) => reading_of(Outcome::Value(
+                    [
+                        shape.members,
+                        shape.pointers,
+                        shape.dimensions,
+                        shape.nesting,
+                    ][at],
+                )),
+                RecordReading::NotApplicable => Reading::unavailable(
+                    Availability::NotApplicable,
+                    UnavailableReason::NotApplicable,
+                ),
+                RecordReading::Dependent => {
+                    Reading::unknown(UnavailableReason::TranslationUnitDependent)
+                }
+            }
+        };
+        std::array::from_fn(|at| (metrics[at], reading(at)))
+    }
+
+    /// `RECORD_TYPE_COUNT` in E, available as `FUNCTION_COUNT` is: the
+    /// definitions the profile read, unknown where the units that read a header
+    /// give a definition different shapes.
+    fn count(&self) -> Reading {
+        if let Some((availability, reason)) = self.whole {
+            return Reading::unavailable(availability, reason);
+        }
+        if self
+            .readings
+            .iter()
+            .any(|reading| matches!(reading, RecordReading::Dependent))
+        {
+            return Reading::unknown(UnavailableReason::TranslationUnitDependent);
+        }
+        let read = self
+            .readings
+            .iter()
+            .filter(|reading| matches!(reading, RecordReading::Shape(_)))
+            .count();
+        reading_of(Outcome::Value(read as i64))
+    }
+}
+
+/// The shapes of the definitions of the file, as the units of one profile give
+/// them (ADR-059).
+fn record_run(
+    run: &ProfileRun,
+    relative: &str,
+    units: &[String],
+    records: &[EngineRecord],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<RecordRun, AnalyzeError> {
+    let whole = |availability, reason| RecordRun {
+        whole: Some((availability, reason)),
+        readings: Vec::new(),
+    };
+    // The unit's own file is read by that unit alone.
+    let own_units = [relative.to_owned()];
+    let own;
+    let (agreements, units): (&BTreeMap<[u32; 2], Agreement<RecordShape>>, &[String]) =
+        match &run.built {
+            Built::Missing => {
+                return Ok(whole(
+                    Availability::NotAvailable,
+                    UnavailableReason::MissingBuildProfile,
+                ));
+            }
+            Built::Unit { profile, .. } => {
+                if let Some(reason) = withheld(profile)? {
+                    let (availability, reason) = unavailable(reason);
+                    return Ok(whole(availability, reason));
+                }
+                let found = profile.records.as_ref().ok_or_else(|| {
+                    AnalyzeError::Analysis(format!(
+                        "{relative}: the engine gave no records of a complete analysis"
+                    ))
+                })?;
+                let mut agreements: BTreeMap<[u32; 2], Agreement<RecordShape>> = BTreeMap::new();
+                for record in found {
+                    agreements
+                        .entry(record.position)
+                        .or_default()
+                        .value(0, record.into());
+                }
+                own = agreements;
+                (&own, &own_units[..])
+            }
+            Built::Header(header) => {
+                if let Some((_, reason)) = header.withheld {
+                    let (availability, reason) = unavailable(reason);
+                    return Ok(whole(availability, reason));
+                }
+                (&header.records, units)
+            }
+        };
+    let none = Agreement::default();
+    let mut readings = Vec::with_capacity(records.len());
+    for record in records {
+        let agreement = agreements.get(&record.position).unwrap_or(&none);
+        readings.push(match agreement.verdict(None) {
+            Verdict::Agreed(shape) => RecordReading::Shape(*shape),
+            Verdict::Unavailable(_) => {
+                return Err(AnalyzeError::Analysis(format!(
+                    "{relative}: a definition has no shape in a complete analysis"
+                )));
+            }
+            Verdict::NotApplicable => RecordReading::NotApplicable,
+            Verdict::Dependent(values) => {
+                diagnostics.push(dependent(
+                    Dependent {
+                        path: relative,
+                        units,
+                        profile_id: run.id,
+                        source_range: Some(record.source_range),
+                    },
+                    values,
+                    record_text,
+                ));
+                RecordReading::Dependent
+            }
+        });
+    }
+    Ok(RecordRun {
+        whole: None,
+        readings,
+    })
+}
+
+fn record_text(shape: &RecordShape) -> String {
+    format!(
+        "TYPE_MEMBER_COUNT {}, TYPE_POINTER_INDIRECTION_MAX {}, TYPE_ARRAY_DIMENSION_MAX {}, \
+         TYPE_NESTING_DEPTH {}",
+        shape.members, shape.pointers, shape.dimensions, shape.nesting
+    )
 }
 
 fn json_id(value: &impl Serialize) -> Result<String, AnalyzeError> {

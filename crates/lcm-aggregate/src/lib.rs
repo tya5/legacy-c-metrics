@@ -158,9 +158,11 @@ const MACRO_ONLY: [&str; 11] = [
     "M_MULTIPLE_EVALUATION_COUNT",
 ];
 
-/// The metrics whose values are only on struct/union definitions (ADR-054).
-const RECORD_ONLY: [&str; 3] = [
+/// The metrics whose values are only on struct/union definitions (ADR-054,
+/// ADR-059).
+const RECORD_ONLY: [&str; 4] = [
     "TYPE_MEMBER_COUNT",
+    "TYPE_NESTING_DEPTH",
     "TYPE_POINTER_INDIRECTION_MAX",
     "TYPE_ARRAY_DIMENSION_MAX",
 ];

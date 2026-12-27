@@ -1453,35 +1453,37 @@
       "id": "RECORD_TYPE_COUNT",
       "name": "record型定義数",
       "scopes": [
-      "S"
+      "S",
+      "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ファイルに書かれた、本体を持つstruct/unionの定義の数。全条件アームの定義を数え、匿名・入れ子・関数の本体の中の定義も含む。typedef aliasは数えない。定義の本体の波括弧の対応がアームによって決まらないときはunknown（ADR-054）",
+      "definition": "ファイルに書かれた、本体を持つstruct/unionの定義の数。全条件アームの定義を数え、匿名・入れ子・関数の本体の中の定義も含む。typedef aliasは数えない。定義の本体の波括弧の対応がアームによって決まらないときはunknown（ADR-054）。Eは、その構成でClangが定義として読んだ、そのファイルの定義の数（ADR-059）",
       "formula_version": "RECORD_TYPE_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "build_profile_required": true
     },
     {
       "id": "TYPE_MEMBER_COUNT",
       "name": "member数",
       "scopes": [
-      "S"
+      "S",
+      "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "recordの直接のmember宣言子の数（`int a, b;`は2）。全条件アームに書かれたものを一度ずつ数える。宣言子のない匿名の入れ子struct/unionは1 memberで、その中身は入れ子のrecordに帰属する。名前のないビットフィールドは数えない（ADR-054）",
+      "definition": "recordの直接のmember宣言子の数（`int a, b;`は2）。全条件アームに書かれたものを一度ずつ数える。宣言子のない匿名の入れ子struct/unionは1 memberで、その中身は入れ子のrecordに帰属する。名前のないビットフィールドは数えない（ADR-054）。Eは、その構成でClangが読んだ定義のFieldDeclの数（匿名の入れ子は1、名前のないビットフィールドは数えない。ADR-059）",
       "formula_version": "TYPE_MEMBER_COUNT/v1",
       "aggregation_class": "type_distribution",
       "catalog_status": "implemented",
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": false
+      "build_profile_required": true
     },
     {
       "id": "TYPE_NESTING_DEPTH",
@@ -1491,44 +1493,50 @@
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない",
+      "definition": "1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない。memberの型の定義が解析対象の外でもClangの定義から求める（ADR-059）",
       "formula_version": "TYPE_NESTING_DEPTH/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "record"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "TYPE_POINTER_INDIRECTION_MAX",
       "name": "最大pointer段数",
       "scopes": [
-      "S"
+      "S",
+      "E"
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054）",
+      "definition": "memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054）。Eは、memberの正準型（typedefをたどる）を外側からポインタと配列をたどったときのポインタの段数の最大（配列は透過、関数型で止める。`int **(*q)[2]`は3。ADR-059）",
       "formula_version": "TYPE_POINTER_INDIRECTION_MAX/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": false
+      "build_profile_required": true
     },
     {
       "id": "TYPE_ARRAY_DIMENSION_MAX",
       "name": "最大配列次元",
       "scopes": [
-      "S"
+      "S",
+      "E"
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054）",
+      "definition": "memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054）。Eは、memberの正準型の外側から続く配列の段数の最大（ポインタで止める。`int a[2][3]`は2、`int (*p)[3]`は0。ADR-059）",
       "formula_version": "TYPE_ARRAY_DIMENSION_MAX/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": false
+      "build_profile_required": true
     },
     {
       "id": "TYPE_FAN_OUT",

@@ -9,10 +9,32 @@ use std::path::Path;
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, HeaderEffects,
-    MacroPoints, ProfileStatus, VariableDefinition, WrittenBraces,
+    MacroPoints, ProfileStatus, RecordEffect, VariableDefinition, WrittenBraces,
 };
 
 use crate::analyze::AnalyzeError;
+
+/// ADR-059: the E values of a record: `TYPE_MEMBER_COUNT`,
+/// `TYPE_POINTER_INDIRECTION_MAX`, `TYPE_ARRAY_DIMENSION_MAX` and
+/// `TYPE_NESTING_DEPTH`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecordShape {
+    pub(crate) members: i64,
+    pub(crate) pointers: i64,
+    pub(crate) dimensions: i64,
+    pub(crate) nesting: i64,
+}
+
+impl From<&RecordEffect> for RecordShape {
+    fn from(record: &RecordEffect) -> Self {
+        Self {
+            members: record.member_count,
+            pointers: record.pointer_indirection_max,
+            dimensions: record.array_dimension_max,
+            nesting: record.nesting_depth,
+        }
+    }
+}
 
 /// One value as the translation units of one profile gave it (ADR-024).
 pub(crate) struct Agreement<T> {
@@ -53,7 +75,7 @@ impl<T: PartialEq> Agreement<T> {
         }
     }
 
-    fn value(&mut self, ordinal: usize, value: T) {
+    pub(crate) fn value(&mut self, ordinal: usize, value: T) {
         let unit = unit_number(ordinal);
         match self.values.iter_mut().find(|(seen, _)| *seen == value) {
             Some((_, units)) => units.push(unit),
@@ -191,6 +213,10 @@ pub(crate) struct HeaderProfile {
     /// ADR-051: the external-linkage variable definitions the units found in
     /// the header.
     pub(crate) variables: Agreement<Vec<VariableDefinition>>,
+    /// ADR-059: the E shape of each struct/union definition the units read in
+    /// the header, by where its keyword is spelled; a definition no unit read
+    /// has no entry.
+    pub(crate) records: BTreeMap<[u32; 2], Agreement<RecordShape>>,
     /// ADR-027: the arms any unit selected (a union, not an agreement).
     pub(crate) selected_arms: BTreeSet<u32>,
     /// ADR-027: the names any unit evaluated as 0 in the file's conditions.
@@ -268,6 +294,7 @@ impl Headers {
                 effective_only: Vec::new(),
                 unresolved_expansions: Agreement::default(),
                 variables: Agreement::default(),
+                records: BTreeMap::new(),
                 selected_arms: BTreeSet::new(),
                 undefined_macros: BTreeSet::new(),
                 redefined: BTreeSet::new(),
@@ -322,6 +349,24 @@ impl Headers {
                 (None, None) => {
                     return Err(AnalyzeError::Analysis(format!(
                         "{}: the engine withheld the variables of {relative} without an error",
+                        unit.path
+                    )));
+                }
+            }
+            match (&header.records, unit.withheld) {
+                (Some(records), _) => {
+                    for record in records {
+                        merged
+                            .records
+                            .entry(record.position)
+                            .or_default()
+                            .value(unit.ordinal, record.into());
+                    }
+                }
+                (None, Some(_)) => {}
+                (None, None) => {
+                    return Err(AnalyzeError::Analysis(format!(
+                        "{}: the engine withheld the records of {relative} without an error",
                         unit.path
                     )));
                 }

@@ -317,6 +317,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "HEADER_COUPLING",
         "MACRO_COUPLING",
     ];
+    // ADR-059: per struct/union definition and profile; the other record
+    // values are in E too, beside their S values.
+    let record_effective = ["TYPE_NESTING_DEPTH"];
     // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
     // with the two above.
     let macro_effective = [
@@ -346,12 +349,14 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     assert!(file_effective.iter().all(|id| implemented.contains(*id)));
     assert!(macro_effective.iter().all(|id| implemented.contains(*id)));
     assert!(statistics.iter().all(|id| implemented.contains(*id)));
+    assert!(record_effective.iter().all(|id| implemented.contains(*id)));
     let source_only: BTreeSet<String> = implemented
         .iter()
         .filter(|id| {
             !effective.contains(&id.as_str())
                 && !file_effective.contains(&id.as_str())
                 && !macro_effective.contains(&id.as_str())
+                && !record_effective.contains(&id.as_str())
                 && !statistics.contains(&id.as_str())
         })
         .cloned()
@@ -445,6 +450,41 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             if macro_effective.contains(&id) {
                 assert_eq!(value["build_profile_id"], "m");
                 all.insert(id.to_owned());
+            }
+        }
+    }
+    // ADR-059: with a build profile each struct/union definition has its E.
+    let shapes_root = root.join("record_shapes");
+    let shapes_entry = json!([{
+        "directory": shapes_root.canonicalize().unwrap().to_str().unwrap(),
+        "file": "shapes.c",
+        "arguments": ["clang", "-c", "shapes.c"],
+    }]);
+    let shapes_database = tree.write(
+        "r/compile_commands.json",
+        shapes_entry.to_string().as_bytes(),
+    );
+    let profiled_records = analyze_ok(&[
+        "--root",
+        shapes_root.to_str().unwrap(),
+        "--compile-commands",
+        shapes_database.to_str().unwrap(),
+    ]);
+    for definition in profiled_records["result"]["files"][0]["records"]
+        .as_array()
+        .unwrap()
+    {
+        for value in definition["values"].as_array().unwrap() {
+            let id = value["metric_id"].as_str().unwrap();
+            assert_eq!(value["entity_kind"], "record", "{id}");
+            if value["scope"] == "E" {
+                assert_eq!(value["build_profile_id"], "r", "{id}");
+                if record_effective.contains(&id) {
+                    all.insert(id.to_owned());
+                }
+            } else {
+                assert_eq!(value["scope"], "S", "{id}");
+                assert_eq!(value["build_profile_id"], Value::Null, "{id}");
             }
         }
     }

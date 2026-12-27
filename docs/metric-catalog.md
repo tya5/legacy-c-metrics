@@ -185,11 +185,11 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 
 | ID | 指標 | スコープ | 単位 | entity | 構成必須 | フェーズ | 定義 |
 |---|---|---|---|---|---|---|---|
-| RECORD_TYPE_COUNT | record型定義数 | S | count | file | false | P2 | ファイルに書かれた、本体を持つstruct/unionの定義の数。全条件アームの定義を数え、匿名・入れ子・関数の本体の中の定義も含む。typedef aliasは数えない。定義の本体の波括弧の対応がアームによって決まらないときはunknown（ADR-054） |
-| TYPE_MEMBER_COUNT | member数 | S | count | record | false | P2 | recordの直接のmember宣言子の数（`int a, b;`は2）。全条件アームに書かれたものを一度ずつ数える。宣言子のない匿名の入れ子struct/unionは1 memberで、その中身は入れ子のrecordに帰属する。名前のないビットフィールドは数えない（ADR-054） |
-| TYPE_NESTING_DEPTH | by-value入れ子深度 | E | depth | — | — | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない |
-| TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S | depth | record | false | P2 | memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054） |
-| TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S | depth | record | false | P2 | memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054） |
+| RECORD_TYPE_COUNT | record型定義数 | S/E | count | file | true | P2 | ファイルに書かれた、本体を持つstruct/unionの定義の数。全条件アームの定義を数え、匿名・入れ子・関数の本体の中の定義も含む。typedef aliasは数えない。定義の本体の波括弧の対応がアームによって決まらないときはunknown（ADR-054）。Eは、その構成でClangが定義として読んだ、そのファイルの定義の数（ADR-059） |
+| TYPE_MEMBER_COUNT | member数 | S/E | count | record | true | P2 | recordの直接のmember宣言子の数（`int a, b;`は2）。全条件アームに書かれたものを一度ずつ数える。宣言子のない匿名の入れ子struct/unionは1 memberで、その中身は入れ子のrecordに帰属する。名前のないビットフィールドは数えない（ADR-054）。Eは、その構成でClangが読んだ定義のFieldDeclの数（匿名の入れ子は1、名前のないビットフィールドは数えない。ADR-059） |
+| TYPE_NESTING_DEPTH | by-value入れ子深度 | E | depth | record | true | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない。memberの型の定義が解析対象の外でもClangの定義から求める（ADR-059） |
+| TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S/E | depth | record | true | P2 | memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054）。Eは、memberの正準型（typedefをたどる）を外側からポインタと配列をたどったときのポインタの段数の最大（配列は透過、関数型で止める。`int **(*q)[2]`は3。ADR-059） |
+| TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S/E | depth | record | true | P2 | memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054）。Eは、memberの正準型の外側から続く配列の段数の最大（ポインタで止める。`int a[2][3]`は2、`int (*p)[3]`は0。ADR-059） |
 | TYPE_FAN_OUT | 型ファンアウト | I | count | — | — | P2 | memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持 |
 | TYPE_FAN_IN | 型ファンイン | I | count | — | — | P2 | 当該recordをmemberで参照する異なるrecord型数 |
 | TYPE_CYCLE_COUNT | 型依存循環数 | I | count | — | — | P2 | 型依存グラフの非自明SCC数と自己参照record数の和 |

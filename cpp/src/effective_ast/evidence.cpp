@@ -1,6 +1,7 @@
 #include "effective_ast/evidence.h"
 #include "effective_ast/cognitive.h"
 #include "effective_ast/evaluation.h"
+#include "effective_ast/records.h"
 #include "effective_ast/statements.h"
 
 #include "clang/AST/ASTContext.h"
@@ -126,7 +127,12 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
     ranges = outerRanges(std::move(ranges));
   const Points points(sm, conditions);
   AstEvidence result;
-  for (const auto *decl : ctx.getTranslationUnitDecl()->decls()) {
+  for (auto *decl : ctx.getTranslationUnitDecl()->decls()) {
+    // ADR-059: the definitions of every declaration written in an analyzed
+    // file, nested ones and those in function bodies included.
+    if (const auto written = sm.getExpansionLoc(decl->getLocation());
+        written.isValid() && analyzed(sm.getFileID(written)))
+      collectRecords(ctx, *decl, result.records);
     if (const auto *var = llvm::dyn_cast<VarDecl>(decl)) {
       const auto at = sm.getExpansionLoc(var->getLocation());
       if (var->isImplicit() || at.isInvalid() || !analyzed(sm.getFileID(at)))
