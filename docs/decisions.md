@@ -1188,3 +1188,27 @@ int f(int a, int b) {
 - 比率の指標として分子と分母を保存し、集計は`sum(分子) / sum(分母)`で再計算する（ADR-040）。二つの比率は起源の内訳が重なる（マクロの本体から来た点が条件アームの中にもある）ので、足し合わせない。
 - カタログ: `D_MACRO_SHARE`のscopeは`D`、`D_CONDITION_SHARE`のscopeは`D`（カタログの`M`・`P`は分子の面で、値の面ではないので外す）。entityは`function`と`file`、構成必須true、集計はratios。定義をこの決定の文にする。
 - この決定に含めないもの: マクロ定義ごとの割合、構成をまたぐ割合。
+
+## ADR-054: struct/unionの定義エンティティと、展開前の形の指標（Issue #10の最初の形、P2）
+
+### 決定（2026-12-27。ADR-008を実装する最初の範囲。Sだけを決め、E・型依存グラフ・layoutは次の決定にする）
+
+- エンティティ（`entity_kind`は`record`）: 解析対象のファイル（ADR-024でヘッダーを含む）に書かれた、本体`{ … }`を持つ`struct`/`union`の定義一つ。全条件アームの定義を含み、同じタグの定義が別のアームにあればそれぞれ別のエンティティとする。本体のない宣言・参照（`struct s;`、`struct s *p;`）と`enum`はエンティティにしない。関数の本体の中に書かれた定義もエンティティとする。
+- ID: （ファイルのroot相対パス、`struct`/`union`キーワードの物理位置[行,列]）。マクロ定義（ADR-026）と同じく、構成をまたいで同じ位置の定義は同じエンティティとする。
+- レコード: 各ファイルに`records`配列を持たせ、各要素は`id`、`name`（タグ。匿名ならnull）、`kind`（`struct`/`union`）、`source_range`（キーワードから本体の`}`まで）、`values`を持つ。値の`scope`は`S`、構成なし。列挙は展開前の走査（ADR-001の条件アームを持つトークン解析）で行う。
+- 入れ子: 本体の中に書かれた定義（匿名を含む）は、それ自体が独立したエンティティで、同時に外側の定義のmember一つとして数える（ADR-008）。
+- member（Sの数え方。全アームに書かれたものを一度ずつ。ADR-001と同じ）:
+  - 宣言子一つをmember一つとする（`int a, b;`は2）。
+  - 宣言子のない入れ子の定義（匿名`struct { … };`）は1 member。
+  - 名前のないビットフィールド（`int : 3;`）はC11 6.7.2.1でmemberではないので数えない。
+- 指標（すべてS、`record`エンティティ）:
+  - `TYPE_MEMBER_COUNT`: memberの数。
+  - `TYPE_POINTER_INDIRECTION_MAX`: memberの宣言子に書かれた`*`の数の最大。関数ポインタのmemberでは仮引数リストの中の`*`を数えない。typedef名の後ろに隠れたポインタは展開前には見えないので数えない（Eの範囲）。memberがなければ0。
+  - `TYPE_ARRAY_DIMENSION_MAX`: memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0。
+  - `RECORD_TYPE_COUNT`（S、`file`エンティティ）: そのファイルの`record`エンティティの数（匿名・入れ子を含む）。
+- 可用性: 定義の範囲（本体の`{`と`}`の対応）がアームによって決まらない場合（ADR-001の関数と同じ）は、その定義はエンティティを作らず、そのファイルの`RECORD_TYPE_COUNT`を`unknown/unproven_source_structure`とする。memberの宣言子が決められない場合（`;`がアームによって違う等）は、そのrecordの3値を`unknown/unproven_source_structure`とする。
+- `TYPE_NESTING_DEPTH`はEだけの指標に改める。by-valueのmember（`struct point p;`）をその定義に結び付けるには型の名前の解決が要り、展開前のSでは、アーム・ファイルをまたいで同じタグの定義が複数あるときに一つに決められないため。書かれた入れ子の深さを同じ名前で出すと別の量になる。
+- 集計（`lcm report`）: ADR-031と同じく、`record`の値は定義が書かれたファイルに属し、`file`・`directory`・`repository`のグループに集まる。`function`グループには現れない。集計単位に`record`を加える（`--group-by record`、各行は定義一つ）。分類はカタログ§11のまま（`TYPE_MEMBER_COUNT`はtype distribution、`TYPE_POINTER_INDIRECTION_MAX`・`TYPE_ARRAY_DIMENSION_MAX`はextrema、`RECORD_TYPE_COUNT`はunique-source additive）。
+- カタログ: 4指標を`implemented`にし、`entity_kinds`に`record`を加える（順は`file`・`function`・`macro`・`record`）。`TYPE_NESTING_DEPTH`のscopeを`E`にする。`lcm gate`の規則は`entity`に`record`を取れる（ADR-036補足の`entity_kinds`による）。
+- 保存: スナップショットのスキーマ版とSQLiteの版を上げ、record定義の表を加え、`metric_value`からrecordを参照できるようにする。
+- この決定に含めないもの: Eの値（構成で有効なmember、Clangの型）、typedef aliasの記録（型依存グラフで要るので、そこで決める）、`TYPE_FAN_IN`/`TYPE_FAN_OUT`/`TYPE_CYCLE_COUNT`、`clang_record_layout`証跡、`BIT_FIELD_COUNT`。

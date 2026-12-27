@@ -187,7 +187,7 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 |---|---|---|---|---|---|---|---|
 | RECORD_TYPE_COUNT | record型定義数 | S/E | count | — | — | P2 | struct/union定義数。匿名定義を含む。typedef aliasは数えない |
 | TYPE_MEMBER_COUNT | member数 | S/E | count | — | — | P2 | recordの直接member宣言数。匿名入れ子aggregateは1 memberとし、その中身は入れ子recordに帰属 |
-| TYPE_NESTING_DEPTH | by-value入れ子深度 | S/E | depth | — | — | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない |
+| TYPE_NESTING_DEPTH | by-value入れ子深度 | E | depth | — | — | P2 | 1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない |
 | TYPE_POINTER_INDIRECTION_MAX | 最大pointer段数 | S/E | depth | — | — | P2 | member宣言子の最大pointer段数 |
 | TYPE_ARRAY_DIMENSION_MAX | 最大配列次元 | S/E | depth | — | — | P2 | member宣言子の最大配列次元数 |
 | TYPE_FAN_OUT | 型ファンアウト | I | count | — | — | P2 | memberが参照する異なるrecord型数。by-value/pointer辺を区別して保持 |

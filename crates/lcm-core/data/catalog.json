@@ -1448,7 +1448,6 @@
       "id": "TYPE_NESTING_DEPTH",
       "name": "by-value入れ子深度",
       "scopes": [
-        "S",
         "E"
       ],
       "unit": "depth",
