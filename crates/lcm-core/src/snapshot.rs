@@ -32,7 +32,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 17;
+    pub const SCHEMA_VERSION: u32 = 18;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -73,6 +73,55 @@ pub struct FileSnapshot {
     /// ADR-035: 構成で処理された、ファイルに書かれた`#include`・`#include_next`の辺。
     /// 構成ID・位置・解決先の順。
     pub includes: Vec<IncludeRecord>,
+    /// ADR-055: 構成ごとの、ファイルに書かれたコードの`address`・`data`の参照。構成ID・
+    /// 名前・種類・使い方・参照先の順。`call`はADR-046の辺から得られるので持たない。
+    pub symbol_references: Vec<SymbolReferenceRecord>,
+}
+
+/// ADR-055: ファイルのシンボル参照一つ（構成、名前、種類、使い方、参照先ごとに1つ）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SymbolReferenceRecord {
+    pub build_profile_id: String,
+    /// 参照するファイルスコープの関数・変数のClangの名前。
+    pub name: String,
+    pub symbol_kind: SymbolKind,
+    pub usage: SymbolUsage,
+    pub target_kind: SymbolTargetKind,
+    /// `file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。
+    pub target: Option<String>,
+}
+
+/// ADR-055: 参照するシンボルの種類。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolKind {
+    Function,
+    Variable,
+}
+
+/// ADR-055: 参照の使い方。`address`は関数を直接呼び出し以外で使うこと、`data`は変数の
+/// 読み書き・アドレス取得。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolUsage {
+    Address,
+    Data,
+}
+
+/// ADR-055: 参照先の種類。`file`は解析したファイルの定義、`external`は解析したファイルに
+/// 定義がない名前、`ambiguous`は構成に外部リンケージの定義が2つ以上ある名前。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolTargetKind {
+    File,
+    External,
+    Ambiguous,
 }
 
 /// ADR-035: includeグラフの辺一つ。同じ位置のディレクティブが翻訳単位で別のファイルに

@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 34;
+constexpr int64_t kResultVersion = 35;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -425,6 +425,31 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
     j.value(nullptr);
   j.attributeEnd();
   between();
+  // ADR-055.
+  j.attributeBegin("symbol_references");
+  if (const auto &references = effects.references)
+    j.array([&] {
+      for (const auto &reference : *references)
+        j.object([&] {
+          j.attributeBegin("definition");
+          if (reference.definition)
+            j.value(static_cast<int64_t>(*reference.definition));
+          else
+            j.value(nullptr);
+          j.attributeEnd();
+          j.attribute("external_linkage", reference.externalLinkage);
+          j.attribute("name", reference.name);
+          j.attribute("symbol", reference.variable ? "variable" : "function");
+          j.attribute("use", reference.use == lcm::FileReferenceUse::Call
+                                 ? "call"
+                             : reference.use == lcm::FileReferenceUse::Address
+                                 ? "address"
+                                 : "data");
+        });
+    });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
   j.attributeBegin("undefined_macros");
   if (effects.undefinedMacros)
     j.array([&] {

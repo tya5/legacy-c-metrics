@@ -1308,10 +1308,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "定義外シンボル参照数",
+      "definition": "構成ごとに、ファイルに書かれたコード（関数の本体とファイルスコープの変数の初期化子）が名前で参照するファイルスコープの関数・変数（call・address・data）のうち、外部リンケージで、参照先の定義がこのファイルにないものの異なる名前の数（外部ノード・ambiguous・他の解析したファイルの定義を含む）（ADR-055）",
       "formula_version": "EXTERNAL_SYMBOL_COUNT/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "HEADER_COUPLING",
@@ -1334,10 +1338,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "共通グローバル経由の依存数",
+      "definition": "構成ごとに、ファイルに書かれたコードのdataの参照（変数の読み書き・アドレス取得）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055）",
       "formula_version": "DATA_COUPLING/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "CONTROL_COUPLING",
@@ -1347,10 +1355,14 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "関数ポインタ等を介する依存数",
+      "definition": "構成ごとに、ファイルに書かれたコードのaddressの参照（関数を直接呼び出し以外で使う）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055）",
       "formula_version": "CONTROL_COUPLING/v1",
       "aggregation_class": "graph_derived",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "MACRO_COUPLING",

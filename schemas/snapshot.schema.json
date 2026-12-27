@@ -44,7 +44,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 17
+      "const": 18
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -253,6 +253,13 @@
             "$ref": "#/$defs/FileProfile"
           }
         },
+        "symbol_references": {
+          "description": "ADR-055: 構成ごとの、ファイルに書かれたコードの`address`・`data`の参照。構成ID・\n名前・種類・使い方・参照先の順。`call`はADR-046の辺から得られるので持たない。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SymbolReferenceRecord"
+          }
+        },
         "values": {
           "type": "array",
           "items": {
@@ -268,7 +275,8 @@
         "values",
         "functions",
         "macros",
-        "includes"
+        "includes",
+        "symbol_references"
       ]
     },
     "FunctionOrigin": {
@@ -572,6 +580,68 @@
       "required": [
         "start",
         "end"
+      ]
+    },
+    "SymbolKind": {
+      "description": "ADR-055: 参照するシンボルの種類。",
+      "type": "string",
+      "enum": [
+        "function",
+        "variable"
+      ]
+    },
+    "SymbolReferenceRecord": {
+      "description": "ADR-055: ファイルのシンボル参照一つ（構成、名前、種類、使い方、参照先ごとに1つ）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "参照するファイルスコープの関数・変数のClangの名前。",
+          "type": "string"
+        },
+        "symbol_kind": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "target": {
+          "description": "`file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_kind": {
+          "$ref": "#/$defs/SymbolTargetKind"
+        },
+        "usage": {
+          "$ref": "#/$defs/SymbolUsage"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "name",
+        "symbol_kind",
+        "usage",
+        "target_kind",
+        "target"
+      ]
+    },
+    "SymbolTargetKind": {
+      "description": "ADR-055: 参照先の種類。`file`は解析したファイルの定義、`external`は解析したファイルに\n定義がない名前、`ambiguous`は構成に外部リンケージの定義が2つ以上ある名前。",
+      "type": "string",
+      "enum": [
+        "file",
+        "external",
+        "ambiguous"
+      ]
+    },
+    "SymbolUsage": {
+      "description": "ADR-055: 参照の使い方。`address`は関数を直接呼び出し以外で使うこと、`data`は変数の\n読み書き・アドレス取得。",
+      "type": "string",
+      "enum": [
+        "address",
+        "data"
       ]
     },
     "ToolInfo": {

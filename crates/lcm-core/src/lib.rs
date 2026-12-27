@@ -20,5 +20,6 @@ pub use snapshot::{
     AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,
     DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
     FunctionSnapshot, IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue,
-    ProfileSnapshot, Snapshot, SourceRange, ToolInfo, UnavailableReason,
+    ProfileSnapshot, Snapshot, SourceRange, SymbolKind, SymbolReferenceRecord, SymbolTargetKind,
+    SymbolUsage, ToolInfo, UnavailableReason,
 };

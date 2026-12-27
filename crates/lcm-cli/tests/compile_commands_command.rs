@@ -91,7 +91,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 17);
+    assert_eq!(json["result"]["snapshot_schema_version"], 18);
     assert_eq!(
         json["result"]["profiles"],
         json!([
@@ -105,7 +105,8 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
             // S/P do not depend on a profile; the unresolved expansions, the
             // selected arms, the undefined names, the redefinitions, the
             // unused definitions, the include values, FUNCTION_COUNT in E
-            // (ADR-041) and the linkage values (ADR-051) are the profile's own (one record per profile).
+            // (ADR-041), the linkage values (ADR-051) and the symbol dependency
+            // values (ADR-055) are the profile's own (one record per profile).
             if value["scope"] == "E"
                 || [
                     "M_UNRESOLVED_EXPANSION_COUNT",
@@ -120,6 +121,9 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
                     "CIRCULAR_INCLUDE_COUNT",
                     "PUBLIC_API_COUNT",
                     "STATIC_FUNCTION_RATIO",
+                    "EXTERNAL_SYMBOL_COUNT",
+                    "DATA_COUPLING",
+                    "CONTROL_COUPLING",
                 ]
                 .contains(&value["metric_id"].as_str().unwrap())
             {

@@ -102,10 +102,9 @@ SourceLocation originLocation(const FunctionDecl &fn,
   return body ? body->getLBracLoc() : SourceLocation();
 }
 
-// ADR-051: the declaration that is the variable's definition in this
-// translation unit: its definition or, where it has only tentative
-// definitions, the first of them. Null for a variable with no definition.
-const VarDecl *definitionOf(const VarDecl &var, ASTContext &ctx) {
+} // namespace
+
+const VarDecl *variableDefinition(const VarDecl &var, ASTContext &ctx) {
   if (const auto *definition = var.getDefinition(ctx))
     return definition;
   const auto &sm = ctx.getSourceManager();
@@ -119,8 +118,6 @@ const VarDecl *definitionOf(const VarDecl &var, ASTContext &ctx) {
   return first;
 }
 
-} // namespace
-
 AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
                                FileConditions conditions,
                                const MacroAttribution &attribution) {
@@ -132,10 +129,13 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
   for (const auto *decl : ctx.getTranslationUnitDecl()->decls()) {
     if (const auto *var = llvm::dyn_cast<VarDecl>(decl)) {
       const auto at = sm.getExpansionLoc(var->getLocation());
-      if (!var->isImplicit() && var->hasExternalFormalLinkage() &&
-          at.isValid() && analyzed(sm.getFileID(at)) &&
-          definitionOf(*var, ctx) == var)
+      if (var->isImplicit() || at.isInvalid() || !analyzed(sm.getFileID(at)))
+        continue;
+      if (var->hasExternalFormalLinkage() &&
+          variableDefinition(*var, ctx) == var)
         result.variables.push_back(var);
+      if (var->hasInit())
+        result.initializers.push_back({var, initializerReferences(*var)});
       continue;
     }
     const auto *fn = llvm::dyn_cast<FunctionDecl>(decl);
@@ -196,7 +196,7 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
          statements, continuations, cognitiveComplexity(*fn),
          evaluation.nesting, evaluation.mutations, evaluation.dereferences,
          evaluation.globalAccesses, locals, evaluation.calls,
-         evaluation.indirectCalls, std::move(macros)});
+         evaluation.indirectCalls, std::move(macros), evaluation.references});
   }
   return result;
 }

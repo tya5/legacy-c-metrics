@@ -146,6 +146,11 @@ impl MacroLedger {
     }
 
     /// The number standing for the root-relative `path` in positions and points.
+    /// The root-relative path of every numbered file, by number.
+    pub(crate) fn paths(&self) -> Vec<String> {
+        self.files.iter().map(|file| file.path.clone()).collect()
+    }
+
     pub(crate) fn file(&mut self, path: &str) -> u32 {
         if let Some(id) = self.ids.get(path) {
             return *id;

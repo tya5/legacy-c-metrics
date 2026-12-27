@@ -131,6 +131,10 @@ const RATIO_WITH_COUNTS: [&str; 7] = [
     "MACRO_TRACE_COVERAGE",
 ];
 
+/// ADR-055: graph-derived file values a `--group-by file` row gives as they
+/// are; a coarser group needs its graph rebuilt, which is not built yet.
+const FILE_ROWS: [&str; 3] = ["EXTERNAL_SYMBOL_COUNT", "DATA_COUPLING", "CONTROL_COUPLING"];
+
 const MACRO_ONLY: [&str; 11] = [
     "M_REFERENCE_COUNT",
     "M_PARAMETER_COUNT",
@@ -156,7 +160,7 @@ const DISTRIBUTION: [Stat; 7] = [
     Stat::P95,
 ];
 
-fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
+fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, Error> {
     let spec = catalog()
         .metrics
         .iter()
@@ -236,6 +240,15 @@ fn plan(metric_id: &str, requested: &[Stat]) -> Result<Plan, Error> {
                 source: underlying.to_owned(),
                 entities: Source::Functions,
                 stats: vec![stat],
+            })
+        }
+        AggregationClass::GraphDerived
+            if FILE_ROWS.contains(&metric_id) && level == GroupLevel::File =>
+        {
+            Ok(Plan {
+                source: metric_id.to_owned(),
+                entities: Source::Coarsest,
+                stats: vec![Stat::Sum],
             })
         }
         class => Err(unsupported(format!("aggregation class {class:?}"))),
@@ -441,7 +454,7 @@ impl Aggregator {
                         .map(|profile| profile.build_profile_id.clone())
                         .collect(),
                     metric_id: metric_id.clone(),
-                    plan: plan(metric_id, &request.stats)?,
+                    plan: plan(metric_id, &request.stats, request.level)?,
                     cells: BTreeMap::new(),
                     scopes: BTreeMap::new(),
                     modules: request.modules.clone(),

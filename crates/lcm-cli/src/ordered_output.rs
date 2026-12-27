@@ -4,7 +4,7 @@
 use lcm_core::{
     CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
     FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot,
-    SourceRange, ToolInfo,
+    SourceRange, SymbolReferenceRecord, ToolInfo,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -40,9 +40,10 @@ macro_rules! ordered {
 }
 ordered!(ConfigSnapshot,2,x=>{"path":x.path,"sha256":x.sha256});
 ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.engine_abi_version,"lcm_version":x.lcm_version});
-ordered!(FileSnapshot,8,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"includes":Array(&x.includes),"input_hash":x.input_hash,"macros":Array(&x.macros),"path":x.path,"profiles":Array(&x.profiles),"values":Array(&x.values)});
+ordered!(FileSnapshot,9,x=>{"analysis_status":x.analysis_status,"functions":Array(&x.functions),"includes":Array(&x.includes),"input_hash":x.input_hash,"macros":Array(&x.macros),"path":x.path,"profiles":Array(&x.profiles),"symbol_references":Array(&x.symbol_references),"values":Array(&x.values)});
 ordered!(FileProfile,5,x=>{"analysis_status":x.analysis_status,"build_profile_id":x.build_profile_id,"command_hash":x.command_hash,"dependency_hash":x.dependency_hash,"translation_units":x.translation_units});
 ordered!(IncludeRecord,4,x=>{"build_profile_id":x.build_profile_id,"position":x.position,"target":x.target,"target_kind":x.target_kind});
+ordered!(SymbolReferenceRecord,6,x=>{"build_profile_id":x.build_profile_id,"name":x.name,"symbol_kind":x.symbol_kind,"target":x.target,"target_kind":x.target_kind,"usage":x.usage});
 ordered!(CallRecord,4,x=>{"build_profile_id":x.build_profile_id,"count":x.count,"target":x.target,"target_kind":x.target_kind});
 ordered!(FunctionSnapshot,8,x=>{"arm_names":x.arm_names,"calls":Array(&x.calls),"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(MacroSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});

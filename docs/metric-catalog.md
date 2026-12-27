@@ -168,10 +168,10 @@ P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関�
 | RECURSIVE_INCLUDE_COUNT | 再帰到達ヘッダー数 | I | count | file | true | P2 | 構成のincludeグラフで、ファイルから辺をたどって到達する自分以外の異なるノードの数（解析対象ファイルの先だけたどる） |
 | INCLUDE_FAN_OUT | includeファンアウト | I | count | file | true | P2 | 構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数 |
 | INCLUDE_FAN_IN | includeファンイン | I | count | file | true | P2 | 構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数 |
-| EXTERNAL_SYMBOL_COUNT | 外部シンボル数 | I | count | — | — | P2 | 定義外シンボル参照数 |
+| EXTERNAL_SYMBOL_COUNT | 外部シンボル数 | I | count | file | true | P2 | 構成ごとに、ファイルに書かれたコード（関数の本体とファイルスコープの変数の初期化子）が名前で参照するファイルスコープの関数・変数（call・address・data）のうち、外部リンケージで、参照先の定義がこのファイルにないものの異なる名前の数（外部ノード・ambiguous・他の解析したファイルの定義を含む）（ADR-055） |
 | HEADER_COUPLING | ヘッダー結合数 | I | count | — | — | P2 | 共通ヘッダー依存数 |
-| DATA_COUPLING | データ結合数 | I | count | — | — | P2 | 共通グローバル経由の依存数 |
-| CONTROL_COUPLING | 制御結合数 | I | count | — | — | P2 | 関数ポインタ等を介する依存数 |
+| DATA_COUPLING | データ結合数 | I | count | file | true | P2 | 構成ごとに、ファイルに書かれたコードのdataの参照（変数の読み書き・アドレス取得）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055） |
+| CONTROL_COUPLING | 制御結合数 | I | count | file | true | P2 | 構成ごとに、ファイルに書かれたコードのaddressの参照（関数を直接呼び出し以外で使う）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055） |
 | MACRO_COUPLING | マクロ結合数 | I/M | count | — | — | P2 | 共通マクロ参照数 |
 | CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | file | true | P2 | 構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0 |
 | CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | — | — | P2 | モジュール依存で検出した循環数 |

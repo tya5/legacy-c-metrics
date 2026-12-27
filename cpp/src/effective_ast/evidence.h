@@ -2,6 +2,7 @@
 #define LCM_EFFECTIVE_AST_EVIDENCE_H
 
 #include "effective_ast/complexity.h"
+#include "effective_ast/evaluation.h"
 
 #include "clang/Basic/SourceLocation.h"
 
@@ -78,6 +79,15 @@ struct FunctionEvidence {
   std::vector<const clang::FunctionDecl *> calls;
   int64_t indirectCalls;
   std::map<MacroKey, MacroPoints> macros;
+  // ADR-055 (see FunctionEvaluation).
+  std::vector<SymbolReference> references;
+};
+
+// ADR-055: the references of the initializer of a file-scope variable whose
+// name is written in an analyzed file.
+struct InitializerEvidence {
+  const clang::VarDecl *variable;
+  std::vector<SymbolReference> references;
 };
 
 struct AstEvidence {
@@ -90,7 +100,15 @@ struct AstEvidence {
   // definition stands for its variable only where no definition follows), in
   // TU order.
   std::vector<const clang::VarDecl *> variables;
+  // ADR-055: in TU order.
+  std::vector<InitializerEvidence> initializers;
 };
+
+// ADR-051: the declaration that is the variable's definition in this
+// translation unit: its definition or, where it has only tentative
+// definitions, the first of them. Null for a variable with no definition.
+const clang::VarDecl *variableDefinition(const clang::VarDecl &var,
+                                         clang::ASTContext &ctx);
 
 AstEvidence collectAstEvidence(clang::ASTContext &ctx, AnalyzedFile analyzed,
                                FileConditions conditions,

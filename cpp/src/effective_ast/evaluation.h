@@ -9,7 +9,9 @@
 
 namespace clang {
 class FunctionDecl;
-}
+class ValueDecl;
+class VarDecl;
+} // namespace clang
 
 namespace lcm {
 
@@ -25,6 +27,16 @@ enum class EvaluationUncertainty {
   UnsupportedType,
   UnsupportedExpression,
   UnsupportedDeclaration,
+};
+
+// ADR-055: how code uses a file-scope function or variable it names other
+// than as the callee of a direct call: a function as a value (`address`), a
+// variable read, written or with its address taken (`data`).
+enum class SymbolUse { Address, Data };
+
+struct SymbolReference {
+  const clang::ValueDecl *symbol;
+  SymbolUse use;
 };
 
 struct EvaluationIssue {
@@ -54,12 +66,21 @@ struct FunctionEvaluation {
   // the calls whose callee is no function declaration (through a pointer).
   std::vector<const clang::FunctionDecl *> calls;
   int64_t indirectCalls = 0;
+  // ADR-055: the other references to file-scope functions and variables
+  // (local `static` excluded), in walk order, Clang's `__builtin_` functions
+  // left out; also those in the initializers of local `static` variables,
+  // which the evaluated tree does not walk.
+  std::vector<SymbolReference> references;
   bool covered() const { return issues.empty(); }
 };
 
 // Internal only. Coverage describes evaluation-context handling, not spelling
 // origin, Clang/PP status, or public availability. Requires a valid definition.
 FunctionEvaluation evaluateFunction(const clang::FunctionDecl &fn);
+
+// ADR-055: the references of a file-scope variable's initializer, walked as
+// an evaluated expression (unevaluated operands left out).
+std::vector<SymbolReference> initializerReferences(const clang::VarDecl &var);
 
 } // namespace lcm
 #endif

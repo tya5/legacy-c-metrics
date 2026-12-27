@@ -107,6 +107,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         functions,
         macros: vec![],
         includes: vec![],
+        symbol_references: Vec::new(),
     }
 }
 
@@ -320,7 +321,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -341,7 +342,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 12,
+            supported: 13,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -381,7 +382,8 @@ fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
     save_snapshot(&temp.0, &nameless).unwrap();
     temp.open()
         .execute_batch(
-            "DROP TABLE function_call; ALTER TABLE function_record DROP COLUMN arm_names;
+            "DROP TABLE symbol_reference; DROP TABLE function_call;
+             ALTER TABLE function_record DROP COLUMN arm_names;
              PRAGMA user_version = 10;",
         )
         .unwrap();
@@ -581,7 +583,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -660,10 +662,11 @@ fn a_version_9_file_keeps_its_repeated_ids() {
     let temp = TempDb::new();
     save_snapshot(&temp.0, &snapshot()).unwrap();
     // Version 9 is version 10 without the two indexes (10 is 11 without `arm_names`,
-    // 11 is 12 without the call table).
+    // 11 is 12 without the call table, 12 is 13 without the symbol references).
     temp.open()
         .execute_batch(
             "DROP INDEX function_record_identity;
+             DROP TABLE symbol_reference;
              DROP TABLE function_call;
              DROP INDEX macro_definition_identity;
              ALTER TABLE function_record DROP COLUMN arm_names;
@@ -1016,7 +1019,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 12
+            supported: 13
         })
     ));
     let version: i64 = temp

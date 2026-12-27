@@ -91,6 +91,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             }],
             macros: vec![],
             includes: vec![],
+            symbol_references: Vec::new(),
         }],
     }
 }

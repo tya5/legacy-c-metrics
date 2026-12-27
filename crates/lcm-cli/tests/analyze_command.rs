@@ -88,7 +88,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 17);
+    assert_eq!(snapshot["snapshot_schema_version"], 18);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -285,6 +285,10 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         // ADR-051.
         "PUBLIC_API_COUNT",
         "STATIC_FUNCTION_RATIO",
+        // ADR-055.
+        "EXTERNAL_SYMBOL_COUNT",
+        "DATA_COUPLING",
+        "CONTROL_COUPLING",
     ];
     // Per macro definition and profile (ADR-026, ADR-029, ADR-030, ADR-032),
     // with the two above.
@@ -352,7 +356,14 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
             ) {
                 "M"
             } else if id.contains("INCLUDE")
-                || matches!(id, "PUBLIC_API_COUNT" | "STATIC_FUNCTION_RATIO")
+                || matches!(
+                    id,
+                    "PUBLIC_API_COUNT"
+                        | "STATIC_FUNCTION_RATIO"
+                        | "EXTERNAL_SYMBOL_COUNT"
+                        | "DATA_COUPLING"
+                        | "CONTROL_COUPLING"
+                )
             {
                 "I"
             } else {

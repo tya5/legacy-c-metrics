@@ -56,7 +56,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 34
+      "const": 35
     },
     "values": {
       "type": "array",
@@ -682,6 +682,16 @@
           "description": "`sha256:<hex>` of the bytes Clang read.",
           "type": "string"
         },
+        "symbol_references": {
+          "description": "ADR-055: the file's references to file-scope functions and variables,\nsorted and distinct; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SymbolReference"
+          }
+        },
         "undefined_macros": {
           "description": "ADR-027: the identifiers written in the file's `#if`/`#elif`\nexpressions that Clang evaluated as 0 (the `-Wundef` set); `None` when\nan error withheld E.",
           "type": [
@@ -1128,6 +1138,16 @@
           "description": "`partial` when any error diagnostic withheld E for this translation unit.",
           "$ref": "#/$defs/ProfileStatus"
         },
+        "symbol_references": {
+          "description": "ADR-055: the file's references to file-scope functions and variables,\nsorted and distinct; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SymbolReference"
+          }
+        },
         "undefined_macros": {
           "description": "ADR-027: the identifiers written in the file's `#if`/`#elif`\nexpressions that Clang evaluated as 0 (the `-Wundef` set); `None` when\nan error withheld E.",
           "type": [
@@ -1288,6 +1308,58 @@
       "required": [
         "start",
         "end"
+      ]
+    },
+    "SymbolKind": {
+      "description": "ADR-055: what a reference names.",
+      "type": "string",
+      "enum": [
+        "function",
+        "variable"
+      ]
+    },
+    "SymbolReference": {
+      "description": "ADR-055: one distinct reference of the code written in a file (its\nfunctions' bodies, its file-scope initializers) to a file-scope function or\nvariable.",
+      "type": "object",
+      "properties": {
+        "definition": {
+          "description": "The analysed file of this unit (0: the main file, `i + 1`:\n`headers[i]`) that holds the symbol's definition (a variable's\ntentative definition included); `None`: the profile decides by name.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "external_linkage": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The symbol's Clang name.",
+          "type": "string"
+        },
+        "symbol": {
+          "$ref": "#/$defs/SymbolKind"
+        },
+        "use": {
+          "$ref": "#/$defs/SymbolUse"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "external_linkage",
+        "name",
+        "symbol",
+        "use"
+      ]
+    },
+    "SymbolUse": {
+      "description": "ADR-055: how a reference uses its symbol: the callee of a direct call, a\nfunction as a value, a variable read, written or with its address taken.",
+      "type": "string",
+      "enum": [
+        "call",
+        "address",
+        "data"
       ]
     },
     "UnavailableReason": {

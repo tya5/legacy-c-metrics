@@ -241,6 +241,31 @@ struct VariableDefinition {
   }
 };
 
+// ADR-055: one distinct reference of the code written in an analyzed file
+// (its functions' bodies and its file-scope initializers) to a file-scope
+// function or variable: its name, whether it is a variable, how it is used,
+// whether it has external linkage, and the analyzed file of this unit (0: the
+// main file, i + 1: headers[i]) that holds its definition (a variable's
+// tentative definition included); none: the profile decides by name.
+enum class FileReferenceUse { Call, Address, Data };
+
+struct FileReference {
+  std::string name;
+  bool variable;
+  FileReferenceUse use;
+  bool externalLinkage;
+  std::optional<unsigned> definition;
+  auto key() const {
+    return std::tie(name, variable, use, externalLinkage, definition);
+  }
+  bool operator<(const FileReference &other) const {
+    return key() < other.key();
+  }
+  bool operator==(const FileReference &other) const {
+    return key() == other.key();
+  }
+};
+
 // E of the functions written in one analyzed file in this translation unit.
 struct FileEffects {
   std::vector<SourceEffect> source; // Aligned with the file's S index.
@@ -264,6 +289,9 @@ struct FileEffects {
   // ADR-051: the file-scope variable definitions with external linkage
   // written in the file, sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<VariableDefinition>> variables;
+  // ADR-055: the file's references, sorted and distinct. Absent when an error
+  // withheld E.
+  std::optional<std::vector<FileReference>> references;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

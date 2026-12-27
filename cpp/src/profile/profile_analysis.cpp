@@ -1340,6 +1340,54 @@ ProfileAnalysis analyzeProfile(const ProfileInput &input,
     else
       effects.source[record->index].calls = std::move(calls);
   }
+  // ADR-055: each analyzed file's references, from its placed definitions'
+  // bodies and the initializers written in it.
+  std::vector<std::set<FileReference>> references(analyzed.size());
+  const auto fileOf = [&](const Decl *decl) -> std::optional<unsigned> {
+    if (!decl)
+      return std::nullopt;
+    const auto found =
+        analyzedIds.find(sm.getFileID(sm.getExpansionLoc(decl->getLocation())));
+    if (found == analyzedIds.end())
+      return std::nullopt;
+    return found->second;
+  };
+  const auto add = [&](std::set<FileReference> &into, const ValueDecl &symbol,
+                       FileReferenceUse use) {
+    const Decl *definition = nullptr;
+    const auto *variable = llvm::dyn_cast<VarDecl>(&symbol);
+    if (variable)
+      definition = variableDefinition(*variable, ctx);
+    else if (const auto *fn = llvm::dyn_cast<FunctionDecl>(&symbol))
+      definition = fn->getDefinition();
+    into.insert({symbol.getNameAsString(), variable != nullptr, use,
+                 symbol.isExternallyVisible(), fileOf(definition)});
+  };
+  for (std::size_t i = 0; i < evidence.functions.size(); ++i) {
+    const auto &record = placed[i];
+    if (!record)
+      continue;
+    auto &into = references[record->file];
+    for (const auto *callee : evidence.functions[i].calls)
+      add(into, *callee, FileReferenceUse::Call);
+    for (const auto &reference : evidence.functions[i].references)
+      add(into, *reference.symbol,
+          reference.use == SymbolUse::Address ? FileReferenceUse::Address
+                                              : FileReferenceUse::Data);
+  }
+  for (const auto &initializer : evidence.initializers) {
+    const auto file = fileOf(initializer.variable);
+    if (!file)
+      continue;
+    for (const auto &reference : initializer.references)
+      add(references[*file], *reference.symbol,
+          reference.use == SymbolUse::Address ? FileReferenceUse::Address
+                                              : FileReferenceUse::Data);
+  }
+  result.references.emplace(references[0].begin(), references[0].end());
+  for (std::size_t file = 1; file < references.size(); ++file)
+    result.headers[file - 1].effects.references.emplace(
+        references[file].begin(), references[file].end());
   return result;
 }
 

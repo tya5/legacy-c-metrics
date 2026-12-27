@@ -68,6 +68,9 @@ pub struct ProfileResult {
     /// written in the file, sorted and distinct; `None` when an error
     /// withheld E.
     pub variable_definitions: Option<Vec<VariableDefinition>>,
+    /// ADR-055: the file's references to file-scope functions and variables,
+    /// sorted and distinct; `None` when an error withheld E.
+    pub symbol_references: Option<Vec<SymbolReference>>,
 }
 
 /// ADR-024: the E of the functions written in one header the unit read, as
@@ -103,6 +106,45 @@ pub struct HeaderEffects {
     /// written in the file, sorted and distinct; `None` when an error
     /// withheld E.
     pub variable_definitions: Option<Vec<VariableDefinition>>,
+    /// ADR-055: the file's references to file-scope functions and variables,
+    /// sorted and distinct; `None` when an error withheld E.
+    pub symbol_references: Option<Vec<SymbolReference>>,
+}
+
+/// ADR-055: one distinct reference of the code written in a file (its
+/// functions' bodies, its file-scope initializers) to a file-scope function or
+/// variable.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SymbolReference {
+    /// The analysed file of this unit (0: the main file, `i + 1`:
+    /// `headers[i]`) that holds the symbol's definition (a variable's
+    /// tentative definition included); `None`: the profile decides by name.
+    pub definition: Option<u32>,
+    pub external_linkage: bool,
+    /// The symbol's Clang name.
+    pub name: String,
+    pub symbol: SymbolKind,
+    #[serde(rename = "use")]
+    pub usage: SymbolUse,
+}
+
+/// ADR-055: what a reference names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolKind {
+    Function,
+    Variable,
+}
+
+/// ADR-055: how a reference uses its symbol: the callee of a direct call, a
+/// function as a value, a variable read, written or with its address taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolUse {
+    Call,
+    Address,
+    Data,
 }
 
 /// ADR-051: a file-scope variable definition with external linkage: its name

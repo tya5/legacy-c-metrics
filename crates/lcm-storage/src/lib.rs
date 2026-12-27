@@ -10,14 +10,14 @@ use std::path::{Path, PathBuf};
 use lcm_core::{
     CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
     FunctionSnapshot, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, Snapshot,
-    SourceRange, ToolInfo,
+    SourceRange, SymbolReferenceRecord, ToolInfo,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 12;
+const SCHEMA_VERSION: u32 = 13;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -231,7 +231,8 @@ impl SnapshotWriter {
                 &definition.values,
             )?;
         }
-        insert_includes(connection, file_id, &file.includes)
+        insert_includes(connection, file_id, &file.includes)?;
+        insert_symbol_references(connection, file_id, &file.symbol_references)
     }
 
     /// 入力順で`ordinal`番目のファイルの`definition`番目のマクロ定義に、値を足す。構成ごとの
@@ -305,6 +306,22 @@ impl SnapshotWriter {
             .prepare_cached("SELECT id FROM source_file WHERE snapshot_id = ?1 AND ordinal = ?2")?
             .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
         insert_includes(connection, file_id, includes)
+    }
+
+    /// 入力順で`ordinal`番目のファイルに、値とシンボル参照を足す。参照先は構成のすべての
+    /// 翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-055）。
+    pub fn write_symbol_references(
+        &mut self,
+        ordinal: usize,
+        values: &[MetricValue],
+        references: &[SymbolReferenceRecord],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let file_id: i64 = connection
+            .prepare_cached("SELECT id FROM source_file WHERE snapshot_id = ?1 AND ordinal = ?2")?
+            .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
+        insert_values(connection, self.snapshot_id, file_id, Owner::File, values)?;
+        insert_symbol_references(connection, file_id, references)
     }
 
     /// 入力順で`ordinal`番目のファイルに、ファイルの値を足す。マクロ定義の参照に依存する
@@ -454,6 +471,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 12 {
         migrate_to_12(connection)?;
+    }
+    if found < 13 {
+        migrate_to_13(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -785,6 +805,27 @@ fn migrate_to_12(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-055 版13: ファイルのシンボル参照（構成、名前、種類、使い方、参照先の種類とファイル）。
+fn migrate_to_13(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE symbol_reference (
+            id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            build_profile_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            symbol_kind TEXT NOT NULL,
+            usage TEXT NOT NULL,
+            target_kind TEXT NOT NULL,
+            target TEXT,
+            UNIQUE (source_file_id, build_profile_id, name, symbol_kind, usage, target_kind, target)
+        );
+        PRAGMA user_version = 13;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -817,6 +858,30 @@ fn insert_includes(
                 include.position[1],
                 include.target,
                 tag(&include.target_kind),
+            ])?;
+    }
+    Ok(())
+}
+
+fn insert_symbol_references(
+    connection: &Connection,
+    file_id: i64,
+    references: &[SymbolReferenceRecord],
+) -> Result<(), Error> {
+    for reference in references {
+        connection
+            .prepare_cached(
+                "INSERT INTO symbol_reference (source_file_id, build_profile_id, name, \
+                 symbol_kind, usage, target_kind, target) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?
+            .execute(params![
+                file_id,
+                reference.build_profile_id,
+                reference.name,
+                tag(&reference.symbol_kind),
+                tag(&reference.usage),
+                tag(&reference.target_kind),
+                reference.target,
             ])?;
     }
     Ok(())
@@ -1241,6 +1306,23 @@ impl StoredSnapshot {
                 target_kind: parse(&row.get::<_, String>(4)?)?,
             });
         }
+        let mut symbol_references = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT build_profile_id, name, symbol_kind, usage, target_kind, target \
+             FROM symbol_reference WHERE source_file_id = ?1 \
+             ORDER BY build_profile_id, name, symbol_kind, usage, target_kind, target",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            symbol_references.push(SymbolReferenceRecord {
+                build_profile_id: row.get(0)?,
+                name: row.get(1)?,
+                symbol_kind: parse(&row.get::<_, String>(2)?)?,
+                usage: parse(&row.get::<_, String>(3)?)?,
+                target_kind: parse(&row.get::<_, String>(4)?)?,
+                target: row.get(5)?,
+            });
+        }
         Ok(FileSnapshot {
             path,
             input_hash,
@@ -1250,6 +1332,7 @@ impl StoredSnapshot {
             functions,
             macros,
             includes,
+            symbol_references,
         })
     }
 }

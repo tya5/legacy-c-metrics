@@ -30,6 +30,7 @@ use crate::parallel::ordered;
 use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
+use crate::symbol_deps::{FileSymbolValues, SymbolLedger};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeError {
@@ -331,6 +332,10 @@ pub(crate) enum Arrived {
     /// The call edges and `FAN_OUT`/`FAN_IN` of a stored function, known
     /// once every unit has been analyzed (ADR-046).
     Calls(FunctionCallValues),
+    /// A stored file's `EXTERNAL_SYMBOL_COUNT`, `DATA_COUPLING`,
+    /// `CONTROL_COUPLING` and `address`/`data` references, known once every
+    /// unit has been analyzed (ADR-055).
+    Symbols(FileSymbolValues),
 }
 
 /// The storage side of the pipeline: writes each result as it arrives, in any
@@ -391,6 +396,16 @@ impl<'a> Storing<'a> {
                     &function.path,
                     &function.values,
                 );
+                return Ok(());
+            }
+            Arrived::Symbols(file) => {
+                self.writer.write_symbol_references(
+                    file.ordinal,
+                    &file.values,
+                    &file.references,
+                )?;
+                self.completeness
+                    .observe_values(file.ordinal, &file.path, &file.values);
                 return Ok(());
             }
         };
@@ -714,6 +729,8 @@ pub(crate) struct Analyzer<'a> {
     ledger: MacroLedger,
     /// ADR-046: the calls the units observed in the analyzed functions.
     call_graph: CallLedger,
+    /// ADR-055: the references the units observed in the analyzed files.
+    symbol_deps: SymbolLedger,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
 }
@@ -755,6 +772,13 @@ impl<'a> Analyzer<'a> {
                     .collect(),
             ),
             call_graph: CallLedger::new(
+                input
+                    .profiles
+                    .iter()
+                    .map(|profile| profile.id.clone())
+                    .collect(),
+            ),
+            symbol_deps: SymbolLedger::new(
                 input
                     .profiles
                     .iter()
@@ -935,7 +959,8 @@ impl<'a> Analyzer<'a> {
             .collect();
         self.ledger
             .observe_includes(profile, &files, &nodes, &includes, withheld)?;
-        self.call_graph.observe_unit(profile, &files, result)
+        self.call_graph.observe_unit(profile, &files, result)?;
+        self.symbol_deps.observe_unit(profile, &files, result)
     }
 
     /// ADR-026: the points of the file's functions, from the units that
@@ -1006,6 +1031,8 @@ impl<'a> Analyzer<'a> {
             self.input.profile_stats,
         )?;
         let number = self.ledger.file(&file.path);
+        self.symbol_deps
+            .stored(ordinal, number, &file.path, &file.values);
         self.call_graph
             .stored(ordinal, number, &file.path, &file.functions, keys);
         self.ledger.stored(
@@ -1184,6 +1211,7 @@ impl<'a> Analyzer<'a> {
         added_excluded: u64,
         store: &mut dyn FnMut(Arrived) -> bool,
     ) -> Result<u64, AnalyzeError> {
+        let paths = self.ledger.paths();
         for values in self.ledger.into_values() {
             if !store(Arrived::Macros(values?)) {
                 return Ok(added_excluded);
@@ -1191,6 +1219,11 @@ impl<'a> Analyzer<'a> {
         }
         for values in self.call_graph.into_values()? {
             if !store(Arrived::Calls(values)) {
+                return Ok(added_excluded);
+            }
+        }
+        for values in self.symbol_deps.into_values(&paths)? {
+            if !store(Arrived::Symbols(values)) {
                 break;
             }
         }
@@ -1727,6 +1760,7 @@ fn project_source_with(
         macros,
         // The edges are known once every unit has been analyzed (ADR-035).
         includes: Vec::new(),
+        symbol_references: Vec::new(),
     };
     Ok((snapshot, diagnostics, keys))
 }

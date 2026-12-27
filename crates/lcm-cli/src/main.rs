@@ -22,6 +22,7 @@ mod report;
 mod rows;
 mod source_list;
 mod source_metrics;
+mod symbol_deps;
 
 #[cfg(test)]
 mod output_tests;

@@ -127,11 +127,23 @@ enum class TypeUse {
   OptionalSizeofOperand
 };
 
+// ADR-046/055: the name a call's callee expression names (`f`, `(f)`,
+// `(*f)`), or null.
+const DeclRefExpr *calleeName(const CallExpr &call) {
+  const auto *callee = call.getCallee()->IgnoreParenImpCasts();
+  while (const auto *op = llvm::dyn_cast<UnaryOperator>(callee)) {
+    if (op->getOpcode() != UO_Deref)
+      break;
+    callee = op->getSubExpr()->IgnoreParenImpCasts();
+  }
+  return llvm::dyn_cast<DeclRefExpr>(callee);
+}
+
 class Walker {
 public:
-  explicit Walker(const FunctionDecl &fn)
-      : ctx(fn.getASTContext()), sm(ctx.getSourceManager()),
-        fallback(fn.getLocation()) {}
+  explicit Walker(const Decl &decl)
+      : ctx(decl.getASTContext()), sm(ctx.getSourceManager()),
+        fallback(decl.getLocation()) {}
 
   FunctionEvaluation evaluate(const FunctionDecl &fn) {
     result.points.push_back({"base", fn.getLocation()});
@@ -176,7 +188,31 @@ public:
           around[otherwise] = level;
       std::reverse(pending.begin() + firstChild, pending.end());
     }
+    // ADR-055: a local `static` initializer runs before the program starts,
+    // not on entry, but the function's code names what it references.
+    for (const auto *init : staticInitializers) {
+      auto references = Walker(fn).references(*init);
+      result.references.insert(result.references.end(), references.begin(),
+                               references.end());
+    }
     return std::move(result);
+  }
+
+  // ADR-055: the references of an expression that is not on a function's
+  // evaluated tree (an initializer of static storage).
+  std::vector<SymbolReference> references(const Expr &init) {
+    Worklist pending{&init};
+    llvm::DenseSet<const Stmt *> visited;
+    while (!pending.empty()) {
+      const auto *stmt = pending.pop_back_val();
+      if (!stmt || !visited.insert(stmt).second)
+        continue;
+      countAccess(*stmt);
+      const auto firstChild = pending.size();
+      appendEvaluatedChildren(*stmt, pending);
+      std::reverse(pending.begin() + firstChild, pending.end());
+    }
+    return std::move(result.references);
   }
 
 private:
@@ -203,12 +239,23 @@ private:
           base->getType()->isPointerType())
         ++result.dereferences;
     } else if (const auto *ref = llvm::dyn_cast<DeclRefExpr>(&stmt)) {
-      if (const auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl()))
-        if (var->hasGlobalStorage() && !var->isStaticLocal())
+      if (const auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl())) {
+        if (var->hasGlobalStorage() && !var->isStaticLocal()) {
           ++result.globalAccesses;
+          result.references.push_back({var, SymbolUse::Data});
+        }
+      } else if (const auto *fn =
+                     llvm::dyn_cast<FunctionDecl>(ref->getDecl())) {
+        // ADR-055: a function named other than as a direct call's callee.
+        if (!callees.contains(ref) && !fn->getName().starts_with("__builtin_"))
+          result.references.push_back({fn, SymbolUse::Address});
+      }
     } else if (const auto *call = llvm::dyn_cast<CallExpr>(&stmt)) {
       // ADR-046: `(*f)(x)` names `f` as `f(x)` does.
       if (const auto *callee = call->getDirectCallee()) {
+        if (const auto *name = calleeName(*call);
+            name && name->getDecl() == callee)
+          callees.insert(name);
         if (!callee->getName().starts_with("__builtin_"))
           result.calls.push_back(callee);
       } else {
@@ -283,6 +330,8 @@ private:
         // A static-storage initializer does not run on function entry.
         if (const auto *init = var->getInit(); init && var->hasLocalStorage())
           pending.push_back(init);
+        else if (init && use == TypeUse::Declaration)
+          staticInitializers.push_back(init);
       } else if (auto *alias = llvm::dyn_cast<TypedefDecl>(decl)) {
         inspectType(alias->getTypeSourceInfo(), alias->getLocation(), use,
                     pending);
@@ -443,12 +492,22 @@ private:
   const SourceManager &sm;
   SourceLocation fallback;
   FunctionEvaluation result;
+  // ADR-055: the callee names of the direct calls seen so far (a call comes
+  // before its children in the walk).
+  llvm::DenseSet<const DeclRefExpr *> callees;
+  // ADR-055: the initializers of local `static` variables on the tree.
+  std::vector<const Expr *> staticInitializers;
 };
 
 } // namespace
 
 FunctionEvaluation evaluateFunction(const FunctionDecl &fn) {
   return Walker(fn).evaluate(fn);
+}
+
+std::vector<SymbolReference> initializerReferences(const VarDecl &var) {
+  const auto *init = var.getInit();
+  return init ? Walker(var).references(*init) : std::vector<SymbolReference>{};
 }
 
 } // namespace lcm
