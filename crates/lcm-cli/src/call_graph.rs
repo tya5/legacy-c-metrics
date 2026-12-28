@@ -361,21 +361,18 @@ impl CallLedger {
         Ok(())
     }
 
-    /// The file numbered `file` is stored as the `ordinal`th with `functions`,
-    /// whose keys are `keys`.
+    /// The file numbered `file` is stored with `functions`, whose keys are
+    /// `keys`.
     pub(crate) fn stored(
         &mut self,
         scratch: &Scratch,
-        ordinal: usize,
         file: u32,
-        path: &str,
         functions: &[FunctionSnapshot],
         keys: &[FunctionKey],
     ) -> Result<(), AnalyzeError> {
         if self.profiles.is_empty() || functions.is_empty() {
             return Ok(());
         }
-        scratch.store_file(file, ordinal, path)?;
         for (index, (function, key)) in functions.iter().zip(keys).enumerate() {
             let effective: Effective = self
                 .profiles

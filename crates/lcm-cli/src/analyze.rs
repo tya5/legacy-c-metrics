@@ -1013,7 +1013,7 @@ impl<'a> Analyzer<'a> {
         // ADR-035: every analyzed file's number, also an excluded one's, as
         // the target of an include edge.
         let mut nodes = Vec::with_capacity(result.headers.len() + 1);
-        let own = self.ledger.file(relative);
+        let own = self.scratch.file(relative)?;
         files.push(Some(own));
         nodes.push(own);
         for header in &result.headers {
@@ -1023,7 +1023,7 @@ impl<'a> Analyzer<'a> {
                     header.path
                 ))
             })?;
-            let node = self.ledger.file(&path);
+            let node = self.scratch.file(&path)?;
             files.push((!self.excluder.matches(&path)).then_some(node));
             nodes.push(node);
         }
@@ -1058,7 +1058,8 @@ impl<'a> Analyzer<'a> {
         let uses: Vec<_> = std::iter::once(result.macros.as_ref())
             .chain(result.headers.iter().map(|header| header.macros.as_ref()))
             .collect();
-        self.ledger.observe_unit(profile, &files, &uses, withheld)?;
+        self.ledger
+            .observe_unit(&self.scratch, profile, &files, &uses, withheld)?;
         let includes: Vec<_> = std::iter::once(result.includes.as_deref())
             .chain(
                 result
@@ -1067,8 +1068,14 @@ impl<'a> Analyzer<'a> {
                     .map(|header| header.includes.as_deref()),
             )
             .collect();
-        self.ledger
-            .observe_includes(profile, &files, &nodes, &includes, withheld)?;
+        self.ledger.observe_includes(
+            &self.scratch,
+            profile,
+            &files,
+            &nodes,
+            &includes,
+            withheld,
+        )?;
         self.call_graph
             .observe_unit(&self.scratch, profile, &files, result)?;
         self.symbol_deps.observe_unit(profile, &files, result)?;
@@ -1079,7 +1086,7 @@ impl<'a> Analyzer<'a> {
 
     /// ADR-026: the points of the file's functions, from the units that
     /// decide their E; once per function.
-    fn record_points(&mut self, runs: &[ProfileRun]) {
+    fn record_points(&mut self, runs: &[ProfileRun]) -> Result<(), AnalyzeError> {
         let available = |effective: &EffectiveMeasurement| {
             matches!(effective, EffectiveMeasurement::Available { .. })
         };
@@ -1099,7 +1106,7 @@ impl<'a> Analyzer<'a> {
                                 .map(|function| &function.macro_points),
                         );
                     for points in points {
-                        self.ledger.add_points(profile, points);
+                        self.ledger.add_points(&self.scratch, profile, points)?;
                     }
                 }
                 Built::Header(header) => {
@@ -1115,14 +1122,21 @@ impl<'a> Analyzer<'a> {
                         );
                     for distinct in distinct.filter(|distinct| !distinct.is_empty()) {
                         let (agreed, dependent) = agreed_points(distinct);
-                        self.ledger.add_points(profile, &agreed);
+                        self.ledger.add_points(&self.scratch, profile, &agreed)?;
                         for (file, definition, part) in dependent {
-                            self.ledger.dependent(profile, file, definition, part);
+                            self.ledger.dependent(
+                                &self.scratch,
+                                profile,
+                                file,
+                                definition,
+                                part,
+                            )?;
                         }
                     }
                 }
             }
         }
+        Ok(())
     }
 
     /// The `ordinal`th file's result; its macro definitions wait for their
@@ -1134,7 +1148,7 @@ impl<'a> Analyzer<'a> {
         source: SourceOnlyResult,
         runs: Vec<ProfileRun>,
     ) -> Result<FileResult, AnalyzeError> {
-        self.record_points(&runs);
+        self.record_points(&runs)?;
         let clang_version = source.clang_version.clone();
         let (file, diagnostics, keys) = project_source_with(
             relative,
@@ -1147,29 +1161,22 @@ impl<'a> Analyzer<'a> {
                 isr_names: &self.input.embedded.isr_names,
             },
         )?;
-        let number = self.ledger.file(&file.path);
+        let number = self.scratch.file(&file.path)?;
+        self.scratch.store_file(number, ordinal)?;
         self.symbol_deps
             .stored(ordinal, number, &file.path, &file.values);
         self.type_graph.stored(ordinal, number, &file)?;
         self.findings
             .stored(ordinal, number, &file, &keys, &clang_version);
-        self.call_graph.stored(
-            &self.scratch,
-            ordinal,
-            number,
-            &file.path,
-            &file.functions,
-            &keys,
-        )?;
-        self.ledger.stored(
-            &file.path,
-            ordinal,
-            file.macros
-                .iter()
-                .map(|definition| definition.id.clone())
-                .collect(),
-            &file.values,
-        )?;
+        self.call_graph
+            .stored(&self.scratch, number, &file.functions, &keys)?;
+        let ids: Vec<String> = file
+            .macros
+            .iter()
+            .map(|definition| definition.id.clone())
+            .collect();
+        self.ledger
+            .stored(&self.scratch, number, &file.path, &ids, &file.values)?;
         Ok(FileResult {
             file,
             diagnostics,
@@ -1350,11 +1357,12 @@ impl<'a> Analyzer<'a> {
         added_excluded: u64,
         store: &mut dyn FnMut(Arrived) -> bool,
     ) -> Result<u64, AnalyzeError> {
-        let paths = self.ledger.paths();
-        for values in self.ledger.into_values() {
-            if !store(Arrived::Macros(values?)) {
-                return Ok(added_excluded);
-            }
+        let paths = self.scratch.paths()?;
+        if !self
+            .ledger
+            .into_values(&self.scratch, &mut |values| store(Arrived::Macros(values)))?
+        {
+            return Ok(added_excluded);
         }
         if !self
             .call_graph

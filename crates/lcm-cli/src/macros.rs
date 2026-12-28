@@ -16,65 +16,30 @@
 //! their main file, and `MACRO_COUPLING` the other files holding the
 //! definitions referenced from the file's positions; both are known once
 //! every unit has been analyzed, so they are written with the values above.
+//!
+//! ADR-072: the units' observations are kept in the analysis's work tables
+//! (`lcm_storage::Scratch`), not in memory. This ledger decides what the
+//! metrics are: it loads one file's uses of one profile at a time, once every
+//! unit has been analyzed, and reads them with the rules below.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use lcm_core::{
     Availability, EntityKind, IncludeRecord, IncludeTargetKind, MetricValue, Scope,
     UnavailableReason,
 };
 use lcm_cpp_bridge::{EffectiveUnavailableReason, Include, IncludeTarget, MacroPoints, MacroUses};
+use lcm_storage::{
+    IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
+    MacroView, Scratch,
+};
+use sha2::{Digest, Sha256};
 
 use crate::analyze::{AnalyzeError, build_metric, function_count_e, unavailable};
 use crate::includes::{Graph, Node};
 use crate::source_metrics::Reading;
 
-/// Where a macro name token is written: (file, byte offset).
-type Position = (u32, u32);
-
-/// One definition in one profile.
-#[derive(Default)]
-struct DefinitionUse {
-    /// The units with an E that had it in an arm they skipped.
-    skipped: u32,
-    references: BTreeSet<Position>,
-    unresolved_expansions: BTreeSet<Position>,
-    resolved_points: i64,
-    unresolved_points: i64,
-    /// The units that compile one function attribute different points to it.
-    dependent: bool,
-    /// ADR-030: the statements and operator expressions spelled in its
-    /// replacement list, and whether the units that compile one function
-    /// attribute different numbers of them.
-    statements: i64,
-    expressions: i64,
-    statements_dependent: bool,
-    expressions_dependent: bool,
-    /// ADR-043: the return, break, continue and goto statements whose keyword
-    /// is spelled in its replacement list, and whether the units disagree.
-    continuations: i64,
-    continuations_dependent: bool,
-    /// ADR-029: per source call position, the final tokens produced, the
-    /// tokens written and the nesting depth.
-    calls: BTreeMap<Position, Call>,
-    /// Two expansions at one source call position differ (ADR-029).
-    calls_dependent: bool,
-    /// ADR-032: a unit tested its name and Clang found it, or it defines the
-    /// file's include guard.
-    tested: bool,
-}
-
-/// One source call position's expansion (ADR-029, ADR-032).
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Call {
-    produced: u64,
-    written: u32,
-    depth: u32,
-    side_effect: bool,
-}
-
-/// One file's definitions in one profile.
-#[derive(Default)]
+/// One file's definitions in one profile, as the units used them.
 struct ProfileUse {
     /// The units of the profile that read the file and have an E.
     units: u32,
@@ -83,10 +48,11 @@ struct ProfileUse {
     /// The first unit, in input order, that read the file and whose error
     /// withheld its E.
     unavailable: Option<EffectiveUnavailableReason>,
-    definitions: Vec<DefinitionUse>,
+    /// By definition index; one no unit used has the default.
+    definitions: Vec<MacroDefinition>,
     /// ADR-035: the include edges written in the file, as (position of the
     /// `#`, target), from every unit with an E.
-    includes: BTreeSet<([u32; 2], Node)>,
+    includes: Vec<([u32; 2], Node)>,
     /// ADR-060: the units that read the file other than as their main file.
     readers: u32,
     /// ADR-060: the other files whose definitions the units with an E
@@ -94,60 +60,85 @@ struct ProfileUse {
     coupled: Coupled,
 }
 
-/// ADR-060: the files holding the definitions referenced from one file's
+/// ADR-060: how many files hold the definitions referenced from one file's
 /// positions, as the units with an E saw them: its own unit (ADR-024: a unit
 /// decides its own file), or the units that read it as a header.
-#[derive(Default)]
 struct Coupled {
-    own: Option<BTreeSet<u32>>,
-    /// The set the first reading unit saw.
-    read: Option<BTreeSet<u32>>,
+    own: Option<u32>,
+    /// What the first reading unit saw.
+    read: Option<u32>,
     /// A later reading unit saw a different set.
     read_dependent: bool,
 }
 
 impl ProfileUse {
-    fn definition(&mut self, index: u32) -> &mut DefinitionUse {
-        let index = index as usize;
-        if self.definitions.len() <= index {
-            self.definitions
-                .resize_with(index + 1, DefinitionUse::default);
-        }
-        &mut self.definitions[index]
+    fn new(file: MacroFile) -> Result<Self, AnalyzeError> {
+        Ok(Self {
+            units: file.units,
+            read: file.read,
+            unavailable: file.unavailable.map(reason_from_code).transpose()?,
+            definitions: file.definitions,
+            includes: file
+                .includes
+                .iter()
+                .map(|edge| ([edge.line, edge.column], node(edge)))
+                .collect(),
+            readers: file.readers,
+            coupled: Coupled {
+                own: file.own_coupling,
+                read: file.read_coupling,
+                read_dependent: file.read_dependent,
+            },
+        })
     }
 }
 
-/// A file whose definitions the units used, that a unit read, or that was
-/// stored.
-struct FileUse {
-    /// Its root-relative path.
-    path: String,
-    stored: Option<Stored>,
-    profiles: Vec<ProfileUse>,
+/// The node an include edge points to.
+fn node(edge: &IncludeEdge) -> Node {
+    if edge.external {
+        Node::External(edge.target)
+    } else {
+        Node::File(edge.target)
+    }
 }
 
-/// A stored file.
-struct Stored {
-    ordinal: usize,
-    path: String,
-    /// Its definitions' IDs.
-    ids: Vec<String>,
-    /// ADR-060: `FUNCTION_COUNT` in E by profile number, whose availability
-    /// `MACRO_COUPLING` has.
-    counted: Vec<(Availability, Option<UnavailableReason>)>,
+/// The reason code the work tables keep of a withheld E.
+fn reason_code(reason: EffectiveUnavailableReason) -> u8 {
+    match reason {
+        EffectiveUnavailableReason::NotApplicable => 0,
+        EffectiveUnavailableReason::UnmatchedFunction => 1,
+        EffectiveUnavailableReason::UnresolvedEffectiveStructure => 2,
+        EffectiveUnavailableReason::MissingHeader => 3,
+        EffectiveUnavailableReason::UnsupportedCompilerFlag => 4,
+        EffectiveUnavailableReason::FrontendError => 5,
+    }
 }
 
-/// The analyzed files' definitions, as the units of each profile used them.
+fn reason_from_code(code: u8) -> Result<EffectiveUnavailableReason, AnalyzeError> {
+    Ok(match code {
+        0 => EffectiveUnavailableReason::NotApplicable,
+        1 => EffectiveUnavailableReason::UnmatchedFunction,
+        2 => EffectiveUnavailableReason::UnresolvedEffectiveStructure,
+        3 => EffectiveUnavailableReason::MissingHeader,
+        4 => EffectiveUnavailableReason::UnsupportedCompilerFlag,
+        5 => EffectiveUnavailableReason::FrontendError,
+        _ => {
+            return Err(AnalyzeError::Analysis(format!(
+                "the work tables keep the unknown reason code {code}"
+            )));
+        }
+    })
+}
+
+/// The profile number as the work tables key it.
+fn number(profile: usize) -> u32 {
+    u32::try_from(profile).expect("fewer than 2^32 profiles")
+}
+
+/// The decisions about the analyzed files' definitions; what the units
+/// observed is in the work tables.
 pub(crate) struct MacroLedger {
     profiles: Vec<String>,
-    ids: HashMap<String, u32>,
-    files: Vec<FileUse>,
-    /// ADR-035: the names written for the files outside the root, by number.
-    externals: Vec<String>,
-    external_ids: HashMap<String, u32>,
-    /// Per profile, the first unit in input order whose error withheld its E:
-    /// the profile's graph lacks its edges.
-    failed: Vec<Option<EffectiveUnavailableReason>>,
 }
 
 /// The per-profile values of one stored file's definitions, and the file's
@@ -166,36 +157,7 @@ pub(crate) struct FileMacroValues {
 
 impl MacroLedger {
     pub(crate) fn new(profiles: Vec<String>) -> Self {
-        let failed = vec![None; profiles.len()];
-        Self {
-            profiles,
-            ids: HashMap::new(),
-            files: Vec::new(),
-            externals: Vec::new(),
-            external_ids: HashMap::new(),
-            failed,
-        }
-    }
-
-    /// The number standing for the root-relative `path` in positions and points.
-    /// The root-relative path of every numbered file, by number.
-    pub(crate) fn paths(&self) -> Vec<String> {
-        self.files.iter().map(|file| file.path.clone()).collect()
-    }
-
-    pub(crate) fn file(&mut self, path: &str) -> u32 {
-        if let Some(id) = self.ids.get(path) {
-            return *id;
-        }
-        let id = u32::try_from(self.files.len()).expect("fewer than 2^32 files");
-        self.ids.insert(path.to_owned(), id);
-        let profiles = self.profiles.len();
-        self.files.push(FileUse {
-            path: path.to_owned(),
-            stored: None,
-            profiles: (0..profiles).map(|_| ProfileUse::default()).collect(),
-        });
-        id
+        Self { profiles }
     }
 
     /// What one unit of profile number `profile` did with the definitions of
@@ -204,72 +166,30 @@ impl MacroLedger {
     /// withheld the unit's E, for `withheld`). Units come in input order.
     pub(crate) fn observe_unit(
         &mut self,
+        scratch: &Scratch,
         profile: usize,
         files: &[Option<u32>],
         uses: &[Option<&MacroUses>],
         withheld: Option<EffectiveUnavailableReason>,
     ) -> Result<(), AnalyzeError> {
+        let profile_number = number(profile);
         let own = files.first().copied().flatten();
         for (at, (file, uses)) in files.iter().zip(uses).enumerate() {
             let Some(file) = *file else { continue };
-            let read = &mut self.files[file as usize].profiles[profile];
-            read.read = true;
-            if at != 0 && Some(file) != own {
-                read.readers += 1;
-            }
+            scratch.macro_read(profile_number, file, at != 0 && Some(file) != own)?;
             let Some(uses) = uses else {
                 let reason = withheld.ok_or_else(|| {
                     AnalyzeError::Analysis("the engine withheld macro uses without an error".into())
                 })?;
-                read.unavailable.get_or_insert(reason);
+                scratch.macro_withheld(profile_number, file, reason_code(reason))?;
                 continue;
             };
-            read.units += 1;
-            for &definition in &uses.skipped {
-                read.definition(definition).skipped += 1;
-            }
-            for &definition in &uses.tested {
-                read.definition(definition).tested = true;
-            }
-            for &(definition, at, offset, produced, written, depth, side_effect) in &uses.expansions
-            {
-                let at = *files.get(at as usize).ok_or_else(|| {
-                    AnalyzeError::Analysis("a macro expansion names no analyzed file".into())
-                })?;
-                // A call written in an excluded file is not counted.
-                let Some(at) = at else { continue };
-                let used = self.files[file as usize].profiles[profile].definition(definition);
-                let call = Call {
-                    produced,
-                    written,
-                    depth,
-                    side_effect,
-                };
-                if *used.calls.entry((at, offset)).or_insert(call) != call {
-                    used.calls_dependent = true;
-                }
-            }
-            for (references, unresolved) in [
-                (&uses.references, false),
-                (&uses.unresolved_expansions, true),
-            ] {
-                for &[definition, at, offset] in references {
-                    let at = *files.get(at as usize).ok_or_else(|| {
-                        AnalyzeError::Analysis("a macro reference names no analyzed file".into())
-                    })?;
-                    // A reference written in an excluded file is not counted.
-                    let Some(at) = at else { continue };
-                    let used = self.files[file as usize].profiles[profile].definition(definition);
-                    if unresolved {
-                        used.unresolved_expansions.insert((at, offset));
-                    } else {
-                        used.references.insert((at, offset));
-                    }
-                }
-            }
+            let view = view(files, uses)?;
+            let hash = view_hash(&view);
+            scratch.macro_unit(profile_number, file, &uses.skipped, &hash, || view)?;
         }
         if withheld.is_none() {
-            self.observe_coupling(profile, files, uses);
+            self.observe_coupling(scratch, profile_number, files, uses)?;
         }
         Ok(())
     }
@@ -279,10 +199,11 @@ impl MacroLedger {
     /// expressions and replacement lists included, ADR-026).
     fn observe_coupling(
         &mut self,
-        profile: usize,
+        scratch: &Scratch,
+        profile: u32,
         files: &[Option<u32>],
         uses: &[Option<&MacroUses>],
-    ) {
+    ) -> Result<(), AnalyzeError> {
         let mut coupled: HashMap<u32, BTreeSet<u32>> = HashMap::new();
         for (file, uses) in files.iter().zip(uses) {
             let (Some(file), Some(uses)) = (*file, uses) else {
@@ -306,16 +227,14 @@ impl MacroLedger {
                 continue;
             }
             let set = coupled.get(&file).cloned().unwrap_or_default();
-            let seen = &mut self.files[file as usize].profiles[profile].coupled;
             if at == 0 {
-                seen.own = Some(set);
+                scratch.macro_own_coupling(profile, file, set.len())?;
             } else {
-                match &seen.read {
-                    None => seen.read = Some(set),
-                    Some(first) => seen.read_dependent |= *first != set,
-                }
+                let set: Vec<u32> = set.into_iter().collect();
+                scratch.macro_read_coupling(profile, file, &set)?;
             }
         }
+        Ok(())
     }
 
     /// ADR-035: the include directives one unit of profile number `profile`
@@ -326,14 +245,16 @@ impl MacroLedger {
     /// `withheld`). Units come in input order.
     pub(crate) fn observe_includes(
         &mut self,
+        scratch: &Scratch,
         profile: usize,
         files: &[Option<u32>],
         nodes: &[u32],
         includes: &[Option<&[Include]>],
         withheld: Option<EffectiveUnavailableReason>,
     ) -> Result<(), AnalyzeError> {
+        let profile_number = number(profile);
         if let Some(reason) = withheld {
-            self.failed[profile].get_or_insert(reason);
+            scratch.macro_failed(profile_number, reason_code(reason))?;
         }
         for (file, includes) in files.iter().zip(includes) {
             // The directives of an excluded file are not recorded.
@@ -346,73 +267,91 @@ impl MacroLedger {
                 }
                 continue;
             };
+            let mut edges = Vec::with_capacity(includes.len());
             for include in *includes {
-                let target = match &include.target {
-                    IncludeTarget::File(index) => {
-                        Node::File(*nodes.get(*index as usize).ok_or_else(|| {
+                let (external, target) = match &include.target {
+                    IncludeTarget::File(index) => (
+                        false,
+                        *nodes.get(*index as usize).ok_or_else(|| {
                             AnalyzeError::Analysis("an include names no analyzed file".into())
-                        })?)
-                    }
-                    IncludeTarget::External(name) => Node::External(self.external(name)),
+                        })?,
+                    ),
+                    IncludeTarget::External(name) => (true, scratch.macro_external(name)?),
                 };
-                self.files[file as usize].profiles[profile]
-                    .includes
-                    .insert((include.position, target));
+                edges.push(IncludeEdge {
+                    line: include.position[0],
+                    column: include.position[1],
+                    external,
+                    target,
+                });
             }
+            let mut hash = Sha256::new();
+            for edge in &edges {
+                hash.update(edge.line.to_le_bytes());
+                hash.update(edge.column.to_le_bytes());
+                hash.update([u8::from(edge.external)]);
+                hash.update(edge.target.to_le_bytes());
+            }
+            scratch.macro_includes(profile_number, file, &hash.finalize().into(), || edges)?;
         }
         Ok(())
     }
 
-    /// The number of an external node's name.
-    fn external(&mut self, name: &str) -> u32 {
-        if let Some(id) = self.external_ids.get(name) {
-            return *id;
-        }
-        let id = u32::try_from(self.externals.len()).expect("fewer than 2^32 names");
-        self.external_ids.insert(name.to_owned(), id);
-        self.externals.push(name.to_owned());
-        id
-    }
-
     /// The points of one function, as the unit (or units) that decide its E
     /// in profile number `profile` give them (`file` already a file number).
-    pub(crate) fn add_points(&mut self, profile: usize, points: &[MacroPoints]) {
+    pub(crate) fn add_points(
+        &mut self,
+        scratch: &Scratch,
+        profile: usize,
+        points: &[MacroPoints],
+    ) -> Result<(), AnalyzeError> {
         for point in points {
-            let definition =
-                self.files[point.file as usize].profiles[profile].definition(point.definition);
-            definition.resolved_points += point.resolved;
-            definition.unresolved_points += point.unresolved;
-            definition.statements += point.statements;
-            definition.expressions += point.expressions;
-            definition.continuations += point.continuations;
+            scratch.macro_points(
+                number(profile),
+                point.file,
+                point.definition,
+                &MacroPointsAt {
+                    resolved: point.resolved,
+                    unresolved: point.unresolved,
+                    statements: point.statements,
+                    expressions: point.expressions,
+                    continuations: point.continuations,
+                },
+            )?;
         }
+        Ok(())
     }
 
     /// The units that compile one function attribute different `part`s to the
     /// definition (ADR-026 supplement, ADR-030).
-    pub(crate) fn dependent(&mut self, profile: usize, file: u32, definition: u32, part: Part) {
-        let definition = self.files[file as usize].profiles[profile].definition(definition);
-        match part {
-            Part::Points => definition.dependent = true,
-            Part::Statements => definition.statements_dependent = true,
-            Part::Expressions => definition.expressions_dependent = true,
-            Part::Continuations => definition.continuations_dependent = true,
-        }
+    pub(crate) fn dependent(
+        &mut self,
+        scratch: &Scratch,
+        profile: usize,
+        file: u32,
+        definition: u32,
+        part: MacroPart,
+    ) -> Result<(), AnalyzeError> {
+        scratch.macro_dependent(number(profile), file, definition, part)?;
+        Ok(())
     }
 
-    /// The file `path` is stored as the `ordinal`th with definitions `ids`
-    /// and file values `values`.
+    /// The file numbered `file` (stored, as `path`) has definitions `ids` and
+    /// file values `values`.
     pub(crate) fn stored(
         &mut self,
+        scratch: &Scratch,
+        file: u32,
         path: &str,
-        ordinal: usize,
-        ids: Vec<String>,
+        ids: &[String],
         values: &[MetricValue],
     ) -> Result<(), AnalyzeError> {
         if self.profiles.is_empty() {
             return Ok(());
         }
-        let counted = self
+        // ADR-060: `FUNCTION_COUNT` in E by profile number, whose availability
+        // `MACRO_COUPLING` has.
+        let counted: Vec<(Availability, Option<UnavailableReason>)> = self
             .profiles
             .iter()
             .map(|profile| {
@@ -421,124 +360,199 @@ impl MacroLedger {
                 })
             })
             .collect::<Result<_, _>>()?;
-        let file = self.file(path);
-        self.files[file as usize].stored = Some(Stored {
-            ordinal,
-            path: path.to_owned(),
-            ids,
-            counted,
-        });
+        let counted =
+            serde_json::to_vec(&counted).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+        scratch.macro_store(file, &counted, ids)?;
         Ok(())
     }
 
-    /// The values of every stored file's definitions, and its include values
-    /// and edges, file by file.
-    pub(crate) fn into_values(self) -> impl Iterator<Item = Result<FileMacroValues, AnalyzeError>> {
-        let graphs: Vec<Graph> = (0..self.profiles.len())
+    /// Hand the values of every stored file's definitions, and its include
+    /// values and edges, file by file to `store`, which says whether to go
+    /// on; whether it did.
+    pub(crate) fn into_values(
+        self,
+        scratch: &Scratch,
+        store: &mut dyn FnMut(FileMacroValues) -> bool,
+    ) -> Result<bool, AnalyzeError> {
+        let profiles = &self.profiles;
+        let paths = scratch.paths()?;
+        let externals = scratch.macro_external_names()?;
+        let failed: Vec<Option<EffectiveUnavailableReason>> = scratch
+            .macro_failures(profiles.len())?
+            .into_iter()
+            .map(|code| code.map(reason_from_code).transpose())
+            .collect::<Result<_, _>>()?;
+        let graphs: Vec<Graph> = (0..profiles.len())
             .map(|profile| {
-                Graph::new(
-                    self.files
-                        .iter()
-                        .map(|file| {
-                            let mut targets: Vec<Node> = file.profiles[profile]
-                                .includes
-                                .iter()
-                                .map(|&(_, target)| target)
-                                .collect();
-                            targets.sort_unstable();
-                            targets.dedup();
+                let targets = scratch.macro_include_targets(number(profile), paths.len())?;
+                Ok(Graph::new(
+                    targets
+                        .into_iter()
+                        .map(|targets| {
                             targets
+                                .into_iter()
+                                .map(|(external, target)| {
+                                    node(&IncludeEdge {
+                                        line: 0,
+                                        column: 0,
+                                        external,
+                                        target,
+                                    })
+                                })
+                                .collect()
                         })
                         .collect(),
-                )
+                ))
             })
-            .collect();
-        let paths: Vec<String> = self.files.iter().map(|file| file.path.clone()).collect();
-        let Self {
-            profiles,
-            files,
-            externals,
-            failed,
-            ..
-        } = self;
-        files
-            .into_iter()
-            .enumerate()
-            .filter_map(move |(number, file)| {
-                let Stored {
-                    ordinal,
-                    path,
-                    ids,
-                    counted,
-                } = file.stored?;
-                let number = u32::try_from(number).expect("fewer than 2^32 files");
-                let values = || -> Result<_, AnalyzeError> {
-                    let mut values = profiles
-                        .iter()
-                        .zip(&file.profiles)
-                        .map(|(profile, read)| {
-                            build_metric(
-                                "M_UNUSED_COUNT",
-                                Scope::M,
-                                EntityKind::File,
-                                &path,
-                                Some(profile),
-                                unused(read, ids.len()),
-                            )
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let mut includes = Vec::new();
-                    for (index, (profile, read)) in profiles.iter().zip(&file.profiles).enumerate()
-                    {
-                        let readings =
-                            include_readings(read, failed[index], &graphs[index], number);
-                        let coupling = [
-                            header_coupling(read, failed[index]),
-                            macro_coupling(&path, read, counted[index])?,
-                        ];
-                        for (metric, reading) in INCLUDE_METRICS
-                            .into_iter()
-                            .zip(readings)
-                            .chain(COUPLING_METRICS.into_iter().zip(coupling))
-                        {
-                            values.push(build_metric(
-                                metric,
-                                Scope::I,
-                                EntityKind::File,
-                                &path,
-                                Some(profile),
-                                reading,
-                            )?);
+            .collect::<Result<_, AnalyzeError>>()?;
+        for number_of_file in scratch.macro_stored_files()? {
+            let (ordinal, path) = scratch.stored_file(number_of_file)?;
+            let (counted, ids) = scratch.macro_stored(number_of_file)?;
+            let counted: Vec<(Availability, Option<UnavailableReason>)> =
+                serde_json::from_slice(&counted)
+                    .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            let uses: Vec<ProfileUse> = (0..profiles.len())
+                .map(|profile| {
+                    ProfileUse::new(scratch.macro_file(number(profile), number_of_file)?)
+                })
+                .collect::<Result<_, AnalyzeError>>()?;
+            let mut values = profiles
+                .iter()
+                .zip(&uses)
+                .map(|(profile, read)| {
+                    build_metric(
+                        "M_UNUSED_COUNT",
+                        Scope::M,
+                        EntityKind::File,
+                        &path,
+                        Some(profile),
+                        unused(read, ids.len()),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut includes = Vec::new();
+            for (index, (profile, read)) in profiles.iter().zip(&uses).enumerate() {
+                let readings =
+                    include_readings(read, failed[index], &graphs[index], number_of_file);
+                let coupling = [
+                    header_coupling(read, failed[index]),
+                    macro_coupling(&path, read, counted[index])?,
+                ];
+                for (metric, reading) in INCLUDE_METRICS
+                    .into_iter()
+                    .zip(readings)
+                    .chain(COUPLING_METRICS.into_iter().zip(coupling))
+                {
+                    values.push(build_metric(
+                        metric,
+                        Scope::I,
+                        EntityKind::File,
+                        &path,
+                        Some(profile),
+                        reading,
+                    )?);
+                }
+                includes.extend(read.includes.iter().map(|&(position, target)| {
+                    let (target, target_kind) = match target {
+                        Node::File(file) => (&paths[file as usize], IncludeTargetKind::File),
+                        Node::External(name) => {
+                            (&externals[name as usize], IncludeTargetKind::External)
                         }
-                        includes.extend(read.includes.iter().map(|&(position, target)| {
-                            let (target, target_kind) = match target {
-                                Node::File(file) => {
-                                    (&paths[file as usize], IncludeTargetKind::File)
-                                }
-                                Node::External(name) => {
-                                    (&externals[name as usize], IncludeTargetKind::External)
-                                }
-                            };
-                            IncludeRecord {
-                                build_profile_id: profile.clone(),
-                                position,
-                                target: target.clone(),
-                                target_kind,
-                            }
-                        }));
+                    };
+                    IncludeRecord {
+                        build_profile_id: profile.clone(),
+                        position,
+                        target: target.clone(),
+                        target_kind,
                     }
-                    let definitions = definition_values(&profiles, &file.profiles, &ids)?;
-                    Ok(FileMacroValues {
-                        ordinal,
-                        path: path.clone(),
-                        file: values,
-                        definitions,
-                        includes,
-                    })
-                };
-                Some(values())
-            })
+                }));
+            }
+            let definitions = definition_values(profiles, &uses, &ids)?;
+            let more = store(FileMacroValues {
+                ordinal,
+                path,
+                file: values,
+                definitions,
+                includes,
+            });
+            if !more {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
+}
+
+/// What one unit gave for one file, with the positions as file numbers
+/// (references and calls written in an excluded file are not counted).
+fn view(files: &[Option<u32>], uses: &MacroUses) -> Result<MacroView, AnalyzeError> {
+    let mut calls = Vec::with_capacity(uses.expansions.len());
+    for &(definition, at, offset, produced, written, depth, side_effect) in &uses.expansions {
+        let at = *files.get(at as usize).ok_or_else(|| {
+            AnalyzeError::Analysis("a macro expansion names no analyzed file".into())
+        })?;
+        // A call written in an excluded file is not counted.
+        let Some(at) = at else { continue };
+        calls.push(MacroCall {
+            definition,
+            at_file: at,
+            at_offset: offset,
+            produced,
+            written,
+            depth,
+            side_effect,
+        });
+    }
+    let mut references = Vec::with_capacity(uses.references.len());
+    for (list, unresolved) in [
+        (&uses.references, false),
+        (&uses.unresolved_expansions, true),
+    ] {
+        for &[definition, at, offset] in list {
+            let at = *files.get(at as usize).ok_or_else(|| {
+                AnalyzeError::Analysis("a macro reference names no analyzed file".into())
+            })?;
+            // A reference written in an excluded file is not counted.
+            let Some(at) = at else { continue };
+            references.push(MacroReference {
+                definition,
+                at_file: at,
+                at_offset: offset,
+                unresolved,
+            });
+        }
+    }
+    Ok(MacroView {
+        tested: uses.tested.clone(),
+        calls,
+        references,
+    })
+}
+
+/// The SHA-256 that tells two views apart.
+fn view_hash(view: &MacroView) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update((view.tested.len() as u64).to_le_bytes());
+    for definition in &view.tested {
+        hash.update(definition.to_le_bytes());
+    }
+    hash.update((view.calls.len() as u64).to_le_bytes());
+    for call in &view.calls {
+        hash.update(call.definition.to_le_bytes());
+        hash.update(call.at_file.to_le_bytes());
+        hash.update(call.at_offset.to_le_bytes());
+        hash.update(call.produced.to_le_bytes());
+        hash.update(call.written.to_le_bytes());
+        hash.update(call.depth.to_le_bytes());
+        hash.update([u8::from(call.side_effect)]);
+    }
+    for reference in &view.references {
+        hash.update(reference.definition.to_le_bytes());
+        hash.update(reference.at_file.to_le_bytes());
+        hash.update(reference.at_offset.to_le_bytes());
+        hash.update([u8::from(reference.unresolved)]);
+    }
+    hash.finalize().into()
 }
 
 /// ADR-035: a file's include metrics, in the order of [`include_readings`].
@@ -638,7 +652,7 @@ fn macro_coupling(
         return Ok(Reading::unavailable(counted.0, reason));
     }
     let coupled = &read.coupled;
-    let set = match (&coupled.own, &coupled.read) {
+    let held = match (coupled.own, coupled.read) {
         (Some(own), _) => own,
         (None, Some(_)) if coupled.read_dependent => {
             return Ok(Reading::unknown(
@@ -652,7 +666,7 @@ fn macro_coupling(
             )));
         }
     };
-    Ok(Reading::available((set.len() as i64).into()))
+    Ok(Reading::available(i64::from(held).into()))
 }
 
 /// ADR-032 `M_UNUSED_COUNT` of a file with `definitions` definitions in one
@@ -672,7 +686,7 @@ fn unused(read: &ProfileUse, definitions: usize) -> Reading {
     let unused = (0..definitions)
         .filter(|&index| {
             read.definitions.get(index).is_none_or(|used| {
-                used.skipped != read.units && used.references.is_empty() && !used.tested
+                used.skipped != read.units && used.references == 0 && !used.tested
             })
         })
         .count();
@@ -684,7 +698,7 @@ fn definition_values(
     uses: &[ProfileUse],
     ids: &[String],
 ) -> Result<Vec<(usize, Vec<MetricValue>)>, AnalyzeError> {
-    let unused = DefinitionUse::default();
+    let unused = MacroDefinition::default();
     ids.iter()
         .enumerate()
         .map(|(index, id)| {
@@ -725,7 +739,7 @@ const METRICS: [&str; 11] = [
 
 /// ADR-026/029/030/032: no unit read the file, a unit that read it failed (the
 /// first one's reason), every unit skipped the definition, or the counts.
-fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 11] {
+fn readings(read: &ProfileUse, used: &MacroDefinition) -> [Reading; 11] {
     let all = |availability, reason| [(); 11].map(|()| Reading::unavailable(availability, reason));
     if !read.read {
         return all(
@@ -744,7 +758,7 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 11] {
             UnavailableReason::NotApplicable,
         );
     }
-    let count = |set: &BTreeSet<Position>| Reading::available((set.len() as i64).into());
+    let count = |count: i64| Reading::available(count.into());
     let dependent = || {
         Reading::unavailable(
             Availability::Unknown,
@@ -763,18 +777,11 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 11] {
     let [tokens, expansion_ratio, depth, side_effects] = if used.calls_dependent {
         [dependent(), dependent(), dependent(), dependent()]
     } else {
-        let calls = used.calls.values();
-        let produced: u64 = calls.clone().map(|call| call.produced).sum();
-        let written: u64 = calls.clone().map(|call| u64::from(call.written)).sum();
-        let deepest = calls.clone().map(|call| call.depth).max().unwrap_or(0);
-        let side_effects = calls.filter(|call| call.side_effect).count();
-        let produced = i64::try_from(produced).expect("fewer than 2^63 tokens");
-        let written = i64::try_from(written).expect("fewer than 2^63 tokens");
         [
-            Reading::available(produced.into()),
-            ratio(produced, written),
-            Reading::available(i64::from(deepest).into()),
-            Reading::available((side_effects as i64).into()),
+            Reading::available(used.produced.into()),
+            ratio(used.produced, used.written),
+            Reading::available(i64::from(used.deepest).into()),
+            Reading::available(used.side_effects.into()),
         ]
     };
     let contribution = |dependent_part: bool, count: i64| {
@@ -785,8 +792,8 @@ fn readings(read: &ProfileUse, used: &DefinitionUse) -> [Reading; 11] {
         }
     };
     [
-        count(&used.references),
-        count(&used.unresolved_expansions),
+        count(used.references),
+        count(used.unresolved_expansions),
         coverage,
         tokens,
         expansion_ratio,
@@ -814,25 +821,13 @@ fn ratio(numerator: i64, denominator: i64) -> Reading {
     }
 }
 
-/// What the units of one function may attribute differently to a definition,
-/// each on its own: the ADR-026 points, the ADR-030 statements, the ADR-030
-/// operator expressions, the ADR-043 return, break, continue and goto
-/// statements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Part {
-    Points,
-    Statements,
-    Expressions,
-    Continuations,
-}
-
 /// The points of one header function as the units that compile it give them
 /// (each distinct list once): those every unit agrees on (a part the units
 /// disagree on is 0), and the definitions and parts the units attribute
 /// differently (ADR-026 supplement, ADR-030).
 pub(crate) fn agreed_points(
     distinct: &[Vec<MacroPoints>],
-) -> (Vec<MacroPoints>, Vec<(u32, u32, Part)>) {
+) -> (Vec<MacroPoints>, Vec<(u32, u32, MacroPart)>) {
     let mut keys: Vec<(u32, u32)> = distinct
         .iter()
         .flatten()
@@ -870,19 +865,19 @@ pub(crate) fn agreed_points(
         };
         if given.iter().any(|p| (p.0, p.1) != (first.0, first.1)) {
             (point.resolved, point.unresolved) = (0, 0);
-            dependent.push((key.0, key.1, Part::Points));
+            dependent.push((key.0, key.1, MacroPart::Points));
         }
         if given.iter().any(|p| p.2 != first.2) {
             point.statements = 0;
-            dependent.push((key.0, key.1, Part::Statements));
+            dependent.push((key.0, key.1, MacroPart::Statements));
         }
         if given.iter().any(|p| p.3 != first.3) {
             point.expressions = 0;
-            dependent.push((key.0, key.1, Part::Expressions));
+            dependent.push((key.0, key.1, MacroPart::Expressions));
         }
         if given.iter().any(|p| p.4 != first.4) {
             point.continuations = 0;
-            dependent.push((key.0, key.1, Part::Continuations));
+            dependent.push((key.0, key.1, MacroPart::Continuations));
         }
         agreed.push(point);
     }

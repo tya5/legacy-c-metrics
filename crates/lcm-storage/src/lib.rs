@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 mod scratch;
 
 pub use scratch::{
-    CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, Scratch, StoredFunction,
-    StoredRow, TargetKind,
+    CallContent, CallTarget, Callee, FunctionAt, IncludeEdge, MacroCall, MacroDefinition,
+    MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView, ObservedFunction, Scratch,
+    StoredFunction, StoredRow, TargetKind,
 };
 
 use lcm_core::{

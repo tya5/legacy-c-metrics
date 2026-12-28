@@ -12,13 +12,18 @@
 //! かを数える（`n`）。
 
 mod calls;
+mod macros;
 
 pub use calls::{
     CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, StoredFunction, StoredRow,
     TargetKind,
 };
+pub use macros::{
+    IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
+    MacroView,
+};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::Error;
 
@@ -31,10 +36,10 @@ const SCHEMA: &str = "
         id INTEGER PRIMARY KEY,
         text TEXT NOT NULL UNIQUE
     );
-    CREATE TABLE stored_file (
-        file INTEGER PRIMARY KEY,
-        ordinal INTEGER NOT NULL,
-        path TEXT NOT NULL
+    CREATE TABLE file (
+        id INTEGER PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        ordinal INTEGER
     );
     CREATE TABLE fn_stored (
         file INTEGER NOT NULL,
@@ -157,6 +162,96 @@ const SCHEMA: &str = "
         node INTEGER NOT NULL,
         PRIMARY KEY (profile, file, key)
     ) WITHOUT ROWID;
+
+    CREATE TABLE m_file (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        units INTEGER NOT NULL,
+        readers INTEGER NOT NULL,
+        unavailable INTEGER,
+        PRIMARY KEY (profile, file)
+    ) WITHOUT ROWID;
+    CREATE TABLE m_def (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        def INTEGER NOT NULL,
+        skipped INTEGER NOT NULL DEFAULT 0,
+        tested INTEGER NOT NULL DEFAULT 0,
+        resolved INTEGER NOT NULL DEFAULT 0,
+        unresolved INTEGER NOT NULL DEFAULT 0,
+        statements INTEGER NOT NULL DEFAULT 0,
+        expressions INTEGER NOT NULL DEFAULT 0,
+        continuations INTEGER NOT NULL DEFAULT 0,
+        dependent INTEGER NOT NULL DEFAULT 0,
+        statements_dependent INTEGER NOT NULL DEFAULT 0,
+        expressions_dependent INTEGER NOT NULL DEFAULT 0,
+        continuations_dependent INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (profile, file, def)
+    ) WITHOUT ROWID;
+    CREATE TABLE m_ref (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        def INTEGER NOT NULL,
+        kind INTEGER NOT NULL,
+        at_file INTEGER NOT NULL,
+        at_off INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, def, kind, at_file, at_off)
+    ) WITHOUT ROWID;
+    CREATE TABLE m_call (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        def INTEGER NOT NULL,
+        at_file INTEGER NOT NULL,
+        at_off INTEGER NOT NULL,
+        produced INTEGER NOT NULL,
+        written INTEGER NOT NULL,
+        depth INTEGER NOT NULL,
+        side_effect INTEGER NOT NULL,
+        differs INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, def, at_file, at_off)
+    ) WITHOUT ROWID;
+    CREATE TABLE m_view (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        kind INTEGER NOT NULL,
+        hash BLOB NOT NULL,
+        PRIMARY KEY (profile, file, kind, hash)
+    ) WITHOUT ROWID;
+    CREATE TABLE m_include (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        col INTEGER NOT NULL,
+        kind INTEGER NOT NULL,
+        target INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, line, col, kind, target)
+    ) WITHOUT ROWID;
+    CREATE TABLE m_external (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE m_failed (
+        profile INTEGER PRIMARY KEY,
+        reason INTEGER NOT NULL
+    );
+    CREATE TABLE m_coupled (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        own INTEGER,
+        read_set BLOB,
+        read_dependent INTEGER NOT NULL,
+        PRIMARY KEY (profile, file)
+    ) WITHOUT ROWID;
+    CREATE TABLE m_stored (
+        file INTEGER PRIMARY KEY,
+        counted BLOB NOT NULL
+    );
+    CREATE TABLE m_defid (
+        file INTEGER NOT NULL,
+        def INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        PRIMARY KEY (file, def)
+    ) WITHOUT ROWID;
 ";
 
 /// 1つの解析の作業用データベース。解析スレッドだけが使う。
@@ -197,20 +292,51 @@ impl Scratch {
             .query_row([id], |row| row.get(0))?)
     }
 
-    /// ファイル番号`file`が入力順で`ordinal`番目に保存され、パスが`path`であること。
-    pub fn store_file(&self, file: u32, ordinal: usize, path: &str) -> Result<(), Error> {
+    /// ルート相対パス`path`のファイル番号。初めてのパスには、見た順に0から番号を振る。
+    pub fn file(&self, path: &str) -> Result<u32, Error> {
+        let known: Option<i64> = self
+            .connection
+            .prepare_cached("SELECT id FROM file WHERE path = ?1")?
+            .query_row([path], |row| row.get(0))
+            .optional()?;
+        let id = match known {
+            Some(id) => id,
+            None => {
+                self.connection
+                    .prepare_cached("INSERT INTO file (path) VALUES (?1)")?
+                    .execute([path])?;
+                self.connection.last_insert_rowid()
+            }
+        };
+        u32::try_from(id - 1).map_err(|_| Error::Corrupt(format!("the file number {id}")))
+    }
+
+    /// 番号を振った全ファイルのパス。番号順。
+    pub fn paths(&self) -> Result<Vec<String>, Error> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT path FROM file ORDER BY id")?;
+        let paths = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(paths)
+    }
+
+    /// ファイル番号`file`が入力順で`ordinal`番目に保存されたこと。
+    pub fn store_file(&self, file: u32, ordinal: usize) -> Result<(), Error> {
         self.connection
-            .prepare_cached("INSERT INTO stored_file (file, ordinal, path) VALUES (?1, ?2, ?3)")?
-            .execute(rusqlite::params![file, int(ordinal)?, path])?;
+            .prepare_cached("UPDATE file SET ordinal = ?2 WHERE id = ?1")?
+            .execute(rusqlite::params![i64::from(file) + 1, int(ordinal)?])?;
         Ok(())
     }
 
     /// 保存されたファイル`file`の（入力順の番号、パス）。
     pub fn stored_file(&self, file: u32) -> Result<(usize, String), Error> {
-        let (ordinal, path): (i64, String) = self
+        let (ordinal, path): (Option<i64>, String) = self
             .connection
-            .prepare_cached("SELECT ordinal, path FROM stored_file WHERE file = ?1")?
-            .query_row([file], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            .prepare_cached("SELECT ordinal, path FROM file WHERE id = ?1")?
+            .query_row([i64::from(file) + 1], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let ordinal = ordinal.ok_or_else(|| Error::Corrupt("a file that is not stored".into()))?;
         Ok((
             usize::try_from(ordinal).map_err(|_| Error::Corrupt("a negative ordinal".into()))?,
             path,
