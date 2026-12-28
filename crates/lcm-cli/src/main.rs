@@ -59,12 +59,11 @@ const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
 
 /// How many jobs `lcm analyze` runs at once without `--jobs`.
 ///
-/// ADR-028's rule is the fastest number whose peak RSS stays within the
-/// 256 MiB threshold on the 1M LOC benchmark. Since the macro, call, symbol and
-/// type ledgers hold the units' observations of the whole input, no number
-/// does for the two-profile run (Issue #11, C36: 1 job 248-252 MiB in 225 s;
-/// 2 jobs 279-287 MiB; 4 jobs 300-312 MiB; 6 jobs 315-337 MiB in 59-84 s), so
-/// the value stays the fastest one until that is settled.
+/// ADR-028's rule: the fastest number whose peak RSS stays within the 256 MiB
+/// threshold on the 1M LOC two-profile benchmark, judged by the largest of
+/// five runs. After ADR-072 (C37, C38) every measured number does (Issue #11:
+/// 1 job 137 MiB in 277-289 s, 2 jobs 160 MiB, 4 jobs 178 MiB, 6 jobs 210 MiB
+/// in 87-99 s); 8 was slower than 6 on the 8-core reference machine.
 const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(6).unwrap();
 
 #[derive(Parser)]
