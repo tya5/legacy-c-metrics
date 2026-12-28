@@ -15,6 +15,12 @@
 //! ([`Miss::Corrupt`]) and the entry is dropped. Writers publish an artifact
 //! by writing a temporary file in the cache and renaming it, so no reader
 //! sees a partial file, and any number of processes may share a directory.
+//!
+//! Everything that changes the index or removes an artifact (a put, a discard,
+//! a clean) is one SQLite write transaction that also holds the artifact's
+//! publication, so writers take turns: no writer sees, or removes, what another
+//! has published and not yet indexed, and a reader never sees an entry gone
+//! that a writer is about to put back.
 
 use std::fs;
 use std::io::Write;
@@ -23,7 +29,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
 /// ADR-009: the bound on the total size of the entries unless the user sets one.
@@ -366,8 +372,11 @@ impl Cache {
     }
 
     fn discard_variant(&self, key: &str, variant: &str) -> Result<(), Error> {
-        let connection = self.connection();
-        let artifact: Option<String> = connection
+        let mut connection = self.connection();
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| self.index_error(err))?;
+        let artifact: Option<String> = transaction
             .query_row(
                 "DELETE FROM entry WHERE key = ?1 AND variant = ?2 RETURNING artifact",
                 [key, variant],
@@ -376,9 +385,9 @@ impl Cache {
             .optional()
             .map_err(|err| self.index_error(err))?;
         if let Some(artifact) = artifact {
-            self.remove_unreferenced(&connection, &artifact)?;
+            self.remove_unreferenced(&transaction, &artifact)?;
         }
-        Ok(())
+        transaction.commit().map_err(|err| self.index_error(err))
     }
 
     fn remove_unreferenced(&self, connection: &Connection, artifact: &str) -> Result<(), Error> {
@@ -421,6 +430,14 @@ impl Cache {
         };
         write().map_err(|err| Self::io_error(&temporary, err))?;
         let published = self.artifact_path(&artifact);
+        let variant = variant(record);
+        // One write transaction: the artifact is published, the entries it
+        // replaces and the new one change, and what no entry names is removed,
+        // while no other writer can do any of it.
+        let mut connection = self.connection();
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| self.index_error(err))?;
         if let Err(err) = fs::rename(&temporary, &published) {
             // Another writer published the same bytes and holds the file open
             // (Windows does not replace it): its file is the same artifact.
@@ -429,10 +446,8 @@ impl Cache {
                 return Err(Self::io_error(&published, err));
             }
         }
-        let connection = self.connection();
-        let variant = variant(record);
         let replaced: Vec<String> = {
-            let mut statement = connection
+            let mut statement = transaction
                 .prepare(
                     "DELETE FROM entry WHERE identity = ?1 \
                      AND (key <> ?2 OR variant = ?3) RETURNING artifact",
@@ -445,7 +460,7 @@ impl Cache {
                 .and_then(|rows| rows.collect())
                 .map_err(|err| self.index_error(err))?
         };
-        connection
+        transaction
             .execute(
                 "INSERT OR REPLACE INTO entry (key, variant, record, identity, artifact, size, last_access) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -461,9 +476,10 @@ impl Cache {
             )
             .map_err(|err| self.index_error(err))?;
         for artifact in replaced {
-            self.remove_unreferenced(&connection, &artifact)?;
+            self.remove_unreferenced(&transaction, &artifact)?;
         }
-        self.evict(&connection)
+        self.evict(&transaction)?;
+        transaction.commit().map_err(|err| self.index_error(err))
     }
 
     fn evict(&self, connection: &Connection) -> Result<(), Error> {
@@ -564,22 +580,27 @@ impl Cache {
     /// writer that died).
     pub fn clean(&self) -> Result<Cleaned, Error> {
         let info = {
-            let connection = self.connection();
-            let info = connection
+            let mut connection = self.connection();
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|err| self.index_error(err))?;
+            let info = transaction
                 .query_row(
                     "SELECT COUNT(*), COALESCE(SUM(size + LENGTH(record)), 0) FROM entry",
                     [],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
                 )
                 .map_err(|err| self.index_error(err))?;
-            connection
+            transaction
                 .execute("DELETE FROM entry", [])
                 .map_err(|err| self.index_error(err))?;
+            // The artifacts go while no writer can publish one.
+            for file in self.artifact_files()? {
+                fs::remove_file(&file).map_err(|err| Self::io_error(&file, err))?;
+            }
+            transaction.commit().map_err(|err| self.index_error(err))?;
             info
         };
-        for file in self.artifact_files()? {
-            fs::remove_file(&file).map_err(|err| Self::io_error(&file, err))?;
-        }
         let tmp = self.root.join("tmp");
         for file in fs::read_dir(&tmp).map_err(|err| Self::io_error(&tmp, err))? {
             let file = file.map_err(|err| Self::io_error(&tmp, err))?.path();
