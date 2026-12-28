@@ -1871,10 +1871,14 @@
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "リンカ成果物",
+      "definition": "TEXT_SIZE + DATA_SIZE。ファイルの中身から実機に置かれる量で、ELFファイル自体の大きさではない。測定値（`measured`）で証跡の入力を指す（ADR-079）",
       "formula_version": "BINARY_SIZE/v1",
-      "aggregation_class": "artifact_size",
-      "catalog_status": "planned"
+      "aggregation_class": "no_group_aggregate",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "artifact"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "TEXT_SIZE",
@@ -1884,10 +1888,14 @@
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "リンカマップ",
+      "definition": "リンク後のELF（`[[profiles]]`の`artifacts`・`--artifact`）の`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`でなく、`SHF_EXECINSTR`が付くか`SHF_WRITE`が付かないものの大きさの和（読み取り専用データを含む）。名前は使わない。測定値（`measured`）で証跡の入力を指す（ADR-079）",
       "formula_version": "TEXT_SIZE/v1",
-      "aggregation_class": "artifact_size",
-      "catalog_status": "planned"
+      "aggregation_class": "no_group_aggregate",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "artifact"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "BSS_SIZE",
@@ -1897,10 +1905,14 @@
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "リンカマップ",
+      "definition": "リンク後のELFの`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`のものの大きさの和（ADR-079）",
       "formula_version": "BSS_SIZE/v1",
-      "aggregation_class": "artifact_size",
-      "catalog_status": "planned"
+      "aggregation_class": "no_group_aggregate",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "artifact"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "DATA_SIZE",
@@ -1910,10 +1922,14 @@
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "リンカマップ",
+      "definition": "リンク後のELFの`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`でなく、`SHF_WRITE`が付き`SHF_EXECINSTR`が付かないものの大きさの和（ADR-079）",
       "formula_version": "DATA_SIZE/v1",
-      "aggregation_class": "artifact_size",
-      "catalog_status": "planned"
+      "aggregation_class": "no_group_aggregate",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "artifact"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "COVERAGE_LINES",

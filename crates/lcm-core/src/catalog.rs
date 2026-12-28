@@ -64,6 +64,8 @@ pub enum AggregationClass {
     Extrema,
     BooleanEvidence,
     ArtifactSize,
+    // ADR-079: グループの値が定まらない。`lcm report`は集計しない。
+    NoGroupAggregate,
 }
 
 /// 実装状態（FR-011）。スナップショットへは `Implemented` だけを出力する。

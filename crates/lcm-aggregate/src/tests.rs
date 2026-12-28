@@ -75,6 +75,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             })
             .collect(),
         evidence_inputs: Vec::new(),
+        artifacts: Vec::new(),
         files: vec![FileSnapshot {
             path: "x.c".into(),
             input_hash: "sha256:x".into(),

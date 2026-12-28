@@ -1,6 +1,8 @@
 //! `lcm gate --format sarif` (ADR-036): the same check as a SARIF 2.1.0 log of one
 //! run, byte for byte the same for the same snapshots, configuration and date.
 
+use std::path::Path;
+
 use lcm_core::{EntityKind, GateRule, Violation, ViolationStatus};
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
@@ -129,9 +131,7 @@ fn result(ids: &[String], violation: &Violation, failing: bool, has_base: bool) 
         .iter()
         .position(|id| *id == rule_id)
         .expect("a violation comes from a rule");
-    let mut physical = json!({
-        "artifactLocation": {"uri": uri(&violation.source), "uriBaseId": "SRCROOT"},
-    });
+    let mut physical = json!({"artifactLocation": artifact_location(&violation.source)});
     if let Some(range) = violation.source_range {
         // Lines only: our columns are byte positions (ADR-004) and SARIF has no
         // byte column kind, so a column would point elsewhere on a non-ASCII line.
@@ -175,6 +175,17 @@ fn result(ids: &[String], violation: &Violation, failing: bool, has_base: bool) 
         }]);
     }
     result
+}
+
+/// The location of a violation's source. Only a linked ELF file (ADR-079) can be
+/// outside the root; its path is absolute and becomes a `file:` URI.
+fn artifact_location(source: &str) -> Value {
+    if Path::new(source).is_absolute() {
+        let slash = if source.starts_with('/') { "" } else { "/" };
+        json!({"uri": format!("file://{slash}{}", uri(source))})
+    } else {
+        json!({"uri": uri(source), "uriBaseId": "SRCROOT"})
+    }
 }
 
 /// A root-relative path as a URI reference: the characters a path segment cannot

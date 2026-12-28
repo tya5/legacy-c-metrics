@@ -71,7 +71,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 
 | `error.code` | 終了 | `details`のキー | 原因 |
 |---|---|---|---|
-| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`・`--stack-usage`・`--sarif`・`--coverage`や`--profile-stats`に対して構成がない、`--sarif`の値がNAME=STANDARD=DIRの形でない、など） |
+| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`・`--stack-usage`・`--sarif`・`--coverage`・`--artifact`や`--profile-stats`に対して構成がない、`--sarif`の値がNAME=STANDARD=DIRの形でない、など） |
 | `conflicting_options` | 10 | なし | 併用できないオプション（`--source-list`と位置引数） |
 | `invalid_root` | 10 | `path` | `--root`（または既定のカレントディレクトリ）を解決できない。カレントディレクトリが読めない場合`path`は`null` |
 | `source_path_invalid` | 10 | `path`, `reason` | 位置引数・データベースのファイルが使えない。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io` |
@@ -80,14 +80,15 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `compile_commands_io` | 10 | `path` | `--compile-commands`のファイルを読めない（存在しない、通常ファイルでない、UTF-8でない） |
 | `invalid_compile_commands` | 10 | `path`, `entry`, `entries` | データベースの内容が不正。`entry`は不正なエントリの番号、同じファイルを指す2エントリでは`entries`が`[先, 後]`、特定できなければ`null` |
 | `invalid_compile_commands_option` | 10 | `option` | `--compile-commands`の値の形が不正（PATHが空など） |
-| `invalid_build_profile_name` | 10 | `name`, `option` | `--compile-commands`・`--system-include`・`--stack-usage`・`--sarif`・`--coverage`のNAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
+| `invalid_build_profile_name` | 10 | `name`, `option` | `--compile-commands`・`--system-include`・`--stack-usage`・`--sarif`・`--coverage`・`--artifact`のNAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
 | `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
-| `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`・`--stack-usage NAME=DIR`・`--sarif NAME=STANDARD=DIR`・`--coverage NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
+| `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`・`--stack-usage NAME=DIR`・`--sarif NAME=STANDARD=DIR`・`--coverage NAME=DIR`・`--artifact NAME=FILE`のNAMEがどの`--compile-commands`の構成でもない |
 | `invalid_system_include` | 10 | `path` | `--system-include`のDIRが存在するディレクトリでない |
 | `invalid_stack_usage` | 10 | `path` | `--stack-usage`のDIRが存在するディレクトリでない（ADR-074） |
 | `invalid_sarif` | 10 | `path` | `--sarif`のDIRが存在するディレクトリでない（ADR-076） |
 | `invalid_coverage` | 10 | `path` | `--coverage`のDIRが存在するディレクトリでない（ADR-077） |
-| `invalid_evidence` | 10 | `build_profile_id`, `path`, `line`, `column`, `at` | `stack_usage`のディレクトリの下の`*.su`が読めない、UTF-8でない、または`パス:行[:列]:関数名<TAB>バイト数<TAB>種類`の形でない行がある（ADR-074）。`sarif`のディレクトリの下の`*.sarif`が読めない、UTF-8でない、JSONでない、`version`が`2.1.0`でない、`runs`の`tool.driver.name`・`tool.driver.version`がない、failureの結果に規則（`ruleId`・`rule.id`・`rule.index`・`ruleIndex`）やメッセージ（`message.text`、または`message.id`と`messageStrings`・`globalMessageStrings`）がない（ADR-076）。`path`はそのファイル（またはディレクトリ）。`.su`では`line`が不正な行の番号（1始まり）、SARIFではJSONでないときの位置`line`・`column`（1始まり）か、不正な値の場所`at`（`runs[0].results[3]`のような、`runs`からのJSONの経路）。ほかは`null`。`coverage`のディレクトリの下の`*.info`が読めない、UTF-8でない、または形式にない行がある（ADR-077）。`line`はその行の番号（`end_of_record`がなければ、その区間の`SF`の行）。何も解析・保存せずに終わる |
+| `invalid_artifact` | 10 | `path` | `--artifact`のFILE（設定の`artifacts`も同じ）が存在するファイルでない、または一つの構成に同じファイルが二度ある（ADR-079） |
+| `invalid_evidence` | 10 | `build_profile_id`, `path`, `line`, `column`, `at` | `stack_usage`のディレクトリの下の`*.su`が読めない、UTF-8でない、または`パス:行[:列]:関数名<TAB>バイト数<TAB>種類`の形でない行がある（ADR-074）。`sarif`のディレクトリの下の`*.sarif`が読めない、UTF-8でない、JSONでない、`version`が`2.1.0`でない、`runs`の`tool.driver.name`・`tool.driver.version`がない、failureの結果に規則（`ruleId`・`rule.id`・`rule.index`・`ruleIndex`）やメッセージ（`message.text`、または`message.id`と`messageStrings`・`globalMessageStrings`）がない（ADR-076）。`path`はそのファイル（またはディレクトリ）。`.su`では`line`が不正な行の番号（1始まり）、SARIFではJSONでないときの位置`line`・`column`（1始まり）か、不正な値の場所`at`（`runs[0].results[3]`のような、`runs`からのJSONの経路）。ほかは`null`。`coverage`のディレクトリの下の`*.info`が読めない、UTF-8でない、または形式にない行がある（ADR-077）。`line`はその行の番号（`end_of_record`がなければ、その区間の`SF`の行）。`artifacts`のファイルが読めない、リンク後のELF（`ET_EXEC`・`ET_DYN`）でない、セクションヘッダーがない・ファイルに収まらない（ADR-079。`line`はnull）。何も解析・保存せずに終わる |
 | `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`[[profiles]]`の`sarif`・`--sarif`の規格の名前の誤り（英小文字・数字・`-`・`_`で、先頭は英小文字か数字、`lcm`・`clang`は不可。ADR-076）、`[[rules.exclusions]]`の規格が`lcm`・`clang`でも、その解析のどの構成の`sarif`の規格でもない、`lcm findings`の`rules.fail_on`の規格が`lcm`・`clang`でも、読むスナップショットのどの`sarif`の入力の規格でもない、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
@@ -162,7 +163,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 - 値は、その関数のE_COMPLEXITYが利用できない構成ではE_COMPLEXITYと同じ可用性と理由。`stack_usage`がない構成、またはあってもその関数の行がなければ`not_available`/`missing_evidence`（ADR-006の必須範囲の外で、`--require-complete`の未完了に数えない）。行が`dynamic`なら`unknown`/`unbounded_dynamic_stack`（同じく必須範囲の外）、ヘッダーの関数で同じ構成の複数の行の値・種類が違えば`unknown`/`translation_unit_dependent`（一つの`.su`の中で違えば、一つの翻訳単位が同じ定義を複数回読んだ行なので`inclusion_dependent`）。ほかは`static`・`dynamic,bounded`のバイト数。
 - 証跡の行から作った値（バイト数、`unbounded_dynamic_stack`、`translation_unit_dependent`）は`estimated: true`と、元の入力のIDの配列`evidence_inputs`を持つ。それ以外の値にこの2つのキーはない。
 - 関数の`STACK_PATH_ESTIMATE`（scope `EXT`、bytes、ADR-078）は、自分のフレームと、呼び出し先の`STACK_PATH_ESTIMATE`の最大の和。利用できる値だけが`estimated: true`と`evidence_inputs`（たどり着く関数すべての入力の和集合）を持つ。たどり着く関数がライブラリ関数を呼べば`unknown`/`external_call_path`（必須範囲の外。ライブラリもソースごと解析し`.su`を渡せば値になる）、たどり着く関数のフレームが分からなければ`unbounded_dynamic_stack`、`missing_evidence`、`incomplete_stack_evidence`（これだけ未完了に数える）。
-- `result.evidence_inputs`は取り込んだ入力の一覧で、各要素は`id`（0始まり。構成の順、パスの順）、`kind`（`stack_usage`）、`build_profile_id`、`path`（`--root`の中ならroot相対、外なら書かれたまま）、`sha256`（`sha256:<hex>`、ファイルのバイト列）、`tool`・`tool_version`（`.su`は書かないのでnull）、`unmatched`、`standard`・`run`・`other_kinds`（`stack_usage`ではnull。§2.5.2）。`id`は構成の順、その中で種類（`stack_usage`、`sarif`、`coverage`）、パス、`run`の順に0から振る。
+- `result.evidence_inputs`は取り込んだ入力の一覧で、各要素は`id`（0始まり。構成の順、パスの順）、`kind`（`stack_usage`）、`build_profile_id`、`path`（`--root`の中ならroot相対、外なら書かれたまま）、`sha256`（`sha256:<hex>`、ファイルのバイト列）、`tool`・`tool_version`（`.su`は書かないのでnull）、`unmatched`、`standard`・`run`・`other_kinds`（`stack_usage`ではnull。§2.5.2）。`id`は構成の順、その中で種類（`stack_usage`、`sarif`、`coverage`、`artifact`）、パス、`run`の順に0から振る。
 
 ### 2.5.2 外部ツールの検出: `analyze --sarif NAME=STANDARD=DIR`（ADR-076）
 
@@ -220,12 +221,22 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - Clangの名前が違えば`effective_name`はnullで、警告`inconsistent_effective_name`が構成と名前を示す。
 - `translation_units`は翻訳単位を一度だけ持つ。`calls`・`FAN_IN`・`HEAP_API_COUNT`・`BLOCKING_CALL_COUNT`は読み込みごとの呼び出しの和で、呼び先としてはどの名前で呼ばれてもこの関数になる。
 
+### 2.5.7 成果物のサイズ: `analyze --artifact NAME=FILE`（ADR-079）
+
+リンク後のELF（`ET_EXEC`・`ET_DYN`。32/64ビット、両エンディアン）を構成ごとに読み、`TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`・`BINARY_SIZE`（scope `EXT`、bytes）にする。`--artifact NAME=FILE`は繰り返せ、`lcm.toml`の`[[profiles]]`の`artifacts`（ファイルの配列。設定ファイルからの相対パス）のうち、名前を挙げた構成の分を置き換える。リンカマップ・オブジェクトファイル・ELF以外の形式は読まない。
+
+- 読むのはELFヘッダー、セクションヘッダー、セクション名の表だけ。`SHF_ALLOC`のセクションを、種類とフラグから（名前は使わず）順に分ける: `SHT_NOBITS`は`bss`、`SHF_EXECINSTR`があるか`SHF_WRITE`がないものは`text`（読み取り専用データを含む）、ほかは`data`。
+- `TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`はその分類の大きさの和（該当がなければ0）、`BINARY_SIZE`は`TEXT_SIZE + DATA_SIZE`。ファイルの大きさやセクション間の詰め物は数えない。
+- `result.artifacts`は構成ID・パスの順で、各要素は`build_profile_id`、`path`（`evidence_inputs`と同じ）、`evidence_input`（入力のID）、`sections`（ファイルの順に`name`・`size`・`class`。名前の表がないファイルの`name`は空文字列）、`values`。値の`entity_kind`は`artifact`、`entity_id`はパスで、`measured: true`と`evidence_inputs`を持つ。`evidence_inputs`の`kind`は`artifact`、`tool`・`tool_version`・`standard`・`run`・`other_kinds`はnull、`unmatched`は0。
+- `artifacts`のない構成には成果物も値もない（`--require-complete`の未完了に数えない）。
+- `compare`と`gate`はパスと構成で対応させる。`report`は集計しない（`unsupported_aggregation`）。
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。
 
-- `result.rows`は、値または可用性が変わったものと、片側にしかない値（`added`・`removed`）だけ。変わらない値は出さない。entityはID（関数・マクロ定義・recordのID、ファイルはルート相対パス）で、値は（entityの種類、ID、metric、scope、build profile）で対応させる。ある構成が片側にしかなければ、その構成の値は`added`か`removed`になる。
-- 行の順は、パス、entityの種類（`file`、`function`、`macro`、`record`）、ID、metric、scope、構成の昇順で、出力はバイト単位で決定的。行はファイルごとに二つのスナップショットを読み合わせて書き出し、全体をメモリに持たない。
+- `result.rows`は、値または可用性が変わったものと、片側にしかない値（`added`・`removed`）だけ。変わらない値は出さない。entityはID（関数・マクロ定義・recordのID、ファイルはルート相対パス、`artifact`は`evidence_inputs`のパス）で、値は（entityの種類、ID、metric、scope、build profile）で対応させる。ある構成が片側にしかなければ、その構成の値は`added`か`removed`になる。
+- 行の順は、パス、entityの種類（`file`、`function`、`macro`、`record`、`artifact`）、ID、metric、scope、構成の昇順で、出力はバイト単位で決定的。行はファイルごとに二つのスナップショットを読み合わせて書き出し、全体をメモリに持たない。
 - `delta_type`: `modified`（両側が利用可能で値が違う。`delta`は head−base）、`availability_changed`（可用性か理由が違う。`delta`はnull）、`added`（headだけ。`base_*`はnull）、`removed`（baseだけ。`head_*`はnull）。`base_value`・`head_value`は利用不可ならnull。可用性と理由は`base_availability`・`base_unavailable_reason`・`head_availability`・`head_unavailable_reason`、式の版は`base_formula_version`・`head_formula_version`。
 - IDが違うエンティティの対応: 関数のIDは（パス、頭の開始位置、署名、条件の経路、本体の`{`と`}`の位置）で、本体の行数が変わるだけでも変わる（ADR-025）。IDで対応しなかった関数・マクロ定義・recordは、同じファイルで次のものがbaseとheadにちょうど一つずつあれば同じエンティティとして対応させ、値を通常どおり比べる（変わらなければ行を出さない）。関数は、IDから`{`と`}`の位置を除いた部分、それで残ったものは署名（トークン列）。マクロ定義は名前。recordは種類（`struct`・`union`）とnullでない名前（タグ）。署名のない`effective_only`の関数はIDだけで対応させる。マクロ定義のIDは名前トークンの位置だけなので、IDが同じでも名前が違えば同じ定義ではない。recordのIDはキーワード（`struct`・`union`）の位置だけなので、IDが同じでも種類か名前（nullを含む）が違えば同じrecordではない。名前がnullのrecord（無名）は名前での対応をせず、IDと種類で対応しなければ`added`・`removed`になる。IDが違うまま対応させたエンティティの行は`entity_id`・`source_range`をheadのものとし、baseの`base_entity_id`・`base_source_range`を持つ。そのうち開始位置（関数は頭の開始位置、マクロ定義は名前の位置、recordはキーワードの位置）がbaseとheadで違う行だけが`moved: true`を持つ（本体を編集しただけの関数には付かない）。それ以外の行にこの三つのキーはない。名前・署名が変わったものは対応させない（改名の推測はしない）。
 - 対応しなかった関数のうち、同じファイルに同じ名前の`added`と`removed`の関数があれば（署名が違う、同じ署名が複数ある、など）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。recordは、同じファイルに同じ種類・同じ名前の`added`と`removed`のrecordがあれば（同じタグが複数ある、など）同様に付き、`candidates`は相手側の同じ種類・名前のrecordのID。名前がnullのrecordには付かない。それ以外の行にこの二つのキーはない。
@@ -238,8 +249,8 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 設定（`lcm.toml.example`）:
 
-- `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`・`record`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
-- `[[gate.exceptions]]`: `path`（ルート相対の完全一致）、`symbol`（関数名・マクロ名。ファイルのentityの違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
+- `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`・`record`・`artifact`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
+- `[[gate.exceptions]]`: `path`（ルート相対の完全一致。ルートの外の成果物は記録された絶対パス）、`symbol`（関数名・マクロ名。ファイルと`artifact`の違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
 - 誤りはすべて`invalid_config`（`details.key`が`gate.rules[0].max`のように指す）。
 
 検査:
@@ -251,12 +262,12 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 `result`:
 
 - `snapshot_id`、`base_snapshot_id`（`--base`がなければnull）、`evaluated_on`、`incompatibilities`、`rules`（設定の順。`metric_id`、`entity`、`profile`、`max`と、`checked`・`unchecked`・`violations`・`failing`の件数）、`violations`。
-- `violations`の各行は`metric_id`、`scope`、`entity`、`source`、`symbol`（名前がnullの関数ではnull）、`arm_names`（名前がnullの関数のアームの名前の配列。ほかはnull）、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`（対応する値が`available`のときだけ）、`status`、`exception`、`source_range`（展開前の元ソースの範囲。ファイルのentityではnull）。失敗に数える違反は、`exception`がnullで`status`が`existing`でないもの。行は§2.6と同じ安定順（パス、entityの種類、ID、metric、scope、構成）で、ファイルごとに読んで書き出し、全体をメモリに持たない。出力はバイト単位で決定的（`evaluated_on`は日付による）。
+- `violations`の各行は`metric_id`、`scope`、`entity`、`source`、`symbol`（名前がnullの関数ではnull）、`arm_names`（名前がnullの関数のアームの名前の配列。ほかはnull）、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`（対応する値が`available`のときだけ）、`status`、`exception`、`source_range`（展開前の元ソースの範囲。ファイルと`artifact`のentityではnull）。失敗に数える違反は、`exception`がnullで`status`が`existing`でないもの。行は§2.6と同じ安定順（パス、entityの種類、ID、metric、scope、構成）で、ファイルごとに読んで書き出し、全体をメモリに持たない。出力はバイト単位で決定的（`evaluated_on`は日付による）。
 
 `--format sarif`（SARIF 2.1.0。`result`の封筒ではなく、ログそのものを出す）:
 
 - `runs[0].tool.driver.name`は`lcm`。`rules`は規則のmetricとentityごとに一つ（`id`は`S_COMPLEXITY/function`のような`METRIC/entity`。構成だけが違う規則は同じ`id`を共有する）。
-- 違反ごとに`result`を出す。`ruleId`・`ruleIndex`、`message.text`（metric、symbol（名前がnullの関数は`arm_names`を`/`でつないだもの）、値、`max`、構成）、`locations[0].physicalLocation`は`artifactLocation`（`uriBaseId: "SRCROOT"`、ルート相対のパスをURIとして）と`region`（`source_range`の開始行・終了行だけ`startLine`・`endLine`に。列は出さない: 値の列はバイト位置（ADR-004）で、SARIFにバイトの列種別がなく、ASCIIでない行で別の位置を指すため。ファイルのentityは`region`なし）。
+- 違反ごとに`result`を出す。`ruleId`・`ruleIndex`、`message.text`（metric、symbol（名前がnullの関数は`arm_names`を`/`でつないだもの）、値、`max`、構成）、`locations[0].physicalLocation`は`artifactLocation`（`uriBaseId: "SRCROOT"`、ルート相対のパスをURIとして）と`region`（`source_range`の開始行・終了行だけ`startLine`・`endLine`に。列は出さない: 値の列はバイト位置（ADR-004）で、SARIFにバイトの列種別がなく、ASCIIでない行で別の位置を指すため。ファイルと`artifact`のentityは`region`なし）。ルートの外の成果物の`artifactLocation`は`file:`の絶対URIで、`uriBaseId`を付けない。
 - 失敗に数える違反の`level`は`error`、それ以外は`note`。除外した違反は`suppressions`（`kind: "external"`、`justification`は`reason`）を持つ。`--base`のときだけ`baselineState`を付け、`new`→`new`、`worsened`→`updated`、`existing`→`unchanged`とする。
 - `runs[0].invocations[0]`は`executionSuccessful: true`と終了コード`exitCode`を持ち、警告（`diagnostics`と同じもの）は`toolExecutionNotifications`に出す。
 - エラー（終了10・32・40）は`--format`にかかわらず§2.2のエラー封筒で、SARIFではない。

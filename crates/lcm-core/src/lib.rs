@@ -20,13 +20,13 @@ pub use report::{
     ModuleEdge, Report, ReportRow, WorstProfile,
 };
 pub use snapshot::{
-    AccessKind, AccessRecord, AnalysisStatus, Availability, CallRecord, CallTargetKind,
-    ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
-    EntityKind, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot, FindingRecord,
-    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
-    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind,
-    LayoutMember, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Snapshot, SourceRange, Suppression,
-    SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage, ToolInfo,
-    TranslationUnitValues, UnavailableReason,
+    AccessKind, AccessRecord, AnalysisStatus, ArtifactSection, ArtifactSectionClass,
+    ArtifactSnapshot, Availability, CallRecord, CallTargetKind, ClangRecordLayout, ConfigSnapshot,
+    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput, EvidenceKind,
+    FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
+    FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind,
+    IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot, MetricValue,
+    ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Snapshot,
+    SourceRange, Suppression, SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage,
+    ToolInfo, TranslationUnitValues, UnavailableReason,
 };

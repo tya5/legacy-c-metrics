@@ -477,7 +477,7 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
         database("narrow", &[("main.c", &main(&[]))]),
         database("broken", &[("main.c", &main(&["-DBROKEN"]))]),
     ];
-    let input = Input::load(&specs, &[], &[], &[], &[]).unwrap();
+    let input = Input::load(&specs, &[], &[], &[], &[], &[]).unwrap();
     let engine = Engine::load().unwrap();
     // As `lcm analyze` does: the root is canonical, the files are named as given.
     let root = project.canonicalize().unwrap();

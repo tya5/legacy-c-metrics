@@ -4,6 +4,13 @@
   "description": "`lcm analyze` の封筒の `result`。",
   "type": "object",
   "properties": {
+    "artifacts": {
+      "description": "ADR-079: `artifacts`・`--artifact`で与えたリンク後のELF。構成ID・パスの順。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ArtifactSnapshot"
+      }
+    },
     "cache": {
       "description": "この実行で翻訳単位のキャッシュ（ADR-056）が再利用した・解析し直した件数。`--no-cache`ならnull。\n出力だけの情報で、`--db`のスナップショットには保存しない。値・可用性・診断はキャッシュの有無で変わらない。",
       "anyOf": [
@@ -62,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 36
+      "const": 37
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -77,6 +84,7 @@
     "excluded_file_count",
     "cache",
     "evidence_inputs",
+    "artifacts",
     "files"
   ],
   "$defs": {
@@ -178,6 +186,89 @@
         "complete",
         "partial",
         "not_analyzed"
+      ]
+    },
+    "ArtifactSection": {
+      "description": "ADR-079: ELFのセクション一つ。",
+      "type": "object",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/ArtifactSectionClass"
+        },
+        "name": {
+          "description": "名前の表がないファイルでは空。",
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "size",
+        "class"
+      ]
+    },
+    "ArtifactSectionClass": {
+      "description": "ADR-079: セクションの種類とフラグから決める分類（名前は使わない）。",
+      "oneOf": [
+        {
+          "description": "コードと読み取り専用のデータ。",
+          "type": "string",
+          "const": "text"
+        },
+        {
+          "description": "ファイルに内容のある書き込めるデータ。",
+          "type": "string",
+          "const": "data"
+        },
+        {
+          "description": "ファイルに内容のないデータ（`SHT_NOBITS`）。",
+          "type": "string",
+          "const": "bss"
+        }
+      ]
+    },
+    "ArtifactSnapshot": {
+      "description": "ADR-079: 一つの構成のリンク後のELF。同一性は（パス、構成）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "evidence_input": {
+          "description": "このファイルの`evidence_inputs`の`id`。",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "description": "`evidence_inputs`の`path`と同じ。値の`entity_id`。",
+          "type": "string"
+        },
+        "sections": {
+          "description": "メモリを占める（`SHF_ALLOC`の）セクション。ファイルの順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactSection"
+          }
+        },
+        "values": {
+          "description": "`TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`・`BINARY_SIZE`。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricValue"
+          }
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "path",
+        "evidence_input",
+        "sections",
+        "values"
       ]
     },
     "Availability": {
@@ -355,6 +446,11 @@
           "description": "ADR-054: struct/unionの定義。",
           "type": "string",
           "const": "record"
+        },
+        {
+          "description": "ADR-079: リンク後のELFファイル。",
+          "type": "string",
+          "const": "artifact"
         }
       ]
     },
@@ -459,6 +555,11 @@
           "description": "LCOVのトレースファイル（`*.info`、ADR-077）。",
           "type": "string",
           "const": "coverage"
+        },
+        {
+          "description": "リンク後のELFファイル（ADR-079）。",
+          "type": "string",
+          "const": "artifact"
         }
       ]
     },

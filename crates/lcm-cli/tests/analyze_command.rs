@@ -1,5 +1,9 @@
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
+// Only the code section of the builder is used here.
+#[allow(dead_code)]
+#[path = "support/elf.rs"]
+mod elf_file;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -89,7 +93,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 36);
+    assert_eq!(snapshot["snapshot_schema_version"], 37);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -387,6 +391,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "D_POSITIVE_COUNT",
         "D_NEGATIVE_COUNT",
     ];
+    // ADR-079: per linked ELF file and profile.
+    let artifact = ["TEXT_SIZE", "DATA_SIZE", "BSS_SIZE", "BINARY_SIZE"];
+    assert!(artifact.iter().all(|id| implemented.contains(*id)));
     assert!(effective.iter().all(|id| implemented.contains(*id)));
     assert!(file_effective.iter().all(|id| implemented.contains(*id)));
     assert!(macro_effective.iter().all(|id| implemented.contains(*id)));
@@ -400,6 +407,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 && !macro_effective.contains(&id.as_str())
                 && !record_effective.contains(&id.as_str())
                 && !statistics.contains(&id.as_str())
+                && !artifact.contains(&id.as_str())
         })
         .cloned()
         .collect();
@@ -519,12 +527,38 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "r/compile_commands.json",
         shapes_entry.to_string().as_bytes(),
     );
+    // ADR-079: the sizes come from a linked ELF file of the profile.
+    let image = tree.write(
+        "image.elf",
+        &elf_file::elf(
+            2,
+            &[(
+                ".text",
+                elf_file::PROGBITS,
+                elf_file::ALLOC | elf_file::EXEC,
+                4,
+            )],
+        ),
+    );
     let profiled_records = analyze_ok(&[
         "--root",
         shapes_root.to_str().unwrap(),
         "--compile-commands",
         shapes_database.to_str().unwrap(),
+        "--artifact",
+        &format!("r={}", image.display()),
     ]);
+    for value in profiled_records["result"]["artifacts"][0]["values"]
+        .as_array()
+        .unwrap()
+    {
+        let id = value["metric_id"].as_str().unwrap();
+        assert_eq!(value["entity_kind"], "artifact", "{id}");
+        assert_eq!(value["build_profile_id"], "r", "{id}");
+        if artifact.contains(&id) {
+            all.insert(id.to_owned());
+        }
+    }
     for definition in profiled_records["result"]["files"][0]["records"]
         .as_array()
         .unwrap()

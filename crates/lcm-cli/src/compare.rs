@@ -1,8 +1,9 @@
 //! `lcm compare` (ADR-033): the values of two stored snapshots, side by side.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use lcm_core::Incompatibility;
+use lcm_core::{ArtifactSnapshot, Incompatibility};
 use lcm_storage::StoredSnapshot;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
@@ -15,8 +16,8 @@ pub(crate) struct Prepared {
     base: StoredSnapshot,
     head: StoredSnapshot,
     metrics: Vec<String>,
-    /// The ordinals of the file of each path, in path order: (base, head).
-    files: Vec<(Option<usize>, Option<usize>)>,
+    /// What each path holds, in path order.
+    units: Vec<Unit>,
     incompatibilities: Vec<Incompatibility>,
 }
 
@@ -55,15 +56,12 @@ pub(crate) fn prepare(
             &incompatibilities,
         ));
     }
-    let files = pair_by_path(
-        base.files_by_path().map_err(unreadable)?,
-        head.files_by_path().map_err(unreadable)?,
-    );
+    let units = units_by_path(Some(&base), &head).map_err(unreadable)?;
     Ok(Prepared {
         base,
         head,
         metrics: metrics.to_vec(),
-        files,
+        units,
         incompatibilities,
     })
 }
@@ -82,6 +80,42 @@ pub(crate) fn unreadable(db: &Path, err: lcm_storage::Error) -> Failure {
             json!({"path": db.to_string_lossy()}),
         ),
     }
+}
+
+/// What one path holds in the compared snapshots.
+#[derive(Default)]
+pub(crate) struct Unit {
+    /// The ordinals of the source file: (base, head).
+    pub(crate) files: (Option<usize>, Option<usize>),
+    /// The linked ELF files of every profile (ADR-079).
+    pub(crate) base_artifacts: Vec<ArtifactSnapshot>,
+    pub(crate) head_artifacts: Vec<ArtifactSnapshot>,
+}
+
+/// The source files and artifacts of the head and the base, joined by path, in path
+/// order.
+pub(crate) fn units_by_path(
+    base: Option<&StoredSnapshot>,
+    head: &StoredSnapshot,
+) -> Result<Vec<Unit>, lcm_storage::Error> {
+    let mut units: BTreeMap<String, Unit> = BTreeMap::new();
+    if let Some(base) = base {
+        for (path, ordinal) in base.files_by_path()? {
+            units.entry(path).or_default().files.0 = Some(ordinal);
+        }
+        for artifact in base.artifacts()? {
+            let unit = units.entry(artifact.path.clone()).or_default();
+            unit.base_artifacts.push(artifact);
+        }
+    }
+    for (path, ordinal) in head.files_by_path()? {
+        units.entry(path).or_default().files.1 = Some(ordinal);
+    }
+    for artifact in head.artifacts()? {
+        let unit = units.entry(artifact.path.clone()).or_default();
+        unit.head_artifacts.push(artifact);
+    }
+    Ok(units.into_values().collect())
 }
 
 /// The files of both snapshots joined by path; both lists are in path order.
@@ -176,7 +210,7 @@ impl Serialize for Rows<'_> {
 
 impl Prepared {
     /// Hand each row to `visit` as a JSON value (the keys sorted, like every other
-    /// document), file by file in path order. The JSON and the CSV writers both
+    /// document), path by path. The JSON and the CSV writers both
     /// come through here.
     pub(crate) fn each_row<E>(
         &self,
@@ -186,10 +220,11 @@ impl Prepared {
             base,
             head,
             metrics,
-            files,
+            units,
             ..
         } = self;
-        for &(base_file, head_file) in files {
+        for unit in units {
+            let (base_file, head_file) = unit.files;
             let base_file = base_file
                 .map(|ordinal| base.read_file(ordinal))
                 .transpose()
@@ -198,7 +233,13 @@ impl Prepared {
                 .map(|ordinal| head.read_file(ordinal))
                 .transpose()
                 .map_err(Stop::read)?;
-            for row in lcm_diff::compare_file(base_file.as_ref(), head_file.as_ref(), metrics) {
+            let mut rows = lcm_diff::compare_file(base_file.as_ref(), head_file.as_ref(), metrics);
+            rows.extend(lcm_diff::compare_artifacts(
+                &unit.base_artifacts,
+                &unit.head_artifacts,
+                metrics,
+            ));
+            for row in rows {
                 let row = serde_json::to_value(&row).map_err(Stop::read)?;
                 visit(&row).map_err(Stop::Visit)?;
             }

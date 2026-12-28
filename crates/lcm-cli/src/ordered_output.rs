@@ -2,11 +2,12 @@
 //! the key order of the former `serde_json::Value` (sorted) document (ADR-015).
 
 use lcm_core::{
-    AccessRecord, CacheReport, CallRecord, ClangRecordLayout, ConfigSnapshot, Diagnostic,
-    DiagnosticLocation, EvidenceInput, FileProfile, FileSnapshot, FindingRecord,
-    FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence,
-    LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
-    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    AccessRecord, ArtifactSection, ArtifactSnapshot, CacheReport, CallRecord, ClangRecordLayout,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, EvidenceInput, FileProfile, FileSnapshot,
+    FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
+    IsrEvidence, LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
+    RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
+    TranslationUnitValues,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -61,6 +62,8 @@ ordered!(RecordSnapshot,6,x=>{"clang_record_layout":Array(&x.clang_record_layout
 ordered!(ClangRecordLayout,6,x=>{"alignment_bytes":x.alignment_bytes,"availability":x.availability,"build_profile_id":x.build_profile_id,"members":x.members.as_deref().map(Array),"size_bytes":x.size_bytes,"unavailable_reason":x.unavailable_reason});
 ordered!(LayoutMember,4,x=>{"bit_field":x.bit_field,"name":x.name,"offset_bits":x.offset_bits,"size_bits":x.size_bits});
 ordered!(EvidenceInput,11,x=>{"build_profile_id":x.build_profile_id,"id":x.id,"kind":x.kind,"other_kinds":x.other_kinds,"path":x.path,"run":x.run,"sha256":x.sha256,"standard":x.standard,"tool":x.tool,"tool_version":x.tool_version,"unmatched":x.unmatched});
+ordered!(ArtifactSnapshot,5,x=>{"build_profile_id":x.build_profile_id,"evidence_input":x.evidence_input,"path":x.path,"sections":Array(&x.sections),"values":Array(&x.values)});
+ordered!(ArtifactSection,3,x=>{"class":x.class,"name":x.name,"size":x.size});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
 impl Serialize for Ordered<'_, MetricValue> {
@@ -127,6 +130,7 @@ impl Serialize for StoredDiagnostics<'_> {
 
 #[derive(Serialize)]
 struct ResultView<'a> {
+    artifacts: Array<'a, ArtifactSnapshot>,
     cache: Option<CacheReport>,
     config: Option<Ordered<'a, ConfigSnapshot>>,
     evidence_inputs: Array<'a, EvidenceInput>,
@@ -163,6 +167,7 @@ pub(super) fn analyze<'a>(
         error: None,
         lcm_output_version: 1,
         result: ResultView {
+            artifacts: Array(&header.artifacts),
             cache,
             config: header.config.as_ref().map(Ordered),
             evidence_inputs: Array(&header.evidence_inputs),
@@ -183,6 +188,7 @@ pub(super) struct Header {
     pub(super) tool: ToolInfo,
     config: Option<ConfigSnapshot>,
     evidence_inputs: Vec<EvidenceInput>,
+    artifacts: Vec<ArtifactSnapshot>,
     excluded_file_count: u64,
 }
 
@@ -193,6 +199,7 @@ impl Header {
             tool: stored.tool()?,
             config: stored.config()?,
             evidence_inputs: stored.evidence_inputs()?,
+            artifacts: stored.artifacts()?,
             excluded_file_count: stored.excluded_file_count()?,
         })
     }

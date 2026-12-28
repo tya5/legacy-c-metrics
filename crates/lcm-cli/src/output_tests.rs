@@ -300,6 +300,7 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         excluded_file_count: 2,
         cache: None,
         evidence_inputs: Vec::new(),
+        artifacts: Vec::new(),
         files,
     };
     let expected = original_bytes(&success_envelope(

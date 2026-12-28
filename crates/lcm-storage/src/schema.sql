@@ -40,6 +40,24 @@ CREATE TABLE evidence_input (
     PRIMARY KEY (snapshot_id, id)
 );
 
+-- ADR-079: the linked ELF files and their sections that occupy memory, in file order.
+CREATE TABLE artifact (
+    id INTEGER PRIMARY KEY,
+    snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+    build_profile_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    evidence_input INTEGER NOT NULL,
+    UNIQUE (snapshot_id, build_profile_id, path)
+);
+CREATE TABLE artifact_section (
+    artifact_id INTEGER NOT NULL REFERENCES artifact(id),
+    ordinal INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    class TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, ordinal)
+);
+
 -- `ordinal` is the input order: files are written as they arrive and read back in it
 -- (ADR-015).
 CREATE TABLE source_file (
@@ -139,15 +157,17 @@ CREATE TABLE record_layout_member (
     PRIMARY KEY (record_layout_id, ordinal)
 ) WITHOUT ROWID;
 
--- A value belongs to the entity one of the three references names, else to the file.
+-- A value belongs to the entity one of the references names, else to the file; a value
+-- of an artifact (ADR-079) is of no source file.
 -- `value` has no type: the NUMERIC affinity would turn 3.0 into 3. `evidence_inputs`
 -- (ADR-074) is a JSON array of evidence_input ids; NULL when there are none.
 CREATE TABLE metric_value (
     snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    source_file_id INTEGER REFERENCES source_file(id),
     function_record_id INTEGER REFERENCES function_record(id),
     macro_definition_id INTEGER REFERENCES macro_definition(id),
     record_definition_id INTEGER REFERENCES record_definition(id),
+    artifact_id INTEGER REFERENCES artifact(id),
     entity_kind TEXT NOT NULL,
     entity_id TEXT NOT NULL,
     build_profile_id TEXT,

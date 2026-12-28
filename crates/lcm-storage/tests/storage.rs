@@ -2,14 +2,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
-    AccessKind, AccessRecord, AnalysisStatus, Availability, CallRecord, CallTargetKind,
-    ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
-    EntityKind, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot, FindingRecord,
-    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
-    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind,
-    LayoutMember, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope, Snapshot, SourceRange, Suppression,
-    ToolInfo, UnavailableReason,
+    AccessKind, AccessRecord, AnalysisStatus, ArtifactSection, ArtifactSectionClass,
+    ArtifactSnapshot, Availability, CallRecord, CallTargetKind, ClangRecordLayout, ConfigSnapshot,
+    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput, EvidenceKind,
+    FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
+    FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind,
+    IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot, MetricValue,
+    ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope,
+    Snapshot, SourceRange, Suppression, ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -31,6 +31,7 @@ fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error>
             excluded_file_count: stored.excluded_file_count()?,
             cache: None,
             evidence_inputs: stored.evidence_inputs()?,
+            artifacts: stored.artifacts()?,
             files,
         },
     ))
@@ -44,6 +45,7 @@ fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<i64, Error> {
         writer.write_file(ordinal, file, &[])?;
     }
     writer.write_evidence_inputs(&snapshot.evidence_inputs)?;
+    writer.write_artifacts(&snapshot.artifacts)?;
     Ok(writer.publish(snapshot.excluded_file_count)?.snapshot_id())
 }
 
@@ -188,6 +190,7 @@ fn snapshot() -> Snapshot {
         }),
         excluded_file_count: 3,
         cache: None,
+        artifacts: Vec::new(),
         evidence_inputs: vec![
             EvidenceInput {
                 id: 0,
@@ -399,7 +402,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 25);
+    assert_eq!(version, 26);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -412,11 +415,63 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     assert_eq!(snapshots, 2);
 }
 
+/// ADR-079: an artifact reads back with its sections and values, by profile ID and path;
+/// the values belong to no source file.
+#[test]
+fn artifacts_read_back_without_a_source_file() {
+    let artifact = |path: &str, evidence_input| ArtifactSnapshot {
+        build_profile_id: "debug".into(),
+        path: path.into(),
+        evidence_input,
+        sections: vec![
+            ArtifactSection {
+                name: ".text".into(),
+                size: 16,
+                class: ArtifactSectionClass::Text,
+            },
+            ArtifactSection {
+                name: String::new(),
+                size: i64::MAX as u64 - 16,
+                class: ArtifactSectionClass::Bss,
+            },
+        ],
+        values: vec![MetricValue {
+            scope: Scope::Ext,
+            build_profile_id: Some("debug".into()),
+            measured: true,
+            evidence_inputs: vec![evidence_input],
+            ..value(
+                EntityKind::Artifact,
+                path,
+                "TEXT_SIZE",
+                Some(16.into()),
+                None,
+            )
+        }],
+    };
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    snapshot.artifacts = vec![artifact("b.elf", 3), artifact("a.elf", 2)];
+    let id = save_snapshot(&temp.0, &snapshot).unwrap();
+    let (_, read) = load_snapshot(&temp.0, Some(id)).unwrap();
+    assert_eq!(read.artifacts, [artifact("a.elf", 2), artifact("b.elf", 3)]);
+    assert_eq!(read.files, snapshot.files);
+    let ownerless: i64 = temp
+        .open()
+        .query_row(
+            "SELECT count(*) FROM metric_value WHERE source_file_id IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ownerless, 2);
+}
+
 /// ADR-017, ADR-081: ほかの版のファイルは、古くても新しくても、書くためにも読むためにも開かず、
 /// 1バイトも変えない。
 #[test]
 fn another_schema_version_is_refused_and_left_untouched() {
-    for version in [1, 23, 99] {
+    for version in [1, 25, 99] {
         let temp = TempDb::new();
         temp.open()
             .execute_batch(&format!(
@@ -431,7 +486,7 @@ fn another_schema_version_is_refused_and_left_untouched() {
             match result {
                 Err(Error::OtherSchema {
                     found,
-                    supported: 25,
+                    supported: 26,
                 }) if found == version => {}
                 other => panic!("{version}: {other:?}"),
             }

@@ -7,11 +7,12 @@ use sha2::{Digest, Sha256};
 
 use crate::unit_cache::{CacheSettings, UnitCache, profile as cached_profile, source_only};
 use lcm_core::{
-    AccessKind, AccessRecord, AnalysisStatus, Availability, CatalogStatus, ClangRecordLayout,
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput,
-    FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits,
-    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot,
-    RegisterRule, Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
+    AccessKind, AccessRecord, AnalysisStatus, ArtifactSnapshot, Availability, CatalogStatus,
+    ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
+    EntityKind, EvidenceInput, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
+    FunctionTranslationUnits, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, RegisterRule, Scope, SourceRange, ToolInfo, TranslationUnitValues,
+    UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, ClangDefinition, DiagnosticCode,
@@ -23,6 +24,7 @@ use lcm_cpp_bridge::{
 };
 use lcm_storage::{Dependence, MacroPart, Scratch, SnapshotWriter};
 
+use crate::artifact::ArtifactEvidence;
 use crate::call_graph::{CallLedger, FunctionCallValues, FunctionKey};
 use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
@@ -331,25 +333,30 @@ struct Evidence {
     stack: StackEvidence,
     sarif: SarifEvidence,
     coverage: CoverageEvidence,
+    artifacts: ArtifactEvidence,
 }
 
-/// ADR-074, ADR-076, ADR-077: every external evidence input of the profiles, into
+/// ADR-074, ADR-076, ADR-077, ADR-079: every external evidence input of the profiles, into
 /// `scratch`: for each profile its `.su` files, then its SARIF logs, then its LCOV
-/// tracefiles, numbered in that order.
+/// tracefiles, then its linked ELF files, numbered in that order. The ELF files are
+/// read whole here: they give values of their own, not of a source file.
 fn load_evidence(input: &Input, root: &Path, scratch: &Scratch) -> Result<Evidence, Failure> {
     let mut coverage = CoverageEvidence::default();
     let mut stack = StackEvidence::default();
     let mut sarif = SarifEvidence::new(input.profiles.len(), input.rules.clone());
+    let mut artifacts = ArtifactEvidence::default();
     let mut next_input = 0;
     for (number, profile) in input.profiles.iter().enumerate() {
         stack.load_profile(number, profile, root, scratch, &mut next_input)?;
         sarif.load_profile(number, profile, root, scratch, &mut next_input)?;
         coverage.load_profile(number, profile, root, scratch, &mut next_input)?;
+        artifacts.load_profile(profile, root, &mut next_input)?;
     }
     Ok(Evidence {
         stack,
         sarif,
         coverage,
+        artifacts,
     })
 }
 
@@ -439,8 +446,12 @@ pub(crate) enum Arrived {
     /// once every unit has been analyzed (ADR-069).
     Findings(FileFindings),
     /// The external evidence's inputs and how many of their lines no function
-    /// took, known once every file is stored (ADR-074).
-    Evidence(Vec<EvidenceInput>),
+    /// took, known once every file is stored (ADR-074), and the linked ELF files
+    /// with their values (ADR-079).
+    Evidence {
+        inputs: Vec<EvidenceInput>,
+        artifacts: Vec<ArtifactSnapshot>,
+    },
 }
 
 /// The storage side of the pipeline: writes each result as it arrives, in any
@@ -518,8 +529,9 @@ impl<'a> Storing<'a> {
                     .write_findings(file.ordinal, &file.findings, &file.availability)?;
                 return Ok(());
             }
-            Arrived::Evidence(inputs) => {
+            Arrived::Evidence { inputs, artifacts } => {
                 self.writer.write_evidence_inputs(&inputs)?;
+                self.writer.write_artifacts(&artifacts)?;
                 return Ok(());
             }
             Arrived::Types(file) => {
@@ -923,6 +935,8 @@ pub(crate) struct Analyzer<'a> {
     sarif: SarifEvidence,
     /// ADR-077: the LCOV tracefiles.
     coverage: CoverageEvidence,
+    /// ADR-079: read before the first unit, stored after the last file.
+    artifacts: ArtifactEvidence,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
 }
@@ -997,6 +1011,7 @@ impl<'a> Analyzer<'a> {
             stack: StackEvidence::default(),
             sarif: SarifEvidence::default(),
             coverage: CoverageEvidence::default(),
+            artifacts: ArtifactEvidence::default(),
             assembling: Assembling::default(),
         }
     }
@@ -1006,6 +1021,7 @@ impl<'a> Analyzer<'a> {
         self.stack = evidence.stack;
         self.sarif = evidence.sarif;
         self.coverage = evidence.coverage;
+        self.artifacts = evidence.artifacts;
         self
     }
 
@@ -1634,9 +1650,11 @@ impl<'a> Analyzer<'a> {
         let mut inputs = self.stack.inputs(&self.scratch, &profiles)?;
         inputs.extend(self.sarif.inputs(&self.scratch, &profiles)?);
         inputs.extend(self.coverage.inputs(&self.scratch, &profiles)?);
+        inputs.extend(self.artifacts.inputs);
         inputs.sort_by_key(|input| input.id);
         if !inputs.is_empty() {
-            store(Arrived::Evidence(inputs));
+            let artifacts = self.artifacts.artifacts;
+            store(Arrived::Evidence { inputs, artifacts });
         }
         Ok(added_excluded)
     }

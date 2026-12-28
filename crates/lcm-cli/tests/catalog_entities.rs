@@ -4,6 +4,10 @@
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
+// Only the code section of the builder is used here.
+#[allow(dead_code)]
+#[path = "support/elf.rs"]
+mod elf_file;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,7 +15,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use capture_fixture::Fixture;
-use lcm_core::AggregationClass;
+use lcm_core::{AggregationClass, EntityKind};
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {
@@ -45,7 +49,8 @@ fn sources(root: &Path, dir: &Path, found: &mut Vec<String>) {
     }
 }
 
-/// Every value of every file, function, macro definition and record of an analysis.
+/// Every value of every file, function, macro definition, record and artifact of an
+/// analysis.
 fn values_of(snapshot: &Value) -> Vec<&Value> {
     let mut found = Vec::new();
     for file in snapshot["result"]["files"].as_array().unwrap() {
@@ -57,6 +62,9 @@ fn values_of(snapshot: &Value) -> Vec<&Value> {
         for entity in entities {
             found.extend(entity["values"].as_array().unwrap());
         }
+    }
+    for artifact in snapshot["result"]["artifacts"].as_array().unwrap() {
+        found.extend(artifact["values"].as_array().unwrap());
     }
     found
 }
@@ -79,6 +87,8 @@ fn analyze(root: &Path, args: &[String]) -> Value {
 }
 
 /// The analyses of every fixture project, three ways.
+///
+/// The one with a build profile also links an ELF file, built here (ADR-079).
 struct Analyses {
     /// With one build profile that lists every file, and `--profile-stats`.
     profile: Vec<Value>,
@@ -103,6 +113,18 @@ fn analyses() -> &'static Analyses {
             .filter(|path| path.is_dir())
             .collect();
         projects.sort();
+        let image = tree.write(
+            "image.elf",
+            &elf_file::elf(
+                2,
+                &[(
+                    ".text",
+                    elf_file::PROGBITS,
+                    elf_file::ALLOC | elf_file::EXEC,
+                    4,
+                )],
+            ),
+        );
         for (index, project) in projects.iter().enumerate() {
             let mut files = Vec::new();
             sources(project, project, &mut files);
@@ -135,6 +157,7 @@ fn analyses() -> &'static Analyses {
             };
             let mut args = database("all", &files);
             args.push("--profile-stats".to_owned());
+            args.extend(["--artifact".to_owned(), format!("p={}", image.display())]);
             analyses.profile.push(analyze(project, &args));
             analyses.source_only.push(analyze(project, &paths));
             let mut args = database("none", &["unlisted.c".to_owned()]);
@@ -302,10 +325,16 @@ fn build_profile_required_matches_the_values() {
         );
         missing.insert(text(value, "metric_id"));
     }
+    // A value of a linked ELF file (ADR-079) is of no source file, so of no database.
     let per_profile: BTreeSet<&str> = implemented()
         .filter(|metric| {
             metric.build_profile_required == Some(true)
                 && metric.aggregation_class != AggregationClass::ProfileStatistic
+                && !metric
+                    .entity_kinds
+                    .iter()
+                    .flatten()
+                    .any(|kind| *kind == EntityKind::Artifact)
         })
         .map(|metric| metric.id.as_str())
         .collect();

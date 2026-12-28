@@ -19,18 +19,19 @@ pub use scratch::{
 };
 
 use lcm_core::{
-    AccessRecord, Availability, CallRecord, ClangRecordLayout, ConfigSnapshot, Diagnostic,
-    DiagnosticLocation, EvidenceInput, FileProfile, FileSnapshot, FindingRecord,
-    FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence,
-    LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
-    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    AccessRecord, ArtifactSection, ArtifactSnapshot, Availability, CallRecord, ClangRecordLayout,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, EvidenceInput, FileProfile, FileSnapshot,
+    FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
+    IsrEvidence, LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
+    RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
+    TranslationUnitValues,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 25;
+const SCHEMA_VERSION: u32 = 26;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -412,6 +413,48 @@ impl SnapshotWriter {
                     input.other_kinds.map(int).transpose()?,
                     int(input.unmatched)?,
                 ])?;
+        }
+        Ok(())
+    }
+
+    /// ADR-079: the linked ELF files with their sections and values. The values belong to
+    /// no source file.
+    pub fn write_artifacts(&mut self, artifacts: &[ArtifactSnapshot]) -> Result<(), Error> {
+        let connection = self.connection();
+        for artifact in artifacts {
+            connection
+                .prepare_cached(
+                    "INSERT INTO artifact (snapshot_id, build_profile_id, path, evidence_input) \
+                     VALUES (?1, ?2, ?3, ?4)",
+                )?
+                .execute(params![
+                    self.snapshot_id,
+                    artifact.build_profile_id,
+                    artifact.path,
+                    artifact.evidence_input,
+                ])?;
+            let artifact_id = connection.last_insert_rowid();
+            for (position, section) in artifact.sections.iter().enumerate() {
+                connection
+                    .prepare_cached(
+                        "INSERT INTO artifact_section (artifact_id, ordinal, name, size, class) \
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                    )?
+                    .execute(params![
+                        artifact_id,
+                        int(position)?,
+                        section.name,
+                        int(section.size)?,
+                        tag(&section.class),
+                    ])?;
+            }
+            insert_values(
+                connection,
+                self.snapshot_id,
+                None,
+                Owner::Artifact(artifact_id),
+                &artifact.values,
+            )?;
         }
         Ok(())
     }
@@ -876,30 +919,35 @@ enum Owner {
     Function(i64),
     Macro(i64),
     Record(i64),
+    /// ADR-079: a value of no source file.
+    Artifact(i64),
 }
 
 fn insert_values(
     connection: &Connection,
     snapshot_id: i64,
-    file_id: i64,
+    file_id: impl Into<Option<i64>>,
     owner: Owner,
     values: &[MetricValue],
 ) -> Result<(), Error> {
     if values.is_empty() {
         return Ok(());
     }
-    let (function_id, macro_id, record_id) = match owner {
-        Owner::File => (None, None, None),
-        Owner::Function(id) => (Some(id), None, None),
-        Owner::Macro(id) => (None, Some(id), None),
-        Owner::Record(id) => (None, None, Some(id)),
+    let file_id = file_id.into();
+    let (function_id, macro_id, record_id, artifact_id) = match owner {
+        Owner::File => (None, None, None, None),
+        Owner::Function(id) => (Some(id), None, None, None),
+        Owner::Macro(id) => (None, Some(id), None, None),
+        Owner::Record(id) => (None, None, Some(id), None),
+        Owner::Artifact(id) => (None, None, None, Some(id)),
     };
     let mut insert = connection.prepare_cached(
         "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, \
          macro_definition_id, record_definition_id, entity_kind, entity_id, build_profile_id, \
          metric_id, scope, value, numerator, denominator, formula_version, availability, \
-         unavailable_reason, estimated, evidence_inputs, measured) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         unavailable_reason, estimated, evidence_inputs, measured, artifact_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
+         ?19, ?20)",
     )?;
     for value in values {
         insert.execute(params![
@@ -922,6 +970,7 @@ fn insert_values(
             value.estimated,
             (!value.evidence_inputs.is_empty()).then(|| ids_text(&value.evidence_inputs)),
             value.measured,
+            artifact_id,
         ])?;
     }
     Ok(())
@@ -1090,6 +1139,52 @@ impl StoredSnapshot {
             });
         }
         Ok(inputs)
+    }
+
+    /// ADR-079: the linked ELF files, by profile ID and path.
+    pub fn artifacts(&self) -> Result<Vec<ArtifactSnapshot>, Error> {
+        let mut select = self.connection.prepare(
+            "SELECT id, build_profile_id, path, evidence_input FROM artifact \
+             WHERE snapshot_id = ?1 ORDER BY build_profile_id, path",
+        )?;
+        let mut sections = self.connection.prepare(
+            "SELECT name, size, class FROM artifact_section WHERE artifact_id = ?1 \
+             ORDER BY ordinal",
+        )?;
+        let mut values = self.connection.prepare(
+            "SELECT NULL, entity_kind, entity_id, build_profile_id, metric_id, scope, value, \
+             numerator, denominator, formula_version, availability, unavailable_reason, NULL, \
+             NULL, estimated, evidence_inputs, measured FROM metric_value \
+             WHERE source_file_id IS NULL AND artifact_id = ?1 ORDER BY rowid",
+        )?;
+        let mut rows = select.query([self.snapshot_id])?;
+        let mut artifacts = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let mut artifact = ArtifactSnapshot {
+                build_profile_id: row.get(1)?,
+                path: row.get(2)?,
+                evidence_input: row.get(3)?,
+                sections: Vec::new(),
+                values: Vec::new(),
+            };
+            let mut rows = sections.query([id])?;
+            while let Some(row) = rows.next()? {
+                let size: i64 = row.get(1)?;
+                artifact.sections.push(ArtifactSection {
+                    name: row.get(0)?,
+                    size: u64::try_from(size)
+                        .map_err(|_| Error::Corrupt(format!("section size {size}")))?,
+                    class: parse(&row.get::<_, String>(2)?)?,
+                });
+            }
+            let mut rows = values.query([id])?;
+            while let Some(row) = rows.next()? {
+                artifact.values.push(stored_value(row)?);
+            }
+            artifacts.push(artifact);
+        }
+        Ok(artifacts)
     }
 
     /// 書いた順（`--compile-commands`の指定順）のビルド構成。
@@ -1445,15 +1540,7 @@ impl StoredSnapshot {
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
-            let mut value = metric_value_of(row)?;
-            value.estimated = row.get(14)?;
-            value.measured = row.get(16)?;
-            value.evidence_inputs = row
-                .get::<_, Option<String>>(15)?
-                .map(|text| serde_json::from_str(&text))
-                .transpose()
-                .map_err(|err| Error::Corrupt(format!("evidence_inputs of a value: {err}")))?
-                .unwrap_or_default();
+            let value = stored_value(row)?;
             match (
                 row.get::<_, Option<i64>>(0)?,
                 row.get::<_, Option<i64>>(12)?,
@@ -1585,6 +1672,21 @@ impl StoredSnapshot {
             findings_availability,
         })
     }
+}
+
+/// A value with what only the values of an owner state: the columns of
+/// [`metric_value_of`], then `estimated` at 14, `evidence_inputs` and `measured`.
+fn stored_value(row: &rusqlite::Row) -> Result<MetricValue, Error> {
+    let mut value = metric_value_of(row)?;
+    value.estimated = row.get(14)?;
+    value.measured = row.get(16)?;
+    value.evidence_inputs = row
+        .get::<_, Option<String>>(15)?
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|err| Error::Corrupt(format!("evidence_inputs of a value: {err}")))?
+        .unwrap_or_default();
+    Ok(value)
 }
 
 fn metric_value_of(row: &rusqlite::Row) -> Result<MetricValue, Error> {

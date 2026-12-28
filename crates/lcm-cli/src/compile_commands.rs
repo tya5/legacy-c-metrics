@@ -52,6 +52,8 @@ pub(crate) struct Profile {
     /// Absolute, existing `--sarif` directories for this profile with the name of the
     /// standard their logs are of, in command-line order (ADR-076).
     pub(crate) sarif: Vec<(String, PathBuf)>,
+    /// Absolute, existing `--artifact` files for this profile, each once (ADR-079).
+    pub(crate) artifacts: Vec<PathBuf>,
 }
 
 impl Profile {
@@ -141,6 +143,7 @@ impl Input {
         stack_usage: &[String],
         sarif: &[String],
         coverage: &[String],
+        artifacts: &[String],
     ) -> Result<Self, Failure> {
         let mut named = Vec::with_capacity(specs.len());
         let mut names = BTreeSet::new();
@@ -161,11 +164,15 @@ impl Input {
             .collect::<Result<Vec<_>, _>>()?;
         let stack_usage = stack_usage
             .iter()
-            .map(|spec| parse_directory(&STACK_USAGE, spec, &names))
+            .map(|spec| parse_evidence(&STACK_USAGE, spec, &names))
             .collect::<Result<Vec<_>, _>>()?;
         let coverage = coverage
             .iter()
-            .map(|spec| parse_directory(&COVERAGE, spec, &names))
+            .map(|spec| parse_evidence(&COVERAGE, spec, &names))
+            .collect::<Result<Vec<_>, _>>()?;
+        let artifacts = artifacts
+            .iter()
+            .map(|spec| parse_evidence(&ARTIFACT, spec, &names))
             .collect::<Result<Vec<_>, _>>()?;
         let sarif = sarif
             .iter()
@@ -209,6 +216,7 @@ impl Input {
                 .filter(|(profile, _, _)| *profile == name)
                 .map(|(_, standard, dir)| (standard.clone(), dir.clone()))
                 .collect();
+            let artifacts = distinct_artifacts(&name, &artifacts)?;
             profiles.push(Profile {
                 id: name,
                 compile_commands: posix_separators(path_of(spec)),
@@ -218,6 +226,7 @@ impl Input {
                 stack_usage,
                 coverage,
                 sarif,
+                artifacts,
             });
         }
         Ok(Self {
@@ -347,35 +356,47 @@ fn parse_system_include(
     ))
 }
 
-/// An option `NAME=DIR` that gives a profile a directory of evidence.
-struct DirectoryOption {
+/// An option `NAME=PATH` that gives a profile evidence.
+struct EvidenceOption {
     option: &'static str,
-    /// The error code when DIR is not a directory.
+    /// The error code when PATH is not what the option takes.
     invalid: &'static str,
+    /// PATH is a file, not a directory.
+    file: bool,
 }
 
-const STACK_USAGE: DirectoryOption = DirectoryOption {
+const STACK_USAGE: EvidenceOption = EvidenceOption {
     option: "--stack-usage",
     invalid: "invalid_stack_usage",
+    file: false,
 };
 
-const COVERAGE: DirectoryOption = DirectoryOption {
+const COVERAGE: EvidenceOption = EvidenceOption {
     option: "--coverage",
     invalid: "invalid_coverage",
+    file: false,
 };
 
-/// A `--stack-usage` or `--coverage` value: the profile (one of `names`) and the
-/// directory whose `*.su` or `*.info` files are its evidence (ADR-074, ADR-077).
-fn parse_directory(
-    kind: &DirectoryOption,
+const ARTIFACT: EvidenceOption = EvidenceOption {
+    option: "--artifact",
+    invalid: "invalid_artifact",
+    file: true,
+};
+
+/// A `--stack-usage`, `--coverage` or `--artifact` value: the profile (one of `names`)
+/// and the directory whose `*.su` or `*.info` files are its evidence, or the linked
+/// ELF file (ADR-074, ADR-077, ADR-079).
+fn parse_evidence(
+    kind: &EvidenceOption,
     spec: &str,
     names: &BTreeSet<String>,
 ) -> Result<(String, PathBuf), Failure> {
     let option = kind.option;
-    let Some((name, dir)) = spec.split_once('=') else {
+    let value = if kind.file { "FILE" } else { "DIR" };
+    let Some((name, path)) = spec.split_once('=') else {
         return Err(Failure::input(
             "usage_error",
-            format!("{option} `{spec}` must be NAME=DIR"),
+            format!("{option} `{spec}` must be NAME={value}"),
             json!({"option": spec}),
         ));
     };
@@ -395,15 +416,42 @@ fn parse_directory(
             json!({"name": name, "option": spec}),
         ));
     }
-    let invalid = |message: String| Failure::input(kind.invalid, message, json!({"path": dir}));
-    if !Path::new(dir).is_dir() {
+    let invalid = |message: String| Failure::input(kind.invalid, message, json!({"path": path}));
+    let (exists, what) = if kind.file {
+        (Path::new(path).is_file(), "file")
+    } else {
+        (Path::new(path).is_dir(), "directory")
+    };
+    if !exists {
         return Err(invalid(format!(
-            "{option} {dir} is not an existing directory"
+            "{option} {path} is not an existing {what}"
         )));
     }
     let absolute =
-        std::path::absolute(dir).map_err(|err| invalid(format!("{option} {dir}: {err}")))?;
+        std::path::absolute(path).map_err(|err| invalid(format!("{option} {path}: {err}")))?;
     Ok((name.to_owned(), absolute))
+}
+
+/// The `--artifact` files of the profile `name`; the same file twice is refused.
+fn distinct_artifacts(name: &str, given: &[(String, PathBuf)]) -> Result<Vec<PathBuf>, Failure> {
+    let mut seen = BTreeSet::new();
+    given
+        .iter()
+        .filter(|(profile, _)| profile == name)
+        .map(|(_, file)| {
+            if !seen.insert(file_key(file)) {
+                return Err(Failure::input(
+                    "invalid_artifact",
+                    format!(
+                        "--artifact {} is given twice for build profile `{name}`",
+                        file.display()
+                    ),
+                    json!({"path": file.to_string_lossy()}),
+                ));
+            }
+            Ok(file.clone())
+        })
+        .collect()
 }
 
 /// A `--sarif NAME=STANDARD=DIR` value: the profile (one of `names`), the name of the

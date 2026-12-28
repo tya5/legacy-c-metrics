@@ -6,14 +6,17 @@
 //! 種類（struct/union）と名前で、名前のないrecordは対応させない）。値は（entityの種類、ID、
 //! metric、scope、ビルド構成）で対応させ、変わった値と追加・削除だけを行にする。
 //! ファイルをまたぐ状態は持たない。
+//!
+//! リンク後のELF（ADR-079の`artifact`）はパスごとに[`compare_artifacts`]へ渡し、値は
+//! （パス、metric、ビルド構成）で対応させる。
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
-    Availability, CompareRow, DeltaType, EntityKind, FileSnapshot, FunctionOrigin,
-    FunctionSnapshot, Incompatibility, IncompatibilityKind, MacroSnapshot, MetricValue, RecordKind,
-    RecordSnapshot, Scope, SourceRange,
+    ArtifactSnapshot, Availability, CompareRow, DeltaType, EntityKind, FileSnapshot,
+    FunctionOrigin, FunctionSnapshot, Incompatibility, IncompatibilityKind, MacroSnapshot,
+    MetricValue, RecordKind, RecordSnapshot, Scope, SourceRange,
 };
 use serde_json::Number;
 
@@ -89,6 +92,7 @@ impl Item<'_> {
                 EntityKind::Function => 1,
                 EntityKind::Macro => 2,
                 EntityKind::Record => 3,
+                EntityKind::Artifact => 4,
             },
             self.id,
             self.reused_id,
@@ -307,7 +311,8 @@ fn matches_of(base: Option<&FileSnapshot>, head: Option<&FileSnapshot>) -> Match
 impl Matches {
     fn kind_of(kind: EntityKind) -> Option<EntityKind2> {
         match kind {
-            EntityKind::File => None,
+            // An ID that is a path: nothing moves it.
+            EntityKind::File | EntityKind::Artifact => None,
             EntityKind::Function => Some(EntityKind2::Function),
             EntityKind::Macro => Some(EntityKind2::Macro),
             EntityKind::Record => Some(EntityKind2::Record),
@@ -612,13 +617,55 @@ pub fn compare_file(
     rows
 }
 
+/// The values of one path's artifacts, of every profile, in key order, restricted to
+/// `metrics` when it is not empty.
+fn artifact_items<'a>(artifacts: &'a [ArtifactSnapshot], metrics: &[String]) -> Vec<Item<'a>> {
+    let mut items: Vec<Item> = artifacts
+        .iter()
+        .flat_map(|artifact| &artifact.values)
+        .filter(|value| metrics.is_empty() || metrics.contains(&value.metric_id))
+        .map(|value| Item {
+            value,
+            id: &value.entity_id,
+            reused_id: false,
+            symbol: None,
+            arm_names: None,
+            range: None,
+        })
+        .collect();
+    items.sort_by(|a, b| a.key().cmp(&b.key()));
+    items
+}
+
+/// The rows of one path's artifacts, as [`compare_file`] makes those of a file. `base`
+/// or `head` is empty when the path is only in the other snapshot.
+pub fn compare_artifacts(
+    base: &[ArtifactSnapshot],
+    head: &[ArtifactSnapshot],
+    metrics: &[String],
+) -> Vec<CompareRow> {
+    let path = head
+        .first()
+        .or(base.first())
+        .map(|artifact| artifact.path.as_str())
+        .unwrap_or_default();
+    let matches = Matches::default();
+    let mut rows = Vec::new();
+    merge(
+        &artifact_items(base, metrics),
+        &artifact_items(head, metrics),
+        |base, head| rows.extend(row(path, &matches, base, head)),
+    );
+    rows
+}
+
 /// A value of the head with the value of the same entity in the base: the entity is
 /// matched as `compare_file` does (by ID, or under another ID), and the value by (metric, scope, build profile).
 pub struct HeadValue<'a> {
     pub value: &'a MetricValue,
     /// None when the base has no such entity or value.
     pub base: Option<&'a MetricValue>,
-    /// The function or macro name; none for the file.
+    /// The function or macro name; none for the file and the artifact.
     pub symbol: Option<&'a str>,
     /// The names of a function whose `symbol` is none (Issue #71).
     pub arm_names: Option<&'a [String]>,
@@ -640,7 +687,25 @@ pub fn head_values(
         .map(|file| items(file, metrics, Some(&matches)))
         .unwrap_or_default();
     let head_items = items(head, metrics, None);
-    merge(&base_items, &head_items, |base, head| {
+    with_base(&base_items, &head_items, &mut visit);
+}
+
+/// As [`head_values`], for the artifacts of one path of the head.
+pub fn head_artifact_values(
+    base: &[ArtifactSnapshot],
+    head: &[ArtifactSnapshot],
+    metrics: &[String],
+    mut visit: impl FnMut(HeadValue<'_>),
+) {
+    with_base(
+        &artifact_items(base, metrics),
+        &artifact_items(head, metrics),
+        &mut visit,
+    );
+}
+
+fn with_base(base: &[Item], head: &[Item], visit: &mut impl FnMut(HeadValue<'_>)) {
+    merge(base, head, |base, head| {
         if let Some(head) = head {
             visit(HeadValue {
                 value: head.value,

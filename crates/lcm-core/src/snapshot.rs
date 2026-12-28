@@ -24,7 +24,44 @@ pub struct Snapshot {
     pub cache: Option<CacheReport>,
     /// ADR-074: 取り込んだ外部証跡の入力。ID順（構成ID、種類、パス、`run`の順）。
     pub evidence_inputs: Vec<EvidenceInput>,
+    /// ADR-079: `artifacts`・`--artifact`で与えたリンク後のELF。構成ID・パスの順。
+    pub artifacts: Vec<ArtifactSnapshot>,
     pub files: Vec<FileSnapshot>,
+}
+
+/// ADR-079: 一つの構成のリンク後のELF。同一性は（パス、構成）。
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct ArtifactSnapshot {
+    pub build_profile_id: String,
+    /// `evidence_inputs`の`path`と同じ。値の`entity_id`。
+    pub path: String,
+    /// このファイルの`evidence_inputs`の`id`。
+    pub evidence_input: u32,
+    /// メモリを占める（`SHF_ALLOC`の）セクション。ファイルの順。
+    pub sections: Vec<ArtifactSection>,
+    /// `TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`・`BINARY_SIZE`。
+    pub values: Vec<MetricValue>,
+}
+
+/// ADR-079: ELFのセクション一つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ArtifactSection {
+    /// 名前の表がないファイルでは空。
+    pub name: String,
+    pub size: u64,
+    pub class: ArtifactSectionClass,
+}
+
+/// ADR-079: セクションの種類とフラグから決める分類（名前は使わない）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactSectionClass {
+    /// コードと読み取り専用のデータ。
+    Text,
+    /// ファイルに内容のある書き込めるデータ。
+    Data,
+    /// ファイルに内容のないデータ（`SHT_NOBITS`）。
+    Bss,
 }
 
 /// ADR-074: 取り込んだ外部証跡の入力ファイル一つ。
@@ -66,6 +103,8 @@ pub enum EvidenceKind {
     Sarif,
     /// LCOVのトレースファイル（`*.info`、ADR-077）。
     Coverage,
+    /// リンク後のELFファイル（ADR-079）。
+    Artifact,
 }
 
 /// 解析に使った設定ファイル。同じ設定で解析したと分かるように記録する（ADR-023）。
@@ -78,7 +117,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 36;
+    pub const SCHEMA_VERSION: u32 = 37;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -605,6 +644,8 @@ pub enum EntityKind {
     Macro,
     /// ADR-054: struct/unionの定義。
     Record,
+    /// ADR-079: リンク後のELFファイル。
+    Artifact,
 }
 
 /// FR-035。

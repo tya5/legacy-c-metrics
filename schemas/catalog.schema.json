@@ -37,7 +37,8 @@
         "distinct_set",
         "extrema",
         "boolean_evidence",
-        "artifact_size"
+        "artifact_size",
+        "no_group_aggregate"
       ]
     },
     "CatalogStatus": {
@@ -67,6 +68,11 @@
           "description": "ADR-054: struct/unionの定義。",
           "type": "string",
           "const": "record"
+        },
+        {
+          "description": "ADR-079: リンク後のELFファイル。",
+          "type": "string",
+          "const": "artifact"
         }
       ]
     },

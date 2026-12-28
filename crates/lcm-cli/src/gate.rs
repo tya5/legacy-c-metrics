@@ -14,7 +14,7 @@ use serde::{
 };
 use serde_json::{Number, Value, json};
 
-use crate::compare::{pair_by_path, unreadable};
+use crate::compare::{Unit, units_by_path, unreadable};
 use crate::date::Date;
 use crate::failure::{EXIT_GATE, Failure};
 use crate::gate_config::{Exception, GateConfig, Rule};
@@ -52,9 +52,8 @@ pub(crate) struct Prepared {
     config: GateConfig,
     /// The metrics of the rules, without repeats.
     metrics: Vec<String>,
-    /// The ordinals of the files of the head, in path order, with the base's file
-    /// of that path.
-    files: Vec<(Option<usize>, usize)>,
+    /// What each path of the head holds, in path order, with the base's of that path.
+    units: Vec<Unit>,
     today: Date,
     /// Which exceptions are in force (not past their `expires`).
     in_force: Vec<bool>,
@@ -143,17 +142,8 @@ pub(crate) fn prepare(
             ));
         }
     }
-    let head_files = head.files_by_path().map_err(unreadable)?;
-    let files = match &base {
-        Some(base) => pair_by_path(base.files_by_path().map_err(unreadable)?, head_files)
-            .into_iter()
-            .filter_map(|(base, head)| head.map(|head| (base, head)))
-            .collect(),
-        None => head_files
-            .into_iter()
-            .map(|(_, ordinal)| (None, ordinal))
-            .collect(),
-    };
+    let mut units = units_by_path(base.as_ref(), &head).map_err(unreadable)?;
+    units.retain(|unit| unit.files.1.is_some() || !unit.head_artifacts.is_empty());
     let in_force = gate
         .exceptions
         .iter()
@@ -163,7 +153,7 @@ pub(crate) fn prepare(
         head,
         base,
         metrics,
-        files,
+        units,
         today,
         in_force,
         incompatibilities,
@@ -216,104 +206,121 @@ impl Prepared {
         }
     }
 
-    /// Check one file of the head against the rules.
-    fn scan(&self, base: Option<&FileSnapshot>, head: &FileSnapshot) -> Scan {
-        let rules = &self.config.rules;
+    /// Check what one path of the head holds against the rules.
+    fn scan(&self, unit: &Unit) -> Result<Scan, lcm_storage::Error> {
         let mut scan = Scan {
-            counts: vec![(0, 0); rules.len()],
+            counts: vec![(0, 0); self.config.rules.len()],
             violations: Vec::new(),
         };
-        lcm_diff::head_values(base, head, &self.metrics, |found| {
-            let value = found.value;
-            let Some(rule) = rules.iter().position(|rule| {
-                rule.covers(
-                    &value.metric_id,
-                    value.entity_kind,
-                    value.build_profile_id.as_deref(),
-                )
-            }) else {
-                return;
-            };
-            let Rule { max, .. } = &rules[rule];
-            let Some(measured) = number(value) else {
-                if matches!(
-                    value.availability,
-                    Availability::NotAvailable | Availability::Unknown
-                ) {
-                    scan.counts[rule].1 += 1;
-                }
-                return;
-            };
-            scan.counts[rule].0 += 1;
-            if !exceeds(measured, max) {
-                return;
+        if let Some(ordinal) = unit.files.1 {
+            let head = self.head.read_file(ordinal)?;
+            let base = self.base_file(unit.files.0)?;
+            lcm_diff::head_values(base.as_ref(), &head, &self.metrics, |found| {
+                self.check(&head.path, found, &mut scan)
+            });
+        }
+        if let Some(artifact) = unit.head_artifacts.first() {
+            lcm_diff::head_artifact_values(
+                &unit.base_artifacts,
+                &unit.head_artifacts,
+                &self.metrics,
+                |found| self.check(&artifact.path, found, &mut scan),
+            );
+        }
+        Ok(scan)
+    }
+
+    /// Check one value of the path `source`.
+    fn check(&self, source: &str, found: lcm_diff::HeadValue<'_>, scan: &mut Scan) {
+        let rules = &self.config.rules;
+        let value = found.value;
+        let Some(rule) = rules.iter().position(|rule| {
+            rule.covers(
+                &value.metric_id,
+                value.entity_kind,
+                value.build_profile_id.as_deref(),
+            )
+        }) else {
+            return;
+        };
+        let Rule { max, .. } = &rules[rule];
+        let Some(measured) = number(value) else {
+            if matches!(
+                value.availability,
+                Availability::NotAvailable | Availability::Unknown
+            ) {
+                scan.counts[rule].1 += 1;
             }
-            let base_value = found.base.and_then(number);
-            let status = self.base.as_ref().map(|_| match base_value {
-                Some(before) if exceeds(before, max) => {
-                    if exceeds(measured, before) {
-                        ViolationStatus::Worsened
-                    } else {
-                        ViolationStatus::Existing
-                    }
+            return;
+        };
+        scan.counts[rule].0 += 1;
+        if !exceeds(measured, max) {
+            return;
+        }
+        let base_value = found.base.and_then(number);
+        let status = self.base.as_ref().map(|_| match base_value {
+            Some(before) if exceeds(before, max) => {
+                if exceeds(measured, before) {
+                    ViolationStatus::Worsened
+                } else {
+                    ViolationStatus::Existing
                 }
-                _ => ViolationStatus::New,
-            });
-            // An exception names a function or macro; a violation of the file is
-            // excused only by one without `symbol`. A function whose name varies by
-            // arm has no name: any of its arm names excuses it (Issue #71).
-            let exception = self
-                .config
-                .exceptions
-                .iter()
-                .enumerate()
-                .position(|(at, e)| {
-                    self.in_force[at]
-                        && e.path == head.path
-                        && e.metric == value.metric_id
-                        && match value.entity_kind {
-                            EntityKind::File => e.symbol.is_none(),
-                            _ => e.symbol.as_deref().is_some_and(|symbol| {
-                                found.symbol == Some(symbol)
-                                    || (found.symbol.is_none()
-                                        && found
-                                            .arm_names
-                                            .is_some_and(|names| names.iter().any(|n| n == symbol)))
-                            }),
-                        }
-                });
-            let applied = exception.map(|at| {
-                let Exception {
-                    reason, expires, ..
-                } = &self.config.exceptions[at];
-                AppliedException {
-                    reason: reason.clone(),
-                    expires: expires.to_string(),
-                }
-            });
-            scan.violations.push(Found {
-                failing: applied.is_none() && status != Some(ViolationStatus::Existing),
-                rule,
-                exception,
-                violation: Violation {
-                    metric_id: value.metric_id.clone(),
-                    scope: value.scope,
-                    entity: value.entity_kind,
-                    source: head.path.clone(),
-                    symbol: found.symbol.map(str::to_owned),
-                    arm_names: found.arm_names.map(<[String]>::to_vec),
-                    entity_id: value.entity_id.clone(),
-                    build_profile_id: value.build_profile_id.clone(),
-                    value: measured.clone(),
-                    max: max.clone(),
-                    base_value: base_value.cloned(),
-                    status,
-                    exception: applied,
-                    source_range: found.source_range,
-                },
-            });
+            }
+            _ => ViolationStatus::New,
         });
-        scan
+        // An exception names a function or macro; a violation of the file or artifact is
+        // excused only by one without `symbol`. A function whose name varies by
+        // arm has no name: any of its arm names excuses it (Issue #71).
+        let exception = self
+            .config
+            .exceptions
+            .iter()
+            .enumerate()
+            .position(|(at, e)| {
+                self.in_force[at]
+                    && e.path == source
+                    && e.metric == value.metric_id
+                    && match value.entity_kind {
+                        EntityKind::File | EntityKind::Artifact => e.symbol.is_none(),
+                        _ => e.symbol.as_deref().is_some_and(|symbol| {
+                            found.symbol == Some(symbol)
+                                || (found.symbol.is_none()
+                                    && found
+                                        .arm_names
+                                        .is_some_and(|names| names.iter().any(|n| n == symbol)))
+                        }),
+                    }
+            });
+        let applied = exception.map(|at| {
+            let Exception {
+                reason, expires, ..
+            } = &self.config.exceptions[at];
+            AppliedException {
+                reason: reason.clone(),
+                expires: expires.to_string(),
+            }
+        });
+        scan.violations.push(Found {
+            failing: applied.is_none() && status != Some(ViolationStatus::Existing),
+            rule,
+            exception,
+            violation: Violation {
+                metric_id: value.metric_id.clone(),
+                scope: value.scope,
+                entity: value.entity_kind,
+                source: source.to_owned(),
+                symbol: found.symbol.map(str::to_owned),
+                arm_names: found.arm_names.map(<[String]>::to_vec),
+                entity_id: value.entity_id.clone(),
+                build_profile_id: value.build_profile_id.clone(),
+                value: measured.clone(),
+                max: max.clone(),
+                base_value: base_value.cloned(),
+                status,
+                exception: applied,
+                source_range: found.source_range,
+            },
+        });
     }
 
     /// Read the files in path order and total the counts: one pass, nothing but
@@ -323,11 +330,8 @@ impl Prepared {
             rules: std::mem::take(&mut self.totals.rules),
             used: std::mem::take(&mut self.totals.used),
         };
-        for &(base, head) in &self.files {
-            let unreadable = |err| unreadable(db, err);
-            let head = self.head.read_file(head).map_err(unreadable)?;
-            let base = self.base_file(base).map_err(unreadable)?;
-            let scan = self.scan(base.as_ref(), &head);
+        for unit in &self.units {
+            let scan = self.scan(unit).map_err(|err| unreadable(db, err))?;
             for (rule, (checked, unchecked)) in totals.rules.iter_mut().zip(&scan.counts) {
                 rule.checked += checked;
                 rule.unchecked += unchecked;
@@ -563,16 +567,14 @@ impl Prepared {
         self.base.is_some()
     }
 
-    /// Hand each violation to `visit`, file by file in path order; only the file
-    /// being checked is held.
+    /// Hand each violation to `visit`, path by path; only the file being checked is
+    /// held.
     pub(crate) fn each_violation<E>(
         &self,
         mut visit: impl FnMut(&Violation, bool) -> Result<(), E>,
     ) -> Result<(), Stop<E>> {
-        for &(base, head) in &self.files {
-            let head = self.head.read_file(head).map_err(Stop::read)?;
-            let base = self.base_file(base).map_err(Stop::read)?;
-            for found in self.scan(base.as_ref(), &head).violations {
+        for unit in &self.units {
+            for found in self.scan(unit).map_err(Stop::read)?.violations {
                 visit(&found.violation, found.failing).map_err(Stop::Visit)?;
             }
         }

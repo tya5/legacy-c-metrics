@@ -9,7 +9,8 @@
 # merged): any `--compile-commands` means the `[[profiles]]` below are not
 # used, and `--system-include` replaces every profile's `system_include`.
 # `--stack-usage NAME=DIR` replaces the `stack_usage` of the profile it names, and
-# `--sarif NAME=STANDARD=DIR` the `sarif`, and `--coverage NAME=DIR` the `coverage`.
+# `--sarif NAME=STANDARD=DIR` the `sarif`, `--coverage NAME=DIR` the `coverage`, and
+# `--artifact NAME=FILE` the `artifacts`.
 # `--source-list` does not use `[[profiles]]`.
 #
 # `lcm gate --db PATH --config PATH` reads `[[gate.rules]]` and `[[gate.exceptions]]`
@@ -111,6 +112,12 @@ stack_usage = ["build/su"]
 # file's directory. They give COVERAGE_LINES and COVERAGE_BRANCHES; a line that is not of
 # the format is `invalid_evidence`.
 coverage = ["build/coverage"]
+# The linked ELF files of this profile's build, like `--artifact NAME=FILE`; relative paths
+# are relative to this file's directory. Name the ELF image that is written to the device,
+# not a file that holds only its debug information. Each gives TEXT_SIZE, DATA_SIZE,
+# BSS_SIZE and BINARY_SIZE (entity `artifact`); a file that is not a linked ELF image
+# (executable or shared object) is `invalid_evidence`.
+artifacts = ["build/firmware.elf"]
 # What external tools found when they checked this profile's build: a table from the name
 # of a standard to the directories of its SARIF 2.1.0 logs (every `*.sarif` below them is
 # read), like `--sarif NAME=STANDARD=DIR`; relative paths are relative to this file's
@@ -142,8 +149,8 @@ paths = ["src/boot/**"]
 [[gate.rules]]
 # An implemented metric with a number as its value.
 metric = "S_COMPLEXITY"
-# function, file or macro: one the metric has values for (`entity_kinds` of
-# `lcm catalog`).
+# function, file, macro, record or artifact: one the metric has values for
+# (`entity_kinds` of `lcm catalog`).
 entity = "function"
 max = 15
 # Optional: only the values of this build profile. Without it the rule covers every
@@ -157,9 +164,10 @@ max = 15
 # (`gate_exception_expired`) instead of excusing. One that excuses no violation
 # warns too (`gate_exception_unused`).
 [[gate.exceptions]]
-# Root-relative path, written with `/`.
+# Root-relative path, written with `/` (of an artifact outside the root, its absolute path).
 path = "src/legacy/parser.c"
-# The function or macro name. Leave it out for a violation of the file itself.
+# The function or macro name. Leave it out for a violation of the file itself or of an
+# artifact.
 symbol = "parse_line"
 metric = "S_COMPLEXITY"
 reason = "kept as ported; to be split in #123"

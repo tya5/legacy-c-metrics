@@ -68,8 +68,7 @@ fn parse_doc() -> Vec<DocMetric> {
     let (first, diagnostics, aggregation) =
         (heading("## 3."), heading("## 10."), heading("## 11."));
 
-    // 集約分類名 -> 対象ID。メトリクス行を持たない `diagnostic` と
-    // `no group aggregate` はカタログに含めない。
+    // 集約分類名 -> 対象ID。メトリクス行を持たない `diagnostic` はカタログに含めない。
     let mut class_of = std::collections::HashMap::new();
     for line in &lines[aggregation..] {
         let Some(cells) = table_cells(line) else {
@@ -88,6 +87,7 @@ fn parse_doc() -> Vec<DocMetric> {
             "extrema" => "extrema",
             "boolean/evidence" => "boolean_evidence",
             "artifact size" => "artifact_size",
+            "no group aggregate" => "no_group_aggregate",
             _ => continue,
         };
         for id in cells[1].split(',').map(str::trim) {
@@ -222,7 +222,7 @@ fn formula_versions() {
 const GROUP_VALUED: [&str; 1] = ["CIRCULAR_DEPENDENCY_COUNT"];
 
 /// 契約: metric-catalog §1。`entity_kinds`と`build_profile_required`は実装済みの指標だけが持つ
-/// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`、`record`の順に重複なく並べる。
+/// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`、`record`、`artifact`の順に重複なく並べる。
 /// 空にできるのは、値がentityでなくグループに付く指標（ADR-057）だけ。
 #[test]
 fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
@@ -232,6 +232,7 @@ fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
         EntityKind::Function => 1,
         EntityKind::Macro => 2,
         EntityKind::Record => 3,
+        EntityKind::Artifact => 4,
     };
     for metric in &catalog().metrics {
         assert_eq!(

@@ -44,7 +44,7 @@ D_COMPLEXITYは`LCM-BC-v1`、P_COMPLEXITYは`LCM-PC-v1`、COGNITIVE_COMPLEXITY�
 MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric ID>/v1`とする。定義を変更したら版を上げる。
 不確実性・未解決数は定義ではなく値レコードに持つ。
 
-`entity_kinds`は、そのmetricが値を持つentityの種類（`file`、`function`、`macro`をこの順に）。§3-§9の表では「entity」列に`/`でつなぐ。`implemented`のmetricだけが持ち、`planned`のmetricは決まっていないので`—`とする（JSONでは持たない）。値がentityではなくモジュールのグループに付く`CIRCULAR_DEPENDENCY_COUNT`（ADR-057）は、スナップショットに値を持たないので空の配列（JSONは`[]`）で、表では`なし`と書く。スナップショットの値の`entity_kind`は、そのmetricの`entity_kinds`に含まれるものだけである（テストで確かめる）。
+`entity_kinds`は、そのmetricが値を持つentityの種類（`file`、`function`、`macro`、`record`、`artifact`をこの順に）。§3-§9の表では「entity」列に`/`でつなぐ。`implemented`のmetricだけが持ち、`planned`のmetricは決まっていないので`—`とする（JSONでは持たない）。値がentityではなくモジュールのグループに付く`CIRCULAR_DEPENDENCY_COUNT`（ADR-057）は、スナップショットに値を持たないので空の配列（JSONは`[]`）で、表では`なし`と書く。スナップショットの値の`entity_kind`は、そのmetricの`entity_kinds`に含まれるものだけである（テストで確かめる）。
 `catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
 解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
 `S_COMPLEXITY`（`LCM-BC-v1`）は範囲を確定した各関数に1件出力する。E/D（E_COMPLEXITY、起源内訳、E_CONDITIONAL_ACTIVE_COUNT、D_COMPLEXITY）は`--compile-commands`で与えたビルド構成ごとに、`build_profile_id`つきで関数単位に出力する（ADR-016）。
@@ -219,10 +219,10 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 | STACK_PATH_ESTIMATE | 推定経路スタック量 | EXT | bytes | function | true | P4 | 関数自身のスタックフレーム（STACK_ALLOCATION_ESTIMATE）と、構成の呼び出しグラフ（CALL_CHAIN_DEPTHと同じ）のfunctionの辺の呼び出し先それぞれのSTACK_PATH_ESTIMATEのうち最大のものの和。呼び出しのない関数は自分のフレーム。推定値で、`evidence_inputs`はたどり着く関数（自分を含む）の値の証跡の入力の和集合。自分のSTACK_ALLOCATION_ESTIMATEが利用不可ならその可用性と理由。次にCALL_CHAIN_DEPTHと同じ規則のunknown/incomplete_call_graph、ambiguous_call_target、recursive_call_path、indirect_call_path。次に、たどり着く関数（自分を含む）のどれかがexternalの辺を持てばunknown/external_call_path。次に、たどり着く関数のどれかのSTACK_ALLOCATION_ESTIMATEが利用不可なら、unknown/unbounded_dynamic_stack、not_available/missing_evidence、それ以外の理由のunknown/incomplete_stack_evidenceの順で当たる最初のもの。割り込みの入れ子による重なりは含めない（ADR-078） |
 | STACK_ALLOCATION_MEASURED | 測定スタック量 | EXT | bytes | — | — | P4 | 実行時計測 |
 | RECURSIVE_CALL_FEASIBLE | 再帰実行可能性 | EXT/I | boolean | — | — | P4 | コールグラフ |
-| BINARY_SIZE | バイナリサイズ | EXT | bytes | — | — | P4 | リンカ成果物 |
-| TEXT_SIZE | text領域サイズ | EXT | bytes | — | — | P4 | リンカマップ |
-| BSS_SIZE | BSS領域サイズ | EXT | bytes | — | — | P4 | リンカマップ |
-| DATA_SIZE | data領域サイズ | EXT | bytes | — | — | P4 | リンカマップ |
+| BINARY_SIZE | バイナリサイズ | EXT | bytes | artifact | true | P4 | TEXT_SIZE + DATA_SIZE。ファイルの中身から実機に置かれる量で、ELFファイル自体の大きさではない。測定値（`measured`）で証跡の入力を指す（ADR-079） |
+| TEXT_SIZE | text領域サイズ | EXT | bytes | artifact | true | P4 | リンク後のELF（`[[profiles]]`の`artifacts`・`--artifact`）の`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`でなく、`SHF_EXECINSTR`が付くか`SHF_WRITE`が付かないものの大きさの和（読み取り専用データを含む）。名前は使わない。測定値（`measured`）で証跡の入力を指す（ADR-079） |
+| BSS_SIZE | BSS領域サイズ | EXT | bytes | artifact | true | P4 | リンク後のELFの`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`のものの大きさの和（ADR-079） |
+| DATA_SIZE | data領域サイズ | EXT | bytes | artifact | true | P4 | リンク後のELFの`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`でなく、`SHF_WRITE`が付き`SHF_EXECINSTR`が付かないものの大きさの和（ADR-079） |
 | COVERAGE_LINES | 行カバレッジ | EXT | ratio | file/function | true | P4 | 実行行数 / 計測した行の数。LCOVのトレースファイル（`[[profiles]]`の`coverage`・`--coverage`）の、その構成の`DA`のある行が分母、回数が1以上の行が分子。関数は開始から本体の終わりまでの行、ファイルは全行。E（関数はE_COMPLEXITY、ファイルはFUNCTION_COUNT）が利用できない構成は同じ可用性と理由、`coverage`の指定がないか範囲に`DA`がなければnot_available/missing_evidence。測定値（`measured`）で証跡の入力を指す（ADR-077） |
 | COVERAGE_BRANCHES | 分岐カバレッジ | EXT | ratio | file/function | true | P4 | 通った分岐の数 / 分岐の数。`BRDA`の枝（行・ブロック・位置・枝）のうち`U`の付かないものが分母、回数が1以上のものが分子。範囲と可用性はCOVERAGE_LINESと同じ。範囲に`DA`があり枝がなければ、ファイルに`BRDA`が一つもないときnot_available/missing_evidence、あるときnot_applicable（ADR-077） |
 
@@ -261,9 +261,9 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
 | extrema | STACK_ALLOCATION_ESTIMATE, STACK_PATH_ESTIMATE, PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |
 | boolean/evidence | RECURSIVE_CALL_FEASIBLE | true/false/unknown件数と一意対象数。算術平均禁止 |
-| artifact size | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE, STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |
+| artifact size | STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |
 | diagnostic | finding（ADR-069。metric IDは作らない） | `lcm findings`の`counts`（ADR-070）: 構成・ルールID・severity別count（ADR-024でまとめた後のunique finding count）、除外済み・失敗に数える件数。調べていないファイルは0件と数えず`unexamined`に数える |
-| no group aggregate | 指標に必要な根拠が欠落、または意味のあるgroup operationが定義されない値 | `aggregation_policy=none`; 要求時は明示エラー |
+| no group aggregate | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE | `aggregation_policy=none`; 要求時は明示エラー。指標に必要な根拠が欠落、または意味のあるgroup operationが定義されない値。成果物のサイズは、一つの構成の複数の成果物が別々に書き込むものか同じものの別の形か分からず、和に意味がない（ADR-079） |
 
 `S_COMPLEXITY`や`E_COMPLEXITY`のgroup sumは関数の点数の合計であり、
 グループ全体の制御フローグラフのMcCabe複雑度を意味しない。

@@ -29,6 +29,7 @@ chmod +x lcm-0.2.0-macos-arm64
 - `P-complexity`: `#if` 系プリプロセッサ分岐の複雑度
 - `E-complexity`: 指定ビルド構成で展開後に実効となる分岐複雑度
 - `D-complexity`: 展開前後の差分
+- `TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`・`BINARY_SIZE`: リンク後のELFから読む、構成ごとのサイズ
 
 詳細は [仕様書](docs/requirements.md) と [基本設計書](docs/basic-design.md) を参照してください。
 全メトリクスの定義・優先度・依存関係は [メトリクスカタログ](docs/metric-catalog.md) を参照してください。
