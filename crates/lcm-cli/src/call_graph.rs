@@ -5,7 +5,8 @@
 //! `FAN_OUT`/`FAN_IN` are written once every unit has been analyzed. ADR-066:
 //! `RECURSIVE_CALL_COUNT` is read from the same graph's strongly connected
 //! components; ADR-075: `CALL_CHAIN_DEPTH` and `REALTIME_PATH_DEPTH` from the
-//! longest paths of the same graph.
+//! longest paths of the same graph; ADR-078: `STACK_PATH_ESTIMATE` from the
+//! same paths and each function's `STACK_ALLOCATION_ESTIMATE`.
 //!
 //! ADR-072: the units' observations are not held here. Each unit's observation
 //! of a function is a content kept once in the analysis's work tables
@@ -192,7 +193,7 @@ type Judged = (Availability, Option<UnavailableReason>);
 
 /// What the ledger keeps of a stored function in a profile it has an
 /// `E_COMPLEXITY` value in.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Built {
     /// The availability of its `E_COMPLEXITY`.
     effective: Judged,
@@ -200,6 +201,19 @@ struct Built {
     /// availability of its `ISR_COMPLEXITY` (`not_applicable`, or why the
     /// judgement or the compilation is not known).
     not_handler: Option<Judged>,
+    /// ADR-078: its `STACK_ALLOCATION_ESTIMATE`.
+    frame: Frame,
+}
+
+/// ADR-078: what the paths read of a function's `STACK_ALLOCATION_ESTIMATE`.
+#[derive(Clone, Serialize, Deserialize)]
+enum Frame {
+    Bytes {
+        bytes: i64,
+        /// The ids of the evidence inputs the number is from.
+        inputs: Vec<u32>,
+    },
+    Unavailable(Availability, UnavailableReason),
 }
 
 /// What the ledger keeps of a stored function, by profile number; a profile
@@ -439,9 +453,10 @@ impl CallLedger {
                 ))
             })
             .collect::<Result<_, AnalyzeError>>()?;
-        // ADR-075: by profile number, the depth of each function in the graph.
-        let depths: Vec<Vec<Depth>> = (0..count)
-            .map(|profile| call_depths(scratch, profile))
+        // ADR-075, ADR-078: by profile number, the longest and the deepest
+        // path of each function in the graph.
+        let paths: Vec<Vec<Paths>> = (0..count)
+            .map(|profile| call_paths(scratch, profile))
             .collect::<Result<_, AnalyzeError>>()?;
         for &file in &self.stored {
             let (ordinal, path) = scratch.stored_file(file)?;
@@ -451,7 +466,7 @@ impl CallLedger {
                 let mut values = Vec::new();
                 let mut calls = Vec::new();
                 for (number, profile) in self.profiles.iter().enumerate() {
-                    let Some(built) = effective[number] else {
+                    let Some(built) = &effective[number] else {
                         continue;
                     };
                     let effective = built.effective;
@@ -503,10 +518,10 @@ impl CallLedger {
                         self.blocking_apis.is_some(),
                         |one| one.blocking,
                     )?;
-                    let depth = self.call_chain_depth(
-                        &depths[number],
+                    let (depth, stack) = self.path_values(
+                        &paths[number],
                         &stored.id,
-                        effective,
+                        built,
                         number,
                         observed.as_ref(),
                         &targets,
@@ -544,6 +559,18 @@ impl CallLedger {
                         Some(profile),
                         realtime,
                     )?);
+                    let (stack, inputs) = stack;
+                    let mut stack = build_metric(
+                        "STACK_PATH_ESTIMATE",
+                        Scope::Ext,
+                        EntityKind::Function,
+                        &stored.id,
+                        Some(profile),
+                        stack,
+                    )?;
+                    stack.estimated = stack.availability == Availability::Available;
+                    stack.evidence_inputs = inputs;
+                    values.push(stack);
                     for target in targets {
                         calls.push(call_record(scratch, profile, number, &stored.id, target)?);
                     }
@@ -595,31 +622,48 @@ impl CallLedger {
         Ok(Reading::available(value.into()))
     }
 
-    /// ADR-075 `CALL_CHAIN_DEPTH`: the function's `E_COMPLEXITY`
+    /// ADR-075 `CALL_CHAIN_DEPTH` and ADR-078 `STACK_PATH_ESTIMATE` (with its
+    /// evidence inputs). The depth: the function's `E_COMPLEXITY`
     /// availability, else `incomplete_call_graph` when any unit of the profile
-    /// is not complete, else its depth in the graph (`depths`, by node); a
+    /// is not complete, else its depth in the graph (`paths`, by node). The
+    /// stack: the function's own frame's availability, else the same. A
     /// function that is no end of a `function` edge reaches only itself, so
-    /// its own edges (`targets`) decide.
-    fn call_chain_depth(
+    /// its own edges (`targets`) and frame decide.
+    fn path_values(
         &self,
-        depths: &[Depth],
+        paths: &[Paths],
         id: &str,
-        effective: Judged,
+        built: &Built,
         profile: usize,
         observed: Option<&ObservedFunction>,
         targets: &[CallTarget],
-    ) -> Result<Reading, AnalyzeError> {
-        if let (availability, Some(reason)) = effective {
-            return Ok(Reading::unavailable(availability, reason));
+    ) -> Result<(Reading, (Reading, Vec<u32>)), AnalyzeError> {
+        // Without an E there is no frame either (ADR-074), so the frame's
+        // reading is E's.
+        let own_frame = match built.frame {
+            Frame::Bytes { .. } => None,
+            Frame::Unavailable(availability, reason) => {
+                Some(Reading::unavailable(availability, reason))
+            }
+        };
+        let both = |depth: Reading, stack: (Reading, Vec<u32>)| {
+            let stack = own_frame.map_or(stack, |own| (own, Vec::new()));
+            (depth, stack)
+        };
+        if let (availability, Some(reason)) = built.effective {
+            let reading = Reading::unavailable(availability, reason);
+            return Ok(both(reading.clone(), (reading, Vec::new())));
         }
         if self.partial[profile] {
-            return Ok(Reading::unknown(UnavailableReason::IncompleteCallGraph));
+            let reading = Reading::unknown(UnavailableReason::IncompleteCallGraph);
+            return Ok(both(reading.clone(), (reading, Vec::new())));
         }
         let Some(observed) = observed else {
             return Err(no_calls(id));
         };
-        let depth = match observed.node {
-            Some(node) => *depths
+        let own;
+        let found = match observed.node {
+            Some(node) => paths
                 .get(node as usize)
                 .ok_or_else(|| AnalyzeError::Analysis(format!("{id}: no node {node}")))?,
             None => {
@@ -627,13 +671,22 @@ impl CallLedger {
                 for target in targets {
                     reach.own(target.kind);
                 }
-                reach.depth()
+                reach.frame(&built.frame)?;
+                own = reach.paths();
+                &own
             }
         };
-        Ok(match depth {
-            Depth::Edges(edges) => Reading::available(edges.into()),
-            Depth::Unknown(reason) => Reading::unknown(reason),
-        })
+        let depth = match found.depth {
+            Ok(edges) => Reading::available(edges.into()),
+            Err(reason) => Reading::unknown(reason),
+        };
+        let stack = match &found.stack {
+            Frame::Bytes { bytes, inputs } => (Reading::available((*bytes).into()), inputs.clone()),
+            Frame::Unavailable(availability, reason) => {
+                (Reading::unavailable(*availability, *reason), Vec::new())
+            }
+        };
+        Ok(both(depth, stack))
     }
 
     /// ADR-046 `FAN_IN`, in the supplement's order.
@@ -818,28 +871,56 @@ fn kept(function: &FunctionSnapshot, profile: &str) -> Result<Option<Built>, Ana
         }
         Some((judged.availability, judged.unavailable_reason))
     };
+    let frame = value_of("STACK_ALLOCATION_ESTIMATE")
+        .and_then(|value| match (&value.value, value.unavailable_reason) {
+            (Some(bytes), None) => Some(Frame::Bytes {
+                bytes: bytes.as_i64()?,
+                inputs: value.evidence_inputs.clone(),
+            }),
+            (None, Some(reason)) => Some(Frame::Unavailable(value.availability, reason)),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            AnalyzeError::Analysis(format!(
+                "{}: E_COMPLEXITY without a STACK_ALLOCATION_ESTIMATE",
+                function.id
+            ))
+        })?;
     Ok(Some(Built {
         effective: (effective.availability, effective.unavailable_reason),
         not_handler,
+        frame,
     }))
 }
 
-/// ADR-075: a function's longest path in edges, or the first of the rules 3
-/// to 5 that leaves it without one.
-#[derive(Clone, Copy)]
-enum Depth {
-    Edges(i64),
-    Unknown(UnavailableReason),
+/// A function's paths in the graph.
+#[derive(Clone)]
+struct Paths {
+    /// ADR-075: the longest path in edges, or the first of the rules 3 to 5
+    /// that leaves the function without one.
+    depth: Result<i64, UnavailableReason>,
+    /// ADR-078: the deepest stack along a path. The rule 1 (the function's
+    /// own frame) is not decided here.
+    stack: Frame,
 }
 
-/// ADR-075: what the functions a function reaches by `function` edges
-/// (itself included) have, and its longest path.
-#[derive(Clone, Copy, Default)]
+/// What the functions a function reaches by `function` edges (itself
+/// included) have, its longest path (ADR-075) and its deepest stack (ADR-078).
+#[derive(Clone, Default)]
 struct Reach {
     ambiguous: bool,
     recursive: bool,
     indirect: bool,
     edges: i64,
+    external: bool,
+    /// The frames that are not known, by the kinds of ADR-078's rule 4.
+    unbounded: bool,
+    missing: bool,
+    incomplete: bool,
+    /// The most bytes of a path; meaningful, like `inputs`, where every frame
+    /// and every edge is known.
+    bytes: i64,
+    inputs: BTreeSet<u32>,
 }
 
 impl Reach {
@@ -848,40 +929,98 @@ impl Reach {
     fn own(&mut self, kind: TargetKind) {
         match kind {
             TargetKind::Function => {}
-            TargetKind::External => self.edges = self.edges.max(1),
+            TargetKind::External => {
+                self.edges = self.edges.max(1);
+                self.external = true;
+            }
             TargetKind::Ambiguous => self.ambiguous = true,
             TargetKind::Indirect => self.indirect = true,
         }
     }
 
     /// The function has a `function` edge to one that reaches `callee`.
-    fn call(&mut self, callee: Self) {
+    fn call(&mut self, callee: &Self) {
         self.ambiguous |= callee.ambiguous;
         self.recursive |= callee.recursive;
         self.indirect |= callee.indirect;
         self.edges = self.edges.max(callee.edges + 1);
+        self.external |= callee.external;
+        self.unbounded |= callee.unbounded;
+        self.missing |= callee.missing;
+        self.incomplete |= callee.incomplete;
+        self.bytes = self.bytes.max(callee.bytes);
+        self.inputs.extend(&callee.inputs);
     }
 
-    /// The rules 3 to 6 in their order.
-    fn depth(self) -> Depth {
+    /// The function's own frame, below those of all its callees.
+    fn frame(&mut self, frame: &Frame) -> Result<(), AnalyzeError> {
+        match frame {
+            Frame::Bytes { bytes, inputs } => {
+                self.bytes = self.bytes.checked_add(*bytes).ok_or_else(|| {
+                    AnalyzeError::Analysis("the stack along a call path is out of range".into())
+                })?;
+                self.inputs.extend(inputs);
+            }
+            Frame::Unavailable(_, UnavailableReason::UnboundedDynamicStack) => {
+                self.unbounded = true;
+            }
+            Frame::Unavailable(_, UnavailableReason::MissingEvidence) => self.missing = true,
+            Frame::Unavailable(..) => self.incomplete = true,
+        }
+        Ok(())
+    }
+
+    /// ADR-075's rules 3 to 6 in their order.
+    fn depth(&self) -> Result<i64, UnavailableReason> {
         if self.ambiguous {
-            Depth::Unknown(UnavailableReason::AmbiguousCallTarget)
+            Err(UnavailableReason::AmbiguousCallTarget)
         } else if self.recursive {
-            Depth::Unknown(UnavailableReason::RecursiveCallPath)
+            Err(UnavailableReason::RecursiveCallPath)
         } else if self.indirect {
-            Depth::Unknown(UnavailableReason::IndirectCallPath)
+            Err(UnavailableReason::IndirectCallPath)
         } else {
-            Depth::Edges(self.edges)
+            Ok(self.edges)
+        }
+    }
+
+    /// ADR-078's rules 2 to 4: why there is no number of bytes.
+    fn no_stack(&self) -> Option<(Availability, UnavailableReason)> {
+        use Availability::{NotAvailable, Unknown};
+        if let Err(reason) = self.depth() {
+            Some((Unknown, reason))
+        } else if self.external {
+            Some((Unknown, UnavailableReason::ExternalCallPath))
+        } else if self.unbounded {
+            Some((Unknown, UnavailableReason::UnboundedDynamicStack))
+        } else if self.missing {
+            Some((NotAvailable, UnavailableReason::MissingEvidence))
+        } else if self.incomplete {
+            Some((Unknown, UnavailableReason::IncompleteStackEvidence))
+        } else {
+            None
+        }
+    }
+
+    fn paths(&self) -> Paths {
+        Paths {
+            depth: self.depth(),
+            stack: match self.no_stack() {
+                Some((availability, reason)) => Frame::Unavailable(availability, reason),
+                None => Frame::Bytes {
+                    bytes: self.bytes,
+                    inputs: self.inputs.iter().copied().collect(),
+                },
+            },
         }
     }
 }
 
-/// ADR-075: each function's depth in the profile's graph as it is written
-/// (ADR-066's `function` edges), by its number in the graph. A function in a
-/// recursive component (two or more functions, or a call to itself) reaches
-/// a cycle; the components are taken in their numbers' order, each after the
-/// ones it reaches.
-fn call_depths(scratch: &Scratch, profile: u32) -> Result<Vec<Depth>, AnalyzeError> {
+/// ADR-075, ADR-078: each function's paths in the profile's graph as it is
+/// written (ADR-066's `function` edges), by its number in the graph. A
+/// function in a recursive component (two or more functions, or a call to
+/// itself) reaches a cycle; the components are taken in their numbers' order,
+/// each after the ones it reaches.
+fn call_paths(scratch: &Scratch, profile: u32) -> Result<Vec<Paths>, AnalyzeError> {
     let mut edges: Vec<(u32, u32)> = Vec::new();
     let nodes = scratch.call_graph(profile, false, &mut |from, to, _| edges.push((from, to)))?;
     let mut successors = vec![Vec::new(); nodes];
@@ -890,6 +1029,13 @@ fn call_depths(scratch: &Scratch, profile: u32) -> Result<Vec<Depth>, AnalyzeErr
     }
     let mut own = vec![Reach::default(); nodes];
     scratch.call_node_kinds(profile, &mut |node, kind| own[node as usize].own(kind))?;
+    let mut frames: Vec<Option<Frame>> = vec![None; nodes];
+    scratch.call_node_functions(profile, &mut |node, effective| {
+        let mut effective: Effective = serde_json::from_slice(effective)
+            .map_err(|err| lcm_storage::Error::Corrupt(err.to_string()))?;
+        frames[node as usize] = effective[profile as usize].take().map(|built| built.frame);
+        Ok(())
+    })?;
     let component = scc::components(&successors);
     let count = component.iter().max().map_or(0, |last| *last as usize + 1);
     let mut members = vec![Vec::new(); count];
@@ -903,23 +1049,41 @@ fn call_depths(scratch: &Scratch, profile: u32) -> Result<Vec<Depth>, AnalyzeErr
             ..Reach::default()
         };
         for &node in nodes {
-            let mine = own[node];
+            let mine = &own[node];
             found.ambiguous |= mine.ambiguous;
             found.indirect |= mine.indirect;
+            found.external |= mine.external;
             found.edges = found.edges.max(mine.edges);
             for &callee in &successors[node] {
                 let to = component[callee as usize] as usize;
                 if to == number {
                     found.recursive = true;
                 } else {
-                    found.call(reach[to]);
+                    found.call(&reach[to]);
                 }
             }
         }
+        // A recursive component has no number of bytes, whatever its frames.
+        if !found.recursive {
+            for &node in nodes {
+                match &frames[node] {
+                    Some(frame) => found.frame(frame)?,
+                    // Not stored in the profile: no value reads it, and a
+                    // stored caller of it is an error (`call_record`).
+                    None => found.incomplete = true,
+                }
+            }
+        }
+        // Nor do its callers then, so its inputs are read no more.
+        if found.no_stack().is_some() {
+            found.bytes = 0;
+            found.inputs = BTreeSet::new();
+        }
         reach[number] = found;
     }
+    let paths: Vec<Paths> = reach.iter().map(Reach::paths).collect();
     Ok(component
         .iter()
-        .map(|&number| reach[number as usize].depth())
+        .map(|&number| paths[number as usize].clone())
         .collect())
 }

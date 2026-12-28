@@ -1,0 +1,3 @@
+util.h:1:19:wrap	40	static
+util.h:2:19:differ	12	static
+b.c:3:5:b_top	64	static

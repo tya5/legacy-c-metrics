@@ -62,7 +62,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 33
+      "const": 34
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -1381,7 +1381,9 @@
         "missing_evidence",
         "unbounded_dynamic_stack",
         "recursive_call_path",
-        "indirect_call_path"
+        "indirect_call_path",
+        "external_call_path",
+        "incomplete_stack_evidence"
       ]
     }
   }

@@ -465,10 +465,10 @@ fn the_command_line_replaces_the_configurations_directories_of_one_profile() {
     assert_eq!(cell(function(&json, "main.c", "leaf", 1), "debug"), "999");
 }
 
-/// ADR-006, ADR-074: evidence nobody gave is outside the required scope, an
-/// estimate without a bound is a gap.
+/// ADR-006 and its supplement (#84), ADR-074: evidence nobody gave and an
+/// estimate without a bound are outside the required scope.
 #[test]
-fn a_missing_estimate_is_complete_and_an_unbounded_one_is_not() {
+fn a_missing_and_an_unbounded_estimate_are_complete() {
     let project = Project::new();
     let single = |name: &str| {
         project.tree.write(
@@ -506,14 +506,16 @@ fn a_missing_estimate_is_complete_and_an_unbounded_one_is_not() {
     let json = project.analyze_ok(&base);
     assert_eq!(json["status"], "complete");
     assert_eq!(cell(function(&json, "bounded.c", "f", 1), "p"), NONE);
-    // A `dynamic` line: `unknown/unbounded_dynamic_stack`, an incomplete result.
+    // A `dynamic` line: `unknown/unbounded_dynamic_stack`, still output and not
+    // counted (ADR-006 supplement, #84).
     let mut args = base.clone();
     args.extend(stack_usage("p", &project.path("su/dyn")));
-    let output = project.analyze(&args);
-    assert_eq!(output.status.code(), Some(30), "{output:?}");
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(json["error"]["code"], "incomplete_result");
-    assert_eq!(json["error"]["details"]["unknown"], 1);
+    let json = project.analyze_ok(&args);
+    assert_eq!(json["status"], "complete");
+    assert_eq!(
+        cell(function(&json, "bounded.c", "f", 1), "p"),
+        "unknown/unbounded_dynamic_stack"
+    );
 }
 
 /// ADR-074: a relative path that names an existing file from two of the profile's

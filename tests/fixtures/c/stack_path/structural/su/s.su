@@ -1,0 +1,5 @@
+s.c:2:5:lib_call	16	static
+s.c:3:5:self_rec	16	static
+s.c:4:5:apply	16	static
+s.c:5:5:vla	16	dynamic
+s.c:6:5:to_vla	16	static

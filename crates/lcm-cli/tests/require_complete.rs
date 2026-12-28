@@ -162,10 +162,11 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // values, all not_available (missing_header), and missing.c's
     // STACK_ALLOCATION_ESTIMATE (ADR-074), which has its E's availability and
     // reason: fifty-eight, and the two coverage values (ADR-077) of the function
-    // and of the file, likewise: sixty-two. The profile gives no `.su` files
-    // and no tracefiles, so update.c's STACK_ALLOCATION_ESTIMATE and coverage
+    // and of the file, likewise: sixty-two, and its STACK_PATH_ESTIMATE (ADR-078:
+    // its STACK_ALLOCATION_ESTIMATE's): sixty-three. The profile gives no `.su` files
+    // and no tracefiles, so update.c's two stack estimates and coverage
     // values are not_available/missing_evidence, outside the required scope
-    // (ADR-074, ADR-077): not counted. The FAN_IN of `after` and of update.c's
+    // (ADR-074, ADR-077, ADR-078): not counted. The FAN_IN of `after` and of update.c's
     // `update` (external linkage) and the RECURSIVE_CALL_COUNT and
     // CALL_CHAIN_DEPTH of `update` (`after`'s are not_available with its E)
     // are unknown (incomplete_call_graph): the profile has a partial unit
@@ -173,7 +174,7 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // REALTIME_PATH_DEPTH is not_applicable.
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 62, "unknown": 4, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 63, "unknown": 4, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

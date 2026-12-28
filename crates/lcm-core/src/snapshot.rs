@@ -78,7 +78,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 33;
+    pub const SCHEMA_VERSION: u32 = 34;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -629,6 +629,12 @@ pub enum UnavailableReason {
     // ADR-075: 関数からたどり着く関数が関数ポインタを通して呼び、その先の経路を推定しない
     // （`CALL_CHAIN_DEPTH`）。
     IndirectCallPath,
+    // ADR-078: 関数からたどり着く関数が解析していない関数（ライブラリ）を呼び、そのフレームの
+    // 大きさが分からない（`STACK_PATH_ESTIMATE`）。
+    ExternalCallPath,
+    // ADR-078: 関数からたどり着く関数の`STACK_ALLOCATION_ESTIMATE`が、`dynamic`でも行が
+    // ないのでもない理由で利用不可（`STACK_PATH_ESTIMATE`）。
+    IncompleteStackEvidence,
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと

@@ -111,6 +111,9 @@ pub struct ObservedFunction {
     pub node: Option<u32>,
 }
 
+/// Takes a node of the call graph and its [`StoredFunction::effective`].
+type NodeFunction<'a> = dyn FnMut(u32, &[u8]) -> Result<(), Error> + 'a;
+
 impl Scratch {
     /// A unit observed the file `file` (its own unit when `own`); `partial`:
     /// the unit is partial.
@@ -442,6 +445,31 @@ impl Scratch {
         let mut rows = statement.query([profile])?;
         while let Some(row) = rows.next()? {
             kind(row.get(0)?, TargetKind::from_column(row.get(1)?)?);
+        }
+        Ok(())
+    }
+
+    /// ADR-078: hands (node, [`StoredFunction::effective`]) to `stored` for
+    /// each node of [`Scratch::call_graph`]: the stored function with its key
+    /// that has an `E_COMPLEXITY` value in the profile, the one
+    /// [`Scratch::stored_built_id`] names.
+    pub fn call_node_functions(
+        &self,
+        profile: u32,
+        stored: &mut NodeFunction<'_>,
+    ) -> Result<(), Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT n.node, s.effective FROM c_node n \
+             JOIN fn_stored s ON s.file = n.file AND s.key = n.key \
+             WHERE n.profile = ?1 AND s.position = ( \
+                 SELECT MAX(l.position) FROM fn_stored l \
+                 WHERE l.file = n.file AND l.key = n.key \
+                 AND substr(l.built, ?1 + 1, 1) = x'01')",
+        )?;
+        let mut rows = statement.query([profile])?;
+        while let Some(row) = rows.next()? {
+            let effective: Vec<u8> = row.get(1)?;
+            stored(row.get(0)?, &effective)?;
         }
         Ok(())
     }

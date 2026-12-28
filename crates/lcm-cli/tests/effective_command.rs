@@ -532,7 +532,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 33);
+    assert_eq!(json["result"]["snapshot_schema_version"], 34);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()
@@ -813,6 +813,7 @@ fn macro_generated_functions_are_effective_only_records() {
             "BLOCKING_CALL_COUNT",
             "CALL_CHAIN_DEPTH",
             "REALTIME_PATH_DEPTH",
+            "STACK_PATH_ESTIMATE",
         ]);
         assert_eq!(ids, expected_ids, "E values only");
         assert!(

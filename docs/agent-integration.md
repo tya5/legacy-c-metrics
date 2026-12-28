@@ -36,7 +36,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 ```
 
 - `status`は`complete`、`partial`、`error`のいずれか。必須
-- `complete`と`partial`の判定は`--require-complete`と同じ一つの規則による（ADR-006）。`not_available`または`unknown`の値があるか、`analysis_status`がcompleteでないファイルがあれば`partial`。`not_applicable`と、profileのデータベースにエントリが無いファイルの`missing_build_profile`は含めない。警告だけの診断は`complete`のまま`diagnostics`に残る
+- `complete`と`partial`の判定は`--require-complete`と同じ一つの規則による（ADR-006）。`not_available`または`unknown`の値があるか、`analysis_status`がcompleteでないファイルがあれば`partial`。`not_applicable`と、次の理由の値は含めない（値は理由つきでそのまま出る）: profileのデータベースにエントリが無いファイルの`missing_build_profile`、利用者が与えていない入力の`missing_api_list`・`missing_evidence`、プログラムの作りで決まる`recursive_call_path`・`indirect_call_path`・`external_call_path`・`unbounded_dynamic_stack`。警告だけの診断は`complete`のまま`diagnostics`に残る
 - `status=error`の場合、`result`はnull、`error`は`{"code": "...", "message": "...", "details": {}}`
 - `lcm analyze`の`result.snapshot_id`は、`--db`で保存したスナップショットの整数ID（`lcm gate --snapshot`・`--base`、`lcm compare --base`・`--head`、`lcm report --snapshot`に渡す）。`--db`がなければnull（ADR-045）。`analyze`の封筒で`snapshot_id`というキーは`result`のこの1か所だけなので、`jq`のない環境でも`grep -oE '"snapshot_id": *[0-9]+'`で読める。
 - `lcm_output_version`は封筒の版。`result`はコマンドごとのJSONスキーマ（`schemas/`）で定義する。`analyze`は封筒v1のまま`result.snapshot_schema_version`を出力する。現在の版は`schemas/snapshot.schema.json`が定め、スナップショットのスキーマを変えるたびに上げる。読み手は両方の版を確認する。旧版の出力モードは提供しない。
@@ -159,8 +159,9 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 コンパイラの`-fstack-usage`が書く`.su`を、構成ごとに読み、関数の`STACK_ALLOCATION_ESTIMATE`（scope `EXT`、bytes）にする。`--stack-usage NAME=DIR`は繰り返せ、`--compile-commands`と併用でき（`--compile-commands`なしでは`[[profiles]]`の構成に付ける）、`lcm.toml`の`[[profiles]]`の`stack_usage`（ディレクトリの配列。設定ファイルからの相対パス）のうち、名前を挙げた構成の分を置き換える。DIRの下の`*.su`をすべて読み、読めない・形の違う行は`invalid_evidence`（§2.3）。
 
 - 行のパスが絶対パスなら`--root`からの相対に直す。相対パスなら、その構成のコンパイルコマンドの`directory`のそれぞれからたどり、`--root`の下に実在するファイルにちょうど一つ当たればそれとする（コンパイルコマンドの`file`と同じ解決。複数に当たれば、どれでもない）。関数は、そのファイルで、その構成でのClangの名前が行の名前と同じもので、複数あれば頭の範囲（頭の開始から本体の`{`まで）に行が入るもの。当たらない行（解析していない・除外したファイル、システムヘッダー、対応する関数がない、など）は捨て、入力ごとの件数を`result.evidence_inputs[].unmatched`に出す。
-- 値は、その関数のE_COMPLEXITYが利用できない構成ではE_COMPLEXITYと同じ可用性と理由。`stack_usage`がない構成、またはあってもその関数の行がなければ`not_available`/`missing_evidence`（ADR-006の必須範囲の外で、`--require-complete`の未完了に数えない）。行が`dynamic`なら`unknown`/`unbounded_dynamic_stack`、ヘッダーの関数で同じ構成の複数の行の値・種類が違えば`unknown`/`translation_unit_dependent`。ほかは`static`・`dynamic,bounded`のバイト数。
+- 値は、その関数のE_COMPLEXITYが利用できない構成ではE_COMPLEXITYと同じ可用性と理由。`stack_usage`がない構成、またはあってもその関数の行がなければ`not_available`/`missing_evidence`（ADR-006の必須範囲の外で、`--require-complete`の未完了に数えない）。行が`dynamic`なら`unknown`/`unbounded_dynamic_stack`（同じく必須範囲の外）、ヘッダーの関数で同じ構成の複数の行の値・種類が違えば`unknown`/`translation_unit_dependent`。ほかは`static`・`dynamic,bounded`のバイト数。
 - 証跡の行から作った値（バイト数、`unbounded_dynamic_stack`、`translation_unit_dependent`）は`estimated: true`と、元の入力のIDの配列`evidence_inputs`を持つ。それ以外の値にこの2つのキーはない。
+- 関数の`STACK_PATH_ESTIMATE`（scope `EXT`、bytes、ADR-078）は、自分のフレームと、呼び出し先の`STACK_PATH_ESTIMATE`の最大の和。利用できる値だけが`estimated: true`と`evidence_inputs`（たどり着く関数すべての入力の和集合）を持つ。たどり着く関数がライブラリ関数を呼べば`unknown`/`external_call_path`（必須範囲の外。ライブラリもソースごと解析し`.su`を渡せば値になる）、たどり着く関数のフレームが分からなければ`unbounded_dynamic_stack`、`missing_evidence`、`incomplete_stack_evidence`（これだけ未完了に数える）。
 - `result.evidence_inputs`は取り込んだ入力の一覧で、各要素は`id`（0始まり。構成の順、パスの順）、`kind`（`stack_usage`）、`build_profile_id`、`path`（`--root`の中ならroot相対、外なら書かれたまま）、`sha256`（`sha256:<hex>`、ファイルのバイト列）、`tool`・`tool_version`（`.su`は書かないのでnull）、`unmatched`、`standard`・`run`・`other_kinds`（`stack_usage`ではnull。§2.5.2）。`id`は構成の順、その中で種類（`stack_usage`、`sarif`、`coverage`）、パス、`run`の順に0から振る。
 
 ### 2.5.2 外部ツールの検出: `analyze --sarif NAME=STANDARD=DIR`（ADR-076）

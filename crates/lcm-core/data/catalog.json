@@ -1820,6 +1820,23 @@
       "build_profile_required": true
     },
     {
+      "id": "STACK_PATH_ESTIMATE",
+      "name": "推定経路スタック量",
+      "scopes": [
+        "EXT"
+      ],
+      "unit": "bytes",
+      "phase": "P4",
+      "definition": "関数自身のスタックフレーム（STACK_ALLOCATION_ESTIMATE）と、構成の呼び出しグラフ（CALL_CHAIN_DEPTHと同じ）のfunctionの辺の呼び出し先それぞれのSTACK_PATH_ESTIMATEのうち最大のものの和。呼び出しのない関数は自分のフレーム。推定値で、`evidence_inputs`はたどり着く関数（自分を含む）の値の証跡の入力の和集合。自分のSTACK_ALLOCATION_ESTIMATEが利用不可ならその可用性と理由。次にCALL_CHAIN_DEPTHと同じ規則のunknown/incomplete_call_graph、ambiguous_call_target、recursive_call_path、indirect_call_path。次に、たどり着く関数（自分を含む）のどれかがexternalの辺を持てばunknown/external_call_path。次に、たどり着く関数のどれかのSTACK_ALLOCATION_ESTIMATEが利用不可なら、unknown/unbounded_dynamic_stack、not_available/missing_evidence、それ以外の理由のunknown/incomplete_stack_evidenceの順で当たる最初のもの。割り込みの入れ子による重なりは含めない（ADR-078）",
+      "formula_version": "STACK_PATH_ESTIMATE/v1",
+      "aggregation_class": "extrema",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
+    },
+    {
       "id": "STACK_ALLOCATION_MEASURED",
       "name": "測定スタック量",
       "scopes": [

@@ -2048,7 +2048,9 @@
         "missing_evidence",
         "unbounded_dynamic_stack",
         "recursive_call_path",
-        "indirect_call_path"
+        "indirect_call_path",
+        "external_call_path",
+        "incomplete_stack_evidence"
       ]
     },
     "Uncacheable": {

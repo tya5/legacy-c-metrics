@@ -10,7 +10,12 @@
 //! (`not_available`/`missing_api_list`, ADR-067): `BLOCKING_CALL_COUNT` is
 //! outside what was asked for, and the value is still output. So is evidence the
 //! user did not give (`not_available`/`missing_evidence`, ADR-074): the stack
-//! estimate needs `.su` files, and the value is still output. The envelope
+//! estimate needs `.su` files, and the value is still output. So is an
+//! `unknown` the program's own structure decides, which no input would turn
+//! into a value (ADR-006 supplement, #84): a path through recursion, a
+//! function pointer or a library function (`recursive_call_path`,
+//! `indirect_call_path`, `external_call_path`) and a frame without a bound
+//! (`unbounded_dynamic_stack`); the value is still output. The envelope
 //! `status` and `--require-complete` both use this.
 
 use lcm_core::{AnalysisStatus, Availability, FileSnapshot, MetricValue, UnavailableReason};
@@ -75,6 +80,10 @@ impl Completeness {
                 UnavailableReason::MissingBuildProfile
                     | UnavailableReason::MissingApiList
                     | UnavailableReason::MissingEvidence
+                    | UnavailableReason::RecursiveCallPath
+                    | UnavailableReason::IndirectCallPath
+                    | UnavailableReason::ExternalCallPath
+                    | UnavailableReason::UnboundedDynamicStack
             )
         ) {
             return;
