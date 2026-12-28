@@ -7,6 +7,7 @@ mod config;
 mod csv;
 mod date;
 mod failure;
+mod findings;
 mod gate;
 mod gate_config;
 mod gate_sarif;
@@ -411,6 +412,10 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     .as_ref()
                     .map(|config| config.embedded.clone())
                     .unwrap_or_default();
+                input.rules = config
+                    .as_ref()
+                    .map(|config| config.rules.clone())
+                    .unwrap_or_default();
                 Some(input)
             };
             analyze_source_list(
@@ -473,6 +478,10 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             input.embedded = config
                 .as_ref()
                 .map(|config| config.embedded.clone())
+                .unwrap_or_default();
+            input.rules = config
+                .as_ref()
+                .map(|config| config.rules.clone())
                 .unwrap_or_default();
             // ADR-016: FILE arguments select the files; without them the
             // databases do. S/P are per file, so each file appears once.

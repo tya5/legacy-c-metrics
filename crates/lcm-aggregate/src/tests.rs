@@ -96,6 +96,8 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             records: vec![],
             includes: vec![],
             symbol_references: Vec::new(),
+            findings: Vec::new(),
+            findings_availability: Vec::new(),
         }],
     }
 }

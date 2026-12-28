@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 24
+      "const": 25
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -253,6 +253,20 @@
         "analysis_status": {
           "$ref": "#/$defs/AnalysisStatus"
         },
+        "findings": {
+          "description": "ADR-069: 規則の検出。構成ID・位置・規則の順。`findings_availability`が利用可能な\n構成のものだけを持つ。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingRecord"
+          }
+        },
+        "findings_availability": {
+          "description": "ADR-069: 構成ごとの、findingを調べたか。ファイル・構成の`FUNCTION_COUNT`のEの可用性と\n理由に従う。調べていない構成のfindingは0件ではない。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingsAvailability"
+          }
+        },
         "functions": {
           "type": "array",
           "items": {
@@ -319,7 +333,114 @@
         "macros",
         "records",
         "includes",
-        "symbol_references"
+        "symbol_references",
+        "findings",
+        "findings_availability"
+      ]
+    },
+    "FindingRecord": {
+      "description": "ADR-069: 規則の検出（finding）一つ。解析の診断（`diagnostics`）とは別。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "function_id": {
+          "description": "含む関数のID。関数の外ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "macro": {
+          "description": "マクロの展開から来たとき、最も外側のマクロの名前（ADR-065と同じ形）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "description": "解析したファイルのルート相対パス。",
+          "type": "string"
+        },
+        "position": {
+          "description": "位置（行、列）。マクロの展開から来たものはその展開の位置（関数のファイルの中）。",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "rule": {
+          "$ref": "#/$defs/RuleRef"
+        },
+        "severity": {
+          "$ref": "#/$defs/FindingSeverity"
+        },
+        "suppression": {
+          "description": "除外に当たればその除外。当たらなければnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Suppression"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "rule",
+        "severity",
+        "path",
+        "position",
+        "macro",
+        "function_id",
+        "message",
+        "suppression"
+      ]
+    },
+    "FindingSeverity": {
+      "description": "ADR-069: findingの重大度。",
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "note"
+      ]
+    },
+    "FindingsAvailability": {
+      "description": "ADR-069: 構成ごとの、ファイルのfindingを調べたか。",
+      "type": "object",
+      "properties": {
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        },
+        "build_profile_id": {
+          "type": "string"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "availability",
+        "unavailable_reason"
       ]
     },
     "FunctionOrigin": {
@@ -705,6 +826,35 @@
         "values"
       ]
     },
+    "RuleRef": {
+      "description": "ADR-069: 規則の出どころ・版・ID。",
+      "type": "object",
+      "properties": {
+        "edition": {
+          "description": "`lcm`は`1`、`clang`はClangの版。",
+          "type": "string"
+        },
+        "rule_id": {
+          "type": "string"
+        },
+        "standard": {
+          "$ref": "#/$defs/RuleStandard"
+        }
+      },
+      "required": [
+        "standard",
+        "edition",
+        "rule_id"
+      ]
+    },
+    "RuleStandard": {
+      "description": "ADR-069: 規則の出どころ。",
+      "type": "string",
+      "enum": [
+        "clang",
+        "lcm"
+      ]
+    },
     "Scope": {
       "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
       "type": "string",
@@ -776,6 +926,25 @@
         "misses",
         "reanalyzed",
         "reused"
+      ]
+    },
+    "Suppression": {
+      "description": "ADR-069: findingに当たった除外。",
+      "type": "object",
+      "properties": {
+        "exclusion": {
+          "description": "`lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "exclusion"
       ]
     },
     "SymbolKind": {

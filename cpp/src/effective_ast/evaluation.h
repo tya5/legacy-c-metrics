@@ -68,6 +68,9 @@ struct FunctionEvaluation {
   // `(*f)(x)`), in walk order, Clang's `__builtin_` functions left out; and
   // the calls whose callee is no function declaration (through a pointer).
   std::vector<const clang::FunctionDecl *> calls;
+  // ADR-069: where each of `calls` begins (macro ancestry kept), aligned with
+  // it.
+  std::vector<clang::SourceLocation> callLocations;
   int64_t indirectCalls = 0;
   // ADR-055: the other references to file-scope functions and variables
   // (local `static` excluded), in walk order, Clang's `__builtin_` functions

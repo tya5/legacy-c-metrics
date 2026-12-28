@@ -3,9 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
     AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,
-    DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin,
-    FunctionSnapshot, IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue,
-    ProfileSnapshot, RecordKind, RecordSnapshot, Scope, Snapshot, SourceRange, ToolInfo,
+    DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FindingRecord,
+    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot, IncludeRecord,
+    IncludeTargetKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, RuleRef, RuleStandard, Scope, Snapshot, SourceRange, Suppression, ToolInfo,
     UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
@@ -111,6 +112,8 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         records: vec![],
         includes: vec![],
         symbol_references: Vec::new(),
+        findings: Vec::new(),
+        findings_availability: Vec::new(),
     }
 }
 
@@ -326,7 +329,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -347,7 +350,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 15,
+            supported: 16,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -390,6 +393,7 @@ fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
             "DROP TABLE translation_unit_value; DROP TABLE function_translation_unit;
              ALTER TABLE metric_value DROP COLUMN record_definition_id;
              DROP TABLE record_definition;
+             DROP TABLE finding_availability; DROP TABLE finding;
              DROP TABLE symbol_reference; DROP TABLE function_call;
              ALTER TABLE function_record DROP COLUMN arm_names;
              PRAGMA user_version = 10;",
@@ -592,7 +596,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -678,6 +682,7 @@ fn a_version_9_file_keeps_its_repeated_ids() {
             "DROP INDEX function_record_identity;
              DROP TABLE translation_unit_value;
              DROP TABLE function_translation_unit;
+             DROP TABLE finding_availability; DROP TABLE finding;
              DROP TABLE symbol_reference;
              DROP TABLE function_call;
              DROP INDEX macro_definition_identity;
@@ -934,6 +939,86 @@ fn include_edges_read_back_by_profile_position_and_target() {
     assert_eq!(stored.read_file(1).unwrap().includes, []);
 }
 
+/// ADR-069 版16: 規則の検出と構成ごとの「調べたか」は、ファイルのあとから書け、読み戻しは
+/// 構成ID・位置・規則の順になる。除外の理由と番号、マクロ、含む関数も戻る。
+#[test]
+fn findings_read_back_by_profile_position_and_rule() {
+    let temp = TempDb::new();
+    let snapshot = snapshot();
+    let path = snapshot.files[0].path.clone();
+    let finding =
+        |profile: &str, position, standard, rule_id: &str, suppressed: bool| FindingRecord {
+            build_profile_id: profile.into(),
+            rule: RuleRef {
+                standard,
+                edition: "1".into(),
+                rule_id: rule_id.into(),
+            },
+            severity: FindingSeverity::Warning,
+            path: path.clone(),
+            position,
+            macro_name: suppressed.then(|| "READ".to_owned()),
+            function_id: suppressed.then(|| "f-id".to_owned()),
+            message: format!("{rule_id} here"),
+            suppression: suppressed.then(|| Suppression {
+                reason: "legacy".into(),
+                exclusion: 3,
+            }),
+        };
+    let mut writer = open_started(Some(&temp.0), &snapshot);
+    for (ordinal, file) in snapshot.files.iter().enumerate() {
+        writer.write_file(ordinal, file, &[]).unwrap();
+    }
+    let written = [
+        finding("release", [1, 1], RuleStandard::Lcm, "banned-api", false),
+        finding("debug", [4, 2], RuleStandard::Lcm, "banned-api", true),
+        finding("debug", [4, 2], RuleStandard::Clang, "-Wformat", false),
+        finding("debug", [2, 9], RuleStandard::Clang, "-Wnonnull", false),
+    ];
+    let availability = |profile: &str, availability, reason| FindingsAvailability {
+        build_profile_id: profile.into(),
+        availability,
+        unavailable_reason: reason,
+    };
+    writer
+        .write_findings(
+            0,
+            &written,
+            &[
+                availability("release", Availability::Available, None),
+                availability(
+                    "debug",
+                    Availability::NotAvailable,
+                    Some(UnavailableReason::FrontendError),
+                ),
+            ],
+        )
+        .unwrap();
+    let stored = writer.publish(snapshot.excluded_file_count).unwrap();
+    let read = stored.read_file(0).unwrap();
+    assert_eq!(
+        read.findings,
+        [
+            written[3].clone(),
+            written[2].clone(),
+            written[1].clone(),
+            written[0].clone(),
+        ]
+    );
+    assert_eq!(
+        read.findings_availability,
+        [
+            availability(
+                "debug",
+                Availability::NotAvailable,
+                Some(UnavailableReason::FrontendError)
+            ),
+            availability("release", Availability::Available, None),
+        ]
+    );
+    assert_eq!(stored.read_file(1).unwrap().findings, []);
+}
+
 /// ADR-046 版12: 呼び出しの辺は関数と一緒にも、あとから値とともにも書け、読み戻しは
 /// 関数ごとに構成ID・呼び出し先の種類・呼び出し先の順になる。
 #[test]
@@ -1086,7 +1171,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 15
+            supported: 16
         })
     ));
     let version: i64 = temp

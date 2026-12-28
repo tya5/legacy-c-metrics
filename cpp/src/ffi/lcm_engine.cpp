@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 42;
+constexpr int64_t kResultVersion = 43;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -208,6 +208,20 @@ void callsObject(OStream &j, const lcm::FunctionCalls &calls) {
     });
     j.attribute("external_linkage", calls.externalLinkage);
     j.attribute("indirect", calls.indirect);
+    // ADR-069.
+    j.attributeArray("sites", [&] {
+      for (const auto &site : calls.sites)
+        j.object([&] {
+          j.attributeBegin("macro");
+          if (site.macro)
+            j.value(*site.macro);
+          else
+            j.value(nullptr);
+          j.attributeEnd();
+          j.attribute("name", site.name);
+          positionAttribute(j, "position", site.position);
+        });
+    });
   });
 }
 
@@ -352,6 +366,36 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
         rangeAttribute(j, "source_range", function.range);
       });
   });
+  // ADR-069.
+  j.attributeBegin("findings");
+  if (const auto &findings = effects.findings)
+    j.array([&] {
+      for (const auto &finding : *findings)
+        j.object([&] {
+          j.attributeBegin("function");
+          if (const auto &record = finding.function)
+            j.object([&] {
+              j.attribute("effective_only", record->effectiveOnly);
+              j.attribute("file", static_cast<int64_t>(record->file));
+              j.attribute("index", static_cast<int64_t>(record->index));
+            });
+          else
+            j.value(nullptr);
+          j.attributeEnd();
+          j.attributeBegin("macro");
+          if (finding.macro)
+            j.value(*finding.macro);
+          else
+            j.value(nullptr);
+          j.attributeEnd();
+          j.attribute("message", finding.message);
+          j.attribute("option", finding.option);
+          positionAttribute(j, "position", finding.position);
+        });
+    });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
   j.attributeArray("functions", [&] {
     for (const auto &function : effects.source)
       j.object([&] {

@@ -26,6 +26,7 @@ use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
 use crate::config::Excluder;
 use crate::failure::Failure;
+use crate::findings::{FileFindings, FindingLedger};
 use crate::headers::{
     self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, RecordShape, Verdict,
 };
@@ -355,7 +356,10 @@ pub(crate) struct FileResult {
 /// A result on its way to storage.
 pub(crate) enum Arrived {
     /// The result of the file that is `ordinal`th in the input.
-    File { ordinal: usize, result: FileResult },
+    File {
+        ordinal: usize,
+        result: Box<FileResult>,
+    },
     /// The per-profile values of a stored file's macro definitions, its
     /// `M_UNUSED_COUNT`, its include values and edges, known once every unit
     /// has been analyzed (ADR-026, ADR-032, ADR-035).
@@ -370,6 +374,9 @@ pub(crate) enum Arrived {
     /// A stored file's `TYPE_CYCLE_COUNT` and its records' `TYPE_FAN_OUT`
     /// and `TYPE_FAN_IN`, known once every file is stored (ADR-062).
     Types(FileTypeValues),
+    /// A stored file's findings of the rules and whether it was checked, known
+    /// once every unit has been analyzed (ADR-069).
+    Findings(FileFindings),
 }
 
 /// The storage side of the pipeline: writes each result as it arrives, in any
@@ -401,7 +408,7 @@ impl<'a> Storing<'a> {
 
     pub(crate) fn store(&mut self, arrived: Arrived) -> Result<(), lcm_storage::Error> {
         let (ordinal, result) = match arrived {
-            Arrived::File { ordinal, result } => (ordinal, result),
+            Arrived::File { ordinal, result } => (ordinal, *result),
             Arrived::Macros(file) => {
                 self.writer.write_file_values(file.ordinal, &file.file)?;
                 self.writer.write_includes(file.ordinal, &file.includes)?;
@@ -440,6 +447,11 @@ impl<'a> Storing<'a> {
                 )?;
                 self.completeness
                     .observe_values(file.ordinal, &file.path, &file.values);
+                return Ok(());
+            }
+            Arrived::Findings(file) => {
+                self.writer
+                    .write_findings(file.ordinal, &file.findings, &file.availability)?;
                 return Ok(());
             }
             Arrived::Types(file) => {
@@ -548,7 +560,7 @@ impl<F: Fn(&Path, String) -> Result<FileResult, AnalyzeError> + Sync> Analysis f
             |_, (ordinal, result)| {
                 if store(Arrived::File {
                     ordinal,
-                    result: result?,
+                    result: Box::new(result?),
                 }) {
                     Ok(())
                 } else {
@@ -787,6 +799,8 @@ pub(crate) struct Analyzer<'a> {
     call_graph: CallLedger,
     /// ADR-055: the references the units observed in the analyzed files.
     symbol_deps: SymbolLedger,
+    /// ADR-069: the findings the units observed in the analyzed files.
+    findings: FindingLedger,
     /// ADR-062: the record targets the units observed in the analyzed files.
     type_graph: TypeLedger,
     /// The results of the units of the file whose jobs are being merged.
@@ -845,6 +859,14 @@ impl<'a> Analyzer<'a> {
                     .iter()
                     .map(|profile| profile.id.clone())
                     .collect(),
+            ),
+            findings: FindingLedger::new(
+                input
+                    .profiles
+                    .iter()
+                    .map(|profile| profile.id.clone())
+                    .collect(),
+                input.rules.clone(),
             ),
             type_graph: TypeLedger::new(
                 input
@@ -1029,6 +1051,7 @@ impl<'a> Analyzer<'a> {
             .observe_includes(profile, &files, &nodes, &includes, withheld)?;
         self.call_graph.observe_unit(profile, &files, result)?;
         self.symbol_deps.observe_unit(profile, &files, result)?;
+        self.findings.observe_unit(profile, &files, result)?;
         self.type_graph
             .observe_unit(profile, &files, &nodes, result)
     }
@@ -1104,6 +1127,8 @@ impl<'a> Analyzer<'a> {
         self.symbol_deps
             .stored(ordinal, number, &file.path, &file.values);
         self.type_graph.stored(ordinal, number, &file)?;
+        self.findings
+            .stored(ordinal, number, &file, &keys, &clang_version);
         self.call_graph
             .stored(ordinal, number, &file.path, &file.functions, keys);
         self.ledger.stored(
@@ -1169,7 +1194,10 @@ impl Analysis for Analyzer<'_> {
                 let ordinal = job.ordinal;
                 files = ordinal + 1;
                 if let Some(result) = self.merge(job, done?)?
-                    && !store(Arrived::File { ordinal, result })
+                    && !store(Arrived::File {
+                        ordinal,
+                        result: Box::new(result),
+                    })
                 {
                     return Err(Halt::Stopped);
                 }
@@ -1226,7 +1254,10 @@ impl<'a> Analyzer<'a> {
                 let runs = self.runs(units, read);
                 let ordinal = waiting.ordinal;
                 let result = self.project(ordinal, waiting.relative, source, runs)?;
-                if store(Arrived::File { ordinal, result }) {
+                if store(Arrived::File {
+                    ordinal,
+                    result: Box::new(result),
+                }) {
                     Ok(())
                 } else {
                     Err(Halt::Stopped)
@@ -1266,7 +1297,10 @@ impl<'a> Analyzer<'a> {
                 let units = (0..profiles).map(|_| None).collect();
                 let runs = self.runs(units, Some(header));
                 let result = self.project(ordinal, relative, source, runs)?;
-                if store(Arrived::File { ordinal, result }) {
+                if store(Arrived::File {
+                    ordinal,
+                    result: Box::new(result),
+                }) {
                     Ok(())
                 } else {
                     Err(Halt::Stopped)
@@ -1299,6 +1333,11 @@ impl<'a> Analyzer<'a> {
         }
         for values in self.symbol_deps.into_values(&paths)? {
             if !store(Arrived::Symbols(values)) {
+                return Ok(added_excluded);
+            }
+        }
+        for values in self.findings.into_values()? {
+            if !store(Arrived::Findings(values)) {
                 return Ok(added_excluded);
             }
         }
@@ -1907,6 +1946,8 @@ fn project_source_with(
         // The edges are known once every unit has been analyzed (ADR-035).
         includes: Vec::new(),
         symbol_references: Vec::new(),
+        findings: Vec::new(),
+        findings_availability: Vec::new(),
     };
     Ok((snapshot, diagnostics, keys))
 }

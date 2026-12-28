@@ -123,7 +123,7 @@ fn the_configuration_alone_defines_two_profiles() {
         json!({"path": "lcm.toml", "sha256": format!("sha256:{:x}", Sha256::digest(&bytes))})
     );
     assert_eq!(json["result"]["excluded_file_count"], 0);
-    assert_eq!(json["result"]["snapshot_schema_version"], 24);
+    assert_eq!(json["result"]["snapshot_schema_version"], 25);
 }
 
 /// 契約: ADR-023。CLIで同じ項目を指定したらCLIが優先し、項目ごとに丸ごと置き換える
@@ -218,7 +218,7 @@ fn exclude_applies_to_every_input_mode_and_is_counted() {
 /// details: path、key）で拒否する。構文エラーと、`--config`が読めないときはkeyがnull。
 #[test]
 fn unknown_keys_and_wrong_types_are_invalid_config() {
-    let cases: [(&str, Option<&str>); 16] = [
+    let cases: [(&str, Option<&str>); 30] = [
         ("[bogus]\nx = 1\n", Some("bogus")),
         ("[analysis]\nfoo = 1\n", Some("analysis.foo")),
         (
@@ -268,6 +268,53 @@ fn unknown_keys_and_wrong_types_are_invalid_config() {
             Some("embedded.blocking_apis[0]"),
         ),
         ("embedded = 1\n", Some("embedded")),
+        ("[rules]\nfoo = 1\n", Some("rules.foo")),
+        ("rules = 1\n", Some("rules")),
+        (
+            "[rules]\nbanned_apis = [\"gets\", \"str-cpy\"]\n",
+            Some("rules.banned_apis[1]"),
+        ),
+        (
+            "[rules]\nbanned_apis = \"gets\"\n",
+            Some("rules.banned_apis"),
+        ),
+        ("[rules]\nexclusions = 1\n", Some("rules.exclusions")),
+        (
+            "[[rules.exclusions]]\nrule = \"lcm:banned-api\"\npaths = [\"a.c\"]\n",
+            Some("rules.exclusions[0].reason"),
+        ),
+        (
+            "[[rules.exclusions]]\nrule = \"lcm:banned-api\"\npaths = [\"a.c\"]\nreason = \" \"\n",
+            Some("rules.exclusions[0].reason"),
+        ),
+        (
+            "[[rules.exclusions]]\nrule = \"lcm:banned-api\"\nreason = \"r\"\n",
+            Some("rules.exclusions[0].paths"),
+        ),
+        (
+            "[[rules.exclusions]]\nreason = \"r\"\npaths = [\"a.c\"]\n",
+            Some("rules.exclusions[0].rule"),
+        ),
+        (
+            "[[rules.exclusions]]\nrule = \"banned-api\"\nreason = \"r\"\npaths = [\"a.c\"]\n",
+            Some("rules.exclusions[0].rule"),
+        ),
+        (
+            "[[rules.exclusions]]\nrule = \"misra:1.1\"\nreason = \"r\"\npaths = [\"a.c\"]\n",
+            Some("rules.exclusions[0].rule"),
+        ),
+        (
+            "[[rules.exclusions]]\nrule = \"clang:-Wunused\"\nreason = \"r\"\npaths = [\"a.c\"]\n",
+            Some("rules.exclusions[0].rule"),
+        ),
+        (
+            "[[rules.exclusions]]\nrule = \"lcm:banned-api\"\nreason = \"r\"\npaths = [\"a.c\"]\nuntil = \"x\"\n",
+            Some("rules.exclusions[0].until"),
+        ),
+        (
+            "[[rules.exclusions]]\nrule = \"lcm:banned-api\"\nreason = \"r\"\npaths = [\"../a.c\"]\n",
+            Some("rules.exclusions[0].paths[0]"),
+        ),
     ];
     for (config, key) in cases {
         let tree = project(config);

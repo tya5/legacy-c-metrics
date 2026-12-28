@@ -78,6 +78,9 @@ pub struct ProfileResult {
     /// ADR-064: the integer declarations written in the file; `None` when an
     /// error withheld E.
     pub type_declarations: Option<TypeDeclarations>,
+    /// ADR-069: the Clang warnings of the rules' set reported in the file,
+    /// sorted and distinct; `None` when an error withheld E.
+    pub findings: Option<Vec<RuleFinding>>,
     /// ADR-056: what the result depends on besides the compile command.
     pub read_record: ReadRecord,
 }
@@ -195,6 +198,27 @@ pub struct HeaderEffects {
     /// ADR-064: the integer declarations written in the file; `None` when an
     /// error withheld E.
     pub type_declarations: Option<TypeDeclarations>,
+    /// ADR-069: the Clang warnings of the rules' set reported in the file,
+    /// sorted and distinct; `None` when an error withheld E.
+    pub findings: Option<Vec<RuleFinding>>,
+}
+
+/// ADR-069: one Clang warning of the rules' set, in the analysed file that
+/// holds its expansion location.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RuleFinding {
+    /// The function of this file whose definition contains it; `None` outside
+    /// a function.
+    pub function: Option<CalleeRecord>,
+    /// The outermost macro written in the file that produced it.
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
+    pub message: String,
+    /// The warning option, as `-Wformat-security`.
+    pub option: String,
+    /// `[line, column]` of the expansion location.
+    pub position: [u32; 2],
 }
 
 /// ADR-059: the E shape of a struct/union definition: where its keyword is
@@ -435,6 +459,22 @@ pub struct FunctionCalls {
     pub direct: Vec<DirectCalls>,
     /// Calls through a function pointer.
     pub indirect: i64,
+    /// ADR-069: where the direct calls are written, in the function's file;
+    /// sorted and distinct.
+    pub sites: Vec<CallSite>,
+}
+
+/// ADR-069: the place of a direct call.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CallSite {
+    /// The outermost macro written in the file that produced the call.
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
+    /// The callee's Clang name.
+    pub name: String,
+    /// `[line, column]` of the beginning of the call's expansion.
+    pub position: [u32; 2],
 }
 
 /// ADR-046: the calls of one function to one callee.

@@ -157,10 +157,13 @@ createCompileInvocation(const ProfileInput &input,
                                           argv.front()) ||
       !rejections.empty())
     return rejected("Clang rejects the frontend command");
-  // Analysis writes no build outputs, and warnings never affect E (ADR-016).
+  // Analysis writes no build outputs, and warnings never affect E (ADR-016):
+  // the command's -W/-w/-Werror are dropped and the warnings are mapped to
+  // ignored one by one (`mapWarnings`), not all at once by this flag, which
+  // would also stop the flow-sensitive checks that ADR-069 records.
   invocation->getDependencyOutputOpts() = DependencyOutputOptions();
   auto &diagnosticOptions = invocation->getDiagnosticOpts();
-  diagnosticOptions.IgnoreWarnings = true;
+  diagnosticOptions.IgnoreWarnings = false;
   diagnosticOptions.Warnings.clear();
   diagnosticOptions.Remarks.clear();
   invocation->getFileSystemOpts().WorkingDir = input.directory;

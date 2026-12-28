@@ -9,16 +9,16 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::{
     CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
-    FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, MacroSnapshot, MetricValue,
-    ProfileSnapshot, RecordSnapshot, Snapshot, SourceRange, SymbolReferenceRecord, ToolInfo,
-    TranslationUnitValues,
+    FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
+    MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange,
+    Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 15;
+const SCHEMA_VERSION: u32 = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -263,7 +263,13 @@ impl SnapshotWriter {
             )?;
         }
         insert_includes(connection, file_id, &file.includes)?;
-        insert_symbol_references(connection, file_id, &file.symbol_references)
+        insert_symbol_references(connection, file_id, &file.symbol_references)?;
+        insert_findings(
+            connection,
+            file_id,
+            &file.findings,
+            &file.findings_availability,
+        )
     }
 
     /// 入力順で`ordinal`番目のファイルの`definition`番目のマクロ定義に、値を足す。構成ごとの
@@ -381,6 +387,21 @@ impl SnapshotWriter {
             .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
         insert_values(connection, self.snapshot_id, file_id, Owner::File, values)?;
         insert_symbol_references(connection, file_id, references)
+    }
+
+    /// 入力順で`ordinal`番目のファイルに、規則の検出と構成ごとの調べたかを足す。ヘッダーの
+    /// 検出は全翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-069）。
+    pub fn write_findings(
+        &mut self,
+        ordinal: usize,
+        findings: &[FindingRecord],
+        availability: &[FindingsAvailability],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let file_id: i64 = connection
+            .prepare_cached("SELECT id FROM source_file WHERE snapshot_id = ?1 AND ordinal = ?2")?
+            .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
+        insert_findings(connection, file_id, findings, availability)
     }
 
     /// 入力順で`ordinal`番目のファイルに、ファイルの値を足す。マクロ定義の参照に依存する
@@ -539,6 +560,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 15 {
         migrate_to_15(connection)?;
+    }
+    if found < 16 {
+        migrate_to_16(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -948,6 +972,41 @@ fn migrate_to_15(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-069 版16: 規則の検出（finding）と、構成ごとに調べたか。版15までのスナップショットには
+/// 検出の記録がなく、そのまま（調べたとは読まない）。
+fn migrate_to_16(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE finding (
+            id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            build_profile_id TEXT NOT NULL,
+            standard TEXT NOT NULL,
+            edition TEXT NOT NULL,
+            rule_id TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            column INTEGER NOT NULL,
+            macro TEXT,
+            function_id TEXT,
+            message TEXT NOT NULL,
+            suppression_reason TEXT,
+            suppression_exclusion INTEGER
+        );
+        CREATE TABLE finding_availability (
+            id INTEGER PRIMARY KEY,
+            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+            build_profile_id TEXT NOT NULL,
+            availability TEXT NOT NULL,
+            unavailable_reason TEXT,
+            UNIQUE (source_file_id, build_profile_id)
+        );
+        PRAGMA user_version = 16;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -1004,6 +1063,52 @@ fn insert_symbol_references(
                 tag(&reference.usage),
                 tag(&reference.target_kind),
                 reference.target,
+            ])?;
+    }
+    Ok(())
+}
+
+fn insert_findings(
+    connection: &Connection,
+    file_id: i64,
+    findings: &[FindingRecord],
+    availability: &[FindingsAvailability],
+) -> Result<(), Error> {
+    for finding in findings {
+        connection
+            .prepare_cached(
+                "INSERT INTO finding (source_file_id, build_profile_id, standard, edition, \
+                 rule_id, severity, line, column, macro, function_id, message, \
+                 suppression_reason, suppression_exclusion) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            )?
+            .execute(params![
+                file_id,
+                finding.build_profile_id,
+                tag(&finding.rule.standard),
+                finding.rule.edition,
+                finding.rule.rule_id,
+                tag(&finding.severity),
+                finding.position[0],
+                finding.position[1],
+                finding.macro_name,
+                finding.function_id,
+                finding.message,
+                finding.suppression.as_ref().map(|s| &s.reason),
+                finding.suppression.as_ref().map(|s| s.exclusion),
+            ])?;
+    }
+    for entry in availability {
+        connection
+            .prepare_cached(
+                "INSERT INTO finding_availability (source_file_id, build_profile_id, \
+                 availability, unavailable_reason) VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![
+                file_id,
+                entry.build_profile_id,
+                tag(&entry.availability),
+                entry.unavailable_reason.as_ref().map(tag),
             ])?;
     }
     Ok(())
@@ -1594,6 +1699,57 @@ impl StoredSnapshot {
                 target: row.get(5)?,
             });
         }
+        let mut findings = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT build_profile_id, standard, edition, rule_id, severity, line, column, macro, \
+             function_id, message, suppression_reason, suppression_exclusion FROM finding \
+             WHERE source_file_id = ?1 \
+             ORDER BY build_profile_id, line, column, standard, rule_id, message, macro, function_id",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let reason: Option<String> = row.get(10)?;
+            let exclusion: Option<u32> = row.get(11)?;
+            let suppression = match (reason, exclusion) {
+                (Some(reason), Some(exclusion)) => Some(Suppression { reason, exclusion }),
+                (None, None) => None,
+                _ => {
+                    return Err(Error::Corrupt(format!(
+                        "a finding of {path} has half a suppression"
+                    )));
+                }
+            };
+            let build_profile_id: String = row.get(0)?;
+            findings.push(FindingRecord {
+                path: path.clone(),
+                build_profile_id,
+                rule: RuleRef {
+                    standard: parse(&row.get::<_, String>(1)?)?,
+                    edition: row.get(2)?,
+                    rule_id: row.get(3)?,
+                },
+                severity: parse(&row.get::<_, String>(4)?)?,
+                position: [row.get(5)?, row.get(6)?],
+                macro_name: row.get(7)?,
+                function_id: row.get(8)?,
+                message: row.get(9)?,
+                suppression,
+            });
+        }
+        let mut findings_availability = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT build_profile_id, availability, unavailable_reason FROM finding_availability \
+             WHERE source_file_id = ?1 ORDER BY build_profile_id",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let reason: Option<String> = row.get(2)?;
+            findings_availability.push(FindingsAvailability {
+                build_profile_id: row.get(0)?,
+                availability: parse(&row.get::<_, String>(1)?)?,
+                unavailable_reason: reason.as_deref().map(parse).transpose()?,
+            });
+        }
         Ok(FileSnapshot {
             path,
             input_hash,
@@ -1605,6 +1761,8 @@ impl StoredSnapshot {
             records,
             includes,
             symbol_references,
+            findings,
+            findings_availability,
         })
     }
 }

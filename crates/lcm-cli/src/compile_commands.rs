@@ -28,6 +28,8 @@ pub(crate) struct Input {
     pub(crate) exclude: Vec<crate::config::Glob>,
     /// The configuration's `[embedded]` lists (ADR-067).
     pub(crate) embedded: crate::config::Embedded,
+    /// The configuration's `[rules]` (ADR-069).
+    pub(crate) rules: crate::config::Rules,
 }
 
 /// One build profile: a database's entries by file.
@@ -138,6 +140,7 @@ impl Input {
             profile_stats: false,
             exclude: Vec::new(),
             embedded: crate::config::Embedded::default(),
+            rules: crate::config::Rules::default(),
         })
     }
 }

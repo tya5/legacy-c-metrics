@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 24;
+    pub const SCHEMA_VERSION: u32 = 25;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -82,6 +82,78 @@ pub struct FileSnapshot {
     /// ADR-055: 構成ごとの、ファイルに書かれたコードの`address`・`data`の参照。構成ID・
     /// 名前・種類・使い方・参照先の順。`call`はADR-046の辺から得られるので持たない。
     pub symbol_references: Vec<SymbolReferenceRecord>,
+    /// ADR-069: 規則の検出。構成ID・位置・規則の順。`findings_availability`が利用可能な
+    /// 構成のものだけを持つ。
+    pub findings: Vec<FindingRecord>,
+    /// ADR-069: 構成ごとの、findingを調べたか。ファイル・構成の`FUNCTION_COUNT`のEの可用性と
+    /// 理由に従う。調べていない構成のfindingは0件ではない。
+    pub findings_availability: Vec<FindingsAvailability>,
+}
+
+/// ADR-069: 規則の検出（finding）一つ。解析の診断（`diagnostics`）とは別。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FindingRecord {
+    pub build_profile_id: String,
+    pub rule: RuleRef,
+    pub severity: FindingSeverity,
+    /// 解析したファイルのルート相対パス。
+    pub path: String,
+    /// 位置（行、列）。マクロの展開から来たものはその展開の位置（関数のファイルの中）。
+    pub position: [u32; 2],
+    /// マクロの展開から来たとき、最も外側のマクロの名前（ADR-065と同じ形）。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
+    /// 含む関数のID。関数の外ならnull。
+    pub function_id: Option<String>,
+    pub message: String,
+    /// 除外に当たればその除外。当たらなければnull。
+    pub suppression: Option<Suppression>,
+}
+
+/// ADR-069: 規則の出どころ・版・ID。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct RuleRef {
+    pub standard: RuleStandard,
+    /// `lcm`は`1`、`clang`はClangの版。
+    pub edition: String,
+    pub rule_id: String,
+}
+
+/// ADR-069: 規則の出どころ。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleStandard {
+    Clang,
+    Lcm,
+}
+
+/// ADR-069: findingの重大度。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingSeverity {
+    Error,
+    Warning,
+    Note,
+}
+
+/// ADR-069: findingに当たった除外。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Suppression {
+    pub reason: String,
+    /// `lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。
+    pub exclusion: u32,
+}
+
+/// ADR-069: 構成ごとの、ファイルのfindingを調べたか。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FindingsAvailability {
+    pub build_profile_id: String,
+    pub availability: Availability,
+    pub unavailable_reason: Option<UnavailableReason>,
 }
 
 /// ADR-055: ファイルのシンボル参照一つ（構成、名前、種類、使い方、参照先ごとに1つ）。

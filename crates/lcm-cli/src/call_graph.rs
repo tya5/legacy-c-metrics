@@ -126,10 +126,10 @@ pub(crate) struct FunctionCallValues {
 }
 
 /// One function of a unit's result: its key, its Clang name and its calls.
-type UnitFunction<'a> = (FunctionKey, &'a str, &'a FunctionCalls);
+pub(crate) type UnitFunction<'a> = (FunctionKey, &'a str, &'a FunctionCalls);
 
 /// The functions of a unit's result that an E function corresponds to.
-fn unit_functions<'a>(
+pub(crate) fn unit_functions<'a>(
     functions: &'a [SourceEffect],
     effective_only: &'a [lcm_cpp_bridge::EffectiveOnlyFunction],
     main: bool,
@@ -157,7 +157,7 @@ fn unit_functions<'a>(
     source.chain(only)
 }
 
-fn only_key(
+pub(crate) fn only_key(
     function: &lcm_cpp_bridge::EffectiveOnlyFunction,
     index: usize,
     main: bool,

@@ -68,6 +68,8 @@ fn database(dir: &Dir, name: Option<&str>) -> PathBuf {
         records: Vec::new(),
         includes: Vec::new(),
         symbol_references: Vec::new(),
+        findings: Vec::new(),
+        findings_availability: Vec::new(),
     };
     let path = dir.0.join("lcm.sqlite");
     let mut writer = SnapshotWriter::open(Some(&path)).unwrap();

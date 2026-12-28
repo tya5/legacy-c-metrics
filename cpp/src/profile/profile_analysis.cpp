@@ -524,30 +524,69 @@ guardDefinitions(const Preprocessor &pp,
 // and is not counted. Per file inclusion, the names written in it.
 using UndefinedNames = std::map<FileID, std::set<std::string>>;
 
-// The invocation drops the command's warning options and ignores warnings
-// (ADR-016), so the warning is ignored wherever it is reported. Mapping it to
-// a remark where it is ignored brings it to FrontendDiagnostics: -w and
-// -Werror leave remarks alone, so no diagnostic of the analysis changes
-// (ADR-027 supplement).
-void revealUndefined(DiagnosticsEngine &diags, SourceLocation loc) {
-  if (diags.isIgnored(diag::warn_pp_undef_identifier, loc))
-    diags.setSeverity(diag::warn_pp_undef_identifier, diag::Severity::Remark,
-                      loc);
+// ADR-069: the Clang warnings recorded as findings, by option name: for the
+// uninitialized, the format string and the NULL and bounds rules.
+constexpr llvm::StringLiteral findingOptions[] = {
+    "uninitialized",
+    "sometimes-uninitialized",
+    "conditional-uninitialized",
+    "format",
+    "format-security",
+    "format-extra-args",
+    "format-insufficient-args",
+    "nonnull",
+    "null-dereference",
+    "array-bounds",
+    "array-bounds-pointer-arithmetic",
+};
+
+// Maps each of those warning groups to a remark, wherever it is mapped: the
+// command's -W, -w and -Werror never reach the invocation (ADR-016) and a
+// remark is left alone by them, so the same warnings are found whatever the
+// command says. A group that holds other warnings (-Wformat) maps them too;
+// the consumer keeps only the options above. The analysis never fails on
+// them: a remark is no error, whatever a pragma says.
+void revealFindings(DiagnosticsEngine &diags, SourceLocation loc) {
+  for (const auto &option : findingOptions)
+    diags.setSeverityForGroup(diag::Flavor::WarningOrError, option,
+                              diag::Severity::Remark, loc);
 }
 
-// A `#pragma clang|GCC diagnostic` in the source may map the warning again;
-// it is revealed again from there.
+// ADR-016: the invocation drops the command's warning options, and no warning
+// affects the analysis. Clang runs the flow-sensitive checks (ADR-069) only
+// when warnings are not all ignored, so they are not ignored by the flag (-w)
+// but by their mapping: every warning and extension that is not an error by
+// default is mapped to ignored, the way -w treats them, wherever it is
+// mapped again (a `#pragma diagnostic error` does not make one an error).
+// The warning ADR-027 reads (warn_pp_undef_identifier) and those of ADR-069
+// are then mapped to remarks, which -w and -Werror leave alone, so they reach
+// FrontendDiagnostics (ADR-027 supplement).
+void mapWarnings(DiagnosticsEngine &diags, SourceLocation loc) {
+  std::vector<diag::kind> all;
+  diags.getDiagnosticIDs()->getAllDiagnostics(diag::Flavor::WarningOrError,
+                                              all);
+  for (const auto id : all)
+    if (DiagnosticIDs::isBuiltinWarningOrExtension(id) &&
+        !DiagnosticIDs::isDefaultMappingAsError(id))
+      diags.setSeverity(id, diag::Severity::Ignored, loc);
+  diags.setSeverity(diag::warn_pp_undef_identifier, diag::Severity::Remark,
+                    loc);
+  revealFindings(diags, loc);
+}
+
+// A `#pragma clang|GCC diagnostic` in the source may map the warnings again;
+// they are mapped again from there.
 class UndefinedPragmas final : public PPCallbacks {
 public:
   explicit UndefinedPragmas(DiagnosticsEngine &diags) : diags(diags) {}
 
   void PragmaDiagnostic(SourceLocation loc, StringRef, diag::Severity,
                         StringRef) override {
-    revealUndefined(diags, loc);
+    mapWarnings(diags, loc);
   }
 
   void PragmaDiagnosticPop(SourceLocation loc, StringRef) override {
-    revealUndefined(diags, loc);
+    mapWarnings(diags, loc);
   }
 
 private:
@@ -568,13 +607,22 @@ void locate(const SourceManager &sm, SourceLocation loc,
                               sm.getColumnNumber(id, offset));
 }
 
+// ADR-069: one reported warning of the rules' set, before it is placed.
+struct RawFinding {
+  std::string option;
+  std::string message;
+  SourceLocation at;
+};
+
 // Every error withholds E for the whole TU (ADR-016); warnings are ignored by
-// the invocation. The -Wundef remarks give the undefined names (ADR-027).
+// the invocation. The -Wundef remarks give the undefined names (ADR-027); the
+// remarks of the rules' warnings are the findings (ADR-069).
 class FrontendDiagnostics final : public DiagnosticConsumer {
 public:
   FrontendDiagnostics(std::vector<ProfileDiagnostic> &out,
-                      UndefinedNames &undefined)
-      : out(out), undefined(undefined) {}
+                      UndefinedNames &undefined,
+                      std::vector<RawFinding> &findings)
+      : out(out), undefined(undefined), findings(findings) {}
 
   ProfileDiagnosticCode errorCode = ProfileDiagnosticCode::FrontendError;
   bool missingHeader = false;
@@ -587,6 +635,16 @@ public:
       if (const auto loc = info.getLocation(); loc.isFileID())
         undefined[info.getSourceManager().getFileID(loc)].insert(
             info.getArgIdentifier(0)->getName().str());
+    if (level == DiagnosticsEngine::Remark) {
+      const auto option = DiagnosticIDs::getWarningOptionForDiag(id);
+      if (llvm::is_contained(findingOptions, option)) {
+        llvm::SmallString<128> text;
+        info.FormatDiagnostic(text);
+        findings.push_back({("-W" + option).str(), text.str().str(),
+                            info.getLocation()});
+      }
+      return;
+    }
     if (level < DiagnosticsEngine::Error)
       return;
     const bool missing =
@@ -607,6 +665,7 @@ public:
 private:
   std::vector<ProfileDiagnostic> &out;
   UndefinedNames &undefined;
+  std::vector<RawFinding> &findings;
 };
 
 std::string sha256Hex(llvm::StringRef data) {
@@ -1143,17 +1202,45 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
   return result;
 }
 
+// ADR-069: the outermost macro written in the file (one of its inclusions)
+// whose expansion produced `loc`; none for a location written in the file.
+std::optional<std::string> outermostMacro(const SourceManager &sm,
+                                          const LangOptions &lang,
+                                          llvm::ArrayRef<FileID> inclusions,
+                                          SourceLocation loc) {
+  if (!loc.isMacroID())
+    return std::nullopt;
+  const auto begin = sm.getExpansionRange(loc).getBegin();
+  if (!llvm::is_contained(inclusions, sm.getFileID(begin)))
+    return std::nullopt;
+  const auto name = Lexer::getSourceText(
+      CharSourceRange::getTokenRange(begin, begin), sm, lang);
+  if (name.empty())
+    return std::nullopt;
+  return name.str();
+}
+
 // ADR-046: what the definition `fn` calls, each callee once. `evidenceOf`
-// finds a definition's AST evidence; `placed` its record.
+// finds a definition's AST evidence; `placed` its record. ADR-069: the
+// calls' places, in the file whose bytes and inclusions are given.
 FunctionCalls
 callsOf(const FunctionEvidence &fn,
         const llvm::DenseMap<const FunctionDecl *, std::size_t> &evidenceOf,
-        const std::vector<std::optional<CalleeRecord>> &placed) {
+        const std::vector<std::optional<CalleeRecord>> &placed,
+        const SourceManager &sm, const LangOptions &lang,
+        llvm::StringRef bytes, llvm::ArrayRef<FileID> inclusions) {
   // (record, name, external linkage) -> count; a record sorts first.
   std::map<std::tuple<bool, unsigned, bool, unsigned, std::string, bool>,
            int64_t>
       counts;
-  for (const auto *callee : fn.calls) {
+  std::vector<CallSite> sites;
+  for (std::size_t call = 0; call < fn.calls.size(); ++call) {
+    const auto *callee = fn.calls[call];
+    const auto offset = fileOffset(sm, inclusions, fn.callLocations[call]);
+    if (!offset)
+      throw std::logic_error("a call without a position in its file");
+    sites.push_back({callee->getNameAsString(), position(bytes, *offset),
+                     outermostMacro(sm, lang, inclusions, fn.callLocations[call])});
     const bool external = callee->isExternallyVisible();
     std::optional<CalleeRecord> record;
     if (const auto *definition = callee->getDefinition())
@@ -1165,8 +1252,12 @@ callsOf(const FunctionEvidence &fn,
                                  record->index, name, external)
                     : std::tuple(true, 0u, false, 0u, name, external)];
   }
-  FunctionCalls result{
-      fn.definition->isExternallyVisible(), {}, fn.indirectCalls};
+  FunctionCalls result{fn.definition->isExternallyVisible(),
+                       {},
+                       fn.indirectCalls,
+                       {}};
+  std::sort(sites.begin(), sites.end());
+  result.sites = std::move(sites);
   for (const auto &[key, count] : counts) {
     const auto &[byName, file, effectiveOnly, index, name, external] = key;
     std::optional<CalleeRecord> record;
@@ -1257,7 +1348,8 @@ ProfileAnalysis analyzeTranslationUnit(
   }
 
   UndefinedNames undefined;
-  FrontendDiagnostics consumer(result.diagnostics, undefined);
+  std::vector<RawFinding> rawFindings;
+  FrontendDiagnostics consumer(result.diagnostics, undefined, rawFindings);
   CompilerInstance compiler;
   compiler.setInvocation(std::move(invocation));
   compiler.createDiagnostics(&consumer, /*ShouldOwnClient=*/false);
@@ -1301,7 +1393,7 @@ ProfileAnalysis analyzeTranslationUnit(
       std::make_unique<DefinitionCallbacks>(pp, definitionEvents));
   pp.setTokenWatcher(
       [&tree](const Token &token) { tree.token(token.getLocation()); });
-  revealUndefined(compiler.getDiagnostics(), SourceLocation());
+  mapWarnings(compiler.getDiagnostics(), SourceLocation());
   pp.addPPCallbacks(
       std::make_unique<UndefinedPragmas>(compiler.getDiagnostics()));
   compiler.createASTContext();
@@ -1405,12 +1497,49 @@ ProfileAnalysis analyzeTranslationUnit(
     auto &effects = record->file == 0
                         ? static_cast<FileEffects &>(result)
                         : result.headers[record->file - 1].effects;
-    auto calls = callsOf(evidence.functions[i], evidenceOf, placed);
+    auto calls =
+        callsOf(evidence.functions[i], evidenceOf, placed, sm,
+                ctx.getLangOpts(), indexes[record->file]->bytes(),
+                *analyzed[record->file]);
     if (record->effectiveOnly)
       effects.effectiveOnly[record->index].calls = std::move(calls);
     else
       effects.source[record->index].calls = std::move(calls);
   }
+  // ADR-069: the reported warnings of the rules' set, in the analyzed file
+  // of their expansion location (one elsewhere is not a finding of ours), with
+  // the placed definition that contains them.
+  std::vector<std::set<RuleFinding>> found(analyzed.size());
+  for (const auto &raw : rawFindings) {
+    const auto at = sm.getExpansionLoc(raw.at);
+    if (at.isInvalid())
+      continue;
+    const auto id = sm.getFileID(at);
+    const auto file = analyzedIds.find(id);
+    if (file == analyzedIds.end())
+      continue;
+    const auto offset = sm.getFileOffset(at);
+    std::optional<CalleeRecord> within;
+    for (std::size_t i = 0; i < evidence.functions.size() && !within; ++i) {
+      if (!placed[i] || placed[i]->file != file->second)
+        continue;
+      const auto &definition = *evidence.functions[i].definition;
+      const auto begin = sm.getExpansionLoc(definition.getBeginLoc());
+      const auto end = sm.getExpansionRange(definition.getEndLoc()).getEnd();
+      if (sm.getFileID(begin) == id && sm.getFileID(end) == id &&
+          sm.getFileOffset(begin) <= offset && offset <= sm.getFileOffset(end))
+        within = placed[i];
+    }
+    found[file->second].insert(
+        {raw.option, raw.message,
+         position(indexes[file->second]->bytes(), offset),
+         outermostMacro(sm, ctx.getLangOpts(), *analyzed[file->second], raw.at),
+         within});
+  }
+  result.findings.emplace(found[0].begin(), found[0].end());
+  for (std::size_t file = 1; file < found.size(); ++file)
+    result.headers[file - 1].effects.findings.emplace(found[file].begin(),
+                                                      found[file].end());
   // ADR-055: each analyzed file's references, from its placed definitions'
   // bodies and the initializers written in it.
   std::vector<std::set<FileReference>> references(analyzed.size());

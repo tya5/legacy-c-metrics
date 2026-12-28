@@ -83,6 +83,8 @@ struct FunctionEvidence {
   int64_t bitwise;
   // ADR-046 (see FunctionEvaluation).
   std::vector<const clang::FunctionDecl *> calls;
+  // ADR-069: where each of `calls` begins, aligned with it.
+  std::vector<clang::SourceLocation> callLocations;
   int64_t indirectCalls;
   std::map<MacroKey, MacroPoints> macros;
   // ADR-055 (see FunctionEvaluation).

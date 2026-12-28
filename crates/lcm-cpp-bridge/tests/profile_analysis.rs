@@ -140,6 +140,7 @@ fn no_calls() -> FunctionCalls {
         external_linkage: false,
         direct: Vec::new(),
         indirect: 0,
+        sites: Vec::new(),
     }
 }
 

@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 42
+      "const": 43
     },
     "values": {
       "type": "array",
@@ -92,6 +92,39 @@
     "diagnostics"
   ],
   "$defs": {
+    "CallSite": {
+      "description": "ADR-069: the place of a direct call.",
+      "type": "object",
+      "properties": {
+        "macro": {
+          "description": "The outermost macro written in the file that produced the call.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The callee's Clang name.",
+          "type": "string"
+        },
+        "position": {
+          "description": "`[line, column]` of the beginning of the call's expansion.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "position"
+      ]
+    },
     "CalleeRecord": {
       "description": "ADR-046: a function record of this unit's result.",
       "type": "object",
@@ -716,13 +749,21 @@
           "description": "Calls through a function pointer.",
           "type": "integer",
           "format": "int64"
+        },
+        "sites": {
+          "description": "ADR-069: where the direct calls are written, in the function's file;\nsorted and distinct.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CallSite"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "external_linkage",
         "direct",
-        "indirect"
+        "indirect",
+        "sites"
       ]
     },
     "HeaderEffects": {
@@ -733,6 +774,16 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/EffectiveOnlyFunction"
+          }
+        },
+        "findings": {
+          "description": "ADR-069: the Clang warnings of the rules' set reported in the file,\nsorted and distinct; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/RuleFinding"
           }
         },
         "functions": {
@@ -1342,6 +1393,16 @@
             "$ref": "#/$defs/EffectiveOnlyFunction"
           }
         },
+        "findings": {
+          "description": "ADR-069: the Clang warnings of the rules' set reported in the file,\nsorted and distinct; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/RuleFinding"
+          }
+        },
         "functions": {
           "description": "One entry per source function of the result, in the same order.",
           "type": "array",
@@ -1579,6 +1640,54 @@
         "pointer_indirection_max",
         "position",
         "targets"
+      ]
+    },
+    "RuleFinding": {
+      "description": "ADR-069: one Clang warning of the rules' set, in the analysed file that\nholds its expansion location.",
+      "type": "object",
+      "properties": {
+        "function": {
+          "description": "The function of this file whose definition contains it; `None` outside\na function.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalleeRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "macro": {
+          "description": "The outermost macro written in the file that produced it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "option": {
+          "description": "The warning option, as `-Wformat-security`.",
+          "type": "string"
+        },
+        "position": {
+          "description": "`[line, column]` of the expansion location.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "message",
+        "option",
+        "position"
       ]
     },
     "Scope": {

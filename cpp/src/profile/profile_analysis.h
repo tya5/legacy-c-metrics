@@ -176,6 +176,19 @@ struct DirectCalls {
   int64_t count;
 };
 
+// ADR-069: where a direct call is written, in the function's file: the
+// beginning of the call's expansion (a call from a `#include` in the body is
+// at that directive), and the outermost macro written in that file that
+// produced it.
+struct CallSite {
+  std::string name; // The callee's Clang name.
+  Position position;
+  std::optional<std::string> macro;
+  auto key() const { return std::tie(position, name, macro); }
+  bool operator<(const CallSite &other) const { return key() < other.key(); }
+  bool operator==(const CallSite &other) const { return key() == other.key(); }
+};
+
 // ADR-046: what one compiled function calls.
 struct FunctionCalls {
   // Whether the function itself has external linkage.
@@ -184,6 +197,29 @@ struct FunctionCalls {
   std::vector<DirectCalls> direct;
   // Calls whose callee is no function declaration.
   int64_t indirect;
+  // ADR-069: the places of the direct calls, one per call, sorted.
+  std::vector<CallSite> sites;
+};
+
+// ADR-069: one Clang warning of the rules' set, where it is reported: in the
+// analyzed file that holds its expansion location, with the function whose
+// definition contains it.
+struct RuleFinding {
+  std::string option; // `-Wformat-security`, ...
+  std::string message;
+  Position position;
+  std::optional<std::string> macro;
+  // The record of the function in this file; absent outside a function.
+  std::optional<CalleeRecord> function;
+  auto key() const {
+    return std::tuple(position, option, message, macro,
+                      function ? std::optional(function->key())
+                               : std::nullopt);
+  }
+  bool operator<(const RuleFinding &other) const { return key() < other.key(); }
+  bool operator==(const RuleFinding &other) const {
+    return key() == other.key();
+  }
 };
 
 // E of one S function in this profile.
@@ -350,6 +386,9 @@ struct FileEffects {
   std::optional<std::vector<RecordEffect>> records;
   // ADR-064. Absent when an error withheld E.
   std::optional<TypeDeclarations> typeDeclarations;
+  // ADR-069: the Clang warnings of the rules' set reported in the file,
+  // sorted and distinct. Absent when an error withheld E.
+  std::optional<std::vector<RuleFinding>> findings;
 };
 
 // ADR-024: a file under the root that the translation unit read, other than

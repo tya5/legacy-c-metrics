@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use lcm_core::RuleStandard;
 use sha2::{Digest, Sha256};
 use toml::Value;
 
@@ -145,6 +146,32 @@ pub(crate) struct Embedded {
     pub(crate) blocking_apis: Option<BTreeSet<String>>,
 }
 
+/// `[rules]` and `[[rules.exclusions]]` (ADR-069).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Rules {
+    /// `banned_apis`: the functions the rule `lcm:banned-api` finds calls of.
+    pub(crate) banned_apis: BTreeSet<String>,
+    /// In the order written: the first that covers a finding suppresses it.
+    pub(crate) exclusions: Vec<RuleExclusion>,
+}
+
+/// `[[rules.exclusions]]`: findings of one rule in the files of its globs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RuleExclusion {
+    pub(crate) standard: RuleStandard,
+    pub(crate) rule_id: String,
+    pub(crate) paths: Vec<Glob>,
+    pub(crate) reason: String,
+}
+
+impl RuleExclusion {
+    pub(crate) fn covers(&self, standard: RuleStandard, rule_id: &str, path: &str) -> bool {
+        self.standard == standard
+            && self.rule_id == rule_id
+            && self.paths.iter().any(|glob| glob.matches(path))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Config {
     /// Where it is recorded in the snapshot: root-relative POSIX under the
@@ -161,6 +188,8 @@ pub(crate) struct Config {
     pub(crate) modules: Vec<ConfigModule>,
     /// `[embedded]` (ADR-067).
     pub(crate) embedded: Embedded,
+    /// `[rules]` and `[[rules.exclusions]]` (ADR-069).
+    pub(crate) rules: Rules,
     /// `[[gate.rules]]` and `[[gate.exceptions]]` (ADR-036); `lcm gate` only.
     pub(crate) gate: crate::gate_config::GateConfig,
 }
@@ -238,7 +267,9 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
     };
     unknown_keys(
         table,
-        &["analysis", "embedded", "gate", "modules", "profiles"],
+        &[
+            "analysis", "embedded", "gate", "modules", "profiles", "rules",
+        ],
         "",
         &bad,
     )?;
@@ -250,6 +281,7 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
         profiles: Vec::new(),
         modules: Vec::new(),
         embedded: Embedded::default(),
+        rules: Rules::default(),
         gate: crate::gate_config::GateConfig::default(),
     };
     if let Some(gate) = table.get("gate") {
@@ -306,6 +338,9 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
             heap_apis: names("heap_apis")?.unwrap_or_default(),
             blocking_apis: names("blocking_apis")?,
         };
+    }
+    if let Some(rules) = table.get("rules") {
+        config.rules = parse_rules(rules, &bad)?;
     }
     if let Some(profiles) = table.get("profiles") {
         let profiles = profiles
@@ -403,6 +438,85 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
         }
     }
     Ok(config)
+}
+
+/// The `rules` table (ADR-069).
+fn parse_rules(rules: &Value, bad: &dyn Fn(&str, &str) -> Failure) -> Result<Rules, Failure> {
+    let rules = rules
+        .as_table()
+        .ok_or_else(|| bad("rules", "must be a table"))?;
+    unknown_keys(rules, &["banned_apis", "exclusions"], "rules.", bad)?;
+    let mut parsed = Rules::default();
+    if let Some(value) = rules.get("banned_apis") {
+        let at = "rules.banned_apis";
+        let names = strings(value).ok_or_else(|| bad(at, "must be an array of strings"))?;
+        for (index, name) in names.iter().enumerate() {
+            if !is_identifier(name) {
+                return Err(bad(
+                    &format!("{at}[{index}]"),
+                    "must be a C identifier ([A-Za-z_][A-Za-z0-9_]*)",
+                ));
+            }
+        }
+        parsed.banned_apis = names.into_iter().map(str::to_owned).collect();
+    }
+    if let Some(exclusions) = rules.get("exclusions") {
+        let exclusions = exclusions.as_array().ok_or_else(|| {
+            bad(
+                "rules.exclusions",
+                "must be an array of tables ([[rules.exclusions]])",
+            )
+        })?;
+        for (index, exclusion) in exclusions.iter().enumerate() {
+            let at = |key: &str| format!("rules.exclusions[{index}].{key}");
+            let exclusion = exclusion
+                .as_table()
+                .ok_or_else(|| bad(&format!("rules.exclusions[{index}]"), "must be a table"))?;
+            unknown_keys(
+                exclusion,
+                &["paths", "reason", "rule"],
+                &format!("rules.exclusions[{index}]."),
+                bad,
+            )?;
+            let text = |key: &str| -> Result<&str, Failure> {
+                exclusion
+                    .get(key)
+                    .ok_or_else(|| bad(&at(key), "is required"))?
+                    .as_str()
+                    .ok_or_else(|| bad(&at(key), "must be a string"))
+            };
+            let rule = text("rule")?;
+            let (standard, rule_id) =
+                crate::findings::parse_rule(rule).map_err(|message| bad(&at("rule"), &message))?;
+            let reason = text("reason")?;
+            if reason.trim().is_empty() {
+                return Err(bad(&at("reason"), "must not be empty"));
+            }
+            let patterns = strings(
+                exclusion
+                    .get("paths")
+                    .ok_or_else(|| bad(&at("paths"), "is required"))?,
+            )
+            .ok_or_else(|| bad(&at("paths"), "must be an array of strings"))?;
+            if patterns.is_empty() {
+                return Err(bad(&at("paths"), "needs at least one glob"));
+            }
+            let mut paths = Vec::new();
+            for (position, pattern) in patterns.iter().enumerate() {
+                paths
+                    .push(Glob::parse(pattern).map_err(|message| {
+                        bad(&format!("{}[{position}]", at("paths")), message)
+                    })?);
+            }
+            parsed.exclusions.push(RuleExclusion {
+                standard,
+                rule_id,
+                paths,
+                reason: reason.to_owned(),
+            });
+        }
+    }
+    Ok(parsed)
 }
 
 /// A C identifier: ASCII letters, digits and `_`, not starting with a digit.

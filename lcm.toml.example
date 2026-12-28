@@ -44,6 +44,27 @@ heap_apis = ["pvPortMalloc", "vPortFree"]
 # function; an empty array is a list and counts 0.
 blocking_apis = ["vTaskDelay", "xQueueReceive", "xSemaphoreTake"]
 
+# Rules whose findings (ADR-069) are recorded in the snapshot, per build profile, in each
+# file's `findings`; they are no metrics and `lcm gate` does not check them. Two rules
+# exist: `lcm:banned-api` (a finding for each direct call of a name in `banned_apis`; a
+# call through a pointer is not one) and the Clang warnings for uninitialized variables,
+# format strings, NULL and array bounds (`clang:-Wformat-security` and ten more), which are
+# found whatever `-W`, `-w` or `-Werror` the compile command has. A file whose
+# `FUNCTION_COUNT` in E is unavailable was not checked (`findings_availability`), which is
+# not the same as having no findings.
+[rules]
+# Each name is a C identifier (anything else is `invalid_config`). Without the key no call
+# is banned.
+banned_apis = ["gets", "strcpy", "sprintf"]
+
+# A finding of `rule` (`standard:rule_id`) in a file matching `paths` stays in the snapshot,
+# with the `reason` and the number of the first exclusion that covers it in its
+# `suppression`. `reason` is required and not empty; `paths` are globs like `exclude`.
+[[rules.exclusions]]
+rule = "lcm:banned-api"
+paths = ["src/legacy/**"]
+reason = "ported as is; replaced under #123"
+
 # One build profile per table, like `--compile-commands NAME=PATH`. The first
 # one is analyzed first, and profile statistics and `--worst-profile` follow
 # this order. A `name` may be used once. `compile_commands` is recorded in the
