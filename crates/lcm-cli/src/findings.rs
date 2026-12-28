@@ -4,14 +4,17 @@
 //! findings come from every unit that read it (ADR-024), so they are written
 //! once every unit has been analyzed. Whether a file was checked follows its
 //! `FUNCTION_COUNT` in E; a file that was not is never read as having none.
+//! What the units observed is in the work tables (ADR-072): the ledger keeps
+//! the rules and the decision of which findings count.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use lcm_core::{
-    Availability, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability, RuleRef,
+    Availability, FindingRecord, FindingSeverity, FindingsAvailability, MetricValue, RuleRef,
     RuleStandard, Suppression, UnavailableReason,
 };
 use lcm_cpp_bridge::ProfileResult;
+use lcm_storage::{FindingRow, Scratch};
 
 use crate::analyze::{AnalyzeError, function_count_e};
 use crate::call_graph::{FunctionKey, only_key, unit_functions};
@@ -81,59 +84,32 @@ struct Found {
     message: String,
 }
 
-/// What one unit observed of one file: each finding with the number of its
-/// occurrences (two calls of one macro expansion are two findings). `None`
-/// when an error withheld the unit's E.
-struct View(Option<BTreeMap<Found, usize>>);
-
-/// One file in one profile: as its own unit observed it, and as each unit
-/// that read it as a header did. A file that is a unit of the profile takes
-/// its findings from that unit only (ADR-024).
-#[derive(Default)]
-struct FileViews {
-    own: Option<View>,
-    read: Vec<View>,
-}
-
-impl FileViews {
-    /// The findings of the file, when every deciding unit has some: a finding
-    /// that several units report is one, whatever its count in each.
-    fn decided(&self) -> Option<BTreeMap<Found, usize>> {
-        let views: &[View] = match &self.own {
-            Some(own) => std::slice::from_ref(own),
-            None => &self.read,
-        };
-        let mut merged: BTreeMap<Found, usize> = BTreeMap::new();
-        for view in views {
-            for (found, &count) in view.0.as_ref()? {
-                let seen = merged.entry(found.clone()).or_default();
-                *seen = (*seen).max(count);
-            }
-        }
-        Some(merged)
+/// The code the work tables hold a rule's standard as.
+fn standard_code(standard: RuleStandard) -> u8 {
+    match standard {
+        RuleStandard::Lcm => 0,
+        RuleStandard::Clang => 1,
     }
 }
 
-/// A stored file.
-struct Stored {
-    ordinal: usize,
-    path: String,
-    file: u32,
-    /// `FUNCTION_COUNT` in E by profile number.
-    counted: Vec<Option<(Availability, Option<UnavailableReason>)>>,
-    /// The IDs of the file's functions.
-    ids: HashMap<FunctionKey, String>,
+/// The standard a code of [`standard_code`] stands for.
+fn standard_of(code: u8) -> Result<RuleStandard, AnalyzeError> {
+    match code {
+        0 => Ok(RuleStandard::Lcm),
+        1 => Ok(RuleStandard::Clang),
+        _ => Err(AnalyzeError::Analysis(
+            "the work tables hold an unknown rule standard".into(),
+        )),
+    }
 }
 
-/// The findings the units of each profile observed in the analyzed files.
+/// The findings the units of each profile observed in the analyzed files,
+/// whose observations are in the work tables.
 pub(crate) struct FindingLedger {
     profiles: Vec<String>,
     rules: Rules,
     /// The Clang version the findings of the `clang` rules come from.
     clang_version: String,
-    /// By profile, then by file ledger number.
-    files: Vec<HashMap<u32, FileViews>>,
-    stored: Vec<Stored>,
 }
 
 /// The findings and what was checked of one stored file.
@@ -145,13 +121,10 @@ pub(crate) struct FileFindings {
 
 impl FindingLedger {
     pub(crate) fn new(profiles: Vec<String>, rules: Rules) -> Self {
-        let count = profiles.len();
         Self {
             profiles,
             rules,
             clang_version: String::new(),
-            files: (0..count).map(|_| HashMap::new()).collect(),
-            stored: Vec::new(),
         }
     }
 
@@ -160,6 +133,7 @@ impl FindingLedger {
     /// `None`: excluded, ADR-023).
     pub(crate) fn observe_unit(
         &mut self,
+        scratch: &Scratch,
         profile: usize,
         files: &[Option<u32>],
         result: &ProfileResult,
@@ -178,6 +152,7 @@ impl FindingLedger {
                 false,
             )
         }));
+        let profile = u32::try_from(profile).expect("fewer than 2^32 profiles");
         let mut count = 0;
         for (at, (functions, effective_only, clang, main)) in unit_files.enumerate() {
             count += 1;
@@ -244,13 +219,21 @@ impl FindingLedger {
                     Ok(found)
                 })
                 .transpose()?;
-            let view = View(found);
-            let entry = self.files[profile].entry(file).or_default();
-            if at == 0 {
-                entry.own = Some(view);
-            } else {
-                entry.read.push(view);
-            }
+            let rows: Option<Vec<FindingRow>> = found.map(|found| {
+                found
+                    .into_iter()
+                    .map(|(found, count)| FindingRow {
+                        standard: standard_code(found.standard),
+                        rule_id: found.rule_id,
+                        position: found.position,
+                        macro_name: found.macro_name,
+                        function: found.function.map(|key| key.encode()),
+                        message: found.message,
+                        count: i64::try_from(count).expect("a count fits in 63 bits"),
+                    })
+                    .collect()
+            });
+            scratch.finding_observe(profile, file, at == 0, rows.as_deref())?;
         }
         if count != files.len() {
             return Err(AnalyzeError::Analysis(
@@ -260,38 +243,30 @@ impl FindingLedger {
         Ok(())
     }
 
-    /// The file numbered `number` is stored as the `ordinal`th; its functions'
-    /// keys are `keys`.
+    /// The file numbered `number` is stored with `values`.
     pub(crate) fn stored(
         &mut self,
-        ordinal: usize,
+        scratch: &Scratch,
         number: u32,
-        file: &FileSnapshot,
-        keys: &[FunctionKey],
+        values: &[MetricValue],
         clang_version: &str,
-    ) {
+    ) -> Result<(), AnalyzeError> {
         if self.profiles.is_empty() {
-            return;
+            return Ok(());
         }
         if self.clang_version.is_empty() {
             clang_version.clone_into(&mut self.clang_version);
         }
-        let counted = self
+        // `FUNCTION_COUNT` in E by profile number.
+        let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> = self
             .profiles
             .iter()
-            .map(|profile| function_count_e(&file.values, profile))
+            .map(|profile| function_count_e(values, profile))
             .collect();
-        self.stored.push(Stored {
-            ordinal,
-            path: file.path.clone(),
-            file: number,
-            counted,
-            ids: keys
-                .iter()
-                .cloned()
-                .zip(file.functions.iter().map(|function| function.id.clone()))
-                .collect(),
-        });
+        let counted =
+            serde_json::to_vec(&counted).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+        scratch.finding_store(number, &counted)?;
+        Ok(())
     }
 
     /// Hand the findings of every stored file to `emit`, one file at a time
@@ -299,13 +274,18 @@ impl FindingLedger {
     /// and then this gives `Ok(false)`.
     pub(crate) fn into_values(
         self,
+        scratch: &Scratch,
         emit: &mut dyn FnMut(FileFindings) -> bool,
     ) -> Result<bool, AnalyzeError> {
-        for stored in &self.stored {
+        for file in scratch.finding_stored()? {
+            let (ordinal, path) = scratch.stored_file(file)?;
+            let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> =
+                serde_json::from_slice(&scratch.finding_counted(file)?)
+                    .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
             let mut findings = Vec::new();
             let mut availability = Vec::new();
             for (number, profile) in self.profiles.iter().enumerate() {
-                let Some((checked, reason)) = stored.counted[number] else {
+                let Some((checked, reason)) = counted[number] else {
                     continue;
                 };
                 availability.push(FindingsAvailability {
@@ -316,54 +296,53 @@ impl FindingLedger {
                 if checked != Availability::Available {
                     continue;
                 }
-                let decided = self.files[number]
-                    .get(&stored.file)
-                    .and_then(FileViews::decided)
+                let profile_number = u32::try_from(number).expect("fewer than 2^32 profiles");
+                let decided = scratch
+                    .finding_decided(profile_number, file)?
                     .ok_or_else(|| {
                         AnalyzeError::Analysis(format!(
-                            "{}: FUNCTION_COUNT is known without the findings of a unit",
-                            stored.path
+                            "{path}: FUNCTION_COUNT is known without the findings of a unit"
                         ))
                     })?;
-                for (found, count) in decided {
-                    let function_id = match &found.function {
-                        None => None,
-                        Some(key) => Some(stored.ids.get(key).cloned().ok_or_else(|| {
-                            AnalyzeError::Analysis(format!(
-                                "{}: a finding names a function that was not stored",
-                                stored.path
-                            ))
-                        })?),
+                for found in decided {
+                    let function_id = match (&found.row.function, found.function_id) {
+                        (None, _) => None,
+                        (Some(_), Some(id)) => Some(id),
+                        (Some(_), None) => {
+                            return Err(AnalyzeError::Analysis(format!(
+                                "{path}: a finding names a function that was not stored"
+                            )));
+                        }
                     };
+                    let row = found.row;
+                    let standard = standard_of(row.standard)?;
                     let suppression = self
                         .rules
                         .exclusions
                         .iter()
                         .enumerate()
-                        .find(|(_, exclusion)| {
-                            exclusion.covers(found.standard, &found.rule_id, &stored.path)
-                        })
+                        .find(|(_, exclusion)| exclusion.covers(standard, &row.rule_id, &path))
                         .map(|(index, exclusion)| Suppression {
                             reason: exclusion.reason.clone(),
                             exclusion: u32::try_from(index).expect("fewer than 2^32 exclusions"),
                         });
-                    for _ in 0..count {
+                    for _ in 0..row.count {
                         findings.push(FindingRecord {
                             build_profile_id: profile.clone(),
                             rule: RuleRef {
-                                standard: found.standard,
-                                edition: match found.standard {
+                                standard,
+                                edition: match standard {
                                     RuleStandard::Lcm => LCM_EDITION.to_owned(),
                                     RuleStandard::Clang => self.clang_version.clone(),
                                 },
-                                rule_id: found.rule_id.clone(),
+                                rule_id: row.rule_id.clone(),
                             },
                             severity: FindingSeverity::Warning,
-                            path: stored.path.clone(),
-                            position: found.position,
-                            macro_name: found.macro_name.clone(),
+                            path: path.clone(),
+                            position: row.position,
+                            macro_name: row.macro_name.clone(),
                             function_id: function_id.clone(),
-                            message: found.message.clone(),
+                            message: row.message.clone(),
                             suppression: suppression.clone(),
                         });
                     }
@@ -392,7 +371,7 @@ impl FindingLedger {
             });
             availability.sort_by(|a, b| a.build_profile_id.cmp(&b.build_profile_id));
             if !emit(FileFindings {
-                ordinal: stored.ordinal,
+                ordinal,
                 findings,
                 availability,
             }) {

@@ -68,7 +68,7 @@ impl FunctionKey {
     /// The key as the work tables hold it. Compared as bytes it orders as the
     /// keys do: the variants in their order, then their fields, each number
     /// big-endian and the name last.
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         match self {
             Self::Source(index) => {

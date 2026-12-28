@@ -12,6 +12,7 @@
 //! かを数える（`n`）。
 
 mod calls;
+mod findings;
 mod headers;
 mod macros;
 mod stack;
@@ -21,6 +22,7 @@ pub use calls::{
     CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, StoredFunction, StoredRow,
     TargetKind,
 };
+pub use findings::{FindingFound, FindingRow};
 pub use headers::{HeaderRow, HeaderUnit};
 pub use macros::{
     IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
@@ -349,6 +351,34 @@ const SCHEMA: &str = "
         file INTEGER NOT NULL,
         PRIMARY KEY (profile, symbol, name_id, file)
     ) WITHOUT ROWID;
+
+    CREATE TABLE f_state (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        own_present INTEGER NOT NULL,
+        own_withheld INTEGER NOT NULL,
+        read_withheld INTEGER NOT NULL,
+        PRIMARY KEY (profile, file)
+    ) WITHOUT ROWID;
+    CREATE TABLE f_found (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        bucket INTEGER NOT NULL,
+        standard INTEGER NOT NULL,
+        rule_id INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        col INTEGER NOT NULL,
+        macro_name INTEGER NOT NULL,
+        fn_key BLOB NOT NULL,
+        message INTEGER NOT NULL,
+        count INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, bucket, standard, rule_id, line, col, macro_name, fn_key, message)
+    ) WITHOUT ROWID;
+    CREATE TABLE f_stored (
+        seq INTEGER PRIMARY KEY,
+        file INTEGER NOT NULL,
+        counted BLOB NOT NULL
+    );
 
     CREATE TABLE w_seen (
         profile INTEGER NOT NULL,

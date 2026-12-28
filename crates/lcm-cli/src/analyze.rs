@@ -1110,7 +1110,8 @@ impl<'a> Analyzer<'a> {
             .observe_unit(&self.scratch, profile, &files, result)?;
         self.symbol_deps
             .observe_unit(&self.scratch, profile, &files, result)?;
-        self.findings.observe_unit(profile, &files, result)?;
+        self.findings
+            .observe_unit(&self.scratch, profile, &files, result)?;
         self.type_graph
             .observe_unit(profile, &files, &nodes, result)
     }
@@ -1212,7 +1213,7 @@ impl<'a> Analyzer<'a> {
             .stored(&self.scratch, number, &file.values)?;
         self.type_graph.stored(ordinal, number, &file)?;
         self.findings
-            .stored(ordinal, number, &file, &keys, &clang_version);
+            .stored(&self.scratch, number, &file.values, &clang_version)?;
         self.call_graph
             .stored(&self.scratch, number, &file.functions, &keys)?;
         let ids: Vec<String> = file
@@ -1427,10 +1428,9 @@ impl<'a> Analyzer<'a> {
         {
             return Ok(added_excluded);
         }
-        if !self
-            .findings
-            .into_values(&mut |values| store(Arrived::Findings(values)))?
-        {
+        if !self.findings.into_values(&self.scratch, &mut |values| {
+            store(Arrived::Findings(values))
+        })? {
             return Ok(added_excluded);
         }
         if !self
