@@ -9,10 +9,20 @@ made by generate.py (macOS `/usr/bin/time -l`; one run at a time).
 (b) two configurations lcm analyze --root DATA --compile-commands alpha=...
                                                    --compile-commands beta=...
 (c) (b) plus --db      the same with --db OUT/bench.db
+(d) (b) plus --db and --cache-dir OUT/cache, the cache empty (first run)
+(e) the same again, the cache as (d) left it (second run)
+(f), (g) (a) with --cache-dir, first and second run
 
-No stage cache exists in the tool, so every run is a first run. TMPDIR is set
-to a fresh directory so temporary files can be sized. Writes OUT/report.json
-and prints it. The data files, outputs and database are not committed.
+(a)-(c) run with --no-cache: the evaluation of NFR-003 is the first analysis
+without the persistent cache, and the user's own cache directory is never used.
+(d)-(g) are separate measurements of the cache (testing.md section 8). TMPDIR
+is set to a fresh directory so temporary files can be sized. Writes
+OUT/report.json and prints it. The data files, outputs, cache and database are
+not committed.
+
+    --jobs N     pass --jobs N to every run (default: the tool's own)
+    --only a,b   run only these cases, by the letters above (d and e together;
+                 f and g together)
 """
 import argparse
 import json
@@ -107,7 +117,8 @@ def records(path):
     status = {}
     for f in files:
         status[f["analysis_status"]] = status.get(f["analysis_status"], 0) + 1
-    return {"envelope_status": env.get("status"), "files": len(files),
+    cache = res.get("cache")
+    return {"envelope_status": env.get("status"), "files": len(files), "cache": cache,
             "functions": functions, "metric_values": values,
             "file_status": status, "diagnostics": diag,
             "profiles": [p.get("id") or p.get("build_profile_id") for p in res.get("profiles", [])]}
@@ -119,33 +130,54 @@ def main():
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--jobs", type=int)
+    ap.add_argument("--only")
     a = ap.parse_args()
     data, out = os.path.abspath(a.data), os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     manifest = json.load(open(os.path.join(data, "manifest.json")))
     cc = ["--compile-commands", "alpha=" + os.path.join(data, "alpha", "compile_commands.json"),
           "--compile-commands", "beta=" + os.path.join(data, "beta", "compile_commands.json")]
-    base = [a.lcm, "analyze", "--root", data]
+    base = [a.lcm, "analyze", "--root", data] + (["--jobs", str(a.jobs)] if a.jobs else [])
     db = os.path.join(out, "bench.db")
+    cache_dir = os.path.join(out, "cache")
+    source = ["--source-list", os.path.join(data, "sources.list")]
+    db_files = [db, db + "-wal", db + "-shm", db + "-journal"]
+    # (letter, name, argv, files to size and remove first, directories to size and remove first)
+    # A letter group is removed before its first case only: e follows d, g follows f.
     plan = [
-        ("a_source_only", base + ["--source-list", os.path.join(data, "sources.list")], []),
-        ("b_two_profiles", base + cc, []),
-        ("c_two_profiles_db", base + cc + ["--db", db], [db, db + "-wal", db + "-shm",
-                                                          db + "-journal"]),
+        ("a", "a_source_only", base + ["--no-cache"] + source, [], []),
+        ("b", "b_two_profiles", base + ["--no-cache"] + cc, [], []),
+        ("c", "c_two_profiles_db", base + ["--no-cache"] + cc + ["--db", db], db_files, []),
+        ("d", "d_two_profiles_db_cache_first",
+         base + ["--cache-dir", cache_dir] + cc + ["--db", db], db_files, [cache_dir]),
+        ("e", "e_two_profiles_db_cache_second",
+         base + ["--cache-dir", cache_dir] + cc + ["--db", db], db_files, None),
+        ("f", "f_source_only_cache_first", base + ["--cache-dir", cache_dir] + source,
+         [], [cache_dir]),
+        ("g", "g_source_only_cache_second", base + ["--cache-dir", cache_dir] + source,
+         [], None),
     ]
+    only = set(a.only.split(",")) if a.only else None
     report = {"machine": machine(), "tool_version": sh(a.lcm, "--version"),
-              "input": manifest, "jobs": "1 (the CLI analyses sequentially; no job option)",
+              "input": manifest, "jobs": a.jobs if a.jobs else "the tool's default (--jobs not given)",
               "runs": []}
     for n in range(a.runs):
-        for name, argv, tracked in plan:
+        for letter, name, argv, tracked, fresh in plan:
+            if only is not None and letter not in only:
+                continue
             for p in tracked:
                 if os.path.exists(p):
                     os.remove(p)
+            for d in fresh or []:
+                shutil.rmtree(d, ignore_errors=True)
             r = run(name, argv, out, os.path.join(out, "tmp"), tracked)
             r["run"] = n + 1
             r["records"] = records(r["stdout_path"]) if r["exit_code"] == 0 else None
             if tracked:
                 r["db_bytes"] = sum(os.path.getsize(p) for p in tracked if os.path.exists(p))
+            if "--cache-dir" in argv:
+                r["cache_dir_bytes"] = du(cache_dir)
             report["runs"].append(r)
             print(name, n + 1, r["exit_code"], "%.1fs" % r["wall_seconds"], flush=True)
     with open(os.path.join(out, "report.json"), "w") as f:
