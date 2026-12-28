@@ -12,16 +12,20 @@
 //! かを数える（`n`）。
 
 mod calls;
+mod headers;
 mod macros;
 
 pub use calls::{
     CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, StoredFunction, StoredRow,
     TargetKind,
 };
+pub use headers::{HeaderRow, HeaderUnit};
 pub use macros::{
     IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
     MacroView,
 };
+
+use std::cell::Cell;
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -252,11 +256,49 @@ const SCHEMA: &str = "
         id TEXT NOT NULL,
         PRIMARY KEY (file, def)
     ) WITHOUT ROWID;
+
+    CREATE TABLE h_header (
+        file INTEGER PRIMARY KEY,
+        sha256 TEXT NOT NULL
+    );
+    CREATE TABLE h_profile (
+        file INTEGER NOT NULL,
+        profile INTEGER NOT NULL,
+        functions INTEGER NOT NULL,
+        PRIMARY KEY (file, profile)
+    ) WITHOUT ROWID;
+    CREATE TABLE h_view (
+        id INTEGER PRIMARY KEY,
+        hash BLOB NOT NULL UNIQUE,
+        body BLOB NOT NULL
+    );
+    CREATE TABLE h_unit (
+        file INTEGER NOT NULL,
+        profile INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        view INTEGER NOT NULL,
+        ordinal INTEGER NOT NULL,
+        partial INTEGER NOT NULL,
+        withheld INTEGER,
+        PRIMARY KEY (file, profile, seq)
+    ) WITHOUT ROWID;
+    CREATE TABLE w_seen (
+        profile INTEGER NOT NULL,
+        code INTEGER NOT NULL,
+        message INTEGER NOT NULL,
+        path INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        col INTEGER NOT NULL,
+        PRIMARY KEY (profile, code, message, path, line, col)
+    ) WITHOUT ROWID;
 ";
 
 /// 1つの解析の作業用データベース。解析スレッドだけが使う。
 pub struct Scratch {
     connection: Connection,
+    /// The number the next header reading gets: readings are replayed in
+    /// this order.
+    header_seq: Cell<i64>,
 }
 
 impl Scratch {
@@ -270,7 +312,10 @@ impl Scratch {
         connection.pragma_update(None, "cache_size", -CACHE_KIB)?;
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch("BEGIN")?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            header_seq: Cell::new(0),
+        })
     }
 
     /// 文字列`text`の番号。初めての文字列には新しい番号を振る。
@@ -309,6 +354,19 @@ impl Scratch {
             }
         };
         u32::try_from(id - 1).map_err(|_| Error::Corrupt(format!("the file number {id}")))
+    }
+
+    /// ルート相対パス`path`にすでに振った番号。番号は振らない。
+    pub fn find_file(&self, path: &str) -> Result<Option<u32>, Error> {
+        let id: Option<i64> = self
+            .connection
+            .prepare_cached("SELECT id FROM file WHERE path = ?1")?
+            .query_row([path], |row| row.get(0))
+            .optional()?;
+        id.map(|id| {
+            u32::try_from(id - 1).map_err(|_| Error::Corrupt(format!("the file number {id}")))
+        })
+        .transpose()
     }
 
     /// 番号を振った全ファイルのパス。番号順。

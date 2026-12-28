@@ -255,7 +255,7 @@ pub struct MemberTarget {
 /// parameters of function declarations, members; an array by its element type,
 /// no `_Bool`, enum or pointer), and how many of them have a fixed-width name
 /// (`int8_t` to `uint64_t`) in the typedef chain of the written type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TypeDeclarations {
     pub fixed_width: i64,
@@ -300,7 +300,7 @@ pub enum SymbolUse {
 
 /// ADR-051: a file-scope variable definition with external linkage: its name
 /// and the `[line, column]` where the name is written.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VariableDefinition {
     pub name: String,
@@ -363,7 +363,9 @@ pub struct MacroUses {
 
 /// ADR-026: a function's points attributed to one macro definition, which is
 /// the `definition`th of the file `file` (as in [`MacroUses`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct MacroPoints {
     pub file: u32,
@@ -453,7 +455,7 @@ pub struct SourceEffect {
 
 /// ADR-068: what Clang says about a function definition being an interrupt
 /// handler in the unit, whatever its E.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Interrupt {
     /// The interrupt handler attributes Clang accepted for the profile's
@@ -521,7 +523,7 @@ pub struct CalleeRecord {
 }
 
 /// ADR-002 E counts of one function, or why it has none in this profile.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffectiveMeasurement {
     /// `total = source + macro_body + builtin_or_generated + unresolved`;
@@ -572,7 +574,7 @@ pub enum EffectiveMeasurement {
 
 /// ADR-065: the accesses of one function at one position with the same kind,
 /// flags and macro.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Access {
     /// The number of such accesses (one macro expansion can make several).
@@ -591,7 +593,7 @@ pub struct Access {
 }
 
 /// ADR-065: what an access does with its target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessKind {
     /// An lvalue-to-rvalue conversion.
@@ -603,7 +605,7 @@ pub enum AccessKind {
 }
 
 /// A ratio kept as its counts, so groups recompute it (metric catalog).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ratio {
     pub numerator: i64,
@@ -611,7 +613,7 @@ pub struct Ratio {
 }
 
 /// ADR-006 reasons that apply to E of one function in one profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectiveUnavailableReason {
     /// The source function lies in an arm this profile's preprocessing skipped.
@@ -649,7 +651,9 @@ pub struct EffectiveOnlyFunction {
 
 /// ADR-022: the written positions (line, byte column) of the body braces,
 /// which identify a definition across build profiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct WrittenBraces {
     pub open: [u32; 2],

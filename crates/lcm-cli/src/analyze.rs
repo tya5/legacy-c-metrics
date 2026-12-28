@@ -121,40 +121,43 @@ fn location(root: Option<&Path>, path: &str, line: u32, column: Option<u32>) -> 
 /// ADR-024 supplement (E13): within a profile, a warning that points outside
 /// the reporting unit's own file (into a header) is kept only by the first unit,
 /// in input order, that reports it with the same code, message and location.
-/// Errors stay with every unit: each is why that unit's E is unavailable.
-#[derive(Default)]
-pub(crate) struct RepeatedWarnings(BTreeSet<(usize, String, String, String, u32, u32)>);
-
-impl RepeatedWarnings {
-    /// Drop from `diagnostics`, which the unit compiled from `unit_file` reported
-    /// in the `profile`th profile, the header warnings an earlier unit kept.
-    pub(crate) fn drop_repeated(
-        &mut self,
-        root: Option<&Path>,
-        profile: usize,
-        unit_file: &Path,
-        diagnostics: &mut Vec<ProfileDiagnostic>,
-    ) {
-        diagnostics.retain(|d| {
-            let elsewhere = d
-                .path
-                .as_deref()
-                .filter(|path| Path::new(path) != unit_file);
-            let (Severity::Warning, Some(path), Some(line)) = (d.severity, elsewhere, d.line)
-            else {
-                return true;
-            };
+/// Errors stay with every unit: each is why that unit's E is unavailable. The
+/// warnings kept so far are in the work tables (ADR-072).
+///
+/// Drop from `diagnostics`, which the unit compiled from `unit_file` reported
+/// in the `profile`th profile, the header warnings an earlier unit kept.
+pub(crate) fn drop_repeated_warnings(
+    scratch: &Scratch,
+    root: Option<&Path>,
+    profile: usize,
+    unit_file: &Path,
+    diagnostics: &mut Vec<ProfileDiagnostic>,
+) -> Result<(), AnalyzeError> {
+    let profile = u32::try_from(profile).expect("fewer than 2^32 profiles");
+    let mut kept = Vec::with_capacity(diagnostics.len());
+    for d in diagnostics.drain(..) {
+        let elsewhere = d
+            .path
+            .as_deref()
+            .filter(|path| Path::new(path) != unit_file);
+        if let (Severity::Warning, Some(path), Some(line)) = (d.severity, elsewhere, d.line) {
             let at = location(root, path, line, d.column);
-            self.0.insert((
+            let new = scratch.warning_is_new(
                 profile,
-                code_tag(&ProfileCode::from(d.code)),
-                d.message.clone(),
-                at.path,
+                &code_tag(&ProfileCode::from(d.code)),
+                &d.message,
+                &at.path,
                 at.line,
                 at.column,
-            ))
-        });
+            )?;
+            if !new {
+                continue;
+            }
+        }
+        kept.push(d);
     }
+    *diagnostics = kept;
+    Ok(())
 }
 
 /// Diagnostics about one function (or file) across the build profiles or
@@ -804,7 +807,6 @@ pub(crate) struct Analyzer<'a> {
     headers: Headers,
     /// The configuration's `exclude`, holding the input files it left out.
     excluder: Excluder<'a>,
-    warnings: RepeatedWarnings,
     /// The root-relative paths of the merged input files, by input ordinal: how
     /// a header's units are named (ADR-024).
     paths: Vec<String>,
@@ -854,7 +856,6 @@ impl<'a> Analyzer<'a> {
             root,
             headers: Headers::new(input.profiles.len()),
             excluder,
-            warnings: RepeatedWarnings::default(),
             paths: Vec::new(),
             waiting: Vec::new(),
             ledger: MacroLedger::new(
@@ -966,12 +967,13 @@ impl<'a> Analyzer<'a> {
             .root
             .expect("an analysis with build profiles has a root");
         // Units are merged in input order, also those whose result waits.
-        self.warnings.drop_repeated(
+        drop_repeated_warnings(
+            &self.scratch,
             self.root,
             index,
             &entry.file,
             &mut analysis.profile.diagnostics,
-        );
+        )?;
         match &self.assembling.source {
             None => self.assembling.source = Some(analysis.source),
             Some(first) if *first == analysis.source => {}
@@ -991,7 +993,8 @@ impl<'a> Analyzer<'a> {
             status: analysis.profile.status,
             withheld: unit_withheld,
         };
-        self.headers.observe(root, index, &unit, headers)?;
+        self.headers
+            .observe(&self.scratch, root, index, &unit, headers)?;
         // The profiles between the last unit and this one have no entry.
         self.assembling.units.resize_with(index, || None);
         self.assembling.units.push(Some((entry, analysis.profile)));
@@ -1260,7 +1263,6 @@ impl<'a> Analyzer<'a> {
     ) -> Result<u64, AnalyzeError> {
         let calls = self.calls;
         let profiles = self.input.profiles.len();
-        let mut headers = std::mem::replace(&mut self.headers, Headers::new(0));
         let waiting = std::mem::take(&mut self.waiting);
         let run = ordered(
             waiting.into_iter(),
@@ -1274,7 +1276,7 @@ impl<'a> Analyzer<'a> {
                 (waiting, called)
             },
             |_, (waiting, called)| {
-                let read = headers.take(&waiting.relative);
+                let read = self.headers.take(&self.scratch, &waiting.relative)?;
                 let (source, units) = match (waiting.analyzed, called) {
                     (Some(analyzed), _) => analyzed,
                     (None, Some(source)) => (source?, (0..profiles).map(|_| None).collect()),
@@ -1306,26 +1308,34 @@ impl<'a> Analyzer<'a> {
         }
         // A job that is a unit in every profile keeps its own E.
         for path in &self.paths {
-            headers.take(path);
+            self.headers.discard(&self.scratch, path)?;
         }
         let Some(root) = self.root else {
             return self.store_macros(0, store);
         };
         let input_excluded = self.excluder.count();
-        let added = headers
-            .into_files()
-            .filter(|(relative, _)| !self.excluder.excludes(relative))
+        let added = self
+            .headers
+            .paths(&self.scratch)?
+            .into_iter()
+            .filter(|relative| !self.excluder.excludes(relative))
             .collect::<Vec<_>>();
         let added_excluded = self.excluder.count() - input_excluded;
         let run = ordered(
             added.into_iter().zip(jobs..),
             workers,
-            |((relative, header), ordinal)| {
+            |(relative, ordinal)| {
                 let source = calls.source_only(&root.join(&relative), &relative);
-                (relative, header, ordinal, source)
+                (relative, ordinal, source)
             },
-            |_, (relative, header, ordinal, source)| {
+            |_, (relative, ordinal, source)| {
                 let source = source?;
+                let header = self
+                    .headers
+                    .take(&self.scratch, &relative)?
+                    .ok_or_else(|| {
+                        AnalyzeError::Analysis(format!("{relative} has no header readings"))
+                    })?;
                 if header.sha256 != source.input_hash {
                     return Err(Halt::from(AnalyzeError::Analysis(format!(
                         "{relative} changed during the analysis"

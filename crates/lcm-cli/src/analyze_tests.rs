@@ -8,8 +8,8 @@ use lcm_core::{
 };
 
 use super::{
-    AnalyzeError, Arrived, Destination, Engine, FileResult, FunctionOptions, RepeatedWarnings,
-    Storing, project_source_with, run_jobs_with,
+    AnalyzeError, Arrived, Destination, Engine, FileResult, FunctionOptions, Storing,
+    drop_repeated_warnings, project_source_with, run_jobs_with,
 };
 use crate::capture_fixture::Fixture;
 use crate::failure::{EXIT_ANALYSIS, EXIT_GATE, EXIT_OUTPUT};
@@ -369,10 +369,17 @@ fn a_repeated_header_warning_stays_with_the_first_unit_and_errors_stay_with_each
             ),
         ]
     };
-    let mut warnings = RepeatedWarnings::default();
-    let kept = |warnings: &mut RepeatedWarnings, profile, unit: &str| {
+    let scratch = lcm_storage::Scratch::open().unwrap();
+    let kept = |profile, unit: &str| {
         let mut diagnostics = reported(unit);
-        warnings.drop_repeated(None, profile, std::path::Path::new(unit), &mut diagnostics);
+        drop_repeated_warnings(
+            &scratch,
+            None,
+            profile,
+            std::path::Path::new(unit),
+            &mut diagnostics,
+        )
+        .unwrap();
         diagnostics
             .iter()
             .map(|d| (d.severity, d.path.clone().unwrap(), d.line.unwrap()))
@@ -385,15 +392,15 @@ fn a_repeated_header_warning_stays_with_the_first_unit_and_errors_stay_with_each
             (Severity::Warning, unit.to_owned(), 2),
         ]
     };
-    assert_eq!(kept(&mut warnings, 0, "/p/a.c"), all("/p/a.c"));
+    assert_eq!(kept(0, "/p/a.c"), all("/p/a.c"));
     assert_eq!(
-        kept(&mut warnings, 0, "/p/b.c"),
+        kept(0, "/p/b.c"),
         [
             (Severity::Error, "/p/h.h".to_owned(), 1),
             (Severity::Warning, "/p/b.c".to_owned(), 2),
         ]
     );
-    assert_eq!(kept(&mut warnings, 1, "/p/b.c"), all("/p/b.c"));
+    assert_eq!(kept(1, "/p/b.c"), all("/p/b.c"));
 }
 
 /// The envelope bytes of a stored snapshot.

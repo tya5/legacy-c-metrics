@@ -1,24 +1,30 @@
 //! ADR-024: the files under the root that the analyzed translation units read,
-//! and what each unit observed in them. Each unit's observations are merged as
-//! it is analyzed, so only one merged record per header and profile is kept,
-//! not the units' results.
+//! and what each unit observed in them. Each unit's observations are kept in the
+//! analysis's work tables as it is analyzed (ADR-072), once per distinct
+//! content, with the order of the units; the agreed values of a header are made
+//! from them when the header is taken, by merging the units in that order, so
+//! only one header's merged record exists at a time.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
-    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, HeaderEffects,
-    Interrupt, MacroPoints, ProfileStatus, RecordEffect, TypeDeclarations, VariableDefinition,
-    WrittenBraces,
+    EffectiveMeasurement, EffectiveUnavailableReason, HeaderEffects, Interrupt, MacroPoints,
+    ProfileStatus, RecordEffect, TypeDeclarations, VariableDefinition, WrittenBraces,
 };
 
+use lcm_storage::{HeaderUnit, Scratch};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
 use crate::analyze::AnalyzeError;
+use crate::macros::{reason_code, reason_from_code};
 
 /// ADR-059: the E values of a record: `TYPE_MEMBER_COUNT`,
 /// `TYPE_POINTER_INDIRECTION_MAX`, `TYPE_ARRAY_DIMENSION_MAX`,
 /// `TYPE_NESTING_DEPTH` and (ADR-064) `BIT_FIELD_COUNT`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RecordShape {
     pub(crate) members: i64,
     pub(crate) pointers: i64,
@@ -245,10 +251,11 @@ pub(crate) struct HeaderUse {
     pub(crate) profiles: Vec<Option<HeaderProfile>>,
 }
 
-/// The headers read so far, by root-relative path.
+/// The headers read so far: what each unit observed is in the analysis's work
+/// tables (ADR-072), and a header's agreed values are made from them, in the
+/// order the units were observed, when the header is taken.
 pub(crate) struct Headers {
     profiles: usize,
-    files: BTreeMap<String, HeaderUse>,
 }
 
 /// One translation unit's result, as the header observations need it.
@@ -262,23 +269,120 @@ pub(crate) struct Unit<'a> {
     pub(crate) withheld: Option<EffectiveUnavailableReason>,
 }
 
-impl Headers {
-    pub(crate) fn new(profiles: usize) -> Self {
+/// What a unit observed of one function, as the header agreement reads it.
+#[derive(Serialize, Deserialize)]
+struct FunctionView {
+    effective: EffectiveMeasurement,
+    internal_linkage: bool,
+    interrupt: Option<Interrupt>,
+    name: Option<String>,
+    macro_points: Vec<MacroPoints>,
+}
+
+/// What a unit observed of one `effective_only` definition.
+#[derive(Serialize, Deserialize)]
+struct OnlyView {
+    braces: Option<WrittenBraces>,
+    name: String,
+    source_range: SourceRange,
+    effective: EffectiveMeasurement,
+    internal_linkage: bool,
+    interrupt: Interrupt,
+    macro_points: Vec<MacroPoints>,
+}
+
+/// What one unit observed in one header: the parts of the engine's result
+/// that the agreement reads, in the form the work tables keep.
+#[derive(Serialize, Deserialize)]
+struct View {
+    functions: Vec<FunctionView>,
+    effective_only: Vec<OnlyView>,
+    unresolved_expansion_count: Option<i64>,
+    selected_arms: Option<Vec<u32>>,
+    undefined_macros: Option<Vec<String>>,
+    redefined: Vec<u32>,
+    variable_definitions: Option<Vec<VariableDefinition>>,
+    records: Option<Vec<([u32; 2], RecordShape)>>,
+    type_declarations: Option<TypeDeclarations>,
+}
+
+impl View {
+    fn new(header: HeaderEffects) -> Self {
         Self {
-            profiles,
-            files: BTreeMap::new(),
+            functions: header
+                .functions
+                .into_iter()
+                .map(|effect| FunctionView {
+                    effective: effect.effective,
+                    internal_linkage: effect.internal_linkage,
+                    interrupt: effect.interrupt,
+                    name: effect.name,
+                    macro_points: effect.macro_points,
+                })
+                .collect(),
+            effective_only: header
+                .effective_only
+                .into_iter()
+                .map(|function| OnlyView {
+                    braces: function.braces,
+                    name: function.name,
+                    source_range: function.source_range,
+                    effective: function.effective,
+                    internal_linkage: function.internal_linkage,
+                    interrupt: function.interrupt,
+                    macro_points: function.macro_points,
+                })
+                .collect(),
+            unresolved_expansion_count: header.unresolved_expansion_count,
+            selected_arms: header.selected_arms,
+            undefined_macros: header.undefined_macros,
+            redefined: header
+                .macros
+                .iter()
+                .flat_map(|uses| uses.redefined.iter().copied())
+                .collect(),
+            variable_definitions: header.variable_definitions,
+            records: header.records.map(|records| {
+                records
+                    .iter()
+                    .map(|record| (record.position, record.into()))
+                    .collect()
+            }),
+            type_declarations: header.type_declarations,
         }
     }
+}
 
-    /// Merge what `unit` of profile number `profile` observed in the headers it
+/// A writer that hashes what is serialized into it.
+struct Hashing(Sha256);
+
+impl std::io::Write for Hashing {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Headers {
+    pub(crate) fn new(profiles: usize) -> Self {
+        Self { profiles }
+    }
+
+    /// Keep what `unit` of profile number `profile` observed in the headers it
     /// read. Units are observed in input order.
     pub(crate) fn observe(
         &mut self,
+        scratch: &Scratch,
         root: &Path,
         profile: usize,
         unit: &Unit,
         headers: Vec<HeaderEffects>,
     ) -> Result<(), AnalyzeError> {
+        let profile_number = number(profile);
         for header in headers {
             let relative = root_relative(root, Path::new(&header.path)).ok_or_else(|| {
                 AnalyzeError::Analysis(format!(
@@ -286,150 +390,238 @@ impl Headers {
                     unit.path, header.path
                 ))
             })?;
-            let profiles = self.profiles;
-            let file = self
-                .files
-                .entry(relative.clone())
-                .or_insert_with(|| HeaderUse {
-                    sha256: header.sha256.clone(),
-                    profiles: (0..profiles).map(|_| None).collect(),
-                });
-            if file.sha256 != header.sha256 {
+            let file = scratch.file(&relative)?;
+            if !scratch.header_check(
+                file,
+                &header.sha256,
+                profile_number,
+                header.functions.len(),
+            )? {
                 return Err(changed(&relative));
             }
-            let merged = file.profiles[profile].get_or_insert_with(|| HeaderProfile {
-                translation_units: Vec::new(),
-                partial: false,
-                withheld: None,
-                functions: (0..header.functions.len())
-                    .map(|_| FunctionUse::default())
-                    .collect(),
-                effective_only: Vec::new(),
-                unresolved_expansions: Agreement::default(),
-                variables: Agreement::default(),
-                records: BTreeMap::new(),
-                type_declarations: Agreement::default(),
-                selected_arms: BTreeSet::new(),
-                arm_sets: BTreeSet::new(),
-                undefined_macros: BTreeSet::new(),
-                redefined: BTreeSet::new(),
-            });
-            if merged.functions.len() != header.functions.len() {
-                return Err(changed(&relative));
+            if header.variable_definitions.is_none() && unit.withheld.is_none() {
+                return Err(AnalyzeError::Analysis(format!(
+                    "{}: the engine withheld the variables of {relative} without an error",
+                    unit.path
+                )));
             }
-            merged.translation_units.push(unit_number(unit.ordinal));
-            merged.partial |= unit.status == ProfileStatus::Partial;
-            if let Some(reason) = unit.withheld
-                && merged.withheld.is_none()
-            {
-                merged.withheld = Some((unit.ordinal, reason));
+            if header.records.is_none() && unit.withheld.is_none() {
+                return Err(AnalyzeError::Analysis(format!(
+                    "{}: the engine withheld the records of {relative} without an error",
+                    unit.path
+                )));
             }
-            for (function, effect) in merged.functions.iter_mut().zip(&header.functions) {
-                function.effective.observe(unit.ordinal, &effect.effective);
-                function.internal.observe_linkage(
-                    unit.ordinal,
-                    &effect.effective,
-                    effect.internal_linkage,
-                );
-                if let Some(interrupt) = &effect.interrupt {
-                    function.interrupt.value(unit.ordinal, interrupt.clone());
-                }
-                if let Some(name) = &effect.name {
-                    remember(&mut function.names, name);
-                }
-                if !skipped(&effect.effective) {
-                    function.compiled.push(unit_number(unit.ordinal));
-                }
-                observe_points(
-                    &mut function.points,
-                    &effect.effective,
-                    &effect.macro_points,
-                );
+            if header.type_declarations.is_none() && unit.withheld.is_none() {
+                return Err(AnalyzeError::Analysis(format!(
+                    "{}: the engine withheld the type declarations of {relative} without an error",
+                    unit.path
+                )));
             }
-            for function in &header.effective_only {
-                observe_only(&mut merged.effective_only, unit, function);
+            if header.unresolved_expansion_count.is_none() && unit.withheld.is_none() {
+                return Err(AnalyzeError::Analysis(format!(
+                    "{}: the engine withheld E of {relative} without an error",
+                    unit.path
+                )));
             }
-            merged
-                .selected_arms
-                .extend(header.selected_arms.iter().flatten());
-            if let Some(arms) = &header.selected_arms {
-                merged.arm_sets.insert(arms.iter().copied().collect());
-            }
-            merged
-                .undefined_macros
-                .extend(header.undefined_macros.into_iter().flatten());
-            merged.redefined.extend(
-                header
-                    .macros
-                    .iter()
-                    .flat_map(|uses| uses.redefined.iter().copied()),
-            );
-            match (header.variable_definitions, unit.withheld) {
-                (Some(variables), _) => merged.variables.value(unit.ordinal, variables),
-                (None, Some(reason)) => merged.variables.unavailable(unit.ordinal, reason),
-                (None, None) => {
-                    return Err(AnalyzeError::Analysis(format!(
-                        "{}: the engine withheld the variables of {relative} without an error",
-                        unit.path
-                    )));
-                }
-            }
-            match (&header.records, unit.withheld) {
-                (Some(records), _) => {
-                    for record in records {
-                        merged
-                            .records
-                            .entry(record.position)
-                            .or_default()
-                            .value(unit.ordinal, record.into());
-                    }
-                }
-                (None, Some(_)) => {}
-                (None, None) => {
-                    return Err(AnalyzeError::Analysis(format!(
-                        "{}: the engine withheld the records of {relative} without an error",
-                        unit.path
-                    )));
-                }
-            }
-            match (header.type_declarations, unit.withheld) {
-                (Some(types), _) => merged.type_declarations.value(unit.ordinal, types),
-                (None, Some(reason)) => merged.type_declarations.unavailable(unit.ordinal, reason),
-                (None, None) => {
-                    return Err(AnalyzeError::Analysis(format!(
-                        "{}: the engine withheld the type declarations of {relative} without an error",
-                        unit.path
-                    )));
-                }
-            }
-            match (header.unresolved_expansion_count, unit.withheld) {
-                (Some(count), _) => merged.unresolved_expansions.value(unit.ordinal, count),
-                (None, Some(reason)) => merged
-                    .unresolved_expansions
-                    .unavailable(unit.ordinal, reason),
-                (None, None) => {
-                    return Err(AnalyzeError::Analysis(format!(
-                        "{}: the engine withheld E of {relative} without an error",
-                        unit.path
-                    )));
-                }
-            }
+            let view = View::new(header);
+            let mut hashing = Hashing(Sha256::new());
+            serde_json::to_writer(&mut hashing, &view)
+                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            let hash: [u8; 32] = hashing.0.finalize().into();
+            scratch.header_unit(
+                file,
+                profile_number,
+                &HeaderUnit {
+                    ordinal: unit_number(unit.ordinal),
+                    partial: unit.status == ProfileStatus::Partial,
+                    withheld: unit.withheld.map(reason_code),
+                },
+                &hash,
+                || {
+                    serde_json::to_vec(&view)
+                        .map_err(|err| lcm_storage::Error::Corrupt(err.to_string()))
+                },
+            )?;
         }
         Ok(())
     }
 
-    /// The observations of one file, if a unit read it.
-    pub(crate) fn take(&mut self, relative: &str) -> Option<HeaderUse> {
-        self.files.remove(relative)
+    /// The observations of one file, if a unit read it; they are forgotten.
+    pub(crate) fn take(
+        &mut self,
+        scratch: &Scratch,
+        relative: &str,
+    ) -> Result<Option<HeaderUse>, AnalyzeError> {
+        let Some(file) = scratch.find_file(relative)? else {
+            return Ok(None);
+        };
+        let Some(sha256) = scratch.header_sha256(file)? else {
+            return Ok(None);
+        };
+        let mut profiles = Vec::with_capacity(self.profiles);
+        for profile in 0..self.profiles {
+            profiles.push(replay(scratch, file, number(profile), relative)?);
+        }
+        scratch.header_remove(file)?;
+        Ok(Some(HeaderUse { sha256, profiles }))
     }
 
-    /// The files read, by path, with their observations.
-    pub(crate) fn into_files(self) -> impl Iterator<Item = (String, HeaderUse)> {
-        self.files.into_iter()
+    /// Forget the observations of one file.
+    pub(crate) fn discard(
+        &mut self,
+        scratch: &Scratch,
+        relative: &str,
+    ) -> Result<(), AnalyzeError> {
+        if let Some(file) = scratch.find_file(relative)? {
+            scratch.header_remove(file)?;
+        }
+        Ok(())
+    }
+
+    /// The paths of the files that were read and not taken, by path.
+    pub(crate) fn paths(&self, scratch: &Scratch) -> Result<Vec<String>, AnalyzeError> {
+        Ok(scratch.header_paths()?)
     }
 }
 
-fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnlyFunction) {
+/// The agreed values of the header `file` in `profile` as the units that read
+/// it, in the order they were observed, give them; `None` where none did.
+fn replay(
+    scratch: &Scratch,
+    file: u32,
+    profile: u32,
+    relative: &str,
+) -> Result<Option<HeaderProfile>, AnalyzeError> {
+    let mut views: HashMap<i64, View> = HashMap::new();
+    let mut merged: Option<HeaderProfile> = None;
+    for row in scratch.header_units(file, profile)? {
+        let view = match views.entry(row.view) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let body = scratch.header_view(row.view)?;
+                entry.insert(
+                    serde_json::from_slice(&body)
+                        .map_err(|err| AnalyzeError::Analysis(err.to_string()))?,
+                )
+            }
+        };
+        let merged = merged.get_or_insert_with(|| HeaderProfile {
+            translation_units: Vec::new(),
+            partial: false,
+            withheld: None,
+            functions: (0..view.functions.len())
+                .map(|_| FunctionUse::default())
+                .collect(),
+            effective_only: Vec::new(),
+            unresolved_expansions: Agreement::default(),
+            variables: Agreement::default(),
+            records: BTreeMap::new(),
+            type_declarations: Agreement::default(),
+            selected_arms: BTreeSet::new(),
+            arm_sets: BTreeSet::new(),
+            undefined_macros: BTreeSet::new(),
+            redefined: BTreeSet::new(),
+        });
+        let withheld = row.unit.withheld.map(reason_from_code).transpose()?;
+        merge(
+            merged,
+            row.unit.ordinal as usize,
+            row.unit.partial,
+            withheld,
+            view,
+            relative,
+        )?;
+    }
+    Ok(merged)
+}
+
+/// Merge what the unit with input ordinal `ordinal` observed into the
+/// header's values.
+fn merge(
+    merged: &mut HeaderProfile,
+    ordinal: usize,
+    partial: bool,
+    withheld: Option<EffectiveUnavailableReason>,
+    view: &View,
+    relative: &str,
+) -> Result<(), AnalyzeError> {
+    merged.translation_units.push(unit_number(ordinal));
+    merged.partial |= partial;
+    if let Some(reason) = withheld
+        && merged.withheld.is_none()
+    {
+        merged.withheld = Some((ordinal, reason));
+    }
+    for (function, effect) in merged.functions.iter_mut().zip(&view.functions) {
+        function.effective.observe(ordinal, &effect.effective);
+        function
+            .internal
+            .observe_linkage(ordinal, &effect.effective, effect.internal_linkage);
+        if let Some(interrupt) = &effect.interrupt {
+            function.interrupt.value(ordinal, interrupt.clone());
+        }
+        if let Some(name) = &effect.name {
+            remember(&mut function.names, name);
+        }
+        if !skipped(&effect.effective) {
+            function.compiled.push(unit_number(ordinal));
+        }
+        observe_points(
+            &mut function.points,
+            &effect.effective,
+            &effect.macro_points,
+        );
+    }
+    for function in &view.effective_only {
+        observe_only(&mut merged.effective_only, ordinal, function);
+    }
+    merged
+        .selected_arms
+        .extend(view.selected_arms.iter().flatten());
+    if let Some(arms) = &view.selected_arms {
+        merged.arm_sets.insert(arms.iter().copied().collect());
+    }
+    merged
+        .undefined_macros
+        .extend(view.undefined_macros.iter().flatten().cloned());
+    merged.redefined.extend(view.redefined.iter().copied());
+    let unobserved = |what: &str| {
+        AnalyzeError::Analysis(format!(
+            "{relative}: a stored view lacks the {what} of a unit without an error"
+        ))
+    };
+    match (&view.variable_definitions, withheld) {
+        (Some(variables), _) => merged.variables.value(ordinal, variables.clone()),
+        (None, Some(reason)) => merged.variables.unavailable(ordinal, reason),
+        (None, None) => return Err(unobserved("variables")),
+    }
+    match (&view.records, withheld) {
+        (Some(records), _) => {
+            for (position, shape) in records {
+                merged
+                    .records
+                    .entry(*position)
+                    .or_default()
+                    .value(ordinal, *shape);
+            }
+        }
+        (None, Some(_)) => {}
+        (None, None) => return Err(unobserved("records")),
+    }
+    match (view.type_declarations, withheld) {
+        (Some(types), _) => merged.type_declarations.value(ordinal, types),
+        (None, Some(reason)) => merged.type_declarations.unavailable(ordinal, reason),
+        (None, None) => return Err(unobserved("type declarations")),
+    }
+    match (view.unresolved_expansion_count, withheld) {
+        (Some(count), _) => merged.unresolved_expansions.value(ordinal, count),
+        (None, Some(reason)) => merged.unresolved_expansions.unavailable(ordinal, reason),
+        (None, None) => return Err(unobserved("E")),
+    }
+    Ok(())
+}
+
+fn observe_only(records: &mut Vec<OnlyUse>, ordinal: usize, function: &OnlyView) {
     let key = match function.braces {
         Some(braces) => OnlyKey::Written(braces),
         None => OnlyKey::Generated {
@@ -454,22 +646,25 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
             records.last_mut().expect("pushed above")
         }
     };
-    record.effective.observe(unit.ordinal, &function.effective);
+    record.effective.observe(ordinal, &function.effective);
     record
         .internal
-        .observe_linkage(unit.ordinal, &function.effective, function.internal_linkage);
-    record
-        .interrupt
-        .value(unit.ordinal, function.interrupt.clone());
+        .observe_linkage(ordinal, &function.effective, function.internal_linkage);
+    record.interrupt.value(ordinal, function.interrupt.clone());
     remember(&mut record.names, &function.name);
     if !skipped(&function.effective) {
-        record.compiled.push(unit_number(unit.ordinal));
+        record.compiled.push(unit_number(ordinal));
     }
     observe_points(
         &mut record.points,
         &function.effective,
         &function.macro_points,
     );
+}
+
+/// The profile number as the work tables key it.
+fn number(profile: usize) -> u32 {
+    u32::try_from(profile).expect("fewer than 2^32 profiles")
 }
 
 /// The unit had the function in an arm it skipped (ADR-016).

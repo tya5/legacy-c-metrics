@@ -103,7 +103,7 @@ fn node(edge: &IncludeEdge) -> Node {
 }
 
 /// The reason code the work tables keep of a withheld E.
-fn reason_code(reason: EffectiveUnavailableReason) -> u8 {
+pub(crate) fn reason_code(reason: EffectiveUnavailableReason) -> u8 {
     match reason {
         EffectiveUnavailableReason::NotApplicable => 0,
         EffectiveUnavailableReason::UnmatchedFunction => 1,
@@ -114,7 +114,7 @@ fn reason_code(reason: EffectiveUnavailableReason) -> u8 {
     }
 }
 
-fn reason_from_code(code: u8) -> Result<EffectiveUnavailableReason, AnalyzeError> {
+pub(crate) fn reason_from_code(code: u8) -> Result<EffectiveUnavailableReason, AnalyzeError> {
     Ok(match code {
         0 => EffectiveUnavailableReason::NotApplicable,
         1 => EffectiveUnavailableReason::UnmatchedFunction,
