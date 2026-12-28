@@ -1563,3 +1563,18 @@ int f(int a, int b) {
 - CIの例（ADR-045）: `lcm-pr-gate.sh`は最後の引数をSARIFのディレクトリとし、`lcm gate`の`gate.sarif`と`lcm findings --base`の`findings.sarif`を書く。どちらかが30なら30で終わる。GitHub Actionsの例はSARIFを二つ、別の`category`（`lcm-gate`・`lcm-findings`）でアップロードする（同じツールの二つのrunを一度にアップロードしない）。
 - 補足（2026-12-28、S30の実装から）: `edition`は、baseとheadの両方にfindingがある規則についてだけ比べる（findingが0件の規則の`edition`はスナップショットに残らない）。違いは`incompatibilities`の新しい種類`rule_edition`とし、その行は規則を`rule`（`standard/rule_id`の文字列）で指し、`metric_id`はnull。`rule`はこの種類の行にだけあるキーで、`lcm compare`・`lcm gate`の出力のバイトは変わらない（両方のスキーマに任意のキーとして足す）。
 - この決定に含めないもの: findingの集計単位（ディレクトリ・モジュールごと。必要になったら`lcm report`の集計単位と合わせて別に決める）、`fail_on`の規則ごとの許容件数、`expires`付きの一時的な除外、SARIFの`partialFingerprints`。
+
+## ADR-071: プロジェクト固有のレジスタ定義（`[embedded]`の`register_types`・`register_variables`）
+
+### 決定（2026-12-28。Issue #78。ロードマップP3の主なリスク「MMIO型のプロジェクト固有定義」。ADR-065の`REGISTER_ACCESS_COUNT`を補う）
+
+- ADR-065の固定アドレスの判定（整数の定数式にたどり着く）に加えて、`lcm.toml`の`[embedded]`に書いた2種類の登録で、アクセスをレジスタアクセスとする。値の流れは追わない（登録した名前で決める）。既定の登録は持たない。
+  - `register_types`（パターンの配列）: ADR-065と同じたどり方（member参照、添字、単項`*`、ポインタの加減算、括弧とキャストを外す）でたどる途中の式のうち、その式が表すオブジェクトの型が、登録したパターンに合う名前を持つもの（`->`の左辺ではそのポインタが指す型）があればレジスタアクセス。型の名前は、型の糖衣（typedefの連なり）に現れるtypedefの名前と、構造体・共用体のタグ名（修飾を除く）。CMSISの`GPIO_TypeDef *gpio = GPIOA; gpio->ODR = 1;`が`register_types = ["*_TypeDef"]`で当たる。
+  - `register_variables`（パターンの配列）: たどった先が変数の参照で、その変数の名前がパターンに合えばレジスタアクセス。リンカスクリプトやセクション属性で置いた`extern volatile uint32_t PORTA;`、固定アドレスを入れたポインタ変数`volatile uint32_t *const UART_DR = ...; *UART_DR = c;`が当たる。
+  - パターンはADR-068の`isr_names`と同じ（識別子の文字と`*`だけ、`*`は0文字以上、名前の全体と比べる。空・ほかの文字は`invalid_config`。同じパターンは1つにまとめる）。
+- 根拠（Issue #78「どの規則が当たったか」）: ADR-065の列挙の1件に`register_rule`を足す。レジスタアクセスでなければnull。そうであれば`address`（定数のアドレス）、`type`、`variable`のどれかと、`type`・`variable`では合ったパターン`register_pattern`（`address`ではnull）。複数が当たれば`address`、`type`、`variable`の順で最初のもの、同じ種類で複数のパターンが合えば名前順で最初のもの。列挙をまとめるキー（ADR-065）にこの2つを加える。
+- 判定はエンジンで行う（たどる式の型と変数はASTにしかない）。パターンは構成の解析の要求に入れて渡す（要求の版を上げる）。
+- キャッシュ（ADR-056）: `effective`の1段目のキーに、この2つの登録（まとめて名前順に並べたもの）を加える。登録を変えれば解析し直す（同じ結果を返さない）。
+- 可用性、ヘッダーの一致（ADR-024。列挙が`register_rule`まで一致することを求める）、集計はADR-065のまま。カタログの`REGISTER_ACCESS_COUNT`の説明に2つの登録を足す。`lcm.toml.example`の`[embedded]`に2つのキーを足す。
+- 版: エンジンの結果、構成の解析の要求、スナップショットのスキーマ、SQLiteのスキーマ（列挙の表に2列を足す移行）を上げる。
+- この決定に含めないもの: アドレスの範囲による登録（ポインタの値の流れが要る）、マクロの名前による登録（マクロの展開から来た式は、展開後の型と変数で上の登録に当たる）、レジスタの読み書きの属性（読み出し専用など）の検査。
