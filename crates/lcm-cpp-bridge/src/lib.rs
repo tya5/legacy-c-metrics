@@ -88,7 +88,7 @@ fn profile_request_version_schema(_: &mut schemars::SchemaGenerator) -> schemars
 /// Result of `lcm_analyze_file` (`schemas/engine-result.schema.json`). S/P are
 /// the same for both request modes; `profile` is present only for a profile
 /// request.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceOnlyResult {
     #[schemars(schema_with = "result_version_schema")]
@@ -127,7 +127,7 @@ fn result_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema 
 }
 
 /// ADR-026: one `#define` directive of the file.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EngineMacro {
     pub name: String,
@@ -146,7 +146,7 @@ pub struct EngineMacro {
 }
 
 /// ADR-054: one `struct`/`union` definition with a body.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EngineRecord {
     /// The tag; `None` when anonymous.
@@ -164,14 +164,14 @@ pub struct EngineRecord {
     pub array_dimension_max: Measurement,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineRecordKind {
     Struct,
     Union,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EngineFunction {
     /// ADR-025 R3: `None` when the heads that meet at the body's `{` name the
@@ -220,7 +220,7 @@ pub struct EngineFunction {
     pub conditional_arms: [u32; 2],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EngineDiagnostic {
     pub code: DiagnosticCode,
@@ -243,7 +243,7 @@ pub enum DiagnosticCode {
     MalformedPpConditional,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EngineValue {
     pub metric_id: String,
@@ -252,7 +252,7 @@ pub struct EngineValue {
 }
 
 /// The engine result cannot encode an unknown measurement with a numeric value.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Measurement {
     Available { value: i64 },

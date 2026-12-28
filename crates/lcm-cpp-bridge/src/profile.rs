@@ -36,7 +36,7 @@ pub struct ProfileAnalysis {
     pub profile: ProfileResult,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileResult {
     /// `partial` when any error diagnostic withheld E for this translation unit.
@@ -161,7 +161,7 @@ pub enum Uncacheable {
 
 /// ADR-024: the E of the functions written in one header the unit read, as
 /// for the main file. Positions are in the header.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HeaderEffects {
     /// Absolute real path (symlinks resolved), native separators.
@@ -209,7 +209,7 @@ pub struct HeaderEffects {
 
 /// ADR-069: one Clang warning of the rules' set, in the analysed file that
 /// holds its expansion location.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RuleFinding {
     /// The function of this file whose definition contains it; `None` outside
@@ -227,7 +227,7 @@ pub struct RuleFinding {
 
 /// ADR-059: the E shape of a struct/union definition: where its keyword is
 /// spelled (`[line, column]`) and the values of its members.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEffect {
     pub array_dimension_max: i64,
@@ -248,7 +248,9 @@ pub struct RecordEffect {
 /// line; column). The member is where its name is spelled (an anonymous
 /// member: its nested record's keyword; a name from a macro of a file that is
 /// not analysed: where the macro is expanded); the definition is its keyword.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct MemberTarget {
     pub member: [u32; 3],
@@ -269,7 +271,7 @@ pub struct TypeDeclarations {
 /// ADR-055: one distinct reference of the code written in a file (its
 /// functions' bodies, its file-scope initializers) to a file-scope function or
 /// variable.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolReference {
     /// The analysed file of this unit (0: the main file, `i + 1`:
@@ -285,7 +287,9 @@ pub struct SymbolReference {
 }
 
 /// ADR-055: what a reference names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SymbolKind {
     Function,
@@ -294,7 +298,9 @@ pub enum SymbolKind {
 
 /// ADR-055: how a reference uses its symbol: the callee of a direct call, a
 /// function as a value, a variable read, written or with its address taken.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SymbolUse {
     Call,
@@ -314,7 +320,7 @@ pub struct VariableDefinition {
 /// ADR-035: one processed `#include`/`#include_next` directive: the
 /// `[line, column]` of its `#` and the file Clang resolved. Sorted by
 /// position, then target; distinct.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Include {
     pub position: [u32; 2],
@@ -322,7 +328,7 @@ pub struct Include {
 }
 
 /// ADR-035: the file a directive resolved to.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum IncludeTarget {
     /// A file below the root the unit read: 0 for the main file, `i + 1` for
@@ -337,7 +343,7 @@ pub enum IncludeTarget {
 /// definition is its index in the file's `macros`. A reference is
 /// `[definition, file, byte offset]`, where the invocation's name token is
 /// written; `file` is 0 for the main file and `i + 1` for `headers[i]`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MacroUses {
     /// The definitions in an arm the unit skipped in every inclusion.
@@ -388,14 +394,14 @@ pub struct MacroPoints {
     pub continuations: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileStatus {
     Complete,
     Partial,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileDiagnostic {
     pub code: ProfileDiagnosticCode,
@@ -412,7 +418,7 @@ pub struct ProfileDiagnostic {
 /// Errors withhold E for the whole translation unit (`missing_header`,
 /// `unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a
 /// warning for a point counted in `E_UNRESOLVED` (ADR-002).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileDiagnosticCode {
     MissingHeader,
@@ -421,14 +427,14 @@ pub enum ProfileDiagnosticCode {
     UnresolvedOrigin,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     Error,
     Warning,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileDependency {
     /// Absolute, lexically normalized path with native separators.
@@ -438,7 +444,7 @@ pub struct ProfileDependency {
 }
 
 /// E of one source function in this profile.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceEffect {
     /// ADR-022: the Clang name of the corresponding E function; `None` when
@@ -473,7 +479,7 @@ pub struct Interrupt {
 }
 
 /// ADR-046: the evaluated calls of one compiled function.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FunctionCalls {
     /// Whether the calling function has external linkage.
@@ -489,7 +495,7 @@ pub struct FunctionCalls {
 }
 
 /// ADR-069: the place of a direct call.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CallSite {
     /// The outermost macro written in the file that produced the call.
@@ -502,7 +508,7 @@ pub struct CallSite {
 }
 
 /// ADR-046: the calls of one function to one callee.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DirectCalls {
     /// The callee's Clang name.
@@ -516,7 +522,9 @@ pub struct DirectCalls {
 }
 
 /// ADR-046: a function record of this unit's result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct CalleeRecord {
     /// 0 for the main file, `i + 1` for `headers[i]`.
@@ -649,7 +657,7 @@ pub enum EffectiveUnavailableReason {
     FrontendError,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EffectiveOnlyFunction {
     pub name: String,

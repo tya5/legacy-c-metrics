@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -700,14 +700,61 @@ struct ProfileRun<'a> {
 
 /// An input file whose result waits until every job has been analyzed: a
 /// profile has no entry for it, so the units of that profile may read it
-/// (ADR-024). Its units in the other profiles are already analyzed.
-struct Waiting<'a> {
+/// (ADR-024). Its units in the other profiles are already analyzed. The work
+/// table keeps what arrived (ADR-072); this is one file read back.
+struct Waiting {
     ordinal: usize,
-    absolute: PathBuf,
     relative: String,
-    /// The file's S/P and its entries' results, when it has an entry.
-    analyzed: Option<Analyzed<'a>>,
+    /// Whether results arrived: some profile has an entry for the file.
+    analyzed: bool,
 }
+
+/// What arrived for a waiting file that has an entry in some profile, as the
+/// work table keeps it: its S/P and the result of each profile with a unit.
+#[derive(Serialize, Deserialize)]
+struct Arrival {
+    source: SourceOnlyResult,
+    units: Vec<Option<ProfileResult>>,
+}
+
+/// ADR-024: the paths of the units that read a header, by input ordinal; how
+/// the header's warnings and values name its units.
+#[derive(Default)]
+struct UnitPaths(BTreeMap<u32, String>);
+
+impl UnitPaths {
+    /// A unit's own file as the unit with ordinal 0.
+    fn own(relative: &str) -> Self {
+        Self(BTreeMap::from([(0, relative.to_owned())]))
+    }
+
+    /// The units that read the file in some profile of `runs`.
+    fn of(scratch: &Scratch, runs: &[ProfileRun]) -> Result<Self, AnalyzeError> {
+        let mut paths = BTreeMap::new();
+        for run in runs {
+            if let Built::Header(header) = &run.built {
+                for &unit in &header.translation_units {
+                    if let std::collections::btree_map::Entry::Vacant(vacant) = paths.entry(unit) {
+                        vacant.insert(scratch.path_of_ordinal(unit as usize)?);
+                    }
+                }
+            }
+        }
+        Ok(Self(paths))
+    }
+}
+
+impl std::ops::Index<u32> for UnitPaths {
+    type Output = String;
+
+    fn index(&self, unit: u32) -> &String {
+        &self.0[&unit]
+    }
+}
+
+/// How many waiting files `finish` reads back at once; their engine calls run
+/// in parallel.
+const WAITING_BATCH: usize = 256;
 
 /// Each profile's entry for a file and the engine's result, if it has one.
 type Units<'a> = Vec<Option<(&'a Entry, ProfileResult)>>;
@@ -855,10 +902,6 @@ pub(crate) struct Analyzer<'a> {
     headers: Headers,
     /// The configuration's `exclude`, holding the input files it left out.
     excluder: Excluder<'a>,
-    /// The root-relative paths of the merged input files, by input ordinal: how
-    /// a header's units are named (ADR-024).
-    paths: Vec<String>,
-    waiting: Vec<Waiting<'a>>,
     /// ADR-026: what the units did with the analyzed files' macro definitions.
     ledger: MacroLedger,
     /// ADR-046: the calls the units observed in the analyzed functions.
@@ -910,8 +953,6 @@ impl<'a> Analyzer<'a> {
             root,
             headers: Headers::new(input.profiles.len()),
             excluder,
-            paths: Vec::new(),
-            waiting: Vec::new(),
             ledger: MacroLedger::new(
                 input
                     .profiles
@@ -977,15 +1018,11 @@ impl<'a> Analyzer<'a> {
     fn merge(&mut self, job: Job<'a>, done: Done) -> Result<Option<FileResult>, AnalyzeError> {
         let Job {
             ordinal,
-            absolute,
             relative,
             step,
             last,
+            ..
         } = job;
-        if last {
-            assert_eq!(self.paths.len(), ordinal, "files are merged in input order");
-            self.paths.push(relative.clone());
-        }
         match (step, done) {
             (Step::Source, Done::Source(result)) => return Ok(Some(*result)),
             (Step::Unit { index, entry }, Done::Unit(analysis)) => {
@@ -997,6 +1034,7 @@ impl<'a> Analyzer<'a> {
         if !last {
             return Ok(None);
         }
+        self.number_input(&relative, ordinal)?;
         let Assembling { source, mut units } = std::mem::take(&mut self.assembling);
         units.resize_with(self.input.profiles.len(), || None);
         let analyzed = source.map(|source| (source, units));
@@ -1004,17 +1042,34 @@ impl<'a> Analyzer<'a> {
             .as_ref()
             .is_some_and(|(_, units)| units.iter().all(Option::is_some))
         {
-            self.waiting.push(Waiting {
-                ordinal,
-                absolute,
-                relative,
-                analyzed,
+            // ADR-072: the results wait in the work table, not in memory.
+            let arrival = analyzed.map(|(source, units)| Arrival {
+                source,
+                units: units
+                    .into_iter()
+                    .map(|unit| unit.map(|(_, result)| result))
+                    .collect(),
             });
+            let bytes = arrival
+                .as_ref()
+                .map(|arrival| {
+                    serde_json::to_vec(arrival)
+                        .map_err(|err| AnalyzeError::Analysis(err.to_string()))
+                })
+                .transpose()?;
+            self.scratch.waiting_store(ordinal, bytes.as_deref())?;
             return Ok(None);
         }
         let (source, units) = analyzed.expect("a unit in every profile comes with S/P");
         let runs = self.runs(units, None);
-        self.project(ordinal, relative, source, runs).map(Some)
+        self.project(relative, source, runs).map(Some)
+    }
+
+    /// The file is the `ordinal`th of the input: its path is found by that
+    /// number, which is how a header's units are named (ADR-024).
+    fn number_input(&self, relative: &str, ordinal: usize) -> Result<(), AnalyzeError> {
+        let number = self.scratch.file(relative)?;
+        Ok(self.scratch.store_file(number, ordinal)?)
     }
 
     /// One unit's result: its header observations are merged here.
@@ -1209,22 +1264,22 @@ impl<'a> Analyzer<'a> {
         Ok(())
     }
 
-    /// The `ordinal`th file's result; its macro definitions wait for their
-    /// per-profile values.
+    /// The file's result; its macro definitions wait for their per-profile
+    /// values.
     fn project(
         &mut self,
-        ordinal: usize,
         relative: String,
         source: SourceOnlyResult,
         runs: Vec<ProfileRun>,
     ) -> Result<FileResult, AnalyzeError> {
         self.record_points(&runs)?;
         let clang_version = source.clang_version.clone();
+        let units = UnitPaths::of(&self.scratch, &runs)?;
         let (mut file, diagnostics, keys, probes) = project_source_with(
             relative,
             source,
             runs,
-            &self.paths,
+            &units,
             self.root,
             FunctionOptions {
                 profile_stats: self.input.profile_stats,
@@ -1248,7 +1303,6 @@ impl<'a> Analyzer<'a> {
         self.coverage
             .add_values(&self.scratch, &profiles, self.root, &mut file)?;
         let number = self.scratch.file(&file.path)?;
-        self.scratch.store_file(number, ordinal)?;
         store_function_counts(&self.scratch, number, &file.values, &profiles)?;
         self.type_graph.stored(&self.scratch, number, &file)?;
         // ADR-076: the findings of the external tools' results in this file.
@@ -1275,6 +1329,38 @@ impl<'a> Analyzer<'a> {
             diagnostics,
             clang_version,
         })
+    }
+
+    /// What the work table kept for the waiting file `relative`, with each
+    /// profile's entry for it.
+    fn arrival(&self, relative: &str, bytes: &[u8]) -> Result<Analyzed<'a>, AnalyzeError> {
+        let Arrival { source, units } = serde_json::from_slice(bytes)
+            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
+        let root = self
+            .root
+            .expect("an analysis with build profiles has a root");
+        let file = root.join(relative);
+        let units = self
+            .input
+            .profiles
+            .iter()
+            .zip(units)
+            .map(|(profile, result)| {
+                result
+                    .map(|result| {
+                        profile
+                            .entry_for(&file)
+                            .map(|entry| (entry, result))
+                            .ok_or_else(|| {
+                                AnalyzeError::Analysis(format!(
+                                    "{relative}: a unit's entry is gone from its profile"
+                                ))
+                            })
+                    })
+                    .transpose()
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((source, units))
     }
 
     /// Each profile's role for a file that is not a unit in every profile:
@@ -1353,56 +1439,82 @@ impl<'a> Analyzer<'a> {
     ) -> Result<u64, AnalyzeError> {
         let calls = self.calls;
         let profiles = self.input.profiles.len();
-        let waiting = std::mem::take(&mut self.waiting);
-        let run = ordered(
-            waiting.into_iter(),
-            workers,
-            // A file without any unit is analyzed source-only.
-            |waiting: Waiting<'a>| {
-                let called = waiting
-                    .analyzed
-                    .is_none()
-                    .then(|| calls.source_only(&waiting.absolute, &waiting.relative));
-                (waiting, called)
-            },
-            |_, (waiting, called)| {
-                let read = self.headers.take(&self.scratch, &waiting.relative)?;
-                let (source, units) = match (waiting.analyzed, called) {
-                    (Some(analyzed), _) => analyzed,
-                    (None, Some(source)) => (source?, (0..profiles).map(|_| None).collect()),
-                    (None, None) => unreachable!("a file without units is analyzed source-only"),
-                };
-                if let Some(header) = &read
-                    && header.sha256 != source.input_hash
-                {
-                    return Err(Halt::from(AnalyzeError::Analysis(format!(
-                        "{} changed during the analysis",
-                        waiting.relative
-                    ))));
-                }
-                let runs = self.runs(units, read);
-                let ordinal = waiting.ordinal;
-                let result = self.project(ordinal, waiting.relative, source, runs)?;
-                if store(Arrived::File {
-                    ordinal,
-                    result: Box::new(result),
-                }) {
-                    Ok(())
-                } else {
-                    Err(Halt::Stopped)
-                }
-            },
-        );
-        if let Some(stopped) = ended(run, 0)? {
-            return Ok(stopped);
-        }
-        // A job that is a unit in every profile keeps its own E.
-        for path in &self.paths {
-            self.headers.discard(&self.scratch, path)?;
+        // The waiting files, a few at a time in input order: the paths come from
+        // the work tables on this thread, the engine calls run in parallel.
+        let root = self.root;
+        let mut after = None;
+        loop {
+            let batch = self.scratch.waiting_after(after, WAITING_BATCH)?;
+            let Some(&(last, _)) = batch.last() else {
+                break;
+            };
+            after = Some(last);
+            let waiting = batch
+                .into_iter()
+                .map(|(ordinal, analyzed)| {
+                    Ok(Waiting {
+                        ordinal,
+                        relative: self.scratch.path_of_ordinal(ordinal)?,
+                        analyzed,
+                    })
+                })
+                .collect::<Result<Vec<_>, AnalyzeError>>()?;
+            let run = ordered(
+                waiting.into_iter(),
+                workers,
+                // A file without any unit is analyzed source-only.
+                |waiting: Waiting| {
+                    let called = (!waiting.analyzed).then(|| {
+                        let root = root.expect("an analysis with waiting files has a root");
+                        calls.source_only(&root.join(&waiting.relative), &waiting.relative)
+                    });
+                    (waiting, called)
+                },
+                |_, (waiting, called)| {
+                    let read = self.headers.take(&self.scratch, &waiting.relative)?;
+                    let stored = self
+                        .scratch
+                        .waiting_take(waiting.ordinal)
+                        .map_err(AnalyzeError::from)?;
+                    let (source, units) = match (called, stored) {
+                        (Some(source), None) => (source?, (0..profiles).map(|_| None).collect()),
+                        (None, Some(bytes)) => self.arrival(&waiting.relative, &bytes)?,
+                        _ => unreachable!("a file's results wait if and only if it has units"),
+                    };
+                    if let Some(header) = &read
+                        && header.sha256 != source.input_hash
+                    {
+                        return Err(Halt::from(AnalyzeError::Analysis(format!(
+                            "{} changed during the analysis",
+                            waiting.relative
+                        ))));
+                    }
+                    let runs = self.runs(units, read);
+                    let ordinal = waiting.ordinal;
+                    let result = self.project(waiting.relative, source, runs)?;
+                    if store(Arrived::File {
+                        ordinal,
+                        result: Box::new(result),
+                    }) {
+                        Ok(())
+                    } else {
+                        Err(Halt::Stopped)
+                    }
+                },
+            );
+            if let Some(stopped) = ended(run, 0)? {
+                return Ok(stopped);
+            }
         }
         let Some(root) = self.root else {
             return self.store_macros(0, store);
         };
+        // A job that is a unit in every profile keeps its own E. Without
+        // profiles no unit read a header, and the jobs have no numbers.
+        for ordinal in 0..if profiles == 0 { 0 } else { jobs } {
+            let path = self.scratch.path_of_ordinal(ordinal)?;
+            self.headers.discard(&self.scratch, &path)?;
+        }
         let input_excluded = self.excluder.count();
         let added = self
             .headers
@@ -1433,7 +1545,8 @@ impl<'a> Analyzer<'a> {
                 }
                 let units = (0..profiles).map(|_| None).collect();
                 let runs = self.runs(units, Some(header));
-                let result = self.project(ordinal, relative, source, runs)?;
+                self.number_input(&relative, ordinal)?;
+                let result = self.project(relative, source, runs)?;
                 if store(Arrived::File {
                     ordinal,
                     result: Box::new(result),
@@ -1525,7 +1638,7 @@ pub(crate) fn analyze_source(
         relative,
         source,
         Vec::new(),
-        &[],
+        &UnitPaths::default(),
         None,
         FunctionOptions {
             profile_stats: false,
@@ -1563,7 +1676,7 @@ fn project_source_with(
     relative: String,
     result: SourceOnlyResult,
     runs: Vec<ProfileRun>,
-    units: &[String],
+    units: &UnitPaths,
     root: Option<&Path>,
     options: FunctionOptions,
 ) -> Result<ProjectedFile, AnalyzeError> {
@@ -2111,7 +2224,7 @@ fn project_source_with(
                         header
                             .translation_units
                             .iter()
-                            .map(|&unit| units[unit as usize].clone())
+                            .map(|&unit| units[unit].clone())
                             .collect(),
                     ),
                 }
@@ -2269,7 +2382,7 @@ enum Effect {
 struct Dependent<'a> {
     path: &'a str,
     /// The root-relative paths of the input files, by input ordinal.
-    units: &'a [String],
+    units: &'a UnitPaths,
     profile_id: &'a str,
     /// The function's range; `None` for a value of the file.
     source_range: Option<SourceRange>,
@@ -2441,10 +2554,7 @@ fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String)
     let values: Vec<String> = values
         .iter()
         .map(|(value, given)| {
-            let named: Vec<&str> = given
-                .iter()
-                .map(|&unit| at.units[unit as usize].as_str())
-                .collect();
+            let named: Vec<&str> = given.iter().map(|&unit| at.units[unit].as_str()).collect();
             format!("{} in {}", text(value), named.join(", "))
         })
         .collect();
@@ -2486,7 +2596,7 @@ fn header_compiled(
     compiled: &[u32],
     agreement: &Agreement<EffectiveMeasurement>,
     withheld: Option<(usize, EffectiveUnavailableReason)>,
-    units: &[String],
+    units: &UnitPaths,
     values_of: impl Fn(Effect) -> Result<Vec<MetricValue>, AnalyzeError>,
 ) -> Result<Option<FunctionTranslationUnits>, AnalyzeError> {
     if compiled.is_empty() {
@@ -2494,7 +2604,7 @@ fn header_compiled(
     }
     let mut paths: Vec<(&str, u32)> = compiled
         .iter()
-        .map(|&unit| (units[unit as usize].as_str(), unit))
+        .map(|&unit| (units[unit].as_str(), unit))
         .collect();
     paths.sort_unstable();
     let translation_unit_values = match agreement.verdict(withheld) {
@@ -2770,7 +2880,7 @@ enum EffectiveOnlyRecord<'a> {
 fn effective_only_functions(
     relative: &str,
     runs: &[ProfileRun],
-    units: &[String],
+    units: &UnitPaths,
     options: FunctionOptions,
     diagnostics: &mut Vec<Diagnostic>,
     dependent_diagnostics: &mut Vec<Diagnostic>,
@@ -3275,7 +3385,7 @@ impl RecordRun {
 fn record_run(
     run: &ProfileRun,
     relative: &str,
-    units: &[String],
+    units: &UnitPaths,
     records: &[EngineRecord],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<RecordRun, AnalyzeError> {
@@ -3284,9 +3394,9 @@ fn record_run(
         readings: Vec::new(),
     };
     // The unit's own file is read by that unit alone.
-    let own_units = [relative.to_owned()];
+    let own_units = UnitPaths::own(relative);
     let own;
-    let (agreements, units): (&BTreeMap<[u32; 2], Agreement<RecordShape>>, &[String]) =
+    let (agreements, units): (&BTreeMap<[u32; 2], Agreement<RecordShape>>, &UnitPaths) =
         match &run.built {
             Built::Missing => {
                 return Ok(whole(
@@ -3312,7 +3422,7 @@ fn record_run(
                         .value(0, record.into());
                 }
                 own = agreements;
-                (&own, &own_units[..])
+                (&own, &own_units)
             }
             Built::Header(header) => {
                 if let Some((_, reason)) = header.withheld {
@@ -3591,7 +3701,7 @@ fn agreed_linkage<'a>(
 fn variable_definition_count(
     run: &ProfileRun,
     relative: &str,
-    units: &[String],
+    units: &UnitPaths,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Option<i64>, AnalyzeError> {
     let withheld = || {
@@ -3646,7 +3756,7 @@ fn fixed_width_ratio(
     run: &ProfileRun,
     counted: &Counted,
     relative: &str,
-    units: &[String],
+    units: &UnitPaths,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Reading, AnalyzeError> {
     if let Counted::Unavailable(availability, reason) = counted {
@@ -3698,7 +3808,7 @@ fn linkage_readings(
     linkages: &[Vec<Linkage>],
     run_index: usize,
     relative: &str,
-    units: &[String],
+    units: &UnitPaths,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(Reading, Reading), AnalyzeError> {
     let indexes = match counted {
@@ -3801,7 +3911,7 @@ fn preprocessed(
 fn unresolved_expansion_count(
     run: &ProfileRun,
     file_entity: &str,
-    units: &[String],
+    units: &UnitPaths,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<MetricValue, AnalyzeError> {
     let reading = match &run.built {

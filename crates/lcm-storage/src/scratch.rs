@@ -20,6 +20,7 @@ mod sarif;
 mod stack;
 mod symbols;
 mod types;
+mod waiting;
 
 pub use calls::{
     CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, StoredFunction, StoredRow,
@@ -55,7 +56,7 @@ const SCHEMA: &str = "
     CREATE TABLE file (
         id INTEGER PRIMARY KEY,
         path TEXT NOT NULL UNIQUE,
-        ordinal INTEGER
+        ordinal INTEGER UNIQUE
     );
     CREATE TABLE fn_count (
         file INTEGER PRIMARY KEY,
@@ -473,6 +474,10 @@ const SCHEMA: &str = "
         members BLOB NOT NULL
     );
 
+    CREATE TABLE w_waiting (
+        ordinal INTEGER PRIMARY KEY,
+        analyzed BLOB
+    );
     CREATE TABLE w_seen (
         profile INTEGER NOT NULL,
         code INTEGER NOT NULL,
@@ -578,6 +583,14 @@ impl Scratch {
             .connection
             .prepare_cached("SELECT path FROM file WHERE id = ?1")?
             .query_row([i64::from(file) + 1], |row| row.get(0))?)
+    }
+
+    /// 入力順で`ordinal`番目に保存した（`store_file`した）ファイルのルート相対パス。
+    pub fn path_of_ordinal(&self, ordinal: usize) -> Result<String, Error> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT path FROM file WHERE ordinal = ?1")?
+            .query_row([int(ordinal)?], |row| row.get(0))?)
     }
 
     /// ファイル番号`file`が入力順で`ordinal`番目に保存されたこと。

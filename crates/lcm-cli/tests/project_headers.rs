@@ -278,6 +278,99 @@ fn a_header_named_as_a_file_is_a_header_of_the_units_that_read_it() {
     );
 }
 
+/// 契約: ADR-024 補足。結果が待つファイルどうしでも、ヘッダーの翻訳単位は入力順の番号で
+/// 名指しされる: 入力の先頭に書いたヘッダー（どの構成にも単位がない）を、後ろに書いた
+/// 一部の構成にしか単位がないファイル（`a.c`、`b.c`）が読む。ヘッダーの値は
+/// `headers_read_by_the_units_are_files_whose_e_the_units_decide_together`と同じで、
+/// 警告は両方の単位を名指しし、構成`q`だけの`c.c`は`p`ではヘッダーでも単位でもない。
+#[test]
+fn files_that_wait_for_each_other_name_their_units_by_input_order() {
+    let tree = Fixture::new();
+    let root = project();
+    let p = database(
+        &tree,
+        "p",
+        &root,
+        &[
+            ("a.c", &["clang", "-I../vendor", "-c", "a.c"]),
+            ("b.c", &["clang", "-c", "b.c"]),
+        ],
+    );
+    let q = database(&tree, "q", &root, &[("c.c", &["clang", "-c", "c.c"])]);
+    let named = ["include/shared.h", "a.c", "b.c", "c.c"].map(|file| root.join(file));
+    let mut args = vec![
+        "--compile-commands".to_owned(),
+        format!("p={p}"),
+        "--compile-commands".to_owned(),
+        format!("q={q}"),
+    ];
+    args.extend(named.iter().map(|file| file.to_str().unwrap().to_owned()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let json = lcm(&root, &args);
+    let files = json["result"]["files"].as_array().unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(
+        paths,
+        ["include/shared.h", "a.c", "b.c", "c.c"],
+        "{}",
+        json["diagnostics"]
+    );
+    let header = &files[0];
+    assert_eq!(
+        header["profiles"],
+        json!([
+            {"build_profile_id": "p", "analysis_status": "complete", "command_hash": null,
+             "dependency_hash": null, "translation_units": ["a.c", "b.c"]},
+            {"build_profile_id": "q", "analysis_status": "not_analyzed", "command_hash": null,
+             "dependency_hash": null, "translation_units": null},
+        ])
+    );
+    for (name, expected) in [
+        ("same", counts(&[2, 2, 0, 0, 0, 0, 0])),
+        ("varies", none(7, "unknown", "translation_unit_dependent")),
+        ("only_a", counts(&[2, 2, 0, 0, 0, 2, 0])),
+    ] {
+        assert_eq!(
+            cells(function(header, name), "p", &METRICS),
+            expected,
+            "{name}"
+        );
+    }
+    let dependent: Vec<&Value> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "translation_unit_dependent")
+        .collect();
+    assert_eq!(dependent.len(), 1, "{dependent:?}");
+    let message = dependent[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("E_COMPLEXITY 3") && message.contains("in a.c"),
+        "{message}"
+    );
+    assert!(
+        message.contains("E_COMPLEXITY 2") && message.contains("in b.c"),
+        "{message}"
+    );
+    // `a.c` and `b.c` are units in `p` only; `c.c` is a unit in `q` only.
+    for (file, unit_in, missing) in [
+        (&files[1], "p", "q"),
+        (&files[2], "p", "q"),
+        (&files[3], "q", "p"),
+    ] {
+        let profiles = file["profiles"].as_array().unwrap();
+        let status = |id: &str| {
+            profiles
+                .iter()
+                .find(|profile| profile["build_profile_id"] == id)
+                .unwrap()["command_hash"]
+                .is_string()
+        };
+        assert!(status(unit_in), "{}", file["path"]);
+        assert!(!status(missing), "{}", file["path"]);
+    }
+}
+
 /// 契約: ADR-024（ADR-023の`exclude`）。翻訳単位が読んだファイルにも`exclude`を適用し、
 /// 外したファイルは`excluded_file_count`に1度だけ数える（入力に書いて外したファイルを
 /// 翻訳単位が読んでも、2度数えない）。翻訳単位のEは変わらない。

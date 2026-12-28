@@ -8,7 +8,7 @@ use lcm_core::{
 };
 
 use super::{
-    AnalyzeError, Arrived, Destination, Engine, FileResult, FunctionOptions, Storing,
+    AnalyzeError, Arrived, Destination, Engine, FileResult, FunctionOptions, Storing, UnitPaths,
     drop_repeated_warnings, project_source_with, run_jobs_with,
 };
 use crate::capture_fixture::Fixture;
@@ -33,7 +33,7 @@ fn source_projection_of_bom_crlf_arms() {
         DISPLAY.into(),
         engine.analyze_source_only(&file).unwrap(),
         Vec::new(),
-        &[],
+        &UnitPaths::default(),
         None,
         FunctionOptions {
             profile_stats: false,
