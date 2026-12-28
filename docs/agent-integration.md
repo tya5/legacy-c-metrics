@@ -13,7 +13,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 
 ### 2.1 ストリーム
 
-- stdout: 1コマンドにつき1つのJSON文書（封筒）だけを出力する。`--format csv`（§2.8）と`lcm gate --format sarif`（§2.7）は、明示したときだけ封筒の代わりにCSVの表・SARIFのログを出す
+- stdout: 1コマンドにつき1つのJSON文書（封筒）だけを出力する。`--format csv`（§2.8）と`lcm gate --format sarif`（§2.7）・`lcm findings --format sarif`（§2.11）は、明示したときだけ封筒の代わりにCSVの表・SARIFのログを出す
 - 大規模解析でも、確定したスナップショットを安定順で読み出して同じ単一JSON封筒を出力する。分割したJSON文書を連ねたり、進捗を混ぜたりしない（ADR-015）。
 - stderr: 人間向けログ・進捗・警告。機械処理の対象にしない
 - 全コマンドは非対話。プロンプト、ページャ、色付け、TTY判定による出力形式の切り替えをしない
@@ -51,7 +51,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 | 0 | 成功（`status`が`complete`または`partial`） |
 | 10 | 入力・設定・使用法エラー（未知metric ID、未知オプション、スキーマ不一致を含む） |
 | 20 | 解析エラー |
-| 30 | 品質ゲート違反（`--require-complete`の未完了、`lcm gate`の失敗に数える違反を含む） |
+| 30 | 品質ゲート違反（`--require-complete`の未完了、`lcm gate`の失敗に数える違反、`lcm findings`の失敗に数えるfindingを含む） |
 | 31 | `--cache-verify`で、キャッシュの結果が解析し直した結果と違う（`verification_mismatch`） |
 | 32 | ベーススナップショット不一致 |
 | 40 | 保存・出力エラー |
@@ -253,6 +253,17 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 | `examples/ci/gitlab-ci.yml` | 同じ流れで、キャッシュはGitLabの`cache`、SARIFはジョブの成果物 |
 
 流れ: (1) リリースの`lcm`を取得して`SHA256SUMS`で検証（ADR-042）、(2) プロジェクトをビルドして`compile_commands.json`を作る（利用者の手順。例では1行の置き場所）、(3) `lcm-pr-gate.sh`、(4) SARIFをCIの表示へ。キャッシュ（ADR-056）: `LCM_CACHE_DIR`をCIのキャッシュ（GitHub Actionsは`actions/cache`、GitLabは`cache`）で保存・復元すると、baseの解析と前回までの実行が置いた結果を、headの解析が、変わらない翻訳単位について再利用する。`effective`のキーには`--root`とコンパイルコマンドの`directory`の絶対パスが入るので、実行ごとに同じ場所へチェックアウトする（どちらの例も同じ）。ゲートの設定（`lcm.toml`の`[[gate.rules]]`）は利用者のリポジトリに置く（`lcm.toml.example`）。`lcm analyze`が失敗したとき、および`lcm gate`が0・30以外（10・32・40）で終わったときは、エラー封筒（§2.2）を標準エラーに出して終了コードを返し、SARIFのファイルは残さない（SARIFでないファイルをCIの表示に渡さないため）。
+
+### 2.11 `findings --db PATH [--snapshot ID] [--base ID] [--allow-incompatible] [--config PATH] [--format json|sarif|csv|html]`（ADR-070）
+
+保存済みのスナップショット（既定はDBで最後のもの）のfinding（ADR-069）を一覧し、集計し、`lcm.toml`の`[rules]`の`fail_on`で判定する。解析は再実行しない。`result`は`schemas/findings.schema.json`。終了コードは、失敗に数えるfindingが1件以上なら30、なければ0。設定やオプションの誤りは10、版の不一致は32、DBの失敗は40。
+
+- `fail_on`: `standard:rule_id`の配列（登録された規則だけ。重複は`invalid_config`）。`--config`がなければ何も失敗に数えない。失敗に数えるのは、`suppression`がnullで、規則が`fail_on`にあり、`status`が`existing`でないfinding。
+- `result`: `snapshot_id`、`base_snapshot_id`（`--base`がなければnull）、`fail_on`（設定の順。`--config`がなければ空）、`incompatibilities`、`counts`（構成ID・`standard`・`rule_id`・`severity`ごとの`findings`・`suppressed`・`failing`）、`unexamined`（構成ID・理由ごとの、findingを調べていないファイルの数）、`findings`。
+- `findings`の各行は`path`、`build_profile_id`、`line`、`column`、`macro`、`rule`（`standard`・`edition`・`rule_id`）、`severity`、`entity_id`、`symbol`、`arm_names`、`message`、`suppression`（`reason`・`exclusion`、なければnull）、`status`、`failing`。順はパス、構成ID、行、列、規則、`message`で、ファイルごとに読んで書き出す。出力はバイト単位で決定的。
+- `--base ID`: （パス、構成ID、規則、関数の名前（名前がnullの関数は`arm_names`、関数の外はnull）、`macro`、`message`）ごとにheadとbaseの件数を比べ、headが多ければそのキーのheadのfindingはすべて`new`、そうでなければ`existing`（ADR-070）。スキーマ版か、両方にある規則の`edition`が違えば`base_snapshot_mismatch`（`--allow-incompatible`で警告`incompatible_base`にする。§2.6と同じ）。
+- `--format sarif`: 規則ごとに`rules`（`id`は`standard/rule_id`）、findingごとに`result`（`region.startLine`だけ、列なし）。失敗に数えるものの`level`は`error`、ほかは`severity`のまま。除外済みは`suppressions`（`kind: "external"`）、`--base`のときだけ`baselineState`（`new`・`unchanged`）。ほかは§2.7のSARIFと同じ。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`arm_names`、`build_profile_id`、`column`、`entity_id`、`failing`、`line`、`macro`、`message`、`path`、`rule_edition`、`rule_rule_id`、`rule_standard`、`severity`、`status`、`suppression_exclusion`、`suppression_reason`、`symbol`。`counts`・`unexamined`はCSVに出さず、HTMLでは行の表の後に`<table id="counts">`・`<table id="unexamined">`で出す。
 
 ## 3. Skill
 

@@ -261,7 +261,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |
 | boolean/evidence | RECURSIVE_CALL_FEASIBLE | true/false/unknown件数と一意対象数。算術平均禁止 |
 | artifact size | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE, STACK_ALLOCATION_ESTIMATE, STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |
-| diagnostic | MISRA/CERT/clang diagnostics | ルールID/severity別count、重複抑制後unique finding count |
+| diagnostic | finding（ADR-069。metric IDは作らない） | `lcm findings`の`counts`（ADR-070）: 構成・ルールID・severity別count（ADR-024でまとめた後のunique finding count）、除外済み・失敗に数える件数。調べていないファイルは0件と数えず`unexamined`に数える |
 | no group aggregate | 指標に必要な根拠が欠落、または意味のあるgroup operationが定義されない値 | `aggregation_policy=none`; 要求時は明示エラー |
 
 `S_COMPLEXITY`や`E_COMPLEXITY`のgroup sumは関数の点数の合計であり、
