@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 45
+      "const": 46
     },
     "values": {
       "type": "array",
@@ -451,6 +451,10 @@
           "description": "ADR-051: Clang gives the definition no external linkage (`static`);\nmeaningful where an E function corresponds.",
           "type": "boolean"
         },
+        "interrupt": {
+          "description": "ADR-068.",
+          "$ref": "#/$defs/Interrupt"
+        },
         "macro_points": {
           "description": "ADR-026: its points per macro definition, by definition.",
           "type": "array",
@@ -473,7 +477,8 @@
         "calls",
         "effective",
         "macro_points",
-        "internal_linkage"
+        "internal_linkage",
+        "interrupt"
       ]
     },
     "EffectiveUnavailableReason": {
@@ -1045,6 +1050,28 @@
             "external"
           ]
         }
+      ]
+    },
+    "Interrupt": {
+      "description": "ADR-068: what Clang says about a function definition being an interrupt\nhandler in the unit, whatever its E.",
+      "type": "object",
+      "properties": {
+        "attributes": {
+          "description": "The interrupt handler attributes Clang accepted for the profile's\ntarget, as name and arguments (`interrupt(\"IRQ\")`, `signal`), sorted\nand distinct.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignored_attribute": {
+          "description": "Clang warned that an attribute written in a declaration of the\nfunction (a definition's up to its body) is unknown or ignored for the\ntarget (`-Wunknown-attributes`, `-Wignored-attributes`).",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "attributes",
+        "ignored_attribute"
       ]
     },
     "MacroPoints": {
@@ -1821,6 +1848,17 @@
         "internal_linkage": {
           "description": "ADR-051: Clang gives the definition no external linkage (`static`);\nmeaningful where an E function corresponds.",
           "type": "boolean"
+        },
+        "interrupt": {
+          "description": "ADR-068: `None` when no E function corresponds.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Interrupt"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "macro_points": {
           "description": "ADR-026: its points per macro definition, by definition.",

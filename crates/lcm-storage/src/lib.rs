@@ -10,15 +10,16 @@ use std::path::{Path, PathBuf};
 use lcm_core::{
     AccessRecord, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile,
     FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits,
-    IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
-    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    IncludeRecord, IsrEvidence, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
+    RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
+    TranslationUnitValues,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 17;
+const SCHEMA_VERSION: u32 = 18;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -204,6 +205,7 @@ impl SnapshotWriter {
             insert_calls(connection, function_id, &function.calls)?;
             insert_translation_units(connection, function_id, &function.translation_units)?;
             insert_accesses(connection, function_id, &function.accesses)?;
+            insert_isr_evidence(connection, function_id, &function.isr_evidence)?;
         }
         for (position, definition) in file.macros.iter().enumerate() {
             let range = definition.source_range;
@@ -567,6 +569,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 17 {
         migrate_to_17(connection)?;
+    }
+    if found < 18 {
+        migrate_to_18(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -1034,6 +1039,24 @@ fn migrate_to_17(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-068 版18: 構成ごとの、関数をISRと判定した根拠（種類と詳細）。版17までの
+/// スナップショットには根拠がなく、そのまま（推測しない）。
+fn migrate_to_18(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE function_isr_evidence (
+            id INTEGER PRIMARY KEY,
+            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+            build_profile_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            detail TEXT NOT NULL
+        );
+        PRAGMA user_version = 18;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -1218,6 +1241,27 @@ fn insert_accesses(
                 access.register,
                 access.macro_name,
                 access.count,
+            ])?;
+    }
+    Ok(())
+}
+
+fn insert_isr_evidence(
+    connection: &Connection,
+    function_id: i64,
+    evidence: &[IsrEvidence],
+) -> Result<(), Error> {
+    for item in evidence {
+        connection
+            .prepare_cached(
+                "INSERT INTO function_isr_evidence (function_record_id, build_profile_id, kind, \
+                 detail) VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![
+                function_id,
+                item.build_profile_id,
+                tag(&item.kind),
+                item.detail,
             ])?;
     }
     Ok(())
@@ -1560,6 +1604,7 @@ impl StoredSnapshot {
                 calls: Vec::new(),
                 translation_units: Vec::new(),
                 accesses: Vec::new(),
+                isr_evidence: Vec::new(),
             });
         }
         // ADR-058: the units per profile in the order they were written (the
@@ -1662,6 +1707,23 @@ impl StoredSnapshot {
                 register: row.get(6)?,
                 macro_name: row.get(7)?,
                 count: row.get(8)?,
+            });
+        }
+        // ADR-068: in the order they were written.
+        let mut select = connection.prepare_cached(
+            "SELECT e.function_record_id, e.build_profile_id, e.kind, e.detail \
+             FROM function_isr_evidence AS e JOIN function_record AS r \
+             ON r.id = e.function_record_id WHERE r.source_file_id = ?1 ORDER BY e.id",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let index = function_rows.get(&row.get::<_, i64>(0)?).ok_or_else(|| {
+                Error::Corrupt(format!("ISR evidence of {path} names an unknown function"))
+            })?;
+            functions[*index].isr_evidence.push(IsrEvidence {
+                build_profile_id: row.get(1)?,
+                kind: parse(&row.get::<_, String>(2)?)?,
+                detail: row.get(3)?,
             });
         }
         let mut macros = Vec::new();

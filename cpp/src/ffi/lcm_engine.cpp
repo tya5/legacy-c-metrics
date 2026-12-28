@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 45;
+constexpr int64_t kResultVersion = 46;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -374,6 +374,17 @@ void macroExpansions(OStream &j,
   });
 }
 
+// ADR-068: the interrupt handler facts of a function definition.
+void interruptObject(OStream &j, const lcm::Interrupt &interrupt) {
+  j.object([&] {
+    j.attributeArray("attributes", [&] {
+      for (const auto &attribute : interrupt.attributes)
+        j.value(attribute);
+    });
+    j.attribute("ignored_attribute", interrupt.ignoredAttribute);
+  });
+}
+
 // The E of one analyzed file's functions, as fields of its record up to
 // "macros" (effectRecordTail writes the rest). They interleave with the
 // record's own fields in key order: `before` writes the record's fields that
@@ -397,6 +408,9 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
         j.attributeEnd();
         effectiveAttribute(j, function.value);
         j.attribute("internal_linkage", function.internalLinkage);
+        j.attributeBegin("interrupt");
+        interruptObject(j, function.interrupt);
+        j.attributeEnd();
         macroPointsAttribute(j, function.macros);
         j.attribute("name", function.name);
         rangeAttribute(j, "source_range", function.range);
@@ -443,6 +457,12 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
         j.attributeEnd();
         effectiveAttribute(j, function.value);
         j.attribute("internal_linkage", function.internalLinkage);
+        j.attributeBegin("interrupt");
+        if (function.interrupt)
+          interruptObject(j, *function.interrupt);
+        else
+          j.value(nullptr);
+        j.attributeEnd();
         macroPointsAttribute(j, function.macros);
         j.attributeBegin("name");
         if (function.name)

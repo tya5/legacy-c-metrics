@@ -16,21 +16,22 @@ use lcm_core::{
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, DiagnosticCode, EffectiveMeasurement,
     EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro,
-    EngineRecord, EngineRecordKind, MacroPoints, Measurement, ProfileAnalysis, ProfileDiagnostic,
-    ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus, Severity,
-    SourceOnlyResult, VariableDefinition, WrittenBraces,
+    EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
+    ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
+    Severity, SourceOnlyResult, VariableDefinition, WrittenBraces,
 };
 use lcm_storage::SnapshotWriter;
 
 use crate::call_graph::{CallLedger, FunctionCallValues, FunctionKey};
 use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
-use crate::config::Excluder;
+use crate::config::{Excluder, IsrName};
 use crate::failure::Failure;
 use crate::findings::{FileFindings, FindingLedger};
 use crate::headers::{
     self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, RecordShape, Verdict,
 };
+use crate::isr;
 use crate::macros::{FileMacroValues, MacroLedger, agreed_points};
 use crate::parallel::ordered;
 use crate::pending::{Pending, pipelined};
@@ -1122,7 +1123,10 @@ impl<'a> Analyzer<'a> {
             runs,
             &self.paths,
             self.root,
-            self.input.profile_stats,
+            FunctionOptions {
+                profile_stats: self.input.profile_stats,
+                isr_names: &self.input.embedded.isr_names,
+            },
         )?;
         let number = self.ledger.file(&file.path);
         self.symbol_deps
@@ -1360,8 +1364,17 @@ pub(crate) fn analyze_source(
 ) -> Result<FileResult, AnalyzeError> {
     let source = source_only(engine, cache, absolute, &relative)?;
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics, _) =
-        project_source_with(relative, source, Vec::new(), &[], None, false)?;
+    let (file, diagnostics, _) = project_source_with(
+        relative,
+        source,
+        Vec::new(),
+        &[],
+        None,
+        FunctionOptions {
+            profile_stats: false,
+            isr_names: &BTreeSet::new(),
+        },
+    )?;
     Ok(FileResult {
         file,
         diagnostics,
@@ -1380,14 +1393,27 @@ fn tool_info(clang_version: String) -> ToolInfo {
 /// Project the file's S/P evidence, and each profile's E/D, using the caller's
 /// already resolved display name. Neither the host path nor the input
 /// mechanism participates in IDs or diagnostic locations here.
+/// What the input asks of each function beside the engine's values.
+#[derive(Clone, Copy)]
+pub(crate) struct FunctionOptions<'a> {
+    /// `--profile-stats`: the statistics over the profiles' values.
+    pub(crate) profile_stats: bool,
+    /// ADR-068 `isr_names`.
+    pub(crate) isr_names: &'a BTreeSet<IsrName>,
+}
+
 fn project_source_with(
     relative: String,
     result: SourceOnlyResult,
     runs: Vec<ProfileRun>,
     units: &[String],
     root: Option<&Path>,
-    profile_stats: bool,
+    options: FunctionOptions,
 ) -> Result<(FileSnapshot, Vec<Diagnostic>, Vec<FunctionKey>), AnalyzeError> {
+    let FunctionOptions {
+        profile_stats,
+        isr_names,
+    } = options;
     let file_entity = relative.clone();
     let sloc = result
         .values
@@ -1520,7 +1546,9 @@ fn project_source_with(
             let mut function_linkage = Vec::with_capacity(runs.len());
             let mut translation_units = Vec::new();
             let mut accesses = Vec::new();
+            let mut isr_evidence = Vec::new();
             for (run, preprocessed) in runs.iter().zip(&preprocessed) {
+                let mut judgement = isr::Judgement::None;
                 let effect = match &run.built {
                     Built::Missing => {
                         function_linkage.push(Linkage::None);
@@ -1528,6 +1556,9 @@ fn project_source_with(
                     }
                     Built::Unit { profile, .. } => {
                         let effect = &profile.functions[index];
+                        if let Some(interrupt) = &effect.interrupt {
+                            judgement = isr::Judgement::Judged(interrupt);
+                        }
                         if let Some(name) = effect.name.as_deref() {
                             names.push((run.id, name));
                         }
@@ -1560,6 +1591,16 @@ fn project_source_with(
                                 source_range: Some(range),
                             },
                         ));
+                        judgement = agreed_interrupt(
+                            &function.interrupt,
+                            &mut dependent_diagnostics,
+                            || Dependent {
+                                path: &relative,
+                                units,
+                                profile_id: run.id,
+                                source_range: Some(range),
+                            },
+                        );
                         agreed(
                             &function.effective,
                             None,
@@ -1575,6 +1616,15 @@ fn project_source_with(
                 };
                 accesses.extend(accesses_of(run.id, &effect));
                 values.extend(effective_values(&id, run.id, effect, Some(&s_measurement))?);
+                isr::push_complexity(
+                    &mut values,
+                    &mut isr_evidence,
+                    &id,
+                    run.id,
+                    judgement,
+                    &names_in(&names, run.id),
+                    isr_names,
+                )?;
                 // ADR-027: the selected arms that start in the function's range.
                 let skipped = match &run.built {
                     Built::Missing => false,
@@ -1614,10 +1664,12 @@ fn project_source_with(
                 }
             };
             accesses.sort();
+            isr_evidence.sort();
             Ok(FunctionSnapshot {
                 calls: Vec::new(),
                 translation_units,
                 accesses,
+                isr_evidence,
                 values,
                 id,
                 name: function.name,
@@ -1753,7 +1805,7 @@ fn project_source_with(
         &relative,
         &runs,
         units,
-        profile_stats,
+        options,
         &mut name_diagnostics,
         &mut dependent_diagnostics,
         &mut linkages,
@@ -1793,6 +1845,19 @@ fn project_source_with(
             &file_entity,
             Some(run.id),
             fixed_width_ratio(run, &counted, &relative, units, &mut dependent_diagnostics)?,
+        )?);
+        // ADR-068: the handlers among the file's functions, by their
+        // judgement, not their E.
+        values.push(build_metric(
+            "ISR_COUNT",
+            Scope::E,
+            EntityKind::File,
+            &file_entity,
+            Some(run.id),
+            match profile_unavailable(run)? {
+                Some((availability, reason)) => Reading::unavailable(availability, reason),
+                None => isr::count(run.id, &functions)?,
+            },
         )?);
         // ADR-051: the same file, profile and set of functions.
         let (public_api, static_ratio) = linkage_readings(
@@ -2078,6 +2143,38 @@ fn accesses_of(profile_id: &str, effect: &Effect) -> Vec<AccessRecord> {
             macro_name: access.macro_name.clone(),
             count: access.count,
         })
+        .collect()
+}
+
+/// ADR-068: how the units of a profile that read a header judge a function
+/// (ADR-024), with the warning that names them where they disagree.
+fn agreed_interrupt<'a, 'b>(
+    agreement: &'a Agreement<Interrupt>,
+    diagnostics: &mut Vec<Diagnostic>,
+    at: impl FnOnce() -> Dependent<'b>,
+) -> isr::Judgement<'a> {
+    match agreement.verdict(None) {
+        Verdict::Agreed(interrupt) => isr::Judgement::Judged(interrupt),
+        Verdict::Unavailable(_) | Verdict::NotApplicable => isr::Judgement::None,
+        Verdict::Dependent(values) => {
+            diagnostics.push(dependent(at(), values, |interrupt| {
+                format!(
+                    "interrupt attributes [{}], ignored attribute {}",
+                    interrupt.attributes.join(", "),
+                    interrupt.ignored_attribute
+                )
+            }));
+            isr::Judgement::Dependent
+        }
+    }
+}
+
+/// The Clang names a function has in `profile_id` among `names`.
+fn names_in<'a>(names: &[(&str, &'a str)], profile_id: &str) -> Vec<&'a str> {
+    names
+        .iter()
+        .filter(|(profile, _)| *profile == profile_id)
+        .map(|(_, name)| *name)
         .collect()
 }
 
@@ -2486,7 +2583,7 @@ fn effective_only_functions(
     relative: &str,
     runs: &[ProfileRun],
     units: &[String],
-    profile_stats: bool,
+    options: FunctionOptions,
     diagnostics: &mut Vec<Diagnostic>,
     dependent_diagnostics: &mut Vec<Diagnostic>,
     linkages: &mut Vec<Vec<Linkage>>,
@@ -2565,14 +2662,27 @@ fn effective_only_functions(
                         .collect(),
                 );
                 let effect = Effect::Measured(function.effective.clone());
+                let accesses = accesses_of(profile_id, &effect);
+                let mut values = effective_values(&id, profile_id, effect, None)?;
+                let mut isr_evidence = Vec::new();
+                isr::push_complexity(
+                    &mut values,
+                    &mut isr_evidence,
+                    &id,
+                    profile_id,
+                    isr::Judgement::Judged(&function.interrupt),
+                    &[function.name.as_str()],
+                    options.isr_names,
+                )?;
                 Ok((
                     FunctionSnapshot {
                         calls: Vec::new(),
                         translation_units: unit_compiled(profile_id, relative, &function.effective)
                             .into_iter()
                             .collect(),
-                        accesses: accesses_of(profile_id, &effect),
-                        values: effective_values(&id, profile_id, effect, None)?,
+                        accesses,
+                        isr_evidence,
+                        values,
                         id,
                         name: Some(function.name.clone()),
                         arm_names: None,
@@ -2603,6 +2713,7 @@ fn effective_only_functions(
                 };
                 let effect = agreed(&record.effective, withheld, dependent_diagnostics, at);
                 let linkage = agreed_linkage(&record.internal, dependent_diagnostics, at);
+                let judgement = agreed_interrupt(&record.interrupt, dependent_diagnostics, at);
                 let translation_units = header_compiled(
                     profile_id,
                     &record.compiled,
@@ -2624,12 +2735,25 @@ fn effective_only_functions(
                         })
                         .collect(),
                 );
+                let accesses = accesses_of(profile_id, &effect);
+                let mut values = effective_values(&id, profile_id, effect, None)?;
+                let mut isr_evidence = Vec::new();
+                isr::push_complexity(
+                    &mut values,
+                    &mut isr_evidence,
+                    &id,
+                    profile_id,
+                    judgement,
+                    &record.names.iter().map(String::as_str).collect::<Vec<_>>(),
+                    options.isr_names,
+                )?;
                 Ok((
                     FunctionSnapshot {
                         calls: Vec::new(),
                         translation_units,
-                        accesses: accesses_of(profile_id, &effect),
-                        values: effective_values(&id, profile_id, effect, None)?,
+                        accesses,
+                        isr_evidence,
+                        values,
                         id,
                         name: Some(record.name.clone()),
                         arm_names: None,
@@ -2657,7 +2781,9 @@ fn effective_only_functions(
                 let mut function_linkage = Vec::with_capacity(runs.len());
                 let mut translation_units = Vec::new();
                 let mut accesses = Vec::new();
+                let mut isr_evidence = Vec::new();
                 for run in runs {
+                    let mut judgement = isr::Judgement::None;
                     let effect = match &run.built {
                         Built::Missing => {
                             function_linkage.push(Linkage::None);
@@ -2670,6 +2796,7 @@ fn effective_only_functions(
                                 .find(|f| f.braces == Some(braces))
                             {
                                 Some(function) => {
+                                    judgement = isr::Judgement::Judged(&function.interrupt);
                                     names.push((run.id, function.name.as_str()));
                                     function_linkage.push(linkage_of(function.internal_linkage));
                                     translation_units.extend(unit_compiled(
@@ -2708,6 +2835,8 @@ fn effective_only_functions(
                                     dependent_diagnostics,
                                     at,
                                 ));
+                                judgement =
+                                    agreed_interrupt(&record.interrupt, dependent_diagnostics, at);
                                 translation_units.extend(header_compiled(
                                     run.id,
                                     &record.compiled,
@@ -2736,10 +2865,20 @@ fn effective_only_functions(
                     };
                     accesses.extend(accesses_of(run.id, &effect));
                     values.extend(effective_values(&id, run.id, effect, None)?);
+                    isr::push_complexity(
+                        &mut values,
+                        &mut isr_evidence,
+                        &id,
+                        run.id,
+                        judgement,
+                        &names_in(&names, run.id),
+                        options.isr_names,
+                    )?;
                 }
                 accesses.sort();
+                isr_evidence.sort();
                 linkages.push(function_linkage);
-                if profile_stats {
+                if options.profile_stats {
                     push_profile_statistics(&mut values, &id)?;
                 }
                 if effective_name(&names).is_err() {
@@ -2750,6 +2889,7 @@ fn effective_only_functions(
                         calls: Vec::new(),
                         translation_units,
                         accesses,
+                        isr_evidence,
                         values,
                         id,
                         name: Some(name.to_owned()),
@@ -3108,6 +3248,25 @@ pub(crate) fn function_count_e(
         .map(|value| (value.availability, value.unavailable_reason))
 }
 
+/// Why the profile has no E of the file's functions: `missing_build_profile`
+/// where no unit of the profile is or reads the file, or the reason of an error
+/// that withheld it.
+fn profile_unavailable(
+    run: &ProfileRun,
+) -> Result<Option<(Availability, UnavailableReason)>, AnalyzeError> {
+    let withheld = match &run.built {
+        Built::Missing => {
+            return Ok(Some((
+                Availability::NotAvailable,
+                UnavailableReason::MissingBuildProfile,
+            )));
+        }
+        Built::Unit { profile, .. } => withheld(profile)?,
+        Built::Header(header) => header.withheld.map(|(_, reason)| reason),
+    };
+    Ok(withheld.map(unavailable))
+}
+
 /// ADR-041 `FUNCTION_COUNT` in E: the file's functions (source and
 /// `effective_only`) that the profile is known to compile, by their
 /// `E_COMPLEXITY`; a record of another profile only (ADR-016) has no value in
@@ -3118,18 +3277,7 @@ fn counted_functions(
     run: &ProfileRun,
     functions: &[FunctionSnapshot],
 ) -> Result<Counted, AnalyzeError> {
-    let withheld = match &run.built {
-        Built::Missing => {
-            return Ok(Counted::Unavailable(
-                Availability::NotAvailable,
-                UnavailableReason::MissingBuildProfile,
-            ));
-        }
-        Built::Unit { profile, .. } => withheld(profile)?,
-        Built::Header(header) => header.withheld.map(|(_, reason)| reason),
-    };
-    if let Some(reason) = withheld {
-        let (availability, reason) = unavailable(reason);
+    if let Some((availability, reason)) = profile_unavailable(run)? {
         return Ok(Counted::Unavailable(availability, reason));
     }
     let mut counted = Vec::new();

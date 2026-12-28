@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 26
+      "const": 27
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -568,6 +568,13 @@
           "description": "ファイルの中で一意。source関数は（ルート相対パス、頭の開始[行,列]、署名、閉じる`}`の\n条件分岐の経路、本体の[`{`の[行,列], `}`の[行,列]]）の圧縮JSON配列（ADR-025）。",
           "type": "string"
         },
+        "isr_evidence": {
+          "description": "ADR-068: 構成ごとの、ISRと判定した根拠。ISRと判定した構成のものだけを、構成ID・\n種類・詳細の順に並べる。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IsrEvidence"
+          }
+        },
         "name": {
           "description": "ファイル上の名前。アームごとに頭が違い名前も違う関数ではnull（ADR-025 R3）。",
           "type": [
@@ -605,7 +612,8 @@
         "values",
         "calls",
         "translation_units",
-        "accesses"
+        "accesses",
+        "isr_evidence"
       ]
     },
     "FunctionTranslationUnits": {
@@ -678,6 +686,42 @@
       "enum": [
         "file",
         "external"
+      ]
+    },
+    "IsrEvidence": {
+      "description": "ADR-068: 関数をISRと判定した根拠の1つ。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "detail": {
+          "description": "`attribute`では属性の名前と引数（`interrupt(\"IRQ\")`、`signal`など）、`name`では\n名前が合った`isr_names`のパターン。",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/IsrEvidenceKind"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "kind",
+        "detail"
+      ]
+    },
+    "IsrEvidenceKind": {
+      "description": "ADR-068: ISRの根拠の種類。",
+      "oneOf": [
+        {
+          "description": "その構成のターゲットでClangが割り込みハンドラの属性として受け付けたもの。",
+          "type": "string",
+          "const": "attribute"
+        },
+        {
+          "description": "関数のClangの名前が`[embedded]`の`isr_names`のパターンに合ったもの。",
+          "type": "string",
+          "const": "name"
+        }
       ]
     },
     "MacroKind": {

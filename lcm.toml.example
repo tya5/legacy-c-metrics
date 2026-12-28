@@ -43,6 +43,11 @@ heap_apis = ["pvPortMalloc", "vPortFree"]
 # this key `BLOCKING_CALL_COUNT` is `not_available` (`missing_api_list`) for every
 # function; an empty array is a list and counts 0.
 blocking_apis = ["vTaskDelay", "xQueueReceive", "xSemaphoreTake"]
+# A function whose Clang name matches one of these patterns is an interrupt handler
+# (ISR_COUNT, ISR_COMPLEXITY), besides the handler attributes Clang accepts for the
+# profile's target. A pattern is identifier characters and `*` (any run of
+# characters); there are no default patterns.
+isr_names = ["*_IRQHandler", "*_Handler"]
 
 # Rules whose findings (ADR-069) are recorded in the snapshot, per build profile, in each
 # file's `findings`; they are no metrics and `lcm gate` does not check them. Two rules

@@ -198,8 +198,8 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 
 | ID | 指標 | スコープ | 単位 | entity | 構成必須 | フェーズ | 定義 |
 |---|---|---|---|---|---|---|---|
-| ISR_COUNT | 割込みハンドラ数 | EMB | count | — | — | P3 | 属性・命名・設定で判定したISR数 |
-| ISR_COMPLEXITY | ISR複雑度 | EMB/E | points | — | — | P3 | ISRの展開後複雑度 |
+| ISR_COUNT | 割込みハンドラ数 | E | count | file | true | P3 | その構成でそのファイルに定義のある関数のうち、ISRと判定したものの数。ISRは、その構成のターゲットでClangが割り込みハンドラの属性（ARM・RISC-V・x86・MSP430・AVRのinterrupt、AVRのsignal、M68kのinterrupt）として受け付けたものがあるか、関数のClangの名前がlcm.tomlの[embedded]のisr_names（*だけを特殊文字とするパターン）のどれかに合う関数。判定はEの値によらない（Eが利用不可・未解決の関数も判定する）。判定がunknownの関数、ヘッダーで翻訳単位により判定が違う関数、コンパイルされるか分からない関数（unmatched_function）があれば、その理由でunknown。構成がファイルを解析も読みもしないとき、エラーでEが出ないときはFUNCTION_COUNTのEと同じ。構成ごと、Eだけ（ADR-068） |
+| ISR_COMPLEXITY | ISR複雑度 | E | points | function | true | P3 | ISRと判定した関数（判定はISR_COUNTと同じ）の、その構成のE_COMPLEXITYの値と可用性（Eが利用不可でも、ISRなら根拠を持つ）。ISRでなければnot_applicable。関数の宣言（定義では本体の前まで）に書かれた属性をClangが知らない・そのターゲットでは無視したと警告した（-Wunknown-attributes・-Wignored-attributes）関数はunknown/unsupported_language_extension、ヘッダーの関数で読んだ翻訳単位により判定が違えばunknown/translation_unit_dependent。判定の根拠（attribute・nameと詳細）をスナップショットに持つ。構成ごと、Eだけ（ADR-068） |
 | VOLATILE_ACCESS_COUNT | volatile参照数 | E | count | function | true | P3 | 関数本体の評価される式（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除き、文式の中とマクロ由来を含む）のアクセスのうち、対象の型がvolatile修飾されているものの数。アクセスは、値の読み出し（左辺値から値への変換）、単純代入の左辺への書き込み、複合代入の左辺と++・--の対象への読み書き（演算子1つで1アクセス）。volatileな構造体のmemberを含む。アクセスの列挙（位置・種類・マクロ）をスナップショットに持つ。構成ごと、Eだけ（ADR-065） |
 | REGISTER_ACCESS_COUNT | レジスタ操作数 | E | count | function | true | P3 | 関数本体の評価される式のアクセス（VOLATILE_ACCESS_COUNTと同じ）のうち、対象が固定アドレスにあるものの数（volatileかどうかは問わない）。対象から、メンバー参照の左辺、添字のポインタ・配列の側、単項*の被演算子、型がポインタの+・-のポインタの側を、括弧とキャストを外してたどった先が整数の定数式なら固定アドレス（((T *) BASE)->member、*(volatile uint32_t *)0x40021000、((volatile uint32_t *)0x4000)[i]、*((volatile uint32_t *)0x4000 + 1)。アドレス0も含む）。ポインタの変数・memberを通したアクセス、リンカやコンパイラ固有の配置で置いた変数は数えない。構成ごと、Eだけ（ADR-065） |
 | BIT_FIELD_COUNT | ビットフィールド数 | E | count | record | true | P3 | その構成でClangが読んだstruct/unionの定義の、ビットフィールドのFieldDeclの数。名前のないビットフィールド（unsigned : 3; や : 0）も数える。匿名の入れ子の中のビットフィールドは入れ子のrecordに属する。構成ごと、Eだけ（ADR-064） |

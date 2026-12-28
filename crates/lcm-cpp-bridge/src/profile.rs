@@ -447,6 +447,23 @@ pub struct SourceEffect {
     /// ADR-051: Clang gives the definition no external linkage (`static`);
     /// meaningful where an E function corresponds.
     pub internal_linkage: bool,
+    /// ADR-068: `None` when no E function corresponds.
+    pub interrupt: Option<Interrupt>,
+}
+
+/// ADR-068: what Clang says about a function definition being an interrupt
+/// handler in the unit, whatever its E.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Interrupt {
+    /// The interrupt handler attributes Clang accepted for the profile's
+    /// target, as name and arguments (`interrupt("IRQ")`, `signal`), sorted
+    /// and distinct.
+    pub attributes: Vec<String>,
+    /// Clang warned that an attribute written in a declaration of the
+    /// function (a definition's up to its body) is unknown or ignored for the
+    /// target (`-Wunknown-attributes`, `-Wignored-attributes`).
+    pub ignored_attribute: bool,
 }
 
 /// ADR-046: the evaluated calls of one compiled function.
@@ -626,6 +643,8 @@ pub struct EffectiveOnlyFunction {
     /// ADR-051: Clang gives the definition no external linkage (`static`);
     /// meaningful where an E function corresponds.
     pub internal_linkage: bool,
+    /// ADR-068.
+    pub interrupt: Interrupt,
 }
 
 /// ADR-022: the written positions (line, byte column) of the body braces,

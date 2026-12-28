@@ -14,6 +14,7 @@ mod gate_sarif;
 mod headers;
 mod html;
 mod includes;
+mod isr;
 mod macros;
 mod ordered_output;
 mod parallel;

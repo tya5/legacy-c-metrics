@@ -1,6 +1,7 @@
 #include "profile/profile_analysis.h"
 
 #include "effective_ast/evidence.h"
+#include "effective_ast/interrupts.h"
 #include "function_correspondence/profile_evidence.h"
 #include "profile/builtin_headers.h"
 #include "profile/compile_invocation.h"
@@ -550,6 +551,16 @@ constexpr llvm::StringLiteral findingOptions[] = {
     "array-bounds-pointer-arithmetic",
 };
 
+// ADR-068: the warning groups that say an attribute is unknown or ignored for
+// the target.
+constexpr llvm::StringLiteral kAttributeGroups[] = {"unknown-attributes",
+                                                    "ignored-attributes"};
+
+bool attributeWarning(unsigned id) {
+  const auto group = DiagnosticIDs::getWarningOptionForDiag(id);
+  return llvm::is_contained(kAttributeGroups, group);
+}
+
 // Maps each of those warning groups to a remark, wherever it is mapped: the
 // command's -W, -w and -Werror never reach the invocation (ADR-016) and a
 // remark is left alone by them, so the same warnings are found whatever the
@@ -568,9 +579,9 @@ void revealFindings(DiagnosticsEngine &diags, SourceLocation loc) {
 // but by their mapping: every warning and extension that is not an error by
 // default is mapped to ignored, the way -w treats them, wherever it is
 // mapped again (a `#pragma diagnostic error` does not make one an error).
-// The warning ADR-027 reads (warn_pp_undef_identifier) and those of ADR-069
-// are then mapped to remarks, which -w and -Werror leave alone, so they reach
-// FrontendDiagnostics (ADR-027 supplement).
+// The warning ADR-027 reads (warn_pp_undef_identifier), those of ADR-069 and
+// the attribute groups of ADR-068 are then mapped to remarks, which -w and
+// -Werror leave alone, so they reach FrontendDiagnostics (ADR-027 supplement).
 void mapWarnings(DiagnosticsEngine &diags, SourceLocation loc) {
   std::vector<diag::kind> all;
   diags.getDiagnosticIDs()->getAllDiagnostics(diag::Flavor::WarningOrError,
@@ -582,6 +593,10 @@ void mapWarnings(DiagnosticsEngine &diags, SourceLocation loc) {
   diags.setSeverity(diag::warn_pp_undef_identifier, diag::Severity::Remark,
                     loc);
   revealFindings(diags, loc);
+  for (const auto &group : kAttributeGroups)
+    if (diags.setSeverityForGroup(diag::Flavor::WarningOrError, group,
+                                  diag::Severity::Remark, loc))
+      throw std::logic_error("unknown warning group");
 }
 
 // A `#pragma clang|GCC diagnostic` in the source may map the warnings again;
@@ -631,8 +646,10 @@ class FrontendDiagnostics final : public DiagnosticConsumer {
 public:
   FrontendDiagnostics(std::vector<ProfileDiagnostic> &out,
                       UndefinedNames &undefined,
-                      std::vector<RawFinding> &findings)
-      : out(out), undefined(undefined), findings(findings) {}
+                      std::vector<RawFinding> &findings,
+                      std::vector<SourceLocation> &attributeWarnings)
+      : out(out), undefined(undefined), findings(findings),
+        attributeWarnings(attributeWarnings) {}
 
   ProfileDiagnosticCode errorCode = ProfileDiagnosticCode::FrontendError;
   bool missingHeader = false;
@@ -645,6 +662,8 @@ public:
       if (const auto loc = info.getLocation(); loc.isFileID())
         undefined[info.getSourceManager().getFileID(loc)].insert(
             info.getArgIdentifier(0)->getName().str());
+    if (attributeWarning(id))
+      attributeWarnings.push_back(info.getLocation());
     if (level == DiagnosticsEngine::Remark) {
       const auto option = DiagnosticIDs::getWarningOptionForDiag(id);
       if (llvm::is_contained(findingOptions, option)) {
@@ -676,6 +695,7 @@ private:
   std::vector<ProfileDiagnostic> &out;
   UndefinedNames &undefined;
   std::vector<RawFinding> &findings;
+  std::vector<SourceLocation> &attributeWarnings;
 };
 
 std::string sha256Hex(llvm::StringRef data) {
@@ -782,7 +802,6 @@ EffectiveValue effectiveValue(const FunctionEvidence &fn,
                                fn.locals,
                                fn.exitPoints,
                                fn.bitwise,
-
                                volatileAccesses,
                                registerAccesses,
                                std::move(accesses)};
@@ -1012,6 +1031,9 @@ struct Observed {
   // outside them.
   std::function<std::optional<RecordTarget>(SourceLocation)> analyzedAt;
   const IncludedAt &includedAt;
+  // ADR-068: where the unit's -Wunknown-attributes and -Wignored-attributes
+  // diagnostics are.
+  const std::vector<SourceLocation> &attributeWarnings;
 };
 
 // ADR-065: the accesses of `fn`, a function of `file` (whose inclusions in the
@@ -1155,6 +1177,8 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
         effectiveValue(fn, accessRecords(observed, file, inclusions, fn)),
         fn.definition->getNameAsString(), contributions(fn),
         !fn.definition->hasExternalFormalLinkage()};
+    result.source[pair.sourceIndex].interrupt =
+        interruptOf(sm, *fn.definition, observed.attributeWarnings);
     placed[found->second] = CalleeRecord{
         fileNumber, false, static_cast<unsigned>(pair.sourceIndex)};
     paired.insert(found->second);
@@ -1202,7 +1226,8 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
              accessRecords(observed, file, inclusions, evidence.functions[i])),
          contributions(evidence.functions[i]),
          !fn.hasExternalFormalLinkage(),
-         {}});
+         {},
+         interruptOf(sm, fn, observed.attributeWarnings)});
   }
   // ADR-051: where the definition's name is written in this file.
   std::set<VariableDefinition> variables;
@@ -1416,7 +1441,9 @@ ProfileAnalysis analyzeTranslationUnit(
 
   UndefinedNames undefined;
   std::vector<RawFinding> rawFindings;
-  FrontendDiagnostics consumer(result.diagnostics, undefined, rawFindings);
+  std::vector<SourceLocation> attributeWarnings;
+  FrontendDiagnostics consumer(result.diagnostics, undefined, rawFindings,
+                               attributeWarnings);
   CompilerInstance compiler;
   compiler.setInvocation(std::move(invocation));
   compiler.createDiagnostics(&consumer, /*ShouldOwnClient=*/false);
@@ -1537,8 +1564,9 @@ ProfileAnalysis analyzeTranslationUnit(
         position(indexes[found->second]->bytes(), sm.getFileOffset(at));
     return RecordTarget{found->second, placed[0], placed[1]};
   };
-  const Observed observed{ctx,       evidence,   conditionals, expansions,
-                          undefined, analyzedAt, includedAt};
+  const Observed observed{ctx,        evidence,         conditionals,
+                          expansions, undefined,        analyzedAt,
+                          includedAt, attributeWarnings};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions, 0, placed);

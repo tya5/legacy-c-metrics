@@ -532,7 +532,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 26);
+    assert_eq!(json["result"]["snapshot_schema_version"], 27);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()
@@ -802,6 +802,7 @@ fn macro_generated_functions_are_effective_only_records() {
             "D_MACRO_SHARE",
             "D_CONDITION_SHARE",
             "MACRO_TRACE_COVERAGE",
+            "ISR_COMPLEXITY",
             "FAN_OUT",
             "FAN_IN",
             "RECURSIVE_CALL_COUNT",

@@ -71,6 +71,7 @@ add_library(lcm_engine STATIC
   src/effective_ast/declarations.cpp
   src/effective_ast/evaluation.cpp
   src/effective_ast/complexity.cpp
+  src/effective_ast/interrupts.cpp
   ${LCM_SOURCE_INDEX_SOURCES}
   ${LCM_FUNCTION_CORRESPONDENCE_SOURCE}
   src/function_correspondence/profile_evidence.cpp)

@@ -9,7 +9,8 @@ use std::path::Path;
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, HeaderEffects,
-    MacroPoints, ProfileStatus, RecordEffect, TypeDeclarations, VariableDefinition, WrittenBraces,
+    Interrupt, MacroPoints, ProfileStatus, RecordEffect, TypeDeclarations, VariableDefinition,
+    WrittenBraces,
 };
 
 use crate::analyze::AnalyzeError;
@@ -146,6 +147,9 @@ pub(crate) struct FunctionUse {
     pub(crate) effective: Agreement<EffectiveMeasurement>,
     /// ADR-051: whether the units that compiled it gave it internal linkage.
     pub(crate) internal: Agreement<bool>,
+    /// ADR-068: what the units that compiled it say about it being an
+    /// interrupt handler, whatever its E.
+    pub(crate) interrupt: Agreement<Interrupt>,
     /// ADR-022: the distinct Clang names the units gave it.
     pub(crate) names: Vec<String>,
     /// ADR-027, ADR-058: the units (input ordinals, in input order) that had
@@ -194,6 +198,8 @@ pub(crate) struct OnlyUse {
     pub(crate) effective: Agreement<EffectiveMeasurement>,
     /// ADR-051, as for [`FunctionUse::internal`].
     pub(crate) internal: Agreement<bool>,
+    /// ADR-068, as for [`FunctionUse::interrupt`].
+    pub(crate) interrupt: Agreement<Interrupt>,
     pub(crate) names: Vec<String>,
     pub(crate) points: Vec<Vec<MacroPoints>>,
     /// ADR-058: the units (input ordinals) that compiled it.
@@ -325,6 +331,9 @@ impl Headers {
                     &effect.effective,
                     effect.internal_linkage,
                 );
+                if let Some(interrupt) = &effect.interrupt {
+                    function.interrupt.value(unit.ordinal, interrupt.clone());
+                }
                 if let Some(name) = &effect.name {
                     remember(&mut function.names, name);
                 }
@@ -437,6 +446,7 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
                 source_range: function.source_range,
                 effective: Agreement::default(),
                 internal: Agreement::default(),
+                interrupt: Agreement::default(),
                 names: Vec::new(),
                 points: Vec::new(),
                 compiled: Vec::new(),
@@ -448,6 +458,9 @@ fn observe_only(records: &mut Vec<OnlyUse>, unit: &Unit, function: &EffectiveOnl
     record
         .internal
         .observe_linkage(unit.ordinal, &function.effective, function.internal_linkage);
+    record
+        .interrupt
+        .value(unit.ordinal, function.interrupt.clone());
     remember(&mut record.names, &function.name);
     if !skipped(&function.effective) {
         record.compiled.push(unit_number(unit.ordinal));

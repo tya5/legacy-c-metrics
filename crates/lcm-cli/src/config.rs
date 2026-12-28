@@ -144,6 +144,50 @@ pub(crate) struct Embedded {
     pub(crate) heap_apis: BTreeSet<String>,
     /// `blocking_apis`; `None` when the key is absent (an empty array is a list).
     pub(crate) blocking_apis: Option<BTreeSet<String>>,
+    /// `isr_names` (ADR-068): the patterns a function's Clang name is matched
+    /// against to find interrupt handlers; none when the key is absent.
+    pub(crate) isr_names: BTreeSet<IsrName>,
+}
+
+/// An `isr_names` pattern (ADR-068): identifier characters and `*`, which
+/// matches any run of characters (also none).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct IsrName(String);
+
+impl IsrName {
+    /// `None` unless the pattern is one or more identifier characters and `*`.
+    fn parse(pattern: &str) -> Option<Self> {
+        (!pattern.is_empty()
+            && pattern
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '*'))
+        .then(|| Self(pattern.to_owned()))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Does the whole of `name` match the pattern?
+    pub(crate) fn matches(&self, name: &str) -> bool {
+        let mut parts = self.0.split('*');
+        let first = parts.next().expect("split yields at least one part");
+        let Some(mut rest) = name.strip_prefix(first) else {
+            return false;
+        };
+        let mut parts: Vec<&str> = parts.collect();
+        // Without a `*` the pattern is the whole name.
+        let Some(last) = parts.pop() else {
+            return rest.is_empty();
+        };
+        for part in parts {
+            match rest.find(part) {
+                Some(at) => rest = &rest[at + part.len()..],
+                None => return false,
+            }
+        }
+        rest.len() >= last.len() && rest.ends_with(last)
+    }
 }
 
 /// `[rules]` and `[[rules.exclusions]]` (ADR-069).
@@ -317,7 +361,12 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
         let embedded = embedded
             .as_table()
             .ok_or_else(|| bad("embedded", "must be a table"))?;
-        unknown_keys(embedded, &["blocking_apis", "heap_apis"], "embedded.", &bad)?;
+        unknown_keys(
+            embedded,
+            &["blocking_apis", "heap_apis", "isr_names"],
+            "embedded.",
+            &bad,
+        )?;
         let names = |key: &str| -> Result<Option<BTreeSet<String>>, Failure> {
             let Some(value) = embedded.get(key) else {
                 return Ok(None);
@@ -334,9 +383,29 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
             }
             Ok(Some(names.into_iter().map(str::to_owned).collect()))
         };
+        let isr_names = match embedded.get("isr_names") {
+            None => BTreeSet::new(),
+            Some(value) => {
+                let patterns = strings(value)
+                    .ok_or_else(|| bad("embedded.isr_names", "must be an array of strings"))?;
+                patterns
+                    .iter()
+                    .enumerate()
+                    .map(|(index, pattern)| {
+                        IsrName::parse(pattern).ok_or_else(|| {
+                            bad(
+                                &format!("embedded.isr_names[{index}]"),
+                                "must be identifier characters and `*` ([A-Za-z0-9_*]+)",
+                            )
+                        })
+                    })
+                    .collect::<Result<_, _>>()?
+            }
+        };
         config.embedded = Embedded {
             heap_apis: names("heap_apis")?.unwrap_or_default(),
             blocking_apis: names("blocking_apis")?,
+            isr_names,
         };
     }
     if let Some(rules) = table.get("rules") {

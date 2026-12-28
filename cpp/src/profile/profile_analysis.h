@@ -2,6 +2,7 @@
 #define LCM_PROFILE_PROFILE_ANALYSIS_H
 
 #include "effective_ast/evaluation.h"
+#include "effective_ast/interrupts.h"
 #include "profile/read_record.h"
 #include "source_index/source_index.h"
 
@@ -254,6 +255,8 @@ struct SourceEffect {
   bool internalLinkage = false;
   // ADR-046: absent when no E function corresponds.
   std::optional<FunctionCalls> calls;
+  // ADR-068: absent when no E function corresponds; whatever its E.
+  std::optional<Interrupt> interrupt;
 };
 
 struct EffectiveOnlyFunction {
@@ -266,6 +269,7 @@ struct EffectiveOnlyFunction {
   std::vector<MacroContribution> macros;
   bool internalLinkage = false; // ADR-051.
   FunctionCalls calls;          // ADR-046.
+  Interrupt interrupt;          // ADR-068, whatever its E.
 };
 
 enum class ProfileDiagnosticCode {

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, FunctionCalls,
-    MacroPoints, ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio, WrittenBraces,
+    Interrupt, MacroPoints, ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio,
+    WrittenBraces,
 };
 
 fn fixtures() -> PathBuf {
@@ -127,6 +128,11 @@ fn effective_only(
         effective,
         macro_points: macro_points.to_vec(),
         internal_linkage: false,
+        // ADR-068: no fixture here declares an interrupt handler.
+        interrupt: Interrupt {
+            attributes: Vec::new(),
+            ignored_attribute: false,
+        },
     }
 }
 

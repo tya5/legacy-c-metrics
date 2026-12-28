@@ -79,6 +79,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             values: vec![],
             functions: vec![FunctionSnapshot {
                 accesses: Vec::new(),
+                isr_evidence: Vec::new(),
                 translation_units: Vec::new(),
                 calls: Vec::new(),
                 id: "f".into(),
@@ -241,6 +242,7 @@ fn files(metric: &str, scope: Scope, files: &[(&str, Vec<MetricValue>)]) -> Snap
                     assert_eq!((value.metric_id.as_str(), value.scope), (metric, scope));
                     FunctionSnapshot {
                         accesses: Vec::new(),
+                        isr_evidence: Vec::new(),
                         translation_units: Vec::new(),
                         calls: Vec::new(),
                         id: format!("{path}:{at}"),

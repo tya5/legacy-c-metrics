@@ -89,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 26);
+    assert_eq!(snapshot["snapshot_schema_version"], 27);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -297,6 +297,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         // ADR-065: measured only in E.
         "VOLATILE_ACCESS_COUNT",
         "REGISTER_ACCESS_COUNT",
+        // ADR-068: E_COMPLEXITY of an interrupt handler.
+        "ISR_COMPLEXITY",
         // ADR-046: from the profile's call graph.
         "FAN_OUT",
         "FAN_IN",
@@ -334,6 +336,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "TYPE_CYCLE_COUNT",
         // ADR-064.
         "FIXED_WIDTH_TYPE_RATIO",
+        // ADR-068.
+        "ISR_COUNT",
     ];
     // ADR-059: per struct/union definition and profile; the other record
     // values are in E too, beside their S values. ADR-062: the type graph's

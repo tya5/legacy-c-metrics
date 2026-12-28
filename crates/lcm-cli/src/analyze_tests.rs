@@ -8,8 +8,8 @@ use lcm_core::{
 };
 
 use super::{
-    AnalyzeError, Arrived, Destination, Engine, FileResult, RepeatedWarnings, Storing,
-    project_source_with, run_jobs_with,
+    AnalyzeError, Arrived, Destination, Engine, FileResult, FunctionOptions, RepeatedWarnings,
+    Storing, project_source_with, run_jobs_with,
 };
 use crate::capture_fixture::Fixture;
 use crate::failure::{EXIT_ANALYSIS, EXIT_GATE, EXIT_OUTPUT};
@@ -35,7 +35,10 @@ fn source_projection_of_bom_crlf_arms() {
         Vec::new(),
         &[],
         None,
-        false,
+        FunctionOptions {
+            profile_stats: false,
+            isr_names: &std::collections::BTreeSet::new(),
+        },
     )
     .unwrap();
     let (file, diagnostics) = (json!(file), json!(diagnostics));
@@ -153,6 +156,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             values: vec![metric(EntityKind::File, path, Availability::Available)],
             functions: vec![FunctionSnapshot {
                 accesses: Vec::new(),
+                isr_evidence: Vec::new(),
                 translation_units: Vec::new(),
                 calls: Vec::new(),
                 id: format!("{path}#f"),

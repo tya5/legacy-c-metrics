@@ -123,7 +123,7 @@ fn the_configuration_alone_defines_two_profiles() {
         json!({"path": "lcm.toml", "sha256": format!("sha256:{:x}", Sha256::digest(&bytes))})
     );
     assert_eq!(json["result"]["excluded_file_count"], 0);
-    assert_eq!(json["result"]["snapshot_schema_version"], 26);
+    assert_eq!(json["result"]["snapshot_schema_version"], 27);
 }
 
 /// 契約: ADR-023。CLIで同じ項目を指定したらCLIが優先し、項目ごとに丸ごと置き換える
@@ -218,7 +218,7 @@ fn exclude_applies_to_every_input_mode_and_is_counted() {
 /// details: path、key）で拒否する。構文エラーと、`--config`が読めないときはkeyがnull。
 #[test]
 fn unknown_keys_and_wrong_types_are_invalid_config() {
-    let cases: [(&str, Option<&str>); 30] = [
+    let cases: [(&str, Option<&str>); 33] = [
         ("[bogus]\nx = 1\n", Some("bogus")),
         ("[analysis]\nfoo = 1\n", Some("analysis.foo")),
         (
@@ -266,6 +266,18 @@ fn unknown_keys_and_wrong_types_are_invalid_config() {
         (
             "[embedded]\nblocking_apis = [\"\"]\n",
             Some("embedded.blocking_apis[0]"),
+        ),
+        (
+            "[embedded]\nisr_names = \"*_IRQHandler\"\n",
+            Some("embedded.isr_names"),
+        ),
+        (
+            "[embedded]\nisr_names = [\"*_IRQHandler\", \"TIM?_IRQHandler\"]\n",
+            Some("embedded.isr_names[1]"),
+        ),
+        (
+            "[embedded]\nisr_names = [\"\"]\n",
+            Some("embedded.isr_names[0]"),
         ),
         ("embedded = 1\n", Some("embedded")),
         ("[rules]\nfoo = 1\n", Some("rules.foo")),

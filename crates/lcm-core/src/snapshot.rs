@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 26;
+    pub const SCHEMA_VERSION: u32 = 27;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -267,6 +267,31 @@ pub struct FunctionSnapshot {
     /// ADR-065: 構成ごとの、volatileアクセスとレジスタアクセスの列挙。値が利用可能な構成の
     /// ものだけを、構成ID・位置・種類・`volatile`・`register`・`macro`の順に並べる。
     pub accesses: Vec<AccessRecord>,
+    /// ADR-068: 構成ごとの、ISRと判定した根拠。ISRと判定した構成のものだけを、構成ID・
+    /// 種類・詳細の順に並べる。
+    pub isr_evidence: Vec<IsrEvidence>,
+}
+
+/// ADR-068: 関数をISRと判定した根拠の1つ。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct IsrEvidence {
+    pub build_profile_id: String,
+    pub kind: IsrEvidenceKind,
+    /// `attribute`では属性の名前と引数（`interrupt("IRQ")`、`signal`など）、`name`では
+    /// 名前が合った`isr_names`のパターン。
+    pub detail: String,
+}
+
+/// ADR-068: ISRの根拠の種類。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum IsrEvidenceKind {
+    /// その構成のターゲットでClangが割り込みハンドラの属性として受け付けたもの。
+    Attribute,
+    /// 関数のClangの名前が`[embedded]`の`isr_names`のパターンに合ったもの。
+    Name,
 }
 
 /// ADR-065: 1つの構成で、位置・種類・2つの真偽・`macro`が同じアクセスをまとめたもの。
