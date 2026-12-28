@@ -1498,6 +1498,7 @@ int f(int a, int b) {
 - カタログ: 2指標を`implemented`、scope `I`、構成必須true、entity `function`、集計はカタログのまま（unique-source additive。関数の値をグループで足す）。説明文を上の定義に置き換える。`lcm.toml.example`に`[embedded]`を足す。
 - 保存: 新しい表は作らない（辺はADR-046の表にある）。版: スナップショットのスキーマを上げる（理由の追加）。
 - 補足（2026-12-28、S27の質問への回答）: `not_available/missing_api_list`の値は、ADR-006の必須範囲の外とする（`missing_build_profile`と同じ扱い）。値は理由つきでそのまま出力するが、スナップショットの`status`と`--require-complete`の未完了には数えない。必須範囲は利用者が解析させたもの（ファイル・構成・metric）であり、一覧を登録していないプロジェクトにとって`BLOCKING_CALL_COUNT`は求めた範囲に入らないため。解析の不足（ヘッダーの欠落など）とは違う。一覧を登録すれば、その値は必須範囲に入る。
+- 補足（2026-12-29、Issue #84。利用者の決定）: プログラムの作りで決まり、どの入力を足しても値にならない`unknown`も、ADR-006の必須範囲の外とする: `recursive_call_path`、`indirect_call_path`（ADR-075）、`unbounded_dynamic_stack`（ADR-074）、`external_call_path`（ADR-078）。値は理由つきでそのまま出力するが、スナップショットの`status`と`--require-complete`の未完了には数えない。`--require-complete`は解析が得られたはずのものを欠いたかを示すもので、再帰や関数ポインタを持つプロジェクトを常に落とすためのものではないため。`translation_unit_dependent`・`ambiguous_call_target`はこれまでどおり範囲に入る（見直さない）。ADR-074の補足の「`unbounded_dynamic_stack`（unknown）は範囲に入る」はこれで置き換える。
 - 補足（2026-12-28、S27の実装から。可用性の順）: 値が数にならない関数（`E_COMPLEXITY`が利用不可。`missing_build_profile`、`unresolved_effective_structure`など）は、`blocking_apis`がなくても`E_COMPLEXITY`の可用性と理由を返す（`FAN_OUT`と同じ可用性を先に見る）。`missing_api_list`になるのは、一覧があれば数になる関数だけ。上の「すべての関数で」はこの意味に読む。
 - この決定に含めないもの: 禁止API（P3の次の決定）、ラッパー関数を通した間接の使用（呼び出しグラフをたどる数）、関数ポインタの呼び出し先、ISRの中だけでの数。
 
@@ -1723,3 +1724,20 @@ int f(int a, int b) {
   - `BRDA:行,[e][f][U]ブロック[^位置],枝,回数`: 枝は文字列のことがありカンマも含むので、回数は最後のカンマの後ろから読む。同じ枝は（行、ブロック、位置、枝）が同じもの。`e`（例外）と`f`（fallthrough）は普通の枝として数える。`U`（到達しない）がどれかの記録に付く枝は、分母にも分子にも入れない（除いた後に範囲に枝がなければ、上の3の「範囲に`BRDA`がない」と同じ）。
 - 補足（2026-12-29、S33の実装から）: `measured: true`と`evidence_inputs`は値（available）にだけ付ける。値の`evidence_inputs`は、その分母に数えた記録のある入力。作業用の表は回数ではなく「1回以上か」を持つ。「ファイルに`BRDA`があるか」は`U`の枝も数える（枝を出力する設定だと分かるため）。行0、負の回数、数でない終わりの行は`invalid_evidence`。
 - この決定に含めないもの: 関数の実行の有無（`FN`・`FNDA`）、MC/DC、gcovのJSONと`.gcda`・`.profdata`の直接の読み込み、ログと解析したソースの版の一致の検査、テストごとの値。
+
+## ADR-078: 呼び出しの経路での最悪のスタック量（`STACK_PATH_ESTIMATE`、P4、Issue #82）
+
+### 決定（2026-12-29。利用者の決定（#82のA）。ADR-074の`STACK_ALLOCATION_ESTIMATE`とADR-075のグラフから求める）
+
+- `STACK_PATH_ESTIMATE`（関数、構成ごと、`scope`は`EXT`、単位bytes、新しい指標）: その関数自身のフレーム（`STACK_ALLOCATION_ESTIMATE`）と、`function`の辺の呼び出し先それぞれの`STACK_PATH_ESTIMATE`のうち最大のものの和。呼び出しのない関数は自分のフレーム。値は推定値（`estimated: true`）で、`evidence_inputs`はたどり着く関数（自分を含む）の値の入力の和集合（IDの順）。
+- 可用性はこの順で決める（最初に当たったもの）。
+  1. その関数・構成の`STACK_ALLOCATION_ESTIMATE`が利用不可なら、その可用性と理由。
+  2. ADR-075の可用性の2〜5（`incomplete_call_graph`、`ambiguous_call_target`、`recursive_call_path`、`indirect_call_path`）を同じ規則で。
+  3. たどり着く関数（自分を含む）のどれかが`external`の辺を持てば`unknown/external_call_path`（新しい理由）。ライブラリ関数のフレームは`.su`にないため。ライブラリもソースごと解析し`.su`を渡せば、その呼び出しは`function`の辺になり値が出る。
+  4. たどり着く関数（自分を除く）のどれかの`STACK_ALLOCATION_ESTIMATE`が利用不可なら、`unknown/unbounded_dynamic_stack`、`not_available/missing_evidence`、それ以外（`unknown/incomplete_stack_evidence`、新しい理由）の順で、当たる種類のうち最初のもの。
+  5. それ以外は値。
+- 必須範囲: `external_call_path`は外（ADR-006の補足、#84）。`incomplete_stack_evidence`は範囲に入る。
+- 求める場所: ADR-075と同じく、構成のすべての関数がそろった後に同じグラフで求める。関数ごとの`STACK_ALLOCATION_ESTIMATE`（値・可用性・入力）は、各ファイルを保存する時に作業用の表に置いて読む（ADR-072）。
+- カタログ: `STACK_PATH_ESTIMATE`を足す（P4、`implemented`、scope `EXT`、entity `function`、構成必須true、単位bytes、集計は`extrema`）。
+- 版: スナップショットのスキーマを上げる（新しい理由と指標）。SQLite、エンジンの結果、キャッシュのキーは変えない。
+- この決定に含めないもの: 割り込みの入れ子によるスタックの重なり、ISRごとの合計、ライブラリ関数のフレームを設定で与えること（#82のC）、関数ポインタの行き先の推定、最悪の経路の一覧の出力。
