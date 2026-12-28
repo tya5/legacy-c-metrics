@@ -124,6 +124,9 @@ pub(crate) struct ConfigProfile {
     /// `stack_usage` (ADR-074): the directories of the `.su` files, joined to the
     /// configuration file's directory.
     pub(crate) stack_usage: Vec<String>,
+    /// `sarif` (ADR-076): the standard's name and a directory of its SARIF logs, joined to
+    /// the configuration file's directory; in the order of the standards' names.
+    pub(crate) sarif: Vec<(String, String)>,
 }
 
 /// `[[modules]]` (ADR-040): the files of a module are those that match any of its globs.
@@ -221,9 +224,46 @@ pub(crate) struct RuleExclusion {
     pub(crate) reason: String,
 }
 
+impl Rules {
+    /// The first exclusion that covers a finding, and its number (from 0).
+    pub(crate) fn exclusion_of(
+        &self,
+        standard: &RuleStandard,
+        rule_id: &str,
+        path: &str,
+    ) -> Option<(usize, &RuleExclusion)> {
+        self.exclusions
+            .iter()
+            .enumerate()
+            .find(|(_, exclusion)| exclusion.covers(standard, rule_id, path))
+    }
+}
+
+/// The name a user gives a standard whose SARIF logs are imported (ADR-076): lowercase
+/// letters, digits, `-` and `_`, starting with a lowercase letter or a digit; not `lcm` or
+/// `clang`, which are the names of the rules `lcm` has itself.
+pub(crate) fn standard_name(name: &str) -> Result<(), String> {
+    let mut chars = name.chars();
+    let starts = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit());
+    let rest = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !starts || !rest {
+        return Err(format!(
+            "the standard's name `{name}` must be lowercase letters, digits, `-` and `_`, starting with a lowercase letter or a digit"
+        ));
+    }
+    if matches!(name, "lcm" | "clang") {
+        return Err(format!(
+            "`{name}` is the name of rules lcm has itself; name the standard of the imported tool otherwise"
+        ));
+    }
+    Ok(())
+}
+
 impl RuleExclusion {
-    pub(crate) fn covers(&self, standard: RuleStandard, rule_id: &str, path: &str) -> bool {
-        self.standard == standard
+    pub(crate) fn covers(&self, standard: &RuleStandard, rule_id: &str, path: &str) -> bool {
+        self.standard == *standard
             && self.rule_id == rule_id
             && self.paths.iter().any(|glob| glob.matches(path))
     }
@@ -231,6 +271,8 @@ impl RuleExclusion {
 
 #[derive(Debug)]
 pub(crate) struct Config {
+    /// The file as it was located, for the errors that name it.
+    pub(crate) path: PathBuf,
     /// Where it is recorded in the snapshot: root-relative POSIX under the
     /// root, else the path as located.
     pub(crate) display: String,
@@ -294,6 +336,7 @@ pub(crate) fn load(
     let mut config = parse(&path, &directory, &table)?;
     config.sha256 = format!("sha256:{:x}", Sha256::digest(&bytes));
     config.display = display(&path, &root);
+    config.path = path;
     Ok(Some(config))
 }
 
@@ -331,6 +374,7 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
         &bad,
     )?;
     let mut config = Config {
+        path: PathBuf::new(),
         display: String::new(),
         sha256: String::new(),
         exclude: Vec::new(),
@@ -443,7 +487,13 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                 .ok_or_else(|| bad(&format!("profiles[{index}]"), "must be a table"))?;
             unknown_keys(
                 profile,
-                &["name", "compile_commands", "system_include", "stack_usage"],
+                &[
+                    "name",
+                    "compile_commands",
+                    "system_include",
+                    "stack_usage",
+                    "sarif",
+                ],
                 &format!("profiles[{index}]."),
                 &bad,
             )?;
@@ -479,12 +529,33 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                     .map(|dir| join(directory, dir))
                     .collect(),
             };
+            let mut sarif = Vec::new();
+            if let Some(value) = profile.get("sarif") {
+                let table = value.as_table().ok_or_else(|| {
+                    bad(
+                        &at("sarif"),
+                        "must be a table from a standard's name to an array of directories",
+                    )
+                })?;
+                for (standard, directories) in table {
+                    let at = format!("{}.{standard}", at("sarif"));
+                    standard_name(standard).map_err(|message| bad(&at, &message))?;
+                    let directories = strings(directories)
+                        .ok_or_else(|| bad(&at, "must be an array of strings"))?;
+                    sarif.extend(
+                        directories
+                            .into_iter()
+                            .map(|dir| (standard.clone(), join(directory, dir))),
+                    );
+                }
+            }
             config.profiles.push(ConfigProfile {
                 name: name.to_owned(),
                 recorded: written.to_owned(),
                 compile_commands,
                 system_include,
                 stack_usage,
+                sarif,
             });
         }
     }

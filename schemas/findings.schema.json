@@ -134,6 +134,15 @@
             "null"
           ]
         },
+        "evidence_input": {
+          "description": "取り込んだ外部ツールの結果から作ったとき、その結果のあった証跡の入力のID（ADR-076）。\n`lcm`・`clang`のfindingではnull。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "failing": {
           "description": "失敗に数えるか（`suppression`がnullで、規則が`fail_on`にあり、`status`が`existing`でない）。",
           "type": "boolean"
@@ -198,6 +207,7 @@
         "build_profile_id",
         "column",
         "entity_id",
+        "evidence_input",
         "failing",
         "line",
         "macro",
@@ -307,25 +317,28 @@
       ]
     },
     "RuleStandard": {
-      "description": "ADR-069: 規則の出どころ。",
-      "type": "string",
-      "enum": [
-        "clang",
-        "lcm"
-      ]
+      "description": "ADR-069: 規則の出どころ（規格の名前）。`lcm`・`clang`と、取り込んだ外部ツールの結果に\n利用者が付けた名前（ADR-076）。",
+      "type": "string"
     },
     "Suppression": {
       "description": "ADR-069: findingに当たった除外。",
       "type": "object",
       "properties": {
         "exclusion": {
-          "description": "`lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。",
-          "type": "integer",
+          "description": "`lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。取り込んだ結果の\n`suppressions`に当たったときはnull（ADR-076）。",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
         "reason": {
-          "type": "string"
+          "description": "除外の理由。取り込んだ結果の`suppressions`に当たったときは、その`justification`\n（なければnull）。",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

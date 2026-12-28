@@ -195,7 +195,10 @@ fn snapshot() -> Snapshot {
                 sha256: "sha256:su0".into(),
                 tool: None,
                 tool_version: None,
-                unmatched_lines: 0,
+                standard: None,
+                run: None,
+                other_kinds: None,
+                unmatched: 0,
             },
             EvidenceInput {
                 id: 1,
@@ -205,7 +208,23 @@ fn snapshot() -> Snapshot {
                 sha256: "sha256:su1".into(),
                 tool: Some("gcc".into()),
                 tool_version: Some("13".into()),
-                unmatched_lines: 4,
+                standard: None,
+                run: None,
+                other_kinds: None,
+                unmatched: 4,
+            },
+            EvidenceInput {
+                id: 2,
+                kind: EvidenceKind::Sarif,
+                build_profile_id: "release".into(),
+                path: "build/cppcheck.sarif".into(),
+                sha256: "sha256:sarif".into(),
+                tool: Some("cppcheck".into()),
+                tool_version: Some("2.13.0".into()),
+                standard: Some("cppcheck".into()),
+                run: Some(1),
+                other_kinds: Some(7),
+                unmatched: 2,
             },
         ],
         files: vec![
@@ -378,7 +397,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -399,7 +418,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 21,
+            supported: 22,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -651,7 +670,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -1021,19 +1040,35 @@ fn findings_read_back_by_profile_position_and_rule() {
             function_id: suppressed.then(|| "f-id".to_owned()),
             message: format!("{rule_id} here"),
             suppression: suppressed.then(|| Suppression {
-                reason: "legacy".into(),
-                exclusion: 3,
+                reason: Some("legacy".into()),
+                exclusion: Some(3),
             }),
+            evidence_input: None,
         };
     let mut writer = open_started(Some(&temp.0), &snapshot);
     for (ordinal, file) in snapshot.files.iter().enumerate() {
         writer.write_file(ordinal, file, &[]).unwrap();
     }
+    // A result of an imported tool that the tool suppressed, with no justification
+    // (ADR-076): the suppression has neither a reason nor an exclusion.
+    let mut imported = finding(
+        "release",
+        [3, 1],
+        RuleStandard::named("cppcheck"),
+        "nullPointer",
+        false,
+    );
+    imported.suppression = Some(Suppression {
+        reason: None,
+        exclusion: None,
+    });
+    imported.evidence_input = Some(2);
     let written = [
-        finding("release", [1, 1], RuleStandard::Lcm, "banned-api", false),
-        finding("debug", [4, 2], RuleStandard::Lcm, "banned-api", true),
-        finding("debug", [4, 2], RuleStandard::Clang, "-Wformat", false),
-        finding("debug", [2, 9], RuleStandard::Clang, "-Wnonnull", false),
+        finding("release", [1, 1], RuleStandard::lcm(), "banned-api", false),
+        finding("debug", [4, 2], RuleStandard::lcm(), "banned-api", true),
+        finding("debug", [4, 2], RuleStandard::clang(), "-Wformat", false),
+        finding("debug", [2, 9], RuleStandard::clang(), "-Wnonnull", false),
+        imported,
     ];
     let availability = |profile: &str, availability, reason| FindingsAvailability {
         build_profile_id: profile.into(),
@@ -1063,6 +1098,7 @@ fn findings_read_back_by_profile_position_and_rule() {
             written[2].clone(),
             written[1].clone(),
             written[0].clone(),
+            written[4].clone(),
         ]
     );
     assert_eq!(
@@ -1224,6 +1260,8 @@ fn a_version_18_register_access_is_by_address() {
             "DROP TABLE evidence_input;
              ALTER TABLE metric_value DROP COLUMN estimated;
              ALTER TABLE metric_value DROP COLUMN evidence_inputs;
+             ALTER TABLE finding DROP COLUMN evidence_input;
+             ALTER TABLE finding DROP COLUMN suppressed;
              ALTER TABLE function_access DROP COLUMN register_pattern;
              ALTER TABLE function_access DROP COLUMN register_rule;
              PRAGMA user_version = 18;",
@@ -1356,7 +1394,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 21
+            supported: 22
         })
     ));
     let version: i64 = temp

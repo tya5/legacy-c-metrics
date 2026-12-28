@@ -1,0 +1,35 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Cppcheck",
+          "version": "2.13.0"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "integerOverflow",
+          "level": "warning",
+          "message": {
+            "text": "Signed integer overflow for expression 'v*2'."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "h.h"
+                },
+                "region": {
+                  "startLine": 2,
+                  "startColumn": 12
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

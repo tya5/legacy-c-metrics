@@ -107,12 +107,13 @@ impl Scratch {
     }
 
     /// The file `file` is stored (in the order the files are stored) with
-    /// `counted` (what the ledger keeps of its `FUNCTION_COUNT` values,
-    /// opaque here).
-    pub fn finding_store(&self, file: u32, counted: &[u8]) -> Result<(), Error> {
+    /// `counted` (what the ledger keeps of its `FUNCTION_COUNT` values) and
+    /// `imported` (the findings of the external tools' results in it, ADR-076);
+    /// both are opaque here.
+    pub fn finding_store(&self, file: u32, counted: &[u8], imported: &[u8]) -> Result<(), Error> {
         self.connection
-            .prepare_cached("INSERT INTO f_stored (file, counted) VALUES (?1, ?2)")?
-            .execute(params![file, counted])?;
+            .prepare_cached("INSERT INTO f_stored (file, counted, imported) VALUES (?1, ?2, ?3)")?
+            .execute(params![file, counted, imported])?;
         Ok(())
     }
 
@@ -132,6 +133,14 @@ impl Scratch {
         Ok(self
             .connection
             .prepare_cached("SELECT counted FROM f_stored WHERE file = ?1")?
+            .query_row([file], |row| row.get(0))?)
+    }
+
+    /// What `finding_store` kept as the imported findings of the file `file`.
+    pub fn finding_imported(&self, file: u32) -> Result<Vec<u8>, Error> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT imported FROM f_stored WHERE file = ?1")?
             .query_row([file], |row| row.get(0))?)
     }
 

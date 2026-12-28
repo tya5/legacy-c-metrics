@@ -22,7 +22,7 @@ pub struct Snapshot {
     /// この実行で翻訳単位のキャッシュ（ADR-056）が再利用した・解析し直した件数。`--no-cache`ならnull。
     /// 出力だけの情報で、`--db`のスナップショットには保存しない。値・可用性・診断はキャッシュの有無で変わらない。
     pub cache: Option<CacheReport>,
-    /// ADR-074: 取り込んだ外部証跡の入力。ID順（構成ID、パスの順）。
+    /// ADR-074: 取り込んだ外部証跡の入力。ID順（構成ID、種類、パス、`run`の順）。
     pub evidence_inputs: Vec<EvidenceInput>,
     pub files: Vec<FileSnapshot>,
 }
@@ -38,11 +38,21 @@ pub struct EvidenceInput {
     pub path: String,
     /// ファイル内容のSHA-256（`sha256:<hex>`）。
     pub sha256: String,
-    /// 証跡がツールを書かないときはnull（推定しない）。
+    /// 証跡がツールを書かないときはnull（推定しない）。`sarif`では`tool.driver.name`。
     pub tool: Option<String>,
+    /// `sarif`では`tool.driver.version`。
     pub tool_version: Option<String>,
-    /// この入力の行のうち、解析したどの関数にも対応しなかった数（すべて対応したら0）。
-    pub unmatched_lines: u64,
+    /// `sarif`のとき、利用者が付けた規格の名前（取り込んだfindingの`rule.standard`）。
+    /// ほかの種類ではnull。
+    pub standard: Option<String>,
+    /// `sarif`のとき、ファイルの中の`runs`の位置（0から）。ほかの種類ではnull。
+    pub run: Option<u32>,
+    /// `sarif`のとき、findingにしなかった種類の結果（`kind`が`fail`でない、または`level`が
+    /// `none`）の数。ほかの種類ではnull。
+    pub other_kinds: Option<u64>,
+    /// この入力のうち、解析したどの関数・findingにも対応しなかった数（すべて対応したら0）。
+    /// `stack_usage`では対応しなかった行、`sarif`では対応しなかった結果。
+    pub unmatched: u64,
 }
 
 /// ADR-074: 外部証跡の種類。
@@ -51,6 +61,8 @@ pub struct EvidenceInput {
 pub enum EvidenceKind {
     /// GCC・Clangの`-fstack-usage`が書く`.su`。
     StackUsage,
+    /// 外部ツールのSARIF 2.1.0のログ。`runs`の一つが入力一つ（ADR-076）。
+    Sarif,
 }
 
 /// 解析に使った設定ファイル。同じ設定で解析したと分かるように記録する（ADR-023）。
@@ -63,7 +75,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 30;
+    pub const SCHEMA_VERSION: u32 = 31;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -119,7 +131,7 @@ pub struct FileSnapshot {
 }
 
 /// ADR-069: 規則の検出（finding）一つ。解析の診断（`diagnostics`）とは別。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FindingRecord {
     pub build_profile_id: String,
     pub rule: RuleRef,
@@ -136,10 +148,13 @@ pub struct FindingRecord {
     pub message: String,
     /// 除外に当たればその除外。当たらなければnull。
     pub suppression: Option<Suppression>,
+    /// 取り込んだ外部ツールの結果から作ったとき、その結果のあった証跡の入力のID
+    /// （`evidence_inputs`の`id`。複数なら最小。ADR-076）。`lcm`・`clang`のfindingではnull。
+    pub evidence_input: Option<u32>,
 }
 
 /// ADR-069: 規則の出どころ・版・ID。
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 pub struct RuleRef {
     pub standard: RuleStandard,
     /// `lcm`は`1`、`clang`はClangの版。
@@ -147,14 +162,38 @@ pub struct RuleRef {
     pub rule_id: String,
 }
 
-/// ADR-069: 規則の出どころ。
+/// ADR-069: 規則の出どころ（規格の名前）。`lcm`・`clang`と、取り込んだ外部ツールの結果に
+/// 利用者が付けた名前（ADR-076）。
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
-#[serde(rename_all = "snake_case")]
-pub enum RuleStandard {
-    Clang,
-    Lcm,
+#[serde(transparent)]
+pub struct RuleStandard(String);
+
+impl RuleStandard {
+    /// `lcm`の規則。
+    pub fn lcm() -> Self {
+        Self("lcm".to_owned())
+    }
+
+    /// Clangの警告の規則。
+    pub fn clang() -> Self {
+        Self("clang".to_owned())
+    }
+
+    /// 利用者が付けた名前。名前の形は呼ぶ側が確かめる。
+    pub fn named(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// `lcm`か`clang`か（取り込んだ外部ツールの規格ではない）。
+    pub fn is_builtin(&self) -> bool {
+        matches!(self.0.as_str(), "lcm" | "clang")
+    }
 }
 
 /// ADR-069: findingの重大度。
@@ -169,11 +208,14 @@ pub enum FindingSeverity {
 }
 
 /// ADR-069: findingに当たった除外。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Suppression {
-    pub reason: String,
-    /// `lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。
-    pub exclusion: u32,
+    /// 除外の理由。取り込んだ結果の`suppressions`に当たったときは、その`justification`
+    /// （なければnull）。
+    pub reason: Option<String>,
+    /// `lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。取り込んだ結果の
+    /// `suppressions`に当たったときはnull（ADR-076）。
+    pub exclusion: Option<u32>,
 }
 
 /// ADR-069: 構成ごとの、ファイルのfindingを調べたか。

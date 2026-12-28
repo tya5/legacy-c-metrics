@@ -72,15 +72,22 @@ fn function(path: &str, line: u32, name: Option<&str>, arms: Option<&[&str]>) ->
     }
 }
 
-fn rule(standard: RuleStandard) -> RuleRef {
+/// The rules these snapshots have findings of.
+#[derive(Clone, Copy)]
+enum Standard {
+    Clang,
+    Lcm,
+}
+
+fn rule(standard: Standard) -> RuleRef {
     match standard {
-        RuleStandard::Lcm => RuleRef {
-            standard,
+        Standard::Lcm => RuleRef {
+            standard: RuleStandard::lcm(),
             edition: "1".into(),
             rule_id: "banned-api".into(),
         },
-        RuleStandard::Clang => RuleRef {
-            standard,
+        Standard::Clang => RuleRef {
+            standard: RuleStandard::clang(),
             edition: "18.1.8".into(),
             rule_id: "-Wformat-security".into(),
         },
@@ -91,7 +98,7 @@ fn rule(standard: RuleStandard) -> RuleRef {
 fn finding(
     path: &str,
     profile: &str,
-    standard: RuleStandard,
+    standard: Standard,
     position: [u32; 2],
     macro_name: Option<&str>,
     function: Option<&FunctionSnapshot>,
@@ -107,6 +114,7 @@ fn finding(
         function_id: function.map(|function| function.id.clone()),
         message: message.into(),
         suppression: None,
+        evidence_input: None,
     }
 }
 
@@ -148,7 +156,7 @@ fn file(
     }
 }
 
-use RuleStandard::{Clang, Lcm};
+use Standard::{Clang, Lcm};
 
 fn base_files() -> Vec<FileSnapshot> {
     let parse = function("src/a.c", 2, Some("parse"), None);
@@ -156,8 +164,8 @@ fn base_files() -> Vec<FileSnapshot> {
     let helper = function("src/a.c", 21, Some("helper"), None);
     let mut sprintf = finding("src/a.c", "host", Lcm, [28, 3], None, Some(&arms), SPRINTF);
     sprintf.suppression = Some(Suppression {
-        reason: "legacy".into(),
-        exclusion: 0,
+        reason: Some("legacy".into()),
+        exclusion: Some(0),
     });
     let exec = function("src/b.c", 4, Some("exec"), None);
     vec![
@@ -202,8 +210,8 @@ fn head_files() -> Vec<FileSnapshot> {
     let helper = function("src/a.c", 22, Some("helper"), None);
     let mut sprintf = finding("src/a.c", "host", Lcm, [30, 3], None, Some(&arms), SPRINTF);
     sprintf.suppression = Some(Suppression {
-        reason: "legacy".into(),
-        exclusion: 0,
+        reason: Some("legacy".into()),
+        exclusion: Some(0),
     });
     let run = function("src/b.c", 4, Some("run"), None);
     vec![
@@ -430,6 +438,7 @@ fn findings_are_listed_and_counted_and_nothing_fails_without_a_config() {
             "build_profile_id": "host",
             "column": 3,
             "entity_id": arms,
+            "evidence_input": null,
             "failing": false,
             "line": 30,
             "macro": null,
@@ -785,6 +794,7 @@ fn csv_and_html_are_the_findings_table() {
             "build_profile_id",
             "column",
             "entity_id",
+            "evidence_input",
             "failing",
             "line",
             "macro",
@@ -815,6 +825,7 @@ fn csv_and_html_are_the_findings_table() {
             "host",
             "3",
             &arms,
+            "",
             "false",
             "30",
             "",

@@ -49,6 +49,6 @@ The ids follow the profiles' order and, within one, the recorded path. `debug`: 
 `release`: `arms.su` 9, `main.su` 10, `t1.su` 11, `t2.su` 12. A value made from lines has
 `estimated: true` and the ids of the inputs of its lines (`twice` in `debug`: 5 and 6).
 
-`unmatched_lines`: `extra.su` has 2 (a system header's inline function outside the root, and a line of
+`unmatched`: `extra.su` has 2 (a system header's inline function outside the root, and a line of
 the excluded `gen/skipped.c`), `main.su` of `debug` has 1 (`ghost`, which no function is called); the
 others 0.

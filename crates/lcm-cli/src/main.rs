@@ -25,6 +25,7 @@ mod probes;
 mod profile_stats;
 mod report;
 mod rows;
+mod sarif_import;
 mod scc;
 mod source_list;
 mod source_metrics;
@@ -249,6 +250,11 @@ enum Command {
         /// （ADR-074）。指定した構成の設定の`stack_usage`を置き換える
         #[arg(long, value_name = "NAME=DIR")]
         stack_usage: Vec<String>,
+        /// 構成に取り込む外部ツールの検出（SARIF 2.1.0）があるディレクトリ（複数可）。STANDARDは利用者が付ける
+        /// 規格の名前（取り込んだfindingの`rule.standard`）。その下の`*.sarif`をすべて読む（ADR-076）。
+        /// 指定した構成の設定の`sarif`を置き換える
+        #[arg(long, value_name = "NAME=STANDARD=DIR")]
+        sarif: Vec<String>,
         /// 関数ごとにビルド構成をまたぐ統計（E_MAX、E_MIN、E_AVERAGE等）も出す
         #[arg(long)]
         profile_stats: bool,
@@ -453,6 +459,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             compile_commands,
             system_include,
             stack_usage,
+            sarif,
             profile_stats,
             db,
             require_complete,
@@ -473,6 +480,9 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 if !stack_usage.is_empty() {
                     return Err(profile_option_needs_profiles("--stack-usage"));
                 }
+                if !sarif.is_empty() {
+                    return Err(profile_option_needs_profiles("--sarif"));
+                }
                 if profile_stats {
                     return Err(profile_option_needs_profiles("--profile-stats"));
                 }
@@ -482,16 +492,14 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     &compile_commands,
                     &system_include,
                     &stack_usage,
+                    &sarif,
                 )?;
                 input.profile_stats = profile_stats;
                 input.embedded = config
                     .as_ref()
                     .map(|config| config.embedded.clone())
                     .unwrap_or_default();
-                input.rules = config
-                    .as_ref()
-                    .map(|config| config.rules.clone())
-                    .unwrap_or_default();
+                input.set_rules(config.as_ref())?;
                 Some(input)
             };
             analyze_source_list(
@@ -515,6 +523,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             compile_commands,
             system_include,
             stack_usage,
+            sarif,
             profile_stats,
             require_complete,
             jobs,
@@ -528,11 +537,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             // CLI items replace the configuration's whole item (ADR-023).
             let compile_commands_from_config = compile_commands.is_empty()
                 && config.as_ref().is_some_and(|c| !c.profiles.is_empty());
-            let (specs, system_include, stack_usage) = profile_specs(
+            let (specs, system_include, stack_usage, sarif) = profile_specs(
                 config.as_ref(),
                 compile_commands,
                 system_include,
                 stack_usage,
+                sarif,
             );
             if specs.is_empty() {
                 if !system_include.is_empty() {
@@ -541,11 +551,15 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 if !stack_usage.is_empty() {
                     return Err(profile_option_needs_profiles("--stack-usage"));
                 }
+                if !sarif.is_empty() {
+                    return Err(profile_option_needs_profiles("--sarif"));
+                }
                 if profile_stats {
                     return Err(profile_option_needs_profiles("--profile-stats"));
                 }
             }
-            let mut input = compile_commands::Input::load(&specs, &system_include, &stack_usage)?;
+            let mut input =
+                compile_commands::Input::load(&specs, &system_include, &stack_usage, &sarif)?;
             // Profiles from the configuration are recorded as written there, not
             // as found from the current directory (ADR-023).
             if compile_commands_from_config {
@@ -563,10 +577,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 .as_ref()
                 .map(|config| config.embedded.clone())
                 .unwrap_or_default();
-            input.rules = config
-                .as_ref()
-                .map(|config| config.rules.clone())
-                .unwrap_or_default();
+            input.set_rules(config.as_ref())?;
             // ADR-016: FILE arguments select the files; without them the
             // databases do. S/P are per file, so each file appears once.
             let files = if files.is_empty() {
@@ -697,22 +708,23 @@ struct RunOptions<'a> {
     cache: Option<&'a CacheSettings>,
 }
 
-/// The profiles to analyze, as `[NAME=]PATH`, `--system-include` and
-/// `--stack-usage` values: the command line's if it gives any `--compile-commands`,
-/// else the configuration's. A command-line `--system-include` replaces the
-/// configuration's; a command-line `--stack-usage` replaces the `stack_usage` of the
-/// profiles it names (ADR-074).
+/// The profiles to analyze, as `[NAME=]PATH`, `--system-include`, `--stack-usage` and
+/// `--sarif` values: the command line's if it gives any `--compile-commands`, else the
+/// configuration's. A command-line `--system-include` replaces the configuration's; a
+/// command-line `--stack-usage` or `--sarif` replaces the `stack_usage` or `sarif` of the
+/// profiles it names (ADR-074, ADR-076).
 fn profile_specs(
     config: Option<&config::Config>,
     compile_commands: Vec<String>,
     system_include: Vec<String>,
     stack_usage: Vec<String>,
-) -> (Vec<String>, Vec<String>, Vec<String>) {
+    sarif: Vec<String>,
+) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
     if !compile_commands.is_empty() {
-        return (compile_commands, system_include, stack_usage);
+        return (compile_commands, system_include, stack_usage, sarif);
     }
     let Some(config) = config.filter(|config| !config.profiles.is_empty()) else {
-        return (compile_commands, system_include, stack_usage);
+        return (compile_commands, system_include, stack_usage, sarif);
     };
     let specs = config
         .profiles
@@ -733,15 +745,15 @@ fn profile_specs(
     } else {
         system_include
     };
-    let named_on_the_command_line = |name: &str| {
-        stack_usage
+    let named_in = |options: &[String], name: &str| {
+        options
             .iter()
             .any(|spec| spec.split_once('=').is_some_and(|(given, _)| given == name))
     };
     let from_config: Vec<String> = config
         .profiles
         .iter()
-        .filter(|profile| !named_on_the_command_line(&profile.name))
+        .filter(|profile| !named_in(&stack_usage, &profile.name))
         .flat_map(|profile| {
             profile
                 .stack_usage
@@ -750,7 +762,19 @@ fn profile_specs(
         })
         .collect();
     let stack_usage = from_config.into_iter().chain(stack_usage).collect();
-    (specs, system_include, stack_usage)
+    let from_config: Vec<String> = config
+        .profiles
+        .iter()
+        .filter(|profile| !named_in(&sarif, &profile.name))
+        .flat_map(|profile| {
+            profile
+                .sarif
+                .iter()
+                .map(|(standard, dir)| format!("{}={standard}={dir}", profile.name))
+        })
+        .collect();
+    let sarif = from_config.into_iter().chain(sarif).collect();
+    (specs, system_include, stack_usage, sarif)
 }
 
 fn profile_option_needs_profiles(option: &str) -> Failure {

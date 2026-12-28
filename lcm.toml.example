@@ -8,7 +8,8 @@
 # A command-line option replaces the whole item of this file (it is never
 # merged): any `--compile-commands` means the `[[profiles]]` below are not
 # used, and `--system-include` replaces every profile's `system_include`.
-# `--stack-usage NAME=DIR` replaces the `stack_usage` of the profile it names.
+# `--stack-usage NAME=DIR` replaces the `stack_usage` of the profile it names, and
+# `--sarif NAME=STANDARD=DIR` the `sarif`.
 # `--source-list` does not use `[[profiles]]`.
 #
 # `lcm gate --db PATH --config PATH` reads `[[gate.rules]]` and `[[gate.exceptions]]`
@@ -79,6 +80,10 @@ fail_on = ["lcm:banned-api", "clang:-Wformat-security"]
 # A finding of `rule` (`standard:rule_id`) in a file matching `paths` stays in the snapshot,
 # with the `reason` and the number of the first exclusion that covers it in its
 # `suppression`. `reason` is required and not empty; `paths` are globs like `exclude`.
+# The standard of a rule is `lcm`, `clang`, or the name of a `sarif` standard (see
+# `[[profiles]]`) of a profile of the analysis; any other is `invalid_config`. It applies to
+# imported findings too (`cppcheck:nullPointer`); `fail_on` may name an imported standard's
+# rule too (any rule ID), if the snapshot `lcm findings` reads has a SARIF input of it.
 [[rules.exclusions]]
 rule = "lcm:banned-api"
 paths = ["src/legacy/**"]
@@ -101,6 +106,15 @@ system_include = ["/opt/sdk/include"]
 # relative paths are relative to this file's directory. They give the profile's
 # STACK_ALLOCATION_ESTIMATE; a line that is not a `.su` line is `invalid_evidence`.
 stack_usage = ["build/su"]
+# What external tools found when they checked this profile's build: a table from the name
+# of a standard to the directories of its SARIF 2.1.0 logs (every `*.sarif` below them is
+# read), like `--sarif NAME=STANDARD=DIR`; relative paths are relative to this file's
+# directory. The name is yours: lowercase letters, digits, `-` and `_`, starting with a
+# lowercase letter or a digit, and not `lcm` or `clang`. It is the `standard` of the
+# imported findings (`rule.standard`), so the rules can be told in `[rules]` as
+# `cppcheck:nullPointer`; the log's `tool.driver.version` is their `edition`. A log that
+# is not SARIF 2.1.0, or has no `tool.driver.version`, is `invalid_evidence`.
+sarif = { cppcheck = ["build/cppcheck"], gcc = ["build/gcc-sarif"] }
 
 # One table per module: the files whose root-relative path matches any of `paths`
 # (the same globs as `exclude`: `*`, `?` and `**` only). A file in two modules is

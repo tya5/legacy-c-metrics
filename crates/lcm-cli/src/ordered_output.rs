@@ -44,7 +44,7 @@ ordered!(ConfigSnapshot,2,x=>{"path":x.path,"sha256":x.sha256});
 ordered!(ToolInfo,3,x=>{"clang_version":x.clang_version,"engine_abi_version":x.engine_abi_version,"lcm_version":x.lcm_version});
 ordered!(FileSnapshot,12,x=>{"analysis_status":x.analysis_status,"findings":Array(&x.findings),"findings_availability":Array(&x.findings_availability),"functions":Array(&x.functions),"includes":Array(&x.includes),"input_hash":x.input_hash,"macros":Array(&x.macros),"path":x.path,"profiles":Array(&x.profiles),"records":Array(&x.records),"symbol_references":Array(&x.symbol_references),"values":Array(&x.values)});
 ordered!(FileProfile,5,x=>{"analysis_status":x.analysis_status,"build_profile_id":x.build_profile_id,"command_hash":x.command_hash,"dependency_hash":x.dependency_hash,"translation_units":x.translation_units});
-ordered!(FindingRecord,9,x=>{"build_profile_id":x.build_profile_id,"function_id":x.function_id,"macro":x.macro_name,"message":x.message,"path":x.path,"position":x.position,"rule":Ordered(&x.rule),"severity":x.severity,"suppression":x.suppression.as_ref().map(Ordered)});
+ordered!(FindingRecord,10,x=>{"build_profile_id":x.build_profile_id,"evidence_input":x.evidence_input,"function_id":x.function_id,"macro":x.macro_name,"message":x.message,"path":x.path,"position":x.position,"rule":Ordered(&x.rule),"severity":x.severity,"suppression":x.suppression.as_ref().map(Ordered)});
 ordered!(RuleRef,3,x=>{"edition":x.edition,"rule_id":x.rule_id,"standard":x.standard});
 ordered!(Suppression,2,x=>{"exclusion":x.exclusion,"reason":x.reason});
 ordered!(FindingsAvailability,3,x=>{"availability":x.availability,"build_profile_id":x.build_profile_id,"unavailable_reason":x.unavailable_reason});
@@ -58,7 +58,7 @@ ordered!(FunctionTranslationUnits,3,x=>{"build_profile_id":x.build_profile_id,"t
 ordered!(TranslationUnitValues,2,x=>{"translation_unit":x.translation_unit,"values":Array(&x.values)});
 ordered!(MacroSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(RecordSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
-ordered!(EvidenceInput,8,x=>{"build_profile_id":x.build_profile_id,"id":x.id,"kind":x.kind,"path":x.path,"sha256":x.sha256,"tool":x.tool,"tool_version":x.tool_version,"unmatched_lines":x.unmatched_lines});
+ordered!(EvidenceInput,11,x=>{"build_profile_id":x.build_profile_id,"id":x.id,"kind":x.kind,"other_kinds":x.other_kinds,"path":x.path,"run":x.run,"sha256":x.sha256,"standard":x.standard,"tool":x.tool,"tool_version":x.tool_version,"unmatched":x.unmatched});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
 impl Serialize for Ordered<'_, MetricValue> {

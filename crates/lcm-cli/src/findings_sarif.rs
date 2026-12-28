@@ -5,7 +5,7 @@ use lcm_core::{FindingRow, FindingSeverity, FindingStatus};
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 
-use crate::findings_command::{Prepared, standard_name};
+use crate::findings_command::Prepared;
 use crate::gate_sarif::{SCHEMA, uri};
 
 /// The SARIF log. Its keys are in sorted order, like every other document.
@@ -49,7 +49,7 @@ fn tool(findings: &Prepared) -> Value {
                 "properties": {
                     "edition": rule.edition,
                     "rule_id": rule.rule_id,
-                    "standard": standard_name(rule.standard),
+                    "standard": rule.standard.as_str(),
                 },
             })
         })
@@ -103,7 +103,7 @@ impl Serialize for Results<'_> {
 }
 
 fn result(ids: &[String], row: &FindingRow, has_base: bool) -> Value {
-    let rule_id = format!("{}/{}", standard_name(row.rule.standard), row.rule.rule_id);
+    let rule_id = format!("{}/{}", row.rule.standard.as_str(), row.rule.rule_id);
     let rule_index = ids
         .iter()
         .position(|id| *id == rule_id)
@@ -146,10 +146,12 @@ fn result(ids: &[String], row: &FindingRow, has_base: bool) -> Value {
         });
     }
     if let Some(suppression) = &row.suppression {
-        result["suppressions"] = json!([{
-            "justification": suppression.reason,
-            "kind": "external",
-        }]);
+        let mut exported = json!({"kind": "external"});
+        // A suppression an imported tool wrote may have no justification (ADR-076).
+        if let Some(reason) = &suppression.reason {
+            exported["justification"] = json!(reason);
+        }
+        result["suppressions"] = json!([exported]);
     }
     result
 }

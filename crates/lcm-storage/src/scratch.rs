@@ -15,6 +15,7 @@ mod calls;
 mod findings;
 mod headers;
 mod macros;
+mod sarif;
 mod stack;
 mod symbols;
 
@@ -30,6 +31,7 @@ pub use macros::{
 };
 pub use symbols::{SymbolFound, SymbolRef, SymbolView};
 
+pub use sarif::{SarifInput, SarifResult};
 pub use stack::{StackInput, StackLine};
 use std::cell::Cell;
 
@@ -182,6 +184,33 @@ const SCHEMA: &str = "
         kind INTEGER NOT NULL,
         matched INTEGER NOT NULL,
         PRIMARY KEY (profile, file, name_id, line, input, seq)
+    ) WITHOUT ROWID;
+    CREATE TABLE r_input (
+        id INTEGER PRIMARY KEY,
+        profile INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        standard TEXT NOT NULL,
+        run INTEGER NOT NULL,
+        tool TEXT NOT NULL,
+        version TEXT NOT NULL,
+        other_kinds INTEGER NOT NULL,
+        unplaced INTEGER NOT NULL
+    );
+    CREATE TABLE r_result (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        input INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        column INTEGER NOT NULL,
+        rule INTEGER NOT NULL,
+        message INTEGER NOT NULL,
+        level INTEGER NOT NULL,
+        suppressed INTEGER NOT NULL,
+        justification INTEGER NOT NULL,
+        matched INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, input, seq)
     ) WITHOUT ROWID;
     CREATE TABLE c_node (
         profile INTEGER NOT NULL,
@@ -342,7 +371,8 @@ const SCHEMA: &str = "
     CREATE TABLE s_stored (
         seq INTEGER PRIMARY KEY,
         file INTEGER NOT NULL,
-        counted BLOB NOT NULL
+        counted BLOB NOT NULL,
+        imported BLOB NOT NULL
     );
     CREATE TABLE s_defn (
         profile INTEGER NOT NULL,
@@ -377,7 +407,8 @@ const SCHEMA: &str = "
     CREATE TABLE f_stored (
         seq INTEGER PRIMARY KEY,
         file INTEGER NOT NULL,
-        counted BLOB NOT NULL
+        counted BLOB NOT NULL,
+        imported BLOB NOT NULL
     );
 
     CREATE TABLE w_seen (

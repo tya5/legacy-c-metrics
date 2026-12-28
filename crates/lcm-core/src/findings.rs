@@ -36,6 +36,9 @@ pub struct FindingRow {
     pub column: u32,
     /// 含む関数のID。関数の外ならnull。
     pub entity_id: Option<String>,
+    /// 取り込んだ外部ツールの結果から作ったとき、その結果のあった証跡の入力のID（ADR-076）。
+    /// `lcm`・`clang`のfindingではnull。
+    pub evidence_input: Option<u32>,
     /// 失敗に数えるか（`suppression`がnullで、規則が`fail_on`にあり、`status`が`existing`でない）。
     pub failing: bool,
     pub line: u32,

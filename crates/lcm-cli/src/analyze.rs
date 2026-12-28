@@ -37,6 +37,7 @@ use crate::macros::{FileMacroValues, MacroLedger, agreed_points};
 use crate::parallel::ordered;
 use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
+use crate::sarif_import::SarifEvidence;
 use crate::source_metrics::{self, Reading};
 use crate::stack_usage::{StackEvidence, StackProbe};
 use crate::symbol_deps::{FileSymbolValues, SymbolLedger};
@@ -320,6 +321,23 @@ pub(crate) fn no_files_left(excluded: u64) -> AnalyzeError {
     }
 }
 
+/// ADR-074, ADR-076: every external evidence input of the profiles, into `scratch`: for
+/// each profile its `.su` files, then its SARIF logs, numbered in that order.
+fn load_evidence(
+    input: &Input,
+    root: &Path,
+    scratch: &Scratch,
+) -> Result<(StackEvidence, SarifEvidence), Failure> {
+    let mut stack = StackEvidence::default();
+    let mut sarif = SarifEvidence::new(input.profiles.len(), input.rules.clone());
+    let mut next_input = 0;
+    for (number, profile) in input.profiles.iter().enumerate() {
+        stack.load_profile(number, profile, root, scratch, &mut next_input)?;
+        sarif.load_profile(number, profile, root, scratch, &mut next_input)?;
+    }
+    Ok((stack, sarif))
+}
+
 /// Execute a nonempty list of validated jobs in input order: open the database
 /// (exit 40 on failure), then analyze. Inputs are checked by the callers.
 pub(crate) fn run_jobs(
@@ -331,11 +349,11 @@ pub(crate) fn run_jobs(
 ) -> Result<Stored, Failure> {
     let scratch = Scratch::open()
         .map_err(|err| Failure::storage_at(None, "keep the analysis work tables", &err))?;
-    // The evidence is read first: a file that is not a `.su` file stops the run
-    // before the snapshot's database is opened.
+    // The evidence is read first: a file that is not a `.su` file or a SARIF log stops
+    // the run before the snapshot's database is opened.
     let evidence = match root {
-        Some(root) => StackEvidence::load(input, root, &scratch)?,
-        None => StackEvidence::default(),
+        Some(root) => load_evidence(input, root, &scratch)?,
+        None => (StackEvidence::default(), SarifEvidence::default()),
     };
     let writer = SnapshotWriter::open(destination.db)
         .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
@@ -350,7 +368,7 @@ pub(crate) fn run_jobs(
         writer,
         &Pending::new(PENDING_RESULTS),
         Analyzer::new(&engine, input, root, excluder, cache.as_ref(), scratch)
-            .with_stack_evidence(evidence),
+            .with_evidence(evidence),
     )?;
     stored.cache = cache.map(|cache| cache.report());
     Ok(stored)
@@ -843,6 +861,8 @@ pub(crate) struct Analyzer<'a> {
     type_graph: TypeLedger,
     /// ADR-074: the analyzed functions and the `.su` files' lines.
     stack: StackEvidence,
+    /// ADR-076: the external tools' SARIF results.
+    sarif: SarifEvidence,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
 }
@@ -917,13 +937,15 @@ impl<'a> Analyzer<'a> {
                     .collect(),
             ),
             stack: StackEvidence::default(),
+            sarif: SarifEvidence::default(),
             assembling: Assembling::default(),
         }
     }
 
     /// ADR-074: the `.su` files read before the analysis.
-    fn with_stack_evidence(mut self, evidence: StackEvidence) -> Self {
-        self.stack = evidence;
+    fn with_evidence(mut self, (stack, sarif): (StackEvidence, SarifEvidence)) -> Self {
+        self.stack = stack;
+        self.sarif = sarif;
         self
     }
 
@@ -1212,8 +1234,21 @@ impl<'a> Analyzer<'a> {
         self.symbol_deps
             .stored(&self.scratch, number, &file.values)?;
         self.type_graph.stored(ordinal, number, &file)?;
-        self.findings
-            .stored(&self.scratch, number, &file.values, &clang_version)?;
+        // ADR-076: the findings of the external tools' results in this file.
+        let imported = self.sarif.findings_of(
+            &self.scratch,
+            &profiles,
+            self.root,
+            &file.path,
+            &file.functions,
+        )?;
+        self.findings.stored(
+            &self.scratch,
+            number,
+            &file.values,
+            &clang_version,
+            &imported,
+        )?;
         self.call_graph
             .stored(&self.scratch, number, &file.functions, &keys)?;
         let ids: Vec<String> = file
@@ -1445,7 +1480,9 @@ impl<'a> Analyzer<'a> {
             .iter()
             .map(|profile| profile.id.clone())
             .collect();
-        let inputs = self.stack.inputs(&self.scratch, &profiles)?;
+        let mut inputs = self.stack.inputs(&self.scratch, &profiles)?;
+        inputs.extend(self.sarif.inputs(&self.scratch, &profiles)?);
+        inputs.sort_by_key(|input| input.id);
         if !inputs.is_empty() {
             store(Arrived::Evidence(inputs));
         }

@@ -12,8 +12,8 @@ mod scratch;
 pub use scratch::{
     CallContent, CallTarget, Callee, FindingFound, FindingRow, FunctionAt, HeaderRow, HeaderUnit,
     IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
-    MacroView, ObservedFunction, Scratch, StackInput, StackLine, StoredFunction, StoredRow,
-    SymbolFound, SymbolRef, SymbolView, TargetKind,
+    MacroView, ObservedFunction, SarifInput, SarifResult, Scratch, StackInput, StackLine,
+    StoredFunction, StoredRow, SymbolFound, SymbolRef, SymbolView, TargetKind,
 };
 
 use lcm_core::{
@@ -28,7 +28,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 21;
+const SCHEMA_VERSION: u32 = 22;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -371,15 +371,15 @@ impl SnapshotWriter {
         insert_calls(connection, function_id, calls)
     }
 
-    /// 取り込んだ外部証跡の入力（ADR-074）。`unmatched_lines`は全ファイルの保存後に決まる。
+    /// 取り込んだ外部証跡の入力（ADR-074）。`unmatched`は全ファイルの保存後に決まる。
     pub fn write_evidence_inputs(&mut self, inputs: &[EvidenceInput]) -> Result<(), Error> {
         let connection = self.connection();
         for input in inputs {
             connection
                 .prepare_cached(
                     "INSERT INTO evidence_input (snapshot_id, id, kind, build_profile_id, path, \
-                     sha256, tool, tool_version, unmatched_lines) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                     sha256, tool, tool_version, standard, run, other_kinds, unmatched) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 )?
                 .execute(params![
                     self.snapshot_id,
@@ -390,7 +390,10 @@ impl SnapshotWriter {
                     input.sha256,
                     input.tool,
                     input.tool_version,
-                    int(input.unmatched_lines)?,
+                    input.standard,
+                    input.run,
+                    input.other_kinds.map(int).transpose()?,
+                    int(input.unmatched)?,
                 ])?;
         }
         Ok(())
@@ -612,6 +615,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 21 {
         migrate_to_21(connection)?;
+    }
+    if found < 22 {
+        migrate_to_22(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -1136,6 +1142,26 @@ fn migrate_to_21(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-076: the SARIF inputs (the standard's name, the run's place, the results that are
+/// not failures), `unmatched_lines` is `unmatched` for every kind, and a finding says which
+/// input it comes from and whether a suppression is one (a suppression the tool wrote has
+/// no exclusion).
+fn migrate_to_22(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        ALTER TABLE evidence_input RENAME COLUMN unmatched_lines TO unmatched;
+        ALTER TABLE evidence_input ADD COLUMN standard TEXT;
+        ALTER TABLE evidence_input ADD COLUMN run INTEGER;
+        ALTER TABLE evidence_input ADD COLUMN other_kinds INTEGER;
+        ALTER TABLE finding ADD COLUMN evidence_input INTEGER;
+        ALTER TABLE finding ADD COLUMN suppressed INTEGER NOT NULL DEFAULT 0;
+        UPDATE finding SET suppressed = 1 WHERE suppression_exclusion IS NOT NULL;
+        PRAGMA user_version = 22;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -1208,8 +1234,8 @@ fn insert_findings(
             .prepare_cached(
                 "INSERT INTO finding (source_file_id, build_profile_id, standard, edition, \
                  rule_id, severity, line, column, macro, function_id, message, \
-                 suppression_reason, suppression_exclusion) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                 suppression_reason, suppression_exclusion, suppressed, evidence_input) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             )?
             .execute(params![
                 file_id,
@@ -1223,8 +1249,10 @@ fn insert_findings(
                 finding.macro_name,
                 finding.function_id,
                 finding.message,
-                finding.suppression.as_ref().map(|s| &s.reason),
-                finding.suppression.as_ref().map(|s| s.exclusion),
+                finding.suppression.as_ref().and_then(|s| s.reason.as_ref()),
+                finding.suppression.as_ref().and_then(|s| s.exclusion),
+                finding.suppression.is_some(),
+                finding.evidence_input,
             ])?;
     }
     for entry in availability {
@@ -1564,8 +1592,8 @@ impl StoredSnapshot {
     /// 取り込んだ外部証跡の入力（ADR-074）。IDの順。
     pub fn evidence_inputs(&self) -> Result<Vec<EvidenceInput>, Error> {
         let mut select = self.connection.prepare(
-            "SELECT id, kind, build_profile_id, path, sha256, tool, tool_version, unmatched_lines \
-             FROM evidence_input WHERE snapshot_id = ?1 ORDER BY id",
+            "SELECT id, kind, build_profile_id, path, sha256, tool, tool_version, standard, run, \
+             other_kinds, unmatched FROM evidence_input WHERE snapshot_id = ?1 ORDER BY id",
         )?;
         let mut rows = select.query([self.snapshot_id])?;
         let mut inputs = Vec::new();
@@ -1578,8 +1606,15 @@ impl StoredSnapshot {
                 sha256: row.get(4)?,
                 tool: row.get(5)?,
                 tool_version: row.get(6)?,
-                unmatched_lines: u64::try_from(row.get::<_, i64>(7)?)
-                    .map_err(|_| Error::Corrupt("unmatched_lines is negative".into()))?,
+                standard: row.get(7)?,
+                run: row.get(8)?,
+                other_kinds: row
+                    .get::<_, Option<i64>>(9)?
+                    .map(u64::try_from)
+                    .transpose()
+                    .map_err(|_| Error::Corrupt("other_kinds is negative".into()))?,
+                unmatched: u64::try_from(row.get::<_, i64>(10)?)
+                    .map_err(|_| Error::Corrupt("unmatched is negative".into()))?,
             });
         }
         Ok(inputs)
@@ -1966,7 +2001,8 @@ impl StoredSnapshot {
         let mut findings = Vec::new();
         let mut select = connection.prepare_cached(
             "SELECT build_profile_id, standard, edition, rule_id, severity, line, column, macro, \
-             function_id, message, suppression_reason, suppression_exclusion FROM finding \
+             function_id, message, suppression_reason, suppression_exclusion, suppressed, \
+             evidence_input FROM finding \
              WHERE source_file_id = ?1 \
              ORDER BY build_profile_id, line, column, standard, rule_id, message, macro, function_id",
         )?;
@@ -1974,12 +2010,13 @@ impl StoredSnapshot {
         while let Some(row) = rows.next()? {
             let reason: Option<String> = row.get(10)?;
             let exclusion: Option<u32> = row.get(11)?;
-            let suppression = match (reason, exclusion) {
-                (Some(reason), Some(exclusion)) => Some(Suppression { reason, exclusion }),
-                (None, None) => None,
-                _ => {
+            let suppressed: bool = row.get(12)?;
+            let suppression = match (suppressed, reason, exclusion) {
+                (true, reason, exclusion) => Some(Suppression { reason, exclusion }),
+                (false, None, None) => None,
+                (false, _, _) => {
                     return Err(Error::Corrupt(format!(
-                        "a finding of {path} has half a suppression"
+                        "a finding of {path} has a suppression's parts but is not suppressed"
                     )));
                 }
             };
@@ -1998,6 +2035,7 @@ impl StoredSnapshot {
                 function_id: row.get(8)?,
                 message: row.get(9)?,
                 suppression,
+                evidence_input: row.get(13)?,
             });
         }
         let mut findings_availability = Vec::new();

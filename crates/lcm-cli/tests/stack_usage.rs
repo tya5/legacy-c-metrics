@@ -375,7 +375,7 @@ fn the_inputs_are_recorded_with_what_matched_nothing() {
                 input["id"].as_u64().unwrap(),
                 input["build_profile_id"].as_str().unwrap(),
                 input["path"].as_str().unwrap(),
-                input["unmatched_lines"].as_u64().unwrap(),
+                input["unmatched"].as_u64().unwrap(),
             )
         })
         .collect();
@@ -551,7 +551,7 @@ fn a_path_that_names_two_files_is_taken_by_neither() {
     let json = project.analyze_ok(&args);
     let inputs = json["result"]["evidence_inputs"].as_array().unwrap();
     assert_eq!(inputs.len(), 1);
-    assert_eq!(inputs[0]["unmatched_lines"], 1);
+    assert_eq!(inputs[0]["unmatched"], 1);
     for path in ["a/x.c", "b/x.c"] {
         assert_eq!(cell(function(&json, path, "f", 1), "p"), NONE, "{path}");
     }

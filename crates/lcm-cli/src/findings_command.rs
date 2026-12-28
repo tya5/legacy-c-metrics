@@ -19,14 +19,6 @@ use crate::compare::{pair_by_path, unreadable};
 use crate::failure::{EXIT_GATE, Failure};
 use crate::rows::Stop;
 
-/// The standard as `lcm.toml` and the rule IDs of the output write it.
-pub(crate) fn standard_name(standard: RuleStandard) -> &'static str {
-    match standard {
-        RuleStandard::Clang => "clang",
-        RuleStandard::Lcm => "lcm",
-    }
-}
-
 /// What `--base` compares findings by: the function the finding is in, by name; a
 /// function with no name by the names of its arms; no function at all.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -87,6 +79,28 @@ pub(crate) fn prepare(
     };
     let unreadable = |err| unreadable(db, err);
     let head = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
+    // ADR-076: the standard of an imported tool is one the snapshot has a SARIF input of.
+    let imported: std::collections::BTreeSet<String> = head
+        .evidence_inputs()
+        .map_err(unreadable)?
+        .into_iter()
+        .filter_map(|input| input.standard)
+        .collect();
+    for (index, (standard, _)) in fail_on.iter().enumerate() {
+        if !standard.is_builtin() && !imported.contains(standard.as_str()) {
+            let path = config.expect("fail_on comes from a configuration");
+            return Err(Failure::invalid_config(
+                path,
+                Some(&format!("rules.fail_on[{index}]")),
+                format!(
+                    "{}: rules.fail_on[{index}]: the standard `{}` is not `lcm`, `clang` or the standard of a SARIF input of snapshot {}",
+                    path.display(),
+                    standard.as_str(),
+                    head.snapshot_id()
+                ),
+            ));
+        }
+    }
     let base = base
         .map(|id| StoredSnapshot::open(db, Some(id)))
         .transpose()
@@ -141,7 +155,7 @@ pub(crate) fn prepare(
                 incompatibilities.push(Incompatibility {
                     kind: IncompatibilityKind::RuleEdition,
                     metric_id: None,
-                    rule: Some(format!("{}/{}", standard_name(rule.0), rule.1)),
+                    rule: Some(format!("{}/{}", rule.0.as_str(), rule.1)),
                     base: base_edition,
                     head: head_edition.clone(),
                 });
@@ -164,7 +178,12 @@ fn editions<'a>(
     rules: impl Iterator<Item = &'a RuleRef>,
 ) -> BTreeMap<(RuleStandard, String), String> {
     rules
-        .map(|rule| ((rule.standard, rule.rule_id.clone()), rule.edition.clone()))
+        .map(|rule| {
+            (
+                (rule.standard.clone(), rule.rule_id.clone()),
+                rule.edition.clone(),
+            )
+        })
         .collect()
 }
 
@@ -212,7 +231,7 @@ fn key_counts(file: &FileSnapshot) -> Result<BTreeMap<Key, u64>, String> {
         let function = function_of(&functions, file, finding.function_id.as_deref())?;
         let key = (
             finding.build_profile_id.clone(),
-            finding.rule.standard,
+            finding.rule.standard.clone(),
             finding.rule.rule_id.clone(),
             owner(function),
             finding.macro_name.clone(),
@@ -273,7 +292,7 @@ impl Prepared {
                 (Some(before), Some(now)) => {
                     let key = (
                         finding.build_profile_id.clone(),
-                        finding.rule.standard,
+                        finding.rule.standard.clone(),
                         finding.rule.rule_id.clone(),
                         owner(function),
                         finding.macro_name.clone(),
@@ -298,6 +317,7 @@ impl Prepared {
                 build_profile_id: finding.build_profile_id.clone(),
                 column: finding.position[1],
                 entity_id: finding.function_id.clone(),
+                evidence_input: finding.evidence_input,
                 failing: listed
                     && finding.suppression.is_none()
                     && status != Some(FindingStatus::Existing),
@@ -317,7 +337,7 @@ impl Prepared {
                 &a.build_profile_id,
                 a.line,
                 a.column,
-                a.rule.standard,
+                &a.rule.standard,
                 &a.rule.rule_id,
                 &a.message,
             )
@@ -325,7 +345,7 @@ impl Prepared {
                     &b.build_profile_id,
                     b.line,
                     b.column,
-                    b.rule.standard,
+                    &b.rule.standard,
                     &b.rule.rule_id,
                     &b.message,
                 ))
@@ -352,7 +372,7 @@ impl Prepared {
                     .counts
                     .entry((
                         row.build_profile_id.clone(),
-                        row.rule.standard,
+                        row.rule.standard.clone(),
                         row.rule.rule_id.clone(),
                         row.severity,
                     ))
@@ -365,7 +385,7 @@ impl Prepared {
                     .rules
                     .entry(format!(
                         "{}/{}",
-                        standard_name(row.rule.standard),
+                        row.rule.standard.as_str(),
                         row.rule.rule_id
                     ))
                     .or_insert(row.rule);
@@ -468,7 +488,7 @@ impl Prepared {
                         findings,
                         rule_id: rule_id.clone(),
                         severity: *severity,
-                        standard: *standard,
+                        standard: standard.clone(),
                         suppressed,
                     }
                 },
@@ -495,7 +515,7 @@ impl Prepared {
                 fail_on: self
                     .fail_on
                     .iter()
-                    .map(|(standard, id)| format!("{}:{id}", standard_name(*standard)))
+                    .map(|(standard, id)| format!("{}:{id}", standard.as_str()))
                     .collect(),
                 findings: Rows(self),
                 incompatibilities: &self.incompatibilities,
@@ -527,6 +547,7 @@ impl Prepared {
             &["build_profile_id"],
             &["column"],
             &["entity_id"],
+            &["evidence_input"],
             &["failing"],
             &["line"],
             &["macro"],
@@ -568,7 +589,7 @@ impl Prepared {
             .map(|count| {
                 vec![
                     count.build_profile_id,
-                    standard_name(count.standard).to_owned(),
+                    count.standard.as_str().to_owned(),
                     count.rule_id,
                     name(serde_json::to_value(count.severity).expect("a severity serializes")),
                     count.findings.to_string(),

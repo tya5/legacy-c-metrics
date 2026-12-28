@@ -46,6 +46,9 @@ pub(crate) struct Profile {
     /// Absolute, existing `--stack-usage` directories for this profile, in
     /// command-line order (ADR-074).
     pub(crate) stack_usage: Vec<PathBuf>,
+    /// Absolute, existing `--sarif` directories for this profile with the name of the
+    /// standard their logs are of, in command-line order (ADR-076).
+    pub(crate) sarif: Vec<(String, PathBuf)>,
 }
 
 impl Profile {
@@ -93,6 +96,38 @@ fn file_key(file: &Path) -> PathBuf {
 }
 
 impl Input {
+    /// The configuration's `[rules]` (ADR-069). The standard of an exclusion must be `lcm`,
+    /// `clang` or the standard of a `sarif` of some profile of the analysis (ADR-076).
+    pub(crate) fn set_rules(
+        &mut self,
+        config: Option<&crate::config::Config>,
+    ) -> Result<(), Failure> {
+        let Some(config) = config else {
+            self.rules = crate::config::Rules::default();
+            return Ok(());
+        };
+        let imported: BTreeSet<&str> = self
+            .profiles
+            .iter()
+            .flat_map(|profile| profile.sarif.iter().map(|(standard, _)| standard.as_str()))
+            .collect();
+        for (index, exclusion) in config.rules.exclusions.iter().enumerate() {
+            let standard = exclusion.standard.as_str();
+            if !exclusion.standard.is_builtin() && !imported.contains(standard) {
+                return Err(Failure::invalid_config(
+                    &config.path,
+                    Some(&format!("rules.exclusions[{index}].rule")),
+                    format!(
+                        "{}: rules.exclusions[{index}].rule: the standard `{standard}` is not `lcm`, `clang` or a standard of a `sarif` of a profile of this analysis",
+                        config.path.display()
+                    ),
+                ));
+            }
+        }
+        self.rules = config.rules.clone();
+        Ok(())
+    }
+
     /// `specs` are the `--compile-commands [NAME=]PATH` values and
     /// `system_includes` the `--system-include [NAME=]DIR` values. Every
     /// failure is an input error (exit 10) whose message names the offending
@@ -101,6 +136,7 @@ impl Input {
         specs: &[String],
         system_includes: &[String],
         stack_usage: &[String],
+        sarif: &[String],
     ) -> Result<Self, Failure> {
         let mut named = Vec::with_capacity(specs.len());
         let mut names = BTreeSet::new();
@@ -122,6 +158,10 @@ impl Input {
         let stack_usage = stack_usage
             .iter()
             .map(|spec| parse_stack_usage(spec, &names))
+            .collect::<Result<Vec<_>, _>>()?;
+        let sarif = sarif
+            .iter()
+            .map(|spec| parse_sarif(spec, &names))
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut profiles = Vec::with_capacity(named.len());
@@ -151,6 +191,11 @@ impl Input {
                 .filter(|(profile, _)| *profile == name)
                 .map(|(_, dir)| dir.clone())
                 .collect();
+            let sarif = sarif
+                .iter()
+                .filter(|(profile, _, _)| *profile == name)
+                .map(|(_, standard, dir)| (standard.clone(), dir.clone()))
+                .collect();
             profiles.push(Profile {
                 id: name,
                 compile_commands: posix_separators(path_of(spec)),
@@ -158,6 +203,7 @@ impl Input {
                 entries,
                 system_includes,
                 stack_usage,
+                sarif,
             });
         }
         Ok(Self {
@@ -325,6 +371,51 @@ fn parse_stack_usage(spec: &str, names: &BTreeSet<String>) -> Result<(String, Pa
     let absolute =
         std::path::absolute(dir).map_err(|err| invalid(format!("--stack-usage {dir}: {err}")))?;
     Ok((name.to_owned(), absolute))
+}
+
+/// A `--sarif NAME=STANDARD=DIR` value: the profile (one of `names`), the name of the
+/// standard and the directory whose `*.sarif` files are the logs of the tool (ADR-076).
+fn parse_sarif(spec: &str, names: &BTreeSet<String>) -> Result<(String, String, PathBuf), Failure> {
+    let mut parts = spec.splitn(3, '=');
+    let (Some(name), Some(standard), Some(dir)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(Failure::input(
+            "usage_error",
+            format!("--sarif `{spec}` must be NAME=STANDARD=DIR"),
+            json!({"option": spec}),
+        ));
+    };
+    if !valid_name(name) {
+        return Err(Failure::input(
+            "invalid_build_profile_name",
+            format!("build profile NAME `{name}` must match [A-Za-z0-9._-]+ (--sarif `{spec}`)"),
+            json!({"name": name, "option": spec}),
+        ));
+    }
+    if !names.contains(name) {
+        return Err(Failure::input(
+            "unknown_build_profile",
+            format!(
+                "--sarif `{spec}` names build profile `{name}`, which no --compile-commands gives"
+            ),
+            json!({"name": name, "option": spec}),
+        ));
+    }
+    crate::config::standard_name(standard).map_err(|message| {
+        Failure::input(
+            "invalid_config",
+            format!("--sarif `{spec}`: {message}"),
+            json!({"path": null, "key": "--sarif"}),
+        )
+    })?;
+    let invalid = |message: String| Failure::input("invalid_sarif", message, json!({"path": dir}));
+    if !Path::new(dir).is_dir() {
+        return Err(invalid(format!(
+            "--sarif {dir} is not an existing directory"
+        )));
+    }
+    let absolute =
+        std::path::absolute(dir).map_err(|err| invalid(format!("--sarif {dir}: {err}")))?;
+    Ok((name.to_owned(), standard.to_owned(), absolute))
 }
 
 fn resolve_system_include(dir: &Path) -> Result<PathBuf, Failure> {

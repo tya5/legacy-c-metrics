@@ -217,7 +217,7 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
     let first = database("one/compile_commands.json", &["a.c", "b.c"]);
     let second = database("two/compile_commands.json", &["b.c", "./c.c"]);
 
-    let input = Input::load(&[second.clone(), format!("x={first}")], &[], &[]).unwrap();
+    let input = Input::load(&[second.clone(), format!("x={first}")], &[], &[], &[]).unwrap();
     assert_eq!(
         input
             .profiles
@@ -230,16 +230,17 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
         input.files,
         ["b.c", "c.c", "a.c"].map(|file| tree.0.join(file))
     );
-    assert!(Input::load(&[], &[], &[]).unwrap().profiles.is_empty());
+    assert!(Input::load(&[], &[], &[], &[]).unwrap().profiles.is_empty());
 
     let duplicate_name = [format!("n={first}"), format!("n={second}")];
-    assert!(Input::load(&duplicate_name, &[], &[]).is_err());
+    assert!(Input::load(&duplicate_name, &[], &[], &[]).is_err());
     let missing = tree.0.join("missing").display().to_string();
-    assert!(Input::load(std::slice::from_ref(&first), &[missing], &[]).is_err());
+    assert!(Input::load(std::slice::from_ref(&first), &[missing], &[], &[]).is_err());
     assert!(
         Input::load(
             std::slice::from_ref(&first),
             std::slice::from_ref(&first),
+            &[],
             &[]
         )
         .is_err()
@@ -255,6 +256,7 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
             format!("two={}", one.display()),
         ],
         &[],
+        &[],
     )
     .unwrap();
     assert_eq!(
@@ -269,8 +271,8 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
         ]
     );
     let unknown = [format!("y={}", one.display())];
-    assert!(Input::load(std::slice::from_ref(&first), &unknown, &[]).is_err());
-    assert!(Input::load(&[format!("{first}.absent")], &[], &[]).is_err());
+    assert!(Input::load(std::slice::from_ref(&first), &unknown, &[], &[]).is_err());
+    assert!(Input::load(&[format!("{first}.absent")], &[], &[], &[]).is_err());
 
     assert!(
         resolve_system_include(Path::new("."))
@@ -308,6 +310,7 @@ fn stack_usage_names_a_profile_and_an_existing_directory() {
             format!("x={}", one.display()),
             format!("y={}", one.display()),
         ],
+        &[],
     )
     .unwrap();
     assert_eq!(
@@ -333,7 +336,7 @@ fn stack_usage_names_a_profile_and_an_existing_directory() {
             "invalid_build_profile_name",
         ),
     ] {
-        let error = Input::load(&specs, &[], std::slice::from_ref(&spec)).unwrap_err();
+        let error = Input::load(&specs, &[], std::slice::from_ref(&spec), &[]).unwrap_err();
         assert_eq!(error.code, code, "{spec}");
         assert_eq!(error.exit, 10);
     }

@@ -1,0 +1,46 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "GNU C17",
+          "version": "13.2.0",
+          "rules": [
+            {
+              "id": "-Wunused-parameter",
+              "messageStrings": {"unusedParam": {"text": "unused parameter '{0}'"}}
+            }
+          ]
+        }
+      },
+      "columnKind": "unicodeCodePoints",
+      "results": [
+        {
+          "ruleId": "-Wunused-variable",
+          "level": "warning",
+          "message": {"text": "unused variable 'v'"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "utf.c"},
+            "region": {"startLine": 2, "startColumn": 17}}}]
+        },
+        {
+          "ruleId": "-Wunused-parameter",
+          "level": "warning",
+          "message": {"id": "unusedParam", "arguments": ["argc"]},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "util.c"},
+            "region": {"startLine": 1, "startColumn": 14}}}]
+        },
+        {
+          "ruleId": "-Wunused-variable",
+          "level": "warning",
+          "message": {"text": "unused variable 'x'"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "main.c"},
+            "region": {"startLine": 3, "startColumn": 999}}}]
+        }
+      ]
+    }
+  ]
+}

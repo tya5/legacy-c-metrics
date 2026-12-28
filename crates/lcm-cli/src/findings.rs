@@ -55,16 +55,25 @@ pub(crate) fn library_name(callee: &str) -> &str {
     callee.strip_prefix("__builtin_").unwrap_or(callee)
 }
 
-/// A rule as `lcm.toml` writes it, `standard:rule_id`: the standard and the
-/// rule's ID, if the rule is registered.
+/// A rule as `lcm.toml` writes it, `standard:rule_id`: the standard and the rule's
+/// ID. A rule of `lcm` or `clang` must be registered; the standard of an imported tool
+/// (ADR-076) is a name (`config::standard_name`) with any rule ID, which is checked
+/// against the analysis, or the snapshot, that the rule is used with.
 pub(crate) fn parse_rule(text: &str) -> Result<(RuleStandard, String), String> {
     let (standard, rule_id) = text
         .split_once(':')
         .ok_or_else(|| "must be `standard:rule_id`, for example `lcm:banned-api`".to_owned())?;
     let (standard, known) = match standard {
-        "lcm" => (RuleStandard::Lcm, rule_id == BANNED_API),
-        "clang" => (RuleStandard::Clang, CLANG_RULES.contains(&rule_id)),
-        _ => return Err(format!("the standard `{standard}` is not `lcm` or `clang`")),
+        "lcm" => (RuleStandard::lcm(), rule_id == BANNED_API),
+        "clang" => (RuleStandard::clang(), CLANG_RULES.contains(&rule_id)),
+        named => {
+            crate::config::standard_name(named).map_err(|_| {
+                format!(
+                    "the standard `{named}` is not `lcm`, `clang` or the name of an imported standard"
+                )
+            })?;
+            (RuleStandard::named(named), !rule_id.is_empty())
+        }
     };
     if known {
         Ok((standard, rule_id.to_owned()))
@@ -85,18 +94,18 @@ struct Found {
 }
 
 /// The code the work tables hold a rule's standard as.
-fn standard_code(standard: RuleStandard) -> u8 {
-    match standard {
-        RuleStandard::Lcm => 0,
-        RuleStandard::Clang => 1,
+fn standard_code(standard: &RuleStandard) -> u8 {
+    match standard.as_str() {
+        "lcm" => 0,
+        _ => 1,
     }
 }
 
 /// The standard a code of [`standard_code`] stands for.
 fn standard_of(code: u8) -> Result<RuleStandard, AnalyzeError> {
     match code {
-        0 => Ok(RuleStandard::Lcm),
-        1 => Ok(RuleStandard::Clang),
+        0 => Ok(RuleStandard::lcm()),
+        1 => Ok(RuleStandard::clang()),
         _ => Err(AnalyzeError::Analysis(
             "the work tables hold an unknown rule standard".into(),
         )),
@@ -168,7 +177,7 @@ impl FindingLedger {
                             self.rules.banned_apis.contains(library_name(&site.name))
                         }) {
                             let banned = Found {
-                                standard: RuleStandard::Lcm,
+                                standard: RuleStandard::lcm(),
                                 rule_id: BANNED_API.to_owned(),
                                 position: site.position,
                                 macro_name: site.macro_name.clone(),
@@ -207,7 +216,7 @@ impl FindingLedger {
                             Some(record) => Some(FunctionKey::Source(record.index)),
                         };
                         let found_here = Found {
-                            standard: RuleStandard::Clang,
+                            standard: RuleStandard::clang(),
                             rule_id: finding.option.clone(),
                             position: finding.position,
                             macro_name: finding.macro_name.clone(),
@@ -223,7 +232,7 @@ impl FindingLedger {
                 found
                     .into_iter()
                     .map(|(found, count)| FindingRow {
-                        standard: standard_code(found.standard),
+                        standard: standard_code(&found.standard),
                         rule_id: found.rule_id,
                         position: found.position,
                         macro_name: found.macro_name,
@@ -243,13 +252,16 @@ impl FindingLedger {
         Ok(())
     }
 
-    /// The file numbered `number` is stored with `values`.
+    /// The file numbered `number` is stored with `values` and the findings of the external
+    /// tools' results in it, `imported` (ADR-076): what the tools found is not what `lcm`
+    /// examined, so they are kept whether or not the units checked the file.
     pub(crate) fn stored(
         &mut self,
         scratch: &Scratch,
         number: u32,
         values: &[MetricValue],
         clang_version: &str,
+        imported: &[FindingRecord],
     ) -> Result<(), AnalyzeError> {
         if self.profiles.is_empty() {
             return Ok(());
@@ -265,7 +277,9 @@ impl FindingLedger {
             .collect();
         let counted =
             serde_json::to_vec(&counted).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-        scratch.finding_store(number, &counted)?;
+        let imported =
+            serde_json::to_vec(imported).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+        scratch.finding_store(number, &counted, &imported)?;
         Ok(())
     }
 
@@ -316,24 +330,23 @@ impl FindingLedger {
                     };
                     let row = found.row;
                     let standard = standard_of(row.standard)?;
-                    let suppression = self
-                        .rules
-                        .exclusions
-                        .iter()
-                        .enumerate()
-                        .find(|(_, exclusion)| exclusion.covers(standard, &row.rule_id, &path))
-                        .map(|(index, exclusion)| Suppression {
-                            reason: exclusion.reason.clone(),
-                            exclusion: u32::try_from(index).expect("fewer than 2^32 exclusions"),
-                        });
+                    let suppression = self.rules.exclusion_of(&standard, &row.rule_id, &path).map(
+                        |(index, exclusion)| Suppression {
+                            reason: Some(exclusion.reason.clone()),
+                            exclusion: Some(
+                                u32::try_from(index).expect("fewer than 2^32 exclusions"),
+                            ),
+                        },
+                    );
                     for _ in 0..row.count {
                         findings.push(FindingRecord {
                             build_profile_id: profile.clone(),
                             rule: RuleRef {
-                                standard,
-                                edition: match standard {
-                                    RuleStandard::Lcm => LCM_EDITION.to_owned(),
-                                    RuleStandard::Clang => self.clang_version.clone(),
+                                standard: standard.clone(),
+                                edition: if standard == RuleStandard::lcm() {
+                                    LCM_EDITION.to_owned()
+                                } else {
+                                    self.clang_version.clone()
                                 },
                                 rule_id: row.rule_id.clone(),
                             },
@@ -344,16 +357,21 @@ impl FindingLedger {
                             function_id: function_id.clone(),
                             message: row.message.clone(),
                             suppression: suppression.clone(),
+                            evidence_input: None,
                         });
                     }
                 }
             }
+            let imported: Vec<FindingRecord> =
+                serde_json::from_slice(&scratch.finding_imported(file)?)
+                    .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            findings.extend(imported);
             // The order SQLite reads them back in (ADR-069).
             findings.sort_by(|a, b| {
                 (
                     &a.build_profile_id,
                     a.position,
-                    a.rule.standard,
+                    &a.rule.standard,
                     &a.rule.rule_id,
                     &a.message,
                     &a.macro_name,
@@ -362,7 +380,7 @@ impl FindingLedger {
                     .cmp(&(
                         &b.build_profile_id,
                         b.position,
-                        b.rule.standard,
+                        &b.rule.standard,
                         &b.rule.rule_id,
                         &b.message,
                         &b.macro_name,

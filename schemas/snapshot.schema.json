@@ -27,7 +27,7 @@
       ]
     },
     "evidence_inputs": {
-      "description": "ADR-074: 取り込んだ外部証跡の入力。ID順（構成ID、パスの順）。",
+      "description": "ADR-074: 取り込んだ外部証跡の入力。ID順（構成ID、種類、パス、`run`の順）。",
       "type": "array",
       "items": {
         "$ref": "#/$defs/EvidenceInput"
@@ -62,7 +62,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 30
+      "const": 32
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -319,29 +319,55 @@
         "kind": {
           "$ref": "#/$defs/EvidenceKind"
         },
+        "other_kinds": {
+          "description": "`sarif`のとき、findingにしなかった種類の結果（`kind`が`fail`でない、または`level`が\n`none`）の数。ほかの種類ではnull。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "path": {
           "description": "`--root`の中ならroot相対のPOSIXパス、外なら書かれたまま（絶対パス）。",
           "type": "string"
+        },
+        "run": {
+          "description": "`sarif`のとき、ファイルの中の`runs`の位置（0から）。ほかの種類ではnull。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
         },
         "sha256": {
           "description": "ファイル内容のSHA-256（`sha256:<hex>`）。",
           "type": "string"
         },
+        "standard": {
+          "description": "`sarif`のとき、利用者が付けた規格の名前（取り込んだfindingの`rule.standard`）。\nほかの種類ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tool": {
-          "description": "証跡がツールを書かないときはnull（推定しない）。",
+          "description": "証跡がツールを書かないときはnull（推定しない）。`sarif`では`tool.driver.name`。",
           "type": [
             "string",
             "null"
           ]
         },
         "tool_version": {
+          "description": "`sarif`では`tool.driver.version`。",
           "type": [
             "string",
             "null"
           ]
         },
-        "unmatched_lines": {
-          "description": "この入力の行のうち、解析したどの関数にも対応しなかった数（すべて対応したら0）。",
+        "unmatched": {
+          "description": "この入力のうち、解析したどの関数・findingにも対応しなかった数（すべて対応したら0）。\n`stack_usage`では対応しなかった行、`sarif`では対応しなかった結果。",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -355,7 +381,10 @@
         "sha256",
         "tool",
         "tool_version",
-        "unmatched_lines"
+        "standard",
+        "run",
+        "other_kinds",
+        "unmatched"
       ]
     },
     "EvidenceKind": {
@@ -365,6 +394,11 @@
           "description": "GCC・Clangの`-fstack-usage`が書く`.su`。",
           "type": "string",
           "const": "stack_usage"
+        },
+        {
+          "description": "外部ツールのSARIF 2.1.0のログ。`runs`の一つが入力一つ（ADR-076）。",
+          "type": "string",
+          "const": "sarif"
         }
       ]
     },
@@ -510,6 +544,15 @@
         "build_profile_id": {
           "type": "string"
         },
+        "evidence_input": {
+          "description": "取り込んだ外部ツールの結果から作ったとき、その結果のあった証跡の入力のID\n（`evidence_inputs`の`id`。複数なら最小。ADR-076）。`lcm`・`clang`のfindingではnull。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "function_id": {
           "description": "含む関数のID。関数の外ならnull。",
           "type": [
@@ -569,7 +612,8 @@
         "macro",
         "function_id",
         "message",
-        "suppression"
+        "suppression",
+        "evidence_input"
       ]
     },
     "FindingSeverity": {
@@ -1098,12 +1142,8 @@
       ]
     },
     "RuleStandard": {
-      "description": "ADR-069: 規則の出どころ。",
-      "type": "string",
-      "enum": [
-        "clang",
-        "lcm"
-      ]
+      "description": "ADR-069: 規則の出どころ（規格の名前）。`lcm`・`clang`と、取り込んだ外部ツールの結果に\n利用者が付けた名前（ADR-076）。",
+      "type": "string"
     },
     "Scope": {
       "description": "計測スコープ（`docs/metric-catalog.md` §1）。",
@@ -1183,13 +1223,20 @@
       "type": "object",
       "properties": {
         "exclusion": {
-          "description": "`lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。",
-          "type": "integer",
+          "description": "`lcm.toml`の`[[rules.exclusions]]`の何番目か（0から）。取り込んだ結果の\n`suppressions`に当たったときはnull（ADR-076）。",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
         "reason": {
-          "type": "string"
+          "description": "除外の理由。取り込んだ結果の`suppressions`に当たったときは、その`justification`\n（なければnull）。",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

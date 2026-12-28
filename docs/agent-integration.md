@@ -71,7 +71,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 
 | `error.code` | 終了 | `details`のキー | 原因 |
 |---|---|---|---|
-| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`・`--stack-usage`や`--profile-stats`に対して構成がない、など） |
+| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`・`--stack-usage`・`--sarif`や`--profile-stats`に対して構成がない、`--sarif`の値がNAME=STANDARD=DIRの形でない、など） |
 | `conflicting_options` | 10 | なし | 併用できないオプション（`--source-list`と位置引数） |
 | `invalid_root` | 10 | `path` | `--root`（または既定のカレントディレクトリ）を解決できない。カレントディレクトリが読めない場合`path`は`null` |
 | `source_path_invalid` | 10 | `path`, `reason` | 位置引数・データベースのファイルが使えない。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io` |
@@ -80,13 +80,14 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `compile_commands_io` | 10 | `path` | `--compile-commands`のファイルを読めない（存在しない、通常ファイルでない、UTF-8でない） |
 | `invalid_compile_commands` | 10 | `path`, `entry`, `entries` | データベースの内容が不正。`entry`は不正なエントリの番号、同じファイルを指す2エントリでは`entries`が`[先, 後]`、特定できなければ`null` |
 | `invalid_compile_commands_option` | 10 | `option` | `--compile-commands`の値の形が不正（PATHが空など） |
-| `invalid_build_profile_name` | 10 | `name`, `option` | `--compile-commands`・`--system-include`・`--stack-usage`のNAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
+| `invalid_build_profile_name` | 10 | `name`, `option` | `--compile-commands`・`--system-include`・`--stack-usage`・`--sarif`のNAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
 | `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
-| `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`・`--stack-usage NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
+| `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`・`--stack-usage NAME=DIR`・`--sarif NAME=STANDARD=DIR`のNAMEがどの`--compile-commands`の構成でもない |
 | `invalid_system_include` | 10 | `path` | `--system-include`のDIRが存在するディレクトリでない |
 | `invalid_stack_usage` | 10 | `path` | `--stack-usage`のDIRが存在するディレクトリでない（ADR-074） |
-| `invalid_evidence` | 10 | `build_profile_id`, `path`, `line` | `stack_usage`のディレクトリの下の`*.su`が読めない、UTF-8でない、または`パス:行[:列]:関数名<TAB>バイト数<TAB>種類`の形でない行がある（ADR-074）。`path`はそのファイル（またはディレクトリ）、`line`は不正な行の番号（1始まり。ファイルを読めないときは`null`）。何も解析・保存せずに終わる |
-| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
+| `invalid_sarif` | 10 | `path` | `--sarif`のDIRが存在するディレクトリでない（ADR-076） |
+| `invalid_evidence` | 10 | `build_profile_id`, `path`, `line`, `column`, `at` | `stack_usage`のディレクトリの下の`*.su`が読めない、UTF-8でない、または`パス:行[:列]:関数名<TAB>バイト数<TAB>種類`の形でない行がある（ADR-074）。`sarif`のディレクトリの下の`*.sarif`が読めない、UTF-8でない、JSONでない、`version`が`2.1.0`でない、`runs`の`tool.driver.name`・`tool.driver.version`がない、failureの結果に規則（`ruleId`・`rule.id`・`rule.index`・`ruleIndex`）やメッセージ（`message.text`、または`message.id`と`messageStrings`・`globalMessageStrings`）がない（ADR-076）。`path`はそのファイル（またはディレクトリ）。`.su`では`line`が不正な行の番号（1始まり）、SARIFではJSONでないときの位置`line`・`column`（1始まり）か、不正な値の場所`at`（`runs[0].results[3]`のような、`runs`からのJSONの経路）。ほかは`null`。何も解析・保存せずに終わる |
+| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`[[profiles]]`の`sarif`・`--sarif`の規格の名前の誤り（英小文字・数字・`-`・`_`で、先頭は英小文字か数字、`lcm`・`clang`は不可。ADR-076）、`[[rules.exclusions]]`の規格が`lcm`・`clang`でも、その解析のどの構成の`sarif`の規格でもない、`lcm findings`の`rules.fail_on`の規格が`lcm`・`clang`でも、読むスナップショットのどの`sarif`の入力の規格でもない、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。スナップショットは保存も出力もしない（ADR-006） |
@@ -156,10 +157,20 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 
 コンパイラの`-fstack-usage`が書く`.su`を、構成ごとに読み、関数の`STACK_ALLOCATION_ESTIMATE`（scope `EXT`、bytes）にする。`--stack-usage NAME=DIR`は繰り返せ、`--compile-commands`と併用でき（`--compile-commands`なしでは`[[profiles]]`の構成に付ける）、`lcm.toml`の`[[profiles]]`の`stack_usage`（ディレクトリの配列。設定ファイルからの相対パス）のうち、名前を挙げた構成の分を置き換える。DIRの下の`*.su`をすべて読み、読めない・形の違う行は`invalid_evidence`（§2.3）。
 
-- 行のパスが絶対パスなら`--root`からの相対に直す。相対パスなら、その構成のコンパイルコマンドの`directory`のそれぞれからたどり、`--root`の下に実在するファイルにちょうど一つ当たればそれとする（コンパイルコマンドの`file`と同じ解決。複数に当たれば、どれでもない）。関数は、そのファイルで、その構成でのClangの名前が行の名前と同じもので、複数あれば頭の範囲（頭の開始から本体の`{`まで）に行が入るもの。当たらない行（解析していない・除外したファイル、システムヘッダー、対応する関数がない、など）は捨て、入力ごとの件数を`result.evidence_inputs[].unmatched_lines`に出す。
+- 行のパスが絶対パスなら`--root`からの相対に直す。相対パスなら、その構成のコンパイルコマンドの`directory`のそれぞれからたどり、`--root`の下に実在するファイルにちょうど一つ当たればそれとする（コンパイルコマンドの`file`と同じ解決。複数に当たれば、どれでもない）。関数は、そのファイルで、その構成でのClangの名前が行の名前と同じもので、複数あれば頭の範囲（頭の開始から本体の`{`まで）に行が入るもの。当たらない行（解析していない・除外したファイル、システムヘッダー、対応する関数がない、など）は捨て、入力ごとの件数を`result.evidence_inputs[].unmatched`に出す。
 - 値は、その関数のE_COMPLEXITYが利用できない構成ではE_COMPLEXITYと同じ可用性と理由。`stack_usage`がない構成、またはあってもその関数の行がなければ`not_available`/`missing_evidence`（ADR-006の必須範囲の外で、`--require-complete`の未完了に数えない）。行が`dynamic`なら`unknown`/`unbounded_dynamic_stack`、ヘッダーの関数で同じ構成の複数の行の値・種類が違えば`unknown`/`translation_unit_dependent`。ほかは`static`・`dynamic,bounded`のバイト数。
 - 証跡の行から作った値（バイト数、`unbounded_dynamic_stack`、`translation_unit_dependent`）は`estimated: true`と、元の入力のIDの配列`evidence_inputs`を持つ。それ以外の値にこの2つのキーはない。
-- `result.evidence_inputs`は取り込んだ入力の一覧で、各要素は`id`（0始まり。構成の順、パスの順）、`kind`（`stack_usage`）、`build_profile_id`、`path`（`--root`の中ならroot相対、外なら書かれたまま）、`sha256`（`sha256:<hex>`、ファイルのバイト列）、`tool`・`tool_version`（`.su`は書かないのでnull）、`unmatched_lines`。
+- `result.evidence_inputs`は取り込んだ入力の一覧で、各要素は`id`（0始まり。構成の順、パスの順）、`kind`（`stack_usage`）、`build_profile_id`、`path`（`--root`の中ならroot相対、外なら書かれたまま）、`sha256`（`sha256:<hex>`、ファイルのバイト列）、`tool`・`tool_version`（`.su`は書かないのでnull）、`unmatched`、`standard`・`run`・`other_kinds`（`stack_usage`ではnull。§2.5.2）。`id`は構成の順、その中で種類（`stack_usage`、`sarif`）、パス、`run`の順に0から振る。
+
+### 2.5.2 外部ツールの検出: `analyze --sarif NAME=STANDARD=DIR`（ADR-076）
+
+cppcheckやGCCなど外部ツールがビルドの構成ごとに書いたSARIF 2.1.0のログを読み、検出をfinding（ADR-069）として取り込む。`--sarif NAME=STANDARD=DIR`は繰り返せ、`--compile-commands`と併用できる（なしでは`[[profiles]]`の構成に付ける）。`lcm.toml`の`[[profiles]]`の`sarif`（規格の名前からディレクトリの配列への表。例`sarif = { cppcheck = ["out/cppcheck"] }`。設定ファイルからの相対パス）のうち、名前を挙げた構成の分を置き換える。DIRの下の`*.sarif`をすべて読む。`STANDARD`は利用者が付ける規格の名前で、取り込んだfindingの`rule.standard`になる（英小文字・数字・`-`・`_`、先頭は英小文字か数字、`lcm`・`clang`は不可。違えば`invalid_config`）。外部ツールは起動しない。
+
+- 入力: `runs`の一つが入力一つ（`result.evidence_inputs`）で、`kind`は`sarif`、`standard`は規格の名前、`run`はファイルの中の位置（0から）、`tool`は`tool.driver.name`、`tool_version`は`tool.driver.version`（ない場合は`invalid_evidence`。findingの`rule.edition`になる）、`other_kinds`はfindingにしなかった結果（`kind`が`fail`でない、`level`が`none`）の数、`unmatched`はfindingにできなかった結果（位置・行がない、パスが決まらない、解析したファイルでない、行・列がファイルの範囲の外）の数。
+- 結果の読み方: `kind`が`fail`（既定）で`level`が`none`でないものがfinding。`rule_id`は`ruleId`、なければ`rule.id`、なければ`rule.index`・`ruleIndex`が指す`tool.driver.rules`の`id`。`severity`は`level`（`error`・`warning`・`note`）、なければ規則の`defaultConfiguration.level`、なければ`warning`。`message`は`message.text`、なければ`message.id`を規則の`messageStrings`、`tool.driver.globalMessageStrings`の順に引き`{n}`を`arguments`で置き換えたもの。位置は`locations`の最初の`physicalLocation`で、パスは`artifactLocation`の`uri`（`index`なら`artifacts`のそれ）。`file:`のURIはそのパス、`uriBaseId`のある相対URIは`originalUriBaseIds`で絶対パスに直す（その定義がなければ決まらない）。基準のない相対URIは、`.su`のパスと同じ規則（§2.5.1）。行は`region.startLine`、列は`region.startColumn`（なければ1）を、`run.columnKind`（既定は`utf16CodeUnits`、`unicodeCodePoints`もある）に従い、そのファイルの行の内容からバイト位置（ADR-004）に直す。`macro`はnull。含む関数は、その構成で、そのファイルの関数のうち、関数の開始から本体の終わりまでに位置が入るもの（入れ子ならいちばん内側）。なければ`entity_id`はnull。
+- 除外: `[[rules.exclusions]]`（`rule`は`cppcheck:nullPointer`の形）を取り込んだfindingにも当てる。当たらず、結果の`suppressions`に`status`が`accepted`（ない場合の既定）のものがあれば、`suppression`は`reason`がその`justification`（なければnull）、`exclusion`がnull。
+- 同じfinding: 同じ構成・規格で（パス、行、列、`rule_id`、`message`）が同じ結果は、一つの入力の中では件数のまま、複数の入力にあれば件数の最大（翻訳単位ごとのログが重ねて書くヘッダーの結果）。findingの`evidence_input`は、その結果のあった入力の`id`（複数なら最小）。`lcm`・`clang`のfindingではnull。
+- 取り込みは`analysis_status`、`--require-complete`、`findings_availability`を変えない（`lcm`・`clang`の規則が調べたかを表す）。取り込んだ規格のfindingがないファイルを「調べて0件」とは言わない。取り込まない: `codeFlows`、`relatedLocations`、`fixes`、`partialFingerprints`、`baselineState`、`taxonomies`、2つめ以降の`locations`。
 
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
@@ -269,12 +280,12 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 保存済みのスナップショット（既定はDBで最後のもの）のfinding（ADR-069）を一覧し、集計し、`lcm.toml`の`[rules]`の`fail_on`で判定する。解析は再実行しない。`result`は`schemas/findings.schema.json`。終了コードは、失敗に数えるfindingが1件以上なら30、なければ0。設定やオプションの誤りは10、版の不一致は32、DBの失敗は40。
 
-- `fail_on`: `standard:rule_id`の配列（登録された規則だけ。重複は`invalid_config`）。`--config`がなければ何も失敗に数えない。失敗に数えるのは、`suppression`がnullで、規則が`fail_on`にあり、`status`が`existing`でないfinding。
+- `fail_on`: `standard:rule_id`の配列（`lcm`・`clang`は登録された規則だけ。取り込んだ規格（§2.5.2）は、読むスナップショットの`evidence_inputs`のどれかが`sarif`でその規格なら、`rule_id`は照らさない。そうでない規格と重複は`invalid_config`、`rules.fail_on[i]`）。`--config`がなければ何も失敗に数えない。失敗に数えるのは、`suppression`がnullで、規則が`fail_on`にあり、`status`が`existing`でないfinding。
 - `result`: `snapshot_id`、`base_snapshot_id`（`--base`がなければnull）、`fail_on`（設定の順。`--config`がなければ空）、`incompatibilities`、`counts`（構成ID・`standard`・`rule_id`・`severity`ごとの`findings`・`suppressed`・`failing`）、`unexamined`（構成ID・理由ごとの、findingを調べていないファイルの数）、`findings`。
-- `findings`の各行は`path`、`build_profile_id`、`line`、`column`、`macro`、`rule`（`standard`・`edition`・`rule_id`）、`severity`、`entity_id`、`symbol`、`arm_names`、`message`、`suppression`（`reason`・`exclusion`、なければnull）、`status`、`failing`。順はパス、構成ID、行、列、規則、`message`で、ファイルごとに読んで書き出す。出力はバイト単位で決定的。
+- `findings`の各行は`path`、`build_profile_id`、`line`、`column`、`macro`、`rule`（`standard`・`edition`・`rule_id`）、`severity`、`entity_id`、`evidence_input`（取り込んだfindingの入力のID、ほかはnull）、`symbol`、`arm_names`、`message`、`suppression`（`reason`・`exclusion`、なければnull。取り込んだ結果のものは、`reason`が`justification`でnullのことがあり、`exclusion`はnull）、`status`、`failing`。順はパス、構成ID、行、列、規則、`message`で、ファイルごとに読んで書き出す。出力はバイト単位で決定的。
 - `--base ID`: （パス、構成ID、規則、関数の名前（名前がnullの関数は`arm_names`、関数の外はnull）、`macro`、`message`）ごとにheadとbaseの件数を比べ、headが多ければそのキーのheadのfindingはすべて`new`、そうでなければ`existing`（ADR-070）。スキーマ版か、両方にある規則の`edition`が違えば`base_snapshot_mismatch`（`--allow-incompatible`で警告`incompatible_base`にする。§2.6と同じ）。
 - `--format sarif`: 規則ごとに`rules`（`id`は`standard/rule_id`）、findingごとに`result`（`region.startLine`だけ、列なし）。失敗に数えるものの`level`は`error`、ほかは`severity`のまま。除外済みは`suppressions`（`kind: "external"`）、`--base`のときだけ`baselineState`（`new`・`unchanged`）。ほかは§2.7のSARIFと同じ。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`arm_names`、`build_profile_id`、`column`、`entity_id`、`failing`、`line`、`macro`、`message`、`path`、`rule_edition`、`rule_rule_id`、`rule_standard`、`severity`、`status`、`suppression_exclusion`、`suppression_reason`、`symbol`。`counts`・`unexamined`はCSVに出さず、HTMLでは行の表の後に`<table id="counts">`・`<table id="unexamined">`で出す。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`arm_names`、`build_profile_id`、`column`、`entity_id`、`evidence_input`、`failing`、`line`、`macro`、`message`、`path`、`rule_edition`、`rule_rule_id`、`rule_standard`、`severity`、`status`、`suppression_exclusion`、`suppression_reason`、`symbol`。`counts`・`unexamined`はCSVに出さず、HTMLでは行の表の後に`<table id="counts">`・`<table id="unexamined">`で出す。
 
 ## 3. Skill
 

@@ -1,0 +1,100 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Cppcheck",
+          "version": "2.13.0",
+          "rules": [
+            {"id": "unreachableCode", "defaultConfiguration": {"level": "note"}}
+          ]
+        }
+      },
+      "originalUriBaseIds": {"SRCROOT": {"uri": "@ROOT_URI@"}},
+      "results": [
+        {
+          "ruleId": "nullPointer",
+          "level": "error",
+          "message": {"text": "Null pointer dereference: p"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "main.c", "uriBaseId": "SRCROOT"},
+            "region": {"startLine": 3, "startColumn": 13}}}]
+        },
+        {
+          "ruleId": "constParameter",
+          "level": "warning",
+          "message": {"text": "Parameter 'p' can be declared with const"},
+          "suppressions": [{"kind": "inSource", "justification": "ignored in source"}],
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "main.c", "uriBaseId": "SRCROOT"},
+            "region": {"startLine": 4, "startColumn": 5}}}]
+        },
+        {
+          "ruleIndex": 0,
+          "message": {"text": "Statements following return are never executed"},
+          "suppressions": [
+            {"kind": "external", "status": "underReview", "justification": "not this one"},
+            {"kind": "external", "status": "accepted", "justification": "checked by review"}
+          ],
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "main.c", "uriBaseId": "SRCROOT"},
+            "region": {"startLine": 8, "startColumn": 5}}}]
+        },
+        {
+          "ruleId": "unusedVariable",
+          "level": "warning",
+          "message": {"text": "Unused variable: v"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "utf.c", "uriBaseId": "SRCROOT"},
+            "region": {"startLine": 2, "startColumn": 18}}}]
+        },
+        {"kind": "pass", "ruleId": "nullPointer", "message": {"text": "checked"}},
+        {"kind": "review", "ruleId": "nullPointer", "message": {"text": "to be reviewed"}},
+        {
+          "ruleId": "toolError",
+          "level": "error",
+          "message": {"text": "a result with no location"}
+        },
+        {
+          "ruleId": "nullPointer",
+          "level": "error",
+          "message": {"text": "in an excluded file"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "gen/skipped.c", "uriBaseId": "SRCROOT"},
+            "region": {"startLine": 2, "startColumn": 5}}}]
+        },
+        {
+          "ruleId": "nullPointer",
+          "level": "error",
+          "message": {"text": "in a system header"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "file:///usr/include/stdio.h"},
+            "region": {"startLine": 10, "startColumn": 1}}}]
+        },
+        {
+          "ruleId": "nullPointer",
+          "level": "error",
+          "message": {"text": "after the file ends"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "main.c", "uriBaseId": "SRCROOT"},
+            "region": {"startLine": 99, "startColumn": 1}}}]
+        }
+      ]
+    },
+    {
+      "tool": {"driver": {"name": "Cppcheck", "version": "2.13.0"}},
+      "originalUriBaseIds": {"SRCROOT": {"uri": "@ROOT_URI@"}},
+      "results": [
+        {
+          "ruleId": "nullPointer",
+          "level": "error",
+          "message": {"text": "Null pointer dereference: p"},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "main.c", "uriBaseId": "SRCROOT"},
+            "region": {"startLine": 3, "startColumn": 13}}}]
+        }
+      ]
+    }
+  ]
+}

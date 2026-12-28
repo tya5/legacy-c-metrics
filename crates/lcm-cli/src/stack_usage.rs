@@ -19,7 +19,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::analyze::{AnalyzeError, build_metric, root_relative};
-use crate::compile_commands::{Input, normalize};
+use crate::compile_commands::{Profile, normalize};
 use crate::failure::Failure;
 use crate::source_metrics::Reading;
 
@@ -57,76 +57,83 @@ fn kind_of(code: i64) -> StackKind {
 }
 
 impl StackEvidence {
-    /// Read every `*.su` below the profiles' `stack_usage` directories into
-    /// `scratch`. A file that cannot be read or has a line that is not a `.su`
-    /// line is an `invalid_evidence` input error, naming the file and the line.
-    pub(crate) fn load(input: &Input, root: &Path, scratch: &Scratch) -> Result<Self, Failure> {
+    /// Read every `*.su` below the `stack_usage` directories of the profile numbered
+    /// `number` into `scratch`; the inputs get the IDs from `next_input` on. A file that
+    /// cannot be read or has a line that is not a `.su` line is an `invalid_evidence`
+    /// input error, naming the file and the line.
+    pub(crate) fn load_profile(
+        &mut self,
+        number: usize,
+        profile: &Profile,
+        root: &Path,
+        scratch: &Scratch,
+        next_input: &mut u32,
+    ) -> Result<(), Failure> {
         let storage = |err: lcm_storage::Error| {
             Failure::storage_at(None, "keep the analysis work tables", &err)
         };
-        let mut configured = Vec::with_capacity(input.profiles.len());
-        let mut next_input = 0u32;
-        for (number, profile) in input.profiles.iter().enumerate() {
-            configured.push(!profile.stack_usage.is_empty());
-            let profile_number = u32::try_from(number).expect("fewer than 2^32 profiles");
-            let directories = profile.directories();
-            let mut files = BTreeSet::new();
-            for directory in &profile.stack_usage {
-                let found = lcm_evidence::su_files(directory).map_err(|err| {
-                    invalid(
-                        &profile.id,
-                        directory,
-                        None,
-                        format!("cannot read {}: {err}", directory.display()),
-                    )
-                })?;
-                files.extend(found);
-            }
-            // The ids follow the order of the paths the snapshot records.
-            let mut recorded: Vec<(String, PathBuf)> = files
-                .into_iter()
-                .map(|file| {
-                    let path = root_relative(root, &file)
-                        .unwrap_or_else(|_| file.to_string_lossy().replace('\\', "/"));
-                    (path, file)
-                })
-                .collect();
-            recorded.sort();
-            // What a path resolves to is the same for every line of it.
-            let mut resolved: HashMap<String, Option<String>> = HashMap::new();
-            for (path, file) in recorded {
-                let (bytes, frames) = read(&profile.id, &file)?;
-                let id = next_input;
-                next_input += 1;
+        if self.configured.len() <= number {
+            self.configured.resize(number + 1, false);
+        }
+        self.configured[number] = !profile.stack_usage.is_empty();
+        let profile_number = u32::try_from(number).expect("fewer than 2^32 profiles");
+        let directories = profile.directories();
+        let mut files = BTreeSet::new();
+        for directory in &profile.stack_usage {
+            let found = lcm_evidence::su_files(directory).map_err(|err| {
+                invalid(
+                    &profile.id,
+                    directory,
+                    None,
+                    format!("cannot read {}: {err}", directory.display()),
+                )
+            })?;
+            files.extend(found);
+        }
+        // The ids follow the order of the paths the snapshot records.
+        let mut recorded: Vec<(String, PathBuf)> = files
+            .into_iter()
+            .map(|file| {
+                let path = root_relative(root, &file)
+                    .unwrap_or_else(|_| file.to_string_lossy().replace('\\', "/"));
+                (path, file)
+            })
+            .collect();
+        recorded.sort();
+        // What a path resolves to is the same for every line of it.
+        let mut resolved: HashMap<String, Option<String>> = HashMap::new();
+        for (path, file) in recorded {
+            let (bytes, frames) = read(&profile.id, &file)?;
+            let id = *next_input;
+            *next_input += 1;
+            scratch
+                .add_stack_input(
+                    id,
+                    profile_number,
+                    &path,
+                    &format!("sha256:{:x}", Sha256::digest(&bytes)),
+                )
+                .map_err(storage)?;
+            for (seq, frame) in frames.into_iter().enumerate() {
+                let file = resolved
+                    .entry(frame.path.clone())
+                    .or_insert_with(|| resolve(&frame.path, root, &directories))
+                    .clone();
                 scratch
-                    .add_stack_input(
-                        id,
-                        profile_number,
-                        &path,
-                        &format!("sha256:{:x}", Sha256::digest(&bytes)),
-                    )
+                    .add_stack_line(&StackLine {
+                        profile: profile_number,
+                        file,
+                        function: frame.function,
+                        line: frame.line,
+                        bytes: frame.bytes,
+                        kind: kind_code(frame.kind),
+                        input: id,
+                        seq: u32::try_from(seq).expect("fewer than 2^32 lines"),
+                    })
                     .map_err(storage)?;
-                for (seq, frame) in frames.into_iter().enumerate() {
-                    let file = resolved
-                        .entry(frame.path.clone())
-                        .or_insert_with(|| resolve(&frame.path, root, &directories))
-                        .clone();
-                    scratch
-                        .add_stack_line(&StackLine {
-                            profile: profile_number,
-                            file,
-                            function: frame.function,
-                            line: frame.line,
-                            bytes: frame.bytes,
-                            kind: kind_code(frame.kind),
-                            input: id,
-                            seq: u32::try_from(seq).expect("fewer than 2^32 lines"),
-                        })
-                        .map_err(storage)?;
-                }
             }
         }
-        Ok(Self { configured })
+        Ok(())
     }
 
     /// The inputs with the number of their lines that no function took; after
@@ -150,7 +157,10 @@ impl StackEvidence {
                     sha256: input.sha256,
                     tool: None,
                     tool_version: None,
-                    unmatched_lines: input.unmatched,
+                    standard: None,
+                    run: None,
+                    other_kinds: None,
+                    unmatched: input.unmatched,
                 })
             })
             .collect()
@@ -194,7 +204,7 @@ fn read(profile: &str, file: &Path) -> Result<(Vec<u8>, Vec<Frame>), Failure> {
 /// absolute, otherwise the path from each working directory of the profile's compile
 /// commands, resolved the way a compile command's file is (`root_relative`). One
 /// existing file under the root is a file; none or several is no file.
-fn resolve(path: &str, root: &Path, directories: &BTreeSet<PathBuf>) -> Option<String> {
+pub(crate) fn resolve(path: &str, root: &Path, directories: &BTreeSet<PathBuf>) -> Option<String> {
     let path = Path::new(path);
     let candidates: Vec<PathBuf> = if path.is_absolute() {
         vec![path.to_path_buf()]

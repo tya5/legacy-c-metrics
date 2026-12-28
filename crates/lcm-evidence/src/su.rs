@@ -147,6 +147,11 @@ pub fn pick_function(heads: &[(u32, u32)], line: u32) -> Option<usize> {
 
 /// Every `*.su` file below `directory`, in path order.
 pub fn su_files(directory: &Path) -> io::Result<Vec<PathBuf>> {
+    files_with_extension(directory, "su")
+}
+
+/// Every file below `directory` whose extension is `extension`, in path order.
+pub(crate) fn files_with_extension(directory: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut pending = vec![directory.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -154,7 +159,7 @@ pub fn su_files(directory: &Path) -> io::Result<Vec<PathBuf>> {
             let path = entry?.path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "su") {
+            } else if path.extension().is_some_and(|actual| actual == extension) {
                 found.push(path);
             }
         }
