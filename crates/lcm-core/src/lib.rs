@@ -3,6 +3,7 @@
 mod cache;
 mod catalog;
 mod compare;
+mod findings;
 mod gate;
 mod report;
 mod snapshot;
@@ -12,6 +13,7 @@ pub use catalog::{
     AggregationClass, Catalog, CatalogStatus, MetricSpec, Phase, Scope, Unit, catalog,
 };
 pub use compare::{Compare, CompareRow, DeltaType, Incompatibility, IncompatibilityKind};
+pub use findings::{FindingCount, FindingRow, FindingStatus, Findings, Unexamined};
 pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
 pub use report::{
     DependencyKind, Evidence, Group, GroupFunction, GroupLevel, GroupMacro, GroupRecord,

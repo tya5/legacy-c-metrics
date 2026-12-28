@@ -22,8 +22,12 @@ pub struct Compare {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Incompatibility {
     pub kind: IncompatibilityKind,
-    /// `formula_version`のとき、その式のmetric。スキーマ版ではnull。
+    /// `formula_version`のとき、その式のmetric。ほかではnull。
     pub metric_id: Option<String>,
+    /// `rule_edition`のとき、その規則（`standard/rule_id`。`lcm findings`だけ）。ほかでは出さない
+    /// （`lcm compare`・`lcm gate`の出力は変わらない）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
     pub base: String,
     pub head: String,
 }
@@ -33,6 +37,8 @@ pub struct Incompatibility {
 pub enum IncompatibilityKind {
     SnapshotSchemaVersion,
     FormulaVersion,
+    /// ADR-070: 両方のスナップショットにfindingのある規則の`edition`が違う。
+    RuleEdition,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]

@@ -8,6 +8,8 @@ mod csv;
 mod date;
 mod failure;
 mod findings;
+mod findings_command;
+mod findings_sarif;
 mod gate;
 mod gate_config;
 mod gate_sarif;
@@ -192,6 +194,28 @@ enum Command {
         #[arg(long, value_enum, default_value = "json")]
         format: gate::Format,
     },
+    /// 保存済みスナップショットのfinding（ADR-069）を一覧・集計し、`--config`の`[rules] fail_on`で
+    /// 判定する（解析は再実行しない）。失敗に数えるfindingが一つでもあれば終了30
+    Findings {
+        /// `lcm analyze --db`で保存したSQLiteファイル
+        #[arg(long, value_name = "PATH")]
+        db: PathBuf,
+        /// `[rules] fail_on`を持つlcm.toml（なければ何も失敗に数えない）
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// 読むスナップショットID（省略時はDBで最後に公開したもの）
+        #[arg(long, value_name = "ID")]
+        snapshot: Option<i64>,
+        /// このスナップショットと比べ、足したfindingだけを`new`とし、それだけを失敗に数える
+        #[arg(long, value_name = "ID")]
+        base: Option<i64>,
+        /// 規則の版・スキーマの版が違っても、警告を付けて比べる（--baseのとき）
+        #[arg(long, requires = "base")]
+        allow_incompatible: bool,
+        /// 出力の形式（sarifはSARIF 2.1.0のログ。csvはfindingの行だけをRFC 4180で、htmlは表・警告・集計を1つのHTML文書で出す）
+        #[arg(long, value_enum, default_value = "json")]
+        format: gate::Format,
+    },
     /// 翻訳単位のキャッシュ（ADR-056）を調べる・消す。スナップショットの`--db`とは別のもの
     Cache {
         #[arg(value_enum)]
@@ -265,6 +289,7 @@ fn main() -> ExitCode {
         Command::Report { .. } => "report",
         Command::Compare { .. } => "compare",
         Command::Gate { .. } => "gate",
+        Command::Findings { .. } => "findings",
     };
     match run(cli.command) {
         Ok(code) => code,
@@ -380,6 +405,39 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     &gate.html_document(),
                     exit,
                     |visit| gate.each_row(visit),
+                ),
+            })
+        }
+        Command::Findings {
+            db,
+            config,
+            snapshot,
+            base,
+            allow_incompatible,
+            format,
+        } => {
+            let findings = findings_command::prepare(
+                &db,
+                config.as_deref(),
+                snapshot,
+                base,
+                allow_incompatible,
+            )?;
+            let exit = findings.exit();
+            Ok(match format {
+                gate::Format::Json => write_envelope(&findings.envelope(), exit),
+                gate::Format::Sarif => write_envelope(&findings_sarif::document(&findings), exit),
+                gate::Format::Csv => write_csv(
+                    &findings_command::Prepared::columns(),
+                    &findings.stderr_warnings(),
+                    exit,
+                    |visit| findings.each_value(visit),
+                ),
+                gate::Format::Html => write_html(
+                    &findings_command::Prepared::columns(),
+                    &findings.html_document(),
+                    exit,
+                    |visit| findings.each_value(visit),
                 ),
             })
         }

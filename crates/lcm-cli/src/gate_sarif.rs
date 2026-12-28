@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::gate::Prepared;
 
-const SCHEMA: &str =
+pub(crate) const SCHEMA: &str =
     "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json";
 
 /// The SARIF log. Its keys are in sorted order, like every other document.
@@ -179,7 +179,7 @@ fn result(ids: &[String], violation: &Violation, failing: bool, has_base: bool) 
 
 /// A root-relative path as a URI reference: the characters a path segment cannot
 /// hold are percent-encoded as UTF-8.
-fn uri(path: &str) -> String {
+pub(crate) fn uri(path: &str) -> String {
     let mut uri = String::with_capacity(path.len());
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {

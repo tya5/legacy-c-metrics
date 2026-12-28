@@ -1,16 +1,21 @@
 #!/bin/sh
-# Fail a pull request (merge request) only for the violations it adds (ADR-045).
+# Fail a pull request (merge request) only for the violations and findings it adds
+# (ADR-045, ADR-070).
 #
-# usage: lcm-pr-gate.sh BASE HEAD COMPILE_COMMANDS CONFIG DB SARIF
+# usage: lcm-pr-gate.sh BASE HEAD COMPILE_COMMANDS CONFIG DB SARIF_DIR
 #
 #   BASE, HEAD        the commits to compare (anything `git rev-parse` accepts)
 #   COMPILE_COMMANDS  the compile_commands.json of the build (the head's: it may list
 #                     files the base does not have), or "" for source only. It gives
 #                     the build profile only; the files analyzed are always the
 #                     tracked *.c files of the checked-out commit.
-#   CONFIG            the lcm.toml with the [[gate.rules]] (and [[gate.exceptions]])
+#   CONFIG            the lcm.toml with the [[gate.rules]] (and [[gate.exceptions]]) and
+#                     the [rules] of the findings (`banned_apis`, `fail_on`); both
+#                     analyses and both checks read it
 #   DB                the SQLite file both analyses are stored in (created)
-#   SARIF             where the SARIF log of `lcm gate` is written
+#   SARIF_DIR         the directory (created) where `gate.sarif`, the SARIF log of
+#                     `lcm gate`, and `findings.sarif`, the one of `lcm findings`, are
+#                     written
 #
 # With LCM_CACHE_DIR set, both analyses use that directory as the translation-unit
 # cache (`--cache-dir`, ADR-056): the head analysis reuses what the base analysis
@@ -24,15 +29,15 @@
 # the working tree must be clean. Build the project first, once, for the compile
 # commands.
 #
-# The exit code is the one of `lcm gate` (0: no new or worsened violation, 30: some).
-# Any other exit code (10/32/40, or an `lcm analyze` error) comes with the error
-# envelope on stderr and no SARIF file. The snapshot IDs are read
-# from the envelope of each `lcm analyze` (`result.snapshot_id`; a pretty-printed
-# envelope is fine).
+# The exit code is 30 when `lcm gate` (a new or worsened violation) or `lcm findings
+# --base` (a new finding of a rule in `fail_on`) exits 30, else 0. Any other exit code
+# (10/32/40, or an `lcm analyze` error) comes with the error envelope on stderr and no
+# SARIF file of the command that failed. The snapshot IDs are read from the envelope of
+# each `lcm analyze` (`result.snapshot_id`; a pretty-printed envelope is fine).
 set -eu
 
 if [ "$#" -ne 6 ]; then
-  echo "usage: $0 BASE HEAD COMPILE_COMMANDS CONFIG DB SARIF" >&2
+  echo "usage: $0 BASE HEAD COMPILE_COMMANDS CONFIG DB SARIF_DIR" >&2
   exit 2
 fi
 base=$1
@@ -40,7 +45,7 @@ head=$2
 compile_commands=$3
 config=$4
 db=$5
-sarif=$6
+sarif_dir=$6
 lcm=${LCM:-lcm}
 
 work=$(mktemp -d)
@@ -55,7 +60,7 @@ trap restore EXIT
 # An error envelope of `lcm analyze` is shown on stderr, and its exit code is ours.
 analyze() {
   git ls-files -- '*.c' > "$work/sources.txt"
-  set -- --source-list "$work/sources.txt"
+  set -- --source-list "$work/sources.txt" --config "$config"
   if [ -n "$compile_commands" ]; then
     set -- "$@" --compile-commands "$compile_commands"
   fi
@@ -82,12 +87,32 @@ git checkout --quiet --detach "$head"
 analyze
 head_id=$snapshot_id
 
-code=0
+# Both checks run. Each writes its SARIF file when it ran (exit 0 or 30), and shows its
+# error envelope on stderr otherwise; the exit code is the first other than 0 and 30, else
+# 30 if either is 30.
+gate_code=0
 "$lcm" gate --db "$db" --config "$config" --snapshot "$head_id" --base "$base_id" \
-  --format sarif > "$work/gate.out" || code=$?
-rm -f "$sarif"
-case "$code" in
-  0 | 30) mv "$work/gate.out" "$sarif" ;;
-  *) cat "$work/gate.out" >&2 ;;
-esac
+  --format sarif > "$work/gate.out" || gate_code=$?
+findings_code=0
+"$lcm" findings --db "$db" --config "$config" --snapshot "$head_id" --base "$base_id" \
+  --format sarif > "$work/findings.out" || findings_code=$?
+mkdir -p "$sarif_dir"
+code=0
+for name in gate findings; do
+  rm -f "$sarif_dir/$name.sarif"
+done
+for check in "gate $gate_code" "findings $findings_code"; do
+  set -- $check
+  case "$2" in
+    0) mv "$work/$1.out" "$sarif_dir/$1.sarif" ;;
+    30)
+      mv "$work/$1.out" "$sarif_dir/$1.sarif"
+      if [ "$code" -eq 0 ]; then code=30; fi
+      ;;
+    *)
+      cat "$work/$1.out" >&2
+      if [ "$code" -eq 0 ] || [ "$code" -eq 30 ]; then code=$2; fi
+      ;;
+  esac
+done
 exit "$code"

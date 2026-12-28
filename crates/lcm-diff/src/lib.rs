@@ -32,6 +32,7 @@ pub fn incompatibilities(
         found.push(Incompatibility {
             kind: IncompatibilityKind::SnapshotSchemaVersion,
             metric_id: None,
+            rule: None,
             base: base_schema.to_string(),
             head: head_schema.to_string(),
         });
@@ -44,6 +45,7 @@ pub fn incompatibilities(
             found.push(Incompatibility {
                 kind: IncompatibilityKind::FormulaVersion,
                 metric_id: Some(metric_id.clone()),
+                rule: None,
                 base: join(base),
                 head: join(head),
             });

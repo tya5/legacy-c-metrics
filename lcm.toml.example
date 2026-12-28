@@ -62,6 +62,13 @@ isr_names = ["*_IRQHandler", "*_Handler"]
 # is banned.
 banned_apis = ["gets", "strcpy", "sprintf"]
 
+# The rules (`standard:rule_id`, each once, registered rules only) whose findings
+# `lcm findings --config PATH` counts as failing: exit 30 when a finding of one of them
+# has no `suppression` and, with `--base ID`, is not `existing`. Without `--config`, or
+# without the key, no finding fails. `lcm analyze`, `lcm gate` and `lcm report` accept
+# the key and do not use it.
+fail_on = ["lcm:banned-api", "clang:-Wformat-security"]
+
 # A finding of `rule` (`standard:rule_id`) in a file matching `paths` stays in the snapshot,
 # with the `reason` and the number of the first exclusion that covers it in its
 # `suppression`. `reason` is required and not empty; `paths` are globs like `exclude`.

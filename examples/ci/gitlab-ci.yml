@@ -1,4 +1,4 @@
-# Fail a merge request only for the violations it adds (ADR-045, docs/agent-integration.md 2.10).
+# Fail a merge request only for the violations and findings it adds (ADR-045, ADR-070, docs/agent-integration.md 2.10).
 # An example: include it in .gitlab-ci.yml and adapt the marked lines. This repository does not run it.
 lcm-gate:
   image: ubuntu:24.04 # any image with git, curl and a shell
@@ -30,8 +30,9 @@ lcm-gate:
     - cd "$CI_PROJECT_DIR"
   script:
     # Your build, producing build/compile_commands.json, goes here.
-    - sh examples/ci/lcm-pr-gate.sh "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA" build/compile_commands.json lcm.toml /tmp/lcm.sqlite lcm.sarif
+    - sh examples/ci/lcm-pr-gate.sh "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA" build/compile_commands.json lcm.toml /tmp/lcm.sqlite lcm-sarif
   artifacts:
     when: always
     paths:
-      - lcm.sarif
+      - lcm-sarif/gate.sarif
+      - lcm-sarif/findings.sarif

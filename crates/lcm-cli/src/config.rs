@@ -197,6 +197,9 @@ pub(crate) struct Rules {
     pub(crate) banned_apis: BTreeSet<String>,
     /// In the order written: the first that covers a finding suppresses it.
     pub(crate) exclusions: Vec<RuleExclusion>,
+    /// `fail_on` (ADR-070), in the order written: the rules whose findings `lcm findings`
+    /// counts as failing. `lcm analyze`, `lcm gate` and `lcm report` do not use it.
+    pub(crate) fail_on: Vec<(RuleStandard, String)>,
 }
 
 /// `[[rules.exclusions]]`: findings of one rule in the files of its globs.
@@ -514,7 +517,12 @@ fn parse_rules(rules: &Value, bad: &dyn Fn(&str, &str) -> Failure) -> Result<Rul
     let rules = rules
         .as_table()
         .ok_or_else(|| bad("rules", "must be a table"))?;
-    unknown_keys(rules, &["banned_apis", "exclusions"], "rules.", bad)?;
+    unknown_keys(
+        rules,
+        &["banned_apis", "exclusions", "fail_on"],
+        "rules.",
+        bad,
+    )?;
     let mut parsed = Rules::default();
     if let Some(value) = rules.get("banned_apis") {
         let at = "rules.banned_apis";
@@ -528,6 +536,21 @@ fn parse_rules(rules: &Value, bad: &dyn Fn(&str, &str) -> Failure) -> Result<Rul
             }
         }
         parsed.banned_apis = names.into_iter().map(str::to_owned).collect();
+    }
+    if let Some(value) = rules.get("fail_on") {
+        let at = "rules.fail_on";
+        let names = strings(value).ok_or_else(|| bad(at, "must be an array of strings"))?;
+        for (index, name) in names.iter().enumerate() {
+            let rule = crate::findings::parse_rule(name)
+                .map_err(|message| bad(&format!("{at}[{index}]"), &message))?;
+            if parsed.fail_on.contains(&rule) {
+                return Err(bad(
+                    &format!("{at}[{index}]"),
+                    &format!("`{name}` is already in the list"),
+                ));
+            }
+            parsed.fail_on.push(rule);
+        }
     }
     if let Some(exclusions) = rules.get("exclusions") {
         let exclusions = exclusions.as_array().ok_or_else(|| {

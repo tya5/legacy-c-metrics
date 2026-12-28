@@ -168,6 +168,13 @@ fn the_columns_are_the_keys_of_the_schema_rows() {
     gate.sort();
     assert_eq!(names(&crate::gate::Prepared::columns()), gate);
 
+    let mut findings = schema_columns("findings.schema.json", "FindingRow");
+    findings.sort();
+    assert_eq!(
+        names(&crate::findings_command::Prepared::columns()),
+        findings
+    );
+
     // `stats` is a map of the requested statistics and `worst_profile` a list per
     // statistic: their columns come from the request, the rest from the schema.
     let mut report = schema_columns("report.schema.json", "ReportRow");

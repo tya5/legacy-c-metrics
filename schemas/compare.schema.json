@@ -265,7 +265,14 @@
           "$ref": "#/$defs/IncompatibilityKind"
         },
         "metric_id": {
-          "description": "`formula_version`のとき、その式のmetric。スキーマ版ではnull。",
+          "description": "`formula_version`のとき、その式のmetric。ほかではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "`rule_edition`のとき、その規則（`standard/rule_id`。`lcm findings`だけ）。ほかでは出さない\n（`lcm compare`・`lcm gate`の出力は変わらない）。",
           "type": [
             "string",
             "null"
@@ -280,10 +287,19 @@
       ]
     },
     "IncompatibilityKind": {
-      "type": "string",
-      "enum": [
-        "snapshot_schema_version",
-        "formula_version"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "snapshot_schema_version",
+            "formula_version"
+          ]
+        },
+        {
+          "description": "ADR-070: 両方のスナップショットにfindingのある規則の`edition`が違う。",
+          "type": "string",
+          "const": "rule_edition"
+        }
       ]
     },
     "Scope": {

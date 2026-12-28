@@ -2,3 +2,8 @@
 metric = "S_COMPLEXITY"
 entity = "function"
 max = 3
+
+# Findings (ADR-069, ADR-070): a call of `gets` is a finding, and a new one fails.
+[rules]
+banned_apis = ["gets"]
+fail_on = ["lcm:banned-api"]

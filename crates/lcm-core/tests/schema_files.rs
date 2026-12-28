@@ -49,6 +49,11 @@ fn gate_schema_file_matches_type() {
 }
 
 #[test]
+fn findings_schema_file_matches_type() {
+    assert_schema_file::<lcm_core::Findings>("findings.schema.json");
+}
+
+#[test]
 fn cache_schema_file_matches_type() {
     assert_schema_file::<lcm_core::CacheCommandResult>("cache.schema.json");
 }

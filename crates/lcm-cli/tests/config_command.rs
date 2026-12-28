@@ -218,7 +218,7 @@ fn exclude_applies_to_every_input_mode_and_is_counted() {
 /// details: path、key）で拒否する。構文エラーと、`--config`が読めないときはkeyがnull。
 #[test]
 fn unknown_keys_and_wrong_types_are_invalid_config() {
-    let cases: [(&str, Option<&str>); 33] = [
+    let cases: [(&str, Option<&str>); 37] = [
         ("[bogus]\nx = 1\n", Some("bogus")),
         ("[analysis]\nfoo = 1\n", Some("analysis.foo")),
         (
@@ -291,6 +291,22 @@ fn unknown_keys_and_wrong_types_are_invalid_config() {
             Some("rules.banned_apis"),
         ),
         ("[rules]\nexclusions = 1\n", Some("rules.exclusions")),
+        (
+            "[rules]\nfail_on = \"lcm:banned-api\"\n",
+            Some("rules.fail_on"),
+        ),
+        (
+            "[rules]\nfail_on = [\"lcm:banned-api\", \"clang:-Wunused\"]\n",
+            Some("rules.fail_on[1]"),
+        ),
+        (
+            "[rules]\nfail_on = [\"banned-api\"]\n",
+            Some("rules.fail_on[0]"),
+        ),
+        (
+            "[rules]\nfail_on = [\"lcm:banned-api\", \"lcm:banned-api\"]\n",
+            Some("rules.fail_on[1]"),
+        ),
         (
             "[[rules.exclusions]]\nrule = \"lcm:banned-api\"\npaths = [\"a.c\"]\n",
             Some("rules.exclusions[0].reason"),

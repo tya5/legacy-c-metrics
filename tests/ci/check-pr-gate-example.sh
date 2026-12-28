@@ -29,13 +29,14 @@ head=$(git rev-parse HEAD)
 
 check_sarif() {
   # `python3` is `python` on some hosts; a native Python needs a native path.
-  local py path=$1
+  local py dir=$1 findings=$2
   py=$(command -v python3 || command -v python)
-  path=$(cygpath -m "$path" 2>/dev/null || echo "$path")
-  "$py" -I - "$path" <<'PY'
+  dir=$(cygpath -m "$dir" 2>/dev/null || echo "$dir")
+  "$py" -I - "$dir" "$findings" <<'PY'
 import json, sys
 
-log = json.load(open(sys.argv[1], encoding="utf-8"))
+directory, findings = sys.argv[1], sys.argv[2]
+log = json.load(open(directory + "/gate.sarif", encoding="utf-8"))
 results = log["runs"][0]["results"]
 failing = [r for r in results if r["level"] == "error"]
 kept = [r for r in results if r["level"] != "error"]
@@ -45,18 +46,34 @@ assert failing[0]["baselineState"] == "new", failing
 assert len(kept) == 1 and "old_fn" in text(kept[0]), kept
 assert kept[0]["baselineState"] == "unchanged", kept
 assert log["runs"][0]["invocations"][0]["exitCode"] == 30
+
+# Findings exist for a build profile only; the source-only run examined no file.
+log = json.load(open(directory + "/findings.sarif", encoding="utf-8"))
+results = log["runs"][0]["results"]
+line = lambda r: r["locations"][0]["physicalLocation"]["region"]["startLine"]
+if findings == "none":
+    assert results == [], results
+    assert log["runs"][0]["invocations"][0]["exitCode"] == 0
+else:
+    results.sort(key=line)
+    assert [line(r) for r in results] == [6, 17], results
+    assert [r["level"] for r in results] == ["warning", "error"], results
+    assert [r["baselineState"] for r in results] == ["unchanged", "new"], results
+    assert all(r["ruleId"] == "lcm/banned-api" for r in results), results
+    assert log["runs"][0]["invocations"][0]["exitCode"] == 30
 PY
 }
 
-# run_gate NAME COMPILE_COMMANDS [CACHE_DIR]: the gate with the cache in CACHE_DIR, if given.
+# run_gate NAME COMPILE_COMMANDS [CACHE_DIR]: the script with the cache in CACHE_DIR, if given.
 run_gate() {
-  local sarif=$1 compile_commands=$2 cache=${3:-} status=0
+  local name=$1 compile_commands=$2 cache=${3:-} status=0 findings=found
+  test -n "$compile_commands" || findings=none
   LCM_CACHE_DIR=$cache LCM=$lcm sh "$repo/examples/ci/lcm-pr-gate.sh" "$base" "$head" "$compile_commands" \
-    "$fixture/lcm.toml" "$work/$sarif.sqlite" "$work/$sarif.sarif" || status=$?
-  test "$status" -eq 30 || { echo "$sarif: expected exit 30, got $status" >&2; exit 1; }
-  check_sarif "$work/$sarif.sarif"
-  test "$(git rev-parse HEAD)" = "$head" || { echo "$sarif: the checkout was not restored" >&2; exit 1; }
-  echo "$sarif: exit 30, only new_fn fails"
+    "$fixture/lcm.toml" "$work/$name.sqlite" "$work/$name.sarif" || status=$?
+  test "$status" -eq 30 || { echo "$name: expected exit 30, got $status" >&2; exit 1; }
+  check_sarif "$work/$name.sarif" "$findings"
+  test "$(git rev-parse HEAD)" = "$head" || { echo "$name: the checkout was not restored" >&2; exit 1; }
+  echo "$name: exit 30, only new_fn fails ($findings findings)"
 }
 
 # The number of entries of the cache in $1.
@@ -105,6 +122,6 @@ status=0
 LCM=$lcm sh "$repo/examples/ci/lcm-pr-gate.sh" "$base" "$head" "" \
   "$work/no-such.toml" "$work/error.sqlite" "$work/error.sarif" 2> "$work/error.stderr" || status=$?
 test "$status" -eq 10 || { echo "error: expected exit 10, got $status" >&2; exit 1; }
-test ! -e "$work/error.sarif" || { echo "error: a SARIF file was left" >&2; exit 1; }
+test ! -e "$work/error.sarif/gate.sarif" || { echo "error: a SARIF file was left" >&2; exit 1; }
 grep -q '"status": "error"' "$work/error.stderr" || { echo "error: no envelope on stderr" >&2; exit 1; }
 echo "error: exit 10, envelope on stderr, no SARIF file"
