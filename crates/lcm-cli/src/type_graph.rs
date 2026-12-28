@@ -4,12 +4,15 @@
 //! where the unit sees no definition), but whether a target is a record
 //! entity, and the graph values, only once every file is stored, so
 //! `TYPE_FAN_OUT`, `TYPE_FAN_IN` (record) and `TYPE_CYCLE_COUNT` (file) are
-//! written then. The edges are not stored.
+//! written then. The edges are not stored. What the units observed and the
+//! stored records are in the work tables (ADR-072): the ledger keeps the
+//! decision of a record's edges and the graph's integers.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lcm_core::{Availability, EntityKind, FileSnapshot, MetricValue, Scope, UnavailableReason};
 use lcm_cpp_bridge::{ProfileResult, RecordEffect};
+use lcm_storage::{Scratch, TypeNode, TypePlace, TypeRecord, TypeStored};
 
 use crate::analyze::{AnalyzeError, build_metric};
 use crate::scc::components;
@@ -17,51 +20,14 @@ use crate::source_metrics::Reading;
 
 /// A position a unit placed: (file ledger number, [line, column]); a
 /// definition by its keyword, a member by its name.
-type Place = (u32, [u32; 2]);
-
-/// The members of one record with a visible definition: each member's
-/// targets as each unit saw them, distinct (one target per member, except
-/// for members a macro expansion names together).
-type Members = BTreeMap<Place, BTreeSet<BTreeSet<Place>>>;
-
-/// The members of the records of one file in one profile, by the keyword
-/// position of each record: as its own unit saw them (ADR-024: a unit decides
-/// its own file), or as the units that read it as a header did.
-#[derive(Default)]
-struct FileTargets {
-    own: Option<BTreeMap<[u32; 2], Members>>,
-    read: BTreeMap<[u32; 2], Members>,
-}
+type Place = TypePlace;
 
 /// An availability and its reason, as a stored value states it.
 type Status = (Availability, Option<UnavailableReason>);
 
-/// A stored record.
-struct StoredRecord {
-    /// Its index among the file's records.
-    index: usize,
-    id: String,
-    position: [u32; 2],
-    /// `TYPE_MEMBER_COUNT` in E by profile number.
-    members: Vec<Status>,
-}
-
-/// A stored file.
-struct Stored {
-    ordinal: usize,
-    path: String,
-    file: u32,
-    /// `RECORD_TYPE_COUNT` in E by profile number.
-    counted: Vec<Status>,
-    records: Vec<StoredRecord>,
-}
-
 /// The record targets the units of each profile observed.
 pub(crate) struct TypeLedger {
     profiles: Vec<String>,
-    /// By profile, then by file ledger number.
-    files: Vec<HashMap<u32, FileTargets>>,
-    stored: Vec<Stored>,
 }
 
 /// The graph values of one stored file and its records.
@@ -76,8 +42,26 @@ pub(crate) struct FileTypeValues {
 
 /// What one record's edges are in one profile.
 enum FanOut {
-    Targets(BTreeSet<usize>),
+    Targets(BTreeSet<u32>),
     Unavailable(Availability, UnavailableReason),
+}
+
+/// What a record's `TYPE_FAN_OUT` is in one profile.
+enum Out {
+    Count(u32),
+    Unavailable(Availability, UnavailableReason),
+}
+
+/// What the graph of one profile decided, by integers: the records are the
+/// nodes, in the order they are stored.
+struct Graph {
+    /// An edge may be missing where a record's targets are not known for a
+    /// reason other than the profile not building it (ADR-062).
+    incomplete: bool,
+    out: Vec<Out>,
+    fan_in: Vec<u32>,
+    /// `TYPE_CYCLE_COUNT` of each stored file.
+    cycles: Vec<u32>,
 }
 
 /// The availability of the stored value of `metric` in E in `profile`.
@@ -99,14 +83,17 @@ fn reading_of(status: Status, what: &str) -> Result<Reading, AnalyzeError> {
     Ok(Reading::unavailable(status.0, reason))
 }
 
+fn json<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, AnalyzeError> {
+    serde_json::to_vec(value).map_err(|err| AnalyzeError::Analysis(err.to_string()))
+}
+
+fn unjson<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, AnalyzeError> {
+    serde_json::from_slice(bytes).map_err(|err| AnalyzeError::Analysis(err.to_string()))
+}
+
 impl TypeLedger {
     pub(crate) fn new(profiles: Vec<String>) -> Self {
-        let count = profiles.len();
-        Self {
-            profiles,
-            files: (0..count).map(|_| HashMap::new()).collect(),
-            stored: Vec::new(),
-        }
+        Self { profiles }
     }
 
     /// The member targets one unit of profile number `profile` observed.
@@ -115,11 +102,13 @@ impl TypeLedger {
     /// entities), `nodes` the same with an excluded file's number too.
     pub(crate) fn observe_unit(
         &mut self,
+        scratch: &Scratch,
         profile: usize,
         files: &[Option<u32>],
         nodes: &[u32],
         result: &ProfileResult,
     ) -> Result<(), AnalyzeError> {
+        let profile = u32::try_from(profile).expect("fewer than 2^32 profiles");
         let unit_records = std::iter::once(result.records.as_ref())
             .chain(result.headers.iter().map(|header| header.records.as_ref()));
         let own = files.first().copied().flatten();
@@ -133,26 +122,27 @@ impl TypeLedger {
             }
             // An error withheld the unit's E.
             let Some(records) = records else { continue };
-            let seen = self.files[profile].entry(file).or_default();
-            let placed = if at == 0 {
-                seen.own.insert(BTreeMap::new())
-            } else {
-                &mut seen.read
-            };
-            for record in records {
-                let members = placed.entry(record.position).or_default();
-                for (member, targets) in places(record, nodes)? {
-                    members.entry(member).or_default().insert(targets);
-                }
-            }
+            let placed = records
+                .iter()
+                .map(|record| {
+                    Ok(TypeRecord {
+                        position: record.position,
+                        members: places(record, nodes)?
+                            .into_iter()
+                            .map(|(member, targets)| (member, targets.into_iter().collect()))
+                            .collect(),
+                    })
+                })
+                .collect::<Result<Vec<_>, AnalyzeError>>()?;
+            scratch.type_observe(profile, file, at == 0, &placed)?;
         }
         Ok(())
     }
 
-    /// The file numbered `file` is stored as the `ordinal`th.
+    /// The file numbered `file` is stored.
     pub(crate) fn stored(
         &mut self,
-        ordinal: usize,
+        scratch: &Scratch,
         file: u32,
         snapshot: &FileSnapshot,
     ) -> Result<(), AnalyzeError> {
@@ -162,7 +152,8 @@ impl TypeLedger {
         let missing = |what: &str| {
             AnalyzeError::Analysis(format!("{}: no {what} in E for a profile", snapshot.path))
         };
-        let counted = self
+        // `RECORD_TYPE_COUNT` in E by profile number.
+        let counted: Vec<Status> = self
             .profiles
             .iter()
             .map(|profile| {
@@ -170,12 +161,12 @@ impl TypeLedger {
                     .ok_or_else(|| missing("RECORD_TYPE_COUNT"))
             })
             .collect::<Result<_, _>>()?;
-        let records = snapshot
+        // `TYPE_MEMBER_COUNT` in E by profile number, of each record.
+        let members: Vec<Vec<u8>> = snapshot
             .records
             .iter()
-            .enumerate()
-            .map(|(index, record)| {
-                let members = self
+            .map(|record| {
+                let members: Vec<Status> = self
                     .profiles
                     .iter()
                     .map(|profile| {
@@ -183,170 +174,100 @@ impl TypeLedger {
                             .ok_or_else(|| missing("TYPE_MEMBER_COUNT"))
                     })
                     .collect::<Result<_, _>>()?;
-                Ok(StoredRecord {
-                    index,
-                    id: record.id.clone(),
-                    position: record.source_range.start,
-                    members,
-                })
+                json(&members)
             })
             .collect::<Result<_, AnalyzeError>>()?;
-        self.stored.push(Stored {
-            ordinal,
-            path: snapshot.path.clone(),
-            file,
-            counted,
-            records,
-        });
+        let records: Vec<TypeStored<'_>> = snapshot
+            .records
+            .iter()
+            .zip(&members)
+            .map(|(record, members)| TypeStored {
+                id: &record.id,
+                position: record.source_range.start,
+                members,
+            })
+            .collect();
+        scratch.type_store(file, &json(&counted)?, &records)?;
         Ok(())
     }
 
     /// Hand the values of every stored file and its records to `emit`, file by
     /// file, each as it is built: what the graphs of all the files decide is
-    /// kept as readings, and a value record is made only when its file is
+    /// kept as integers, and a value record is made only when its file is
     /// handed over (the values of all the files are never held at once).
     /// `emit` gives `false` to stop; this gives whether every file was handed
     /// over.
     pub(crate) fn into_values(
         self,
+        scratch: &Scratch,
         emit: &mut dyn FnMut(FileTypeValues) -> bool,
     ) -> Result<bool, AnalyzeError> {
         // The record entities, numbered in storing order.
-        let nodes: Vec<(usize, &StoredRecord)> = self
-            .stored
-            .iter()
-            .enumerate()
-            .flat_map(|(file, stored)| stored.records.iter().map(move |record| (file, record)))
-            .collect();
-        let node_of: HashMap<Place, usize> = nodes
-            .iter()
-            .enumerate()
-            .map(|(node, (file, record))| ((self.stored[*file].file, record.position), node))
-            .collect();
-        // By profile number, in the order of `nodes` and of the stored files:
-        // `TYPE_FAN_OUT` and `TYPE_FAN_IN` of each record, `TYPE_CYCLE_COUNT`
-        // of each file.
-        let mut record_readings: Vec<std::vec::IntoIter<[Reading; 2]>> = Vec::new();
-        let mut file_readings: Vec<std::vec::IntoIter<Reading>> = Vec::new();
-        // The number of each stored file's first record node.
-        let mut starts = Vec::with_capacity(self.stored.len());
-        let mut start = 0;
-        for stored in &self.stored {
-            starts.push(start);
-            start += stored.records.len();
-        }
+        let node_of = scratch.type_node_index()?;
+        let files = scratch.type_files()?;
+        let node_count: usize = files.iter().map(|(_, records)| *records as usize).sum();
+        let mut graphs = Vec::with_capacity(self.profiles.len());
         for number in 0..self.profiles.len() {
-            let fan_out = nodes
-                .iter()
-                .map(|(file, record)| {
-                    fan_out(
-                        &self.stored[*file],
-                        record,
-                        number,
-                        self.files[number].get(&self.stored[*file].file),
-                        &node_of,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            // ADR-062: an edge may be missing where a record's targets are not
-            // known for a reason other than the profile not building it.
-            let incomplete = fan_out.iter().any(|edges| {
-                matches!(
-                    edges,
-                    FanOut::Unavailable(Availability::NotAvailable | Availability::Unknown, reason)
-                        if *reason != UnavailableReason::MissingBuildProfile
-                )
-            });
-            let targets: Vec<Vec<u32>> = fan_out
-                .iter()
-                .map(|edges| match edges {
-                    FanOut::Targets(targets) => {
-                        targets.iter().map(|&target| target as u32).collect()
-                    }
-                    FanOut::Unavailable(..) => Vec::new(),
-                })
-                .collect();
-            let mut fan_in = vec![0i64; nodes.len()];
-            for (node, targets) in targets.iter().enumerate() {
-                for &target in targets {
-                    if target as usize != node {
-                        fan_in[target as usize] += 1;
-                    }
-                }
-            }
-            let component = components(&targets);
-            let mut sizes = vec![0usize; nodes.len()];
-            for &number in &component {
-                sizes[number as usize] += 1;
-            }
-            let graph_unknown = || Reading::unknown(UnavailableReason::IncompleteDependencyGraph);
-            let mut records = Vec::with_capacity(nodes.len());
-            for (node, (_, record)) in nodes.iter().enumerate() {
-                let out_reading = match &fan_out[node] {
-                    FanOut::Targets(targets) => Reading::available((targets.len() as i64).into()),
-                    FanOut::Unavailable(availability, reason) => {
-                        Reading::unavailable(*availability, *reason)
-                    }
-                };
-                let in_reading = if incomplete {
-                    graph_unknown()
-                } else {
-                    match record.members[number] {
-                        (Availability::Available, _) => Reading::available(fan_in[node].into()),
-                        status => reading_of(status, &record.id)?,
-                    }
-                };
-                records.push([out_reading, in_reading]);
-            }
-            record_readings.push(records.into_iter());
-            let mut files = Vec::with_capacity(self.stored.len());
-            for (at, stored) in self.stored.iter().enumerate() {
-                let cycles = if incomplete {
-                    graph_unknown()
-                } else {
-                    match stored.counted[number] {
-                        (Availability::Available, _) => {
-                            let mut cyclic = BTreeSet::new();
-                            let mut self_edges = 0i64;
-                            for node in starts[at]..starts[at] + stored.records.len() {
-                                let part = component[node];
-                                if sizes[part as usize] >= 2 {
-                                    cyclic.insert(part);
-                                } else if targets[node].contains(&(node as u32)) {
-                                    self_edges += 1;
-                                }
-                            }
-                            Reading::available((cyclic.len() as i64 + self_edges).into())
-                        }
-                        status => reading_of(status, &stored.path)?,
-                    }
-                };
-                files.push(cycles);
-            }
-            file_readings.push(files.into_iter());
+            graphs.push(graph(scratch, number, &files, node_count, &node_of)?);
         }
-        for stored in &self.stored {
-            let mut file = Vec::with_capacity(self.profiles.len());
-            let mut records: Vec<(usize, Vec<MetricValue>)> = stored
-                .records
+        let mut node = 0;
+        for (at, (file, records)) in files.iter().enumerate() {
+            let (ordinal, path) = scratch.stored_file(*file)?;
+            let counted: Vec<Status> = unjson(&scratch.type_counted(at)?)?;
+            let nodes = (node..node + *records as usize)
+                .map(|node| scratch.type_node(node))
+                .collect::<Result<Vec<_>, _>>()?;
+            let members: Vec<Vec<Status>> = nodes
                 .iter()
-                .map(|record| (record.index, Vec::new()))
+                .map(|record| unjson(&record.members))
+                .collect::<Result<_, _>>()?;
+            let graph_unknown = || Reading::unknown(UnavailableReason::IncompleteDependencyGraph);
+            let mut file_values = Vec::with_capacity(self.profiles.len());
+            let mut record_values: Vec<(usize, Vec<MetricValue>)> = nodes
+                .iter()
+                .map(|record| (record.index as usize, Vec::new()))
                 .collect();
             for (number, profile) in self.profiles.iter().enumerate() {
-                file.push(build_metric(
+                let graph = &graphs[number];
+                let cycles = if graph.incomplete {
+                    graph_unknown()
+                } else {
+                    match counted[number] {
+                        (Availability::Available, _) => {
+                            Reading::available(i64::from(graph.cycles[at]).into())
+                        }
+                        status => reading_of(status, &path)?,
+                    }
+                };
+                file_values.push(build_metric(
                     "TYPE_CYCLE_COUNT",
                     Scope::I,
                     EntityKind::File,
-                    &stored.path,
+                    &path,
                     Some(profile),
-                    file_readings[number].next().expect("a reading per file"),
+                    cycles,
                 )?);
-                for (record, (_, values)) in stored.records.iter().zip(&mut records) {
-                    let readings = record_readings[number]
-                        .next()
-                        .expect("a reading pair per record");
-                    for (metric, reading) in
-                        ["TYPE_FAN_OUT", "TYPE_FAN_IN"].into_iter().zip(readings)
+                for (k, (record, (_, values))) in nodes.iter().zip(&mut record_values).enumerate() {
+                    let at_node = node + k;
+                    let out_reading = match &graph.out[at_node] {
+                        Out::Count(count) => Reading::available(i64::from(*count).into()),
+                        Out::Unavailable(availability, reason) => {
+                            Reading::unavailable(*availability, *reason)
+                        }
+                    };
+                    let in_reading = if graph.incomplete {
+                        graph_unknown()
+                    } else {
+                        match members[k][number] {
+                            (Availability::Available, _) => {
+                                Reading::available(i64::from(graph.fan_in[at_node]).into())
+                            }
+                            status => reading_of(status, &record.id)?,
+                        }
+                    };
+                    for (metric, reading) in ["TYPE_FAN_OUT", "TYPE_FAN_IN"]
+                        .into_iter()
+                        .zip([out_reading, in_reading])
                     {
                         values.push(build_metric(
                             metric,
@@ -359,17 +280,92 @@ impl TypeLedger {
                     }
                 }
             }
+            node += *records as usize;
             if !emit(FileTypeValues {
-                ordinal: stored.ordinal,
-                path: stored.path.clone(),
-                file,
-                records,
+                ordinal,
+                path,
+                file: file_values,
+                records: record_values,
             }) {
                 return Ok(false);
             }
         }
         Ok(true)
     }
+}
+
+/// The graph of profile number `profile` over the `node_count` stored records
+/// of `files` (each with its number of records).
+fn graph(
+    scratch: &Scratch,
+    profile: usize,
+    files: &[(u32, u32)],
+    node_count: usize,
+    node_of: &HashMap<Place, u32>,
+) -> Result<Graph, AnalyzeError> {
+    let number = u32::try_from(profile).expect("fewer than 2^32 profiles");
+    let mut out = Vec::with_capacity(node_count);
+    let mut targets: Vec<Vec<u32>> = Vec::with_capacity(node_count);
+    for node in 0..node_count {
+        let record = scratch.type_node(node)?;
+        let members: Vec<Status> = unjson(&record.members)?;
+        match fan_out(scratch, number, &record, members[profile], node_of)? {
+            FanOut::Targets(set) => {
+                out.push(Out::Count(
+                    u32::try_from(set.len()).expect("fewer than 2^32 targets"),
+                ));
+                targets.push(set.into_iter().collect());
+            }
+            FanOut::Unavailable(availability, reason) => {
+                out.push(Out::Unavailable(availability, reason));
+                targets.push(Vec::new());
+            }
+        }
+    }
+    // ADR-062: an edge may be missing where a record's targets are not known
+    // for a reason other than the profile not building it.
+    let incomplete = out.iter().any(|edges| {
+        matches!(
+            edges,
+            Out::Unavailable(Availability::NotAvailable | Availability::Unknown, reason)
+                if *reason != UnavailableReason::MissingBuildProfile
+        )
+    });
+    let mut fan_in = vec![0u32; node_count];
+    for (node, edges) in targets.iter().enumerate() {
+        for &target in edges {
+            if target as usize != node {
+                fan_in[target as usize] += 1;
+            }
+        }
+    }
+    let component = components(&targets);
+    let mut sizes = vec![0usize; node_count];
+    for &part in &component {
+        sizes[part as usize] += 1;
+    }
+    let mut cycles = Vec::with_capacity(files.len());
+    let mut start = 0;
+    for (_, records) in files {
+        let mut cyclic = BTreeSet::new();
+        let mut self_edges = 0u32;
+        for node in start..start + *records as usize {
+            let part = component[node];
+            if sizes[part as usize] >= 2 {
+                cyclic.insert(part);
+            } else if targets[node].contains(&(node as u32)) {
+                self_edges += 1;
+            }
+        }
+        cycles.push(u32::try_from(cyclic.len()).expect("fewer than 2^32 cycles") + self_edges);
+        start += *records as usize;
+    }
+    Ok(Graph {
+        incomplete,
+        out,
+        fan_in,
+        cycles,
+    })
 }
 
 /// The members of `record` with their targets as ledger places.
@@ -393,19 +389,19 @@ fn places(
     Ok(placed)
 }
 
-/// ADR-062 `TYPE_FAN_OUT` of `record` (of the file `stored`) in profile number
-/// `profile`: available as its `TYPE_MEMBER_COUNT` in E, decided by the
-/// file's own unit or by every unit that read it; the union of its members'
-/// targets that are record entities (`node_of`), unknown where units resolve
-/// one member to different record entities.
+/// ADR-062 `TYPE_FAN_OUT` of `record` in profile number `profile`: available
+/// as its `TYPE_MEMBER_COUNT` in E (`status`), decided by the file's own unit
+/// or by every unit that read it; the union of its members' targets that are
+/// record entities (`node_of`), unknown where units resolve one member to
+/// different record entities.
 fn fan_out(
-    stored: &Stored,
-    record: &StoredRecord,
-    profile: usize,
-    seen: Option<&FileTargets>,
-    node_of: &HashMap<Place, usize>,
+    scratch: &Scratch,
+    profile: u32,
+    record: &TypeNode,
+    status: Status,
+    node_of: &HashMap<Place, u32>,
 ) -> Result<FanOut, AnalyzeError> {
-    let (availability, reason) = record.members[profile];
+    let (availability, reason) = status;
     if availability != Availability::Available {
         let reason = reason.ok_or_else(|| {
             AnalyzeError::Analysis(format!(
@@ -415,23 +411,18 @@ fn fan_out(
         })?;
         return Ok(FanOut::Unavailable(availability, reason));
     }
-    let unseen = || {
-        AnalyzeError::Analysis(format!(
+    let Some(members) = scratch.type_targets(profile, record.file, record.position)? else {
+        return Err(AnalyzeError::Analysis(format!(
             "{}: {} has E without a unit that read it",
-            stored.path, record.id
-        ))
+            scratch.path(record.file)?,
+            record.id
+        )));
     };
-    let seen = seen.ok_or_else(unseen)?;
-    let members = match &seen.own {
-        Some(own) => own.get(&record.position),
-        None => seen.read.get(&record.position),
-    }
-    .ok_or_else(unseen)?;
     let mut union = BTreeSet::new();
-    for seen in members.values() {
+    for seen in members {
         // What each unit resolved the member to; a unit that sees a
         // definition that is no record entity resolves it to none.
-        let resolved: Vec<BTreeSet<usize>> = seen
+        let resolved: Vec<BTreeSet<u32>> = seen
             .iter()
             .map(|targets| {
                 targets
@@ -439,7 +430,7 @@ fn fan_out(
                     .filter_map(|place| node_of.get(place).copied())
                     .collect()
             })
-            .filter(|resolved: &BTreeSet<usize>| !resolved.is_empty())
+            .filter(|resolved: &BTreeSet<u32>| !resolved.is_empty())
             .collect();
         let differ = resolved.iter().any(|one| {
             resolved

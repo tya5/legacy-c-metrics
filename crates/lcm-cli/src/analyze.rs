@@ -1135,7 +1135,7 @@ impl<'a> Analyzer<'a> {
         self.findings
             .observe_unit(&self.scratch, profile, &files, result)?;
         self.type_graph
-            .observe_unit(profile, &files, &nodes, result)
+            .observe_unit(&self.scratch, profile, &files, &nodes, result)
     }
 
     /// ADR-026: the points of the file's functions, from the units that
@@ -1231,9 +1231,8 @@ impl<'a> Analyzer<'a> {
         )?;
         let number = self.scratch.file(&file.path)?;
         self.scratch.store_file(number, ordinal)?;
-        self.symbol_deps
-            .stored(&self.scratch, number, &file.values)?;
-        self.type_graph.stored(ordinal, number, &file)?;
+        store_function_counts(&self.scratch, number, &file.values, &profiles)?;
+        self.type_graph.stored(&self.scratch, number, &file)?;
         // ADR-076: the findings of the external tools' results in this file.
         let imported = self.sarif.findings_of(
             &self.scratch,
@@ -1242,13 +1241,8 @@ impl<'a> Analyzer<'a> {
             &file.path,
             &file.functions,
         )?;
-        self.findings.stored(
-            &self.scratch,
-            number,
-            &file.values,
-            &clang_version,
-            &imported,
-        )?;
+        self.findings
+            .stored(&self.scratch, number, &clang_version, &imported)?;
         self.call_graph
             .stored(&self.scratch, number, &file.functions, &keys)?;
         let ids: Vec<String> = file
@@ -1470,7 +1464,7 @@ impl<'a> Analyzer<'a> {
         }
         if !self
             .type_graph
-            .into_values(&mut |values| store(Arrived::Types(values)))?
+            .into_values(&self.scratch, &mut |values| store(Arrived::Types(values)))?
         {
             return Ok(added_excluded);
         }
@@ -3421,6 +3415,41 @@ pub(crate) fn function_count_e(
                 && value.build_profile_id.as_deref() == Some(profile)
         })
         .map(|value| (value.availability, value.unavailable_reason))
+}
+
+/// What a file's `FUNCTION_COUNT` in E is in each profile, by profile number
+/// (`None`: the profile has no value).
+pub(crate) type FunctionCounts = Vec<Option<(Availability, Option<UnavailableReason>)>>;
+
+/// The file numbered `file` is stored with `values`: its `FUNCTION_COUNT` in E
+/// of each profile of `profiles` goes to the work tables, where the symbol and
+/// finding ledgers read it (ADR-072).
+fn store_function_counts(
+    scratch: &Scratch,
+    file: u32,
+    values: &[MetricValue],
+    profiles: &[String],
+) -> Result<(), AnalyzeError> {
+    if profiles.is_empty() {
+        return Ok(());
+    }
+    let counted: FunctionCounts = profiles
+        .iter()
+        .map(|profile| function_count_e(values, profile))
+        .collect();
+    let counted =
+        serde_json::to_vec(&counted).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+    scratch.store_function_count(file, &counted)?;
+    Ok(())
+}
+
+/// What `store_function_counts` kept for the file numbered `file`.
+pub(crate) fn function_counts(
+    scratch: &Scratch,
+    file: u32,
+) -> Result<FunctionCounts, AnalyzeError> {
+    serde_json::from_slice(&scratch.function_count(file)?)
+        .map_err(|err| AnalyzeError::Analysis(err.to_string()))
 }
 
 /// Why the profile has no E of the file's functions: `missing_build_profile`

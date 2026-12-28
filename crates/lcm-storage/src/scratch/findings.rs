@@ -106,41 +106,20 @@ impl Scratch {
         Ok(())
     }
 
-    /// The file `file` is stored (in the order the files are stored) with
-    /// `counted` (what the ledger keeps of its `FUNCTION_COUNT` values) and
-    /// `imported` (the findings of the external tools' results in it, ADR-076);
-    /// both are opaque here.
-    pub fn finding_store(&self, file: u32, counted: &[u8], imported: &[u8]) -> Result<(), Error> {
+    /// The file `file` is stored with `imported` (the findings of the external
+    /// tools' results in it, ADR-076; opaque here).
+    pub fn finding_store(&self, file: u32, imported: &[u8]) -> Result<(), Error> {
         self.connection
-            .prepare_cached("INSERT INTO f_stored (file, counted, imported) VALUES (?1, ?2, ?3)")?
-            .execute(params![file, counted, imported])?;
+            .prepare_cached("INSERT INTO f_imported (file, imported) VALUES (?1, ?2)")?
+            .execute(params![file, imported])?;
         Ok(())
-    }
-
-    /// The stored files, in the order they were stored.
-    pub fn finding_stored(&self) -> Result<Vec<u32>, Error> {
-        let mut statement = self
-            .connection
-            .prepare_cached("SELECT file FROM f_stored ORDER BY seq")?;
-        let files = statement
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        Ok(files)
-    }
-
-    /// What `finding_store` kept for the file `file`.
-    pub fn finding_counted(&self, file: u32) -> Result<Vec<u8>, Error> {
-        Ok(self
-            .connection
-            .prepare_cached("SELECT counted FROM f_stored WHERE file = ?1")?
-            .query_row([file], |row| row.get(0))?)
     }
 
     /// What `finding_store` kept as the imported findings of the file `file`.
     pub fn finding_imported(&self, file: u32) -> Result<Vec<u8>, Error> {
         Ok(self
             .connection
-            .prepare_cached("SELECT imported FROM f_stored WHERE file = ?1")?
+            .prepare_cached("SELECT imported FROM f_imported WHERE file = ?1")?
             .query_row([file], |row| row.get(0))?)
     }
 

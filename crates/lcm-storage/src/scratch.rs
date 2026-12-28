@@ -18,6 +18,7 @@ mod macros;
 mod sarif;
 mod stack;
 mod symbols;
+mod types;
 
 pub use calls::{
     CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, StoredFunction, StoredRow,
@@ -30,6 +31,7 @@ pub use macros::{
     MacroView,
 };
 pub use symbols::{SymbolFound, SymbolRef, SymbolView};
+pub use types::{TypeNode, TypePlace, TypeRecord, TypeStored};
 
 pub use sarif::{SarifInput, SarifResult};
 pub use stack::{StackInput, StackLine};
@@ -52,6 +54,11 @@ const SCHEMA: &str = "
         id INTEGER PRIMARY KEY,
         path TEXT NOT NULL UNIQUE,
         ordinal INTEGER
+    );
+    CREATE TABLE fn_count (
+        file INTEGER PRIMARY KEY,
+        seq INTEGER NOT NULL,
+        counted BLOB NOT NULL
     );
     CREATE TABLE fn_stored (
         file INTEGER NOT NULL,
@@ -368,11 +375,6 @@ const SCHEMA: &str = "
         view INTEGER NOT NULL,
         PRIMARY KEY (profile, file, view)
     ) WITHOUT ROWID;
-    CREATE TABLE s_stored (
-        seq INTEGER PRIMARY KEY,
-        file INTEGER NOT NULL,
-        counted BLOB NOT NULL
-    );
     CREATE TABLE s_defn (
         profile INTEGER NOT NULL,
         symbol INTEGER NOT NULL,
@@ -403,11 +405,50 @@ const SCHEMA: &str = "
         count INTEGER NOT NULL,
         PRIMARY KEY (profile, file, bucket, standard, rule_id, line, col, macro_name, fn_key, message)
     ) WITHOUT ROWID;
-    CREATE TABLE f_stored (
+
+    CREATE TABLE f_imported (
+        file INTEGER PRIMARY KEY,
+        imported BLOB NOT NULL
+    );
+    CREATE TABLE t_own (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        PRIMARY KEY (profile, file)
+    ) WITHOUT ROWID;
+    CREATE TABLE t_rec (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        bucket INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        col INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, bucket, line, col)
+    ) WITHOUT ROWID;
+    CREATE TABLE t_member (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        bucket INTEGER NOT NULL,
+        rec_line INTEGER NOT NULL,
+        rec_col INTEGER NOT NULL,
+        mem_file INTEGER NOT NULL,
+        mem_line INTEGER NOT NULL,
+        mem_col INTEGER NOT NULL,
+        targets BLOB NOT NULL,
+        PRIMARY KEY (profile, file, bucket, rec_line, rec_col, mem_file, mem_line, mem_col, targets)
+    ) WITHOUT ROWID;
+    CREATE TABLE t_file (
         seq INTEGER PRIMARY KEY,
         file INTEGER NOT NULL,
-        counted BLOB NOT NULL,
-        imported BLOB NOT NULL
+        records INTEGER NOT NULL,
+        counted BLOB NOT NULL
+    );
+    CREATE TABLE t_node (
+        seq INTEGER PRIMARY KEY,
+        file INTEGER NOT NULL,
+        idx INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        line INTEGER NOT NULL,
+        col INTEGER NOT NULL,
+        members BLOB NOT NULL
     );
 
     CREATE TABLE w_seen (
@@ -427,6 +468,8 @@ pub struct Scratch {
     /// The number the next header reading gets: readings are replayed in
     /// this order.
     header_seq: Cell<i64>,
+    /// The number the next stored `FUNCTION_COUNT` entry gets.
+    count_seq: Cell<i64>,
 }
 
 impl Scratch {
@@ -443,6 +486,7 @@ impl Scratch {
         Ok(Self {
             connection,
             header_seq: Cell::new(0),
+            count_seq: Cell::new(0),
         })
     }
 
@@ -520,6 +564,36 @@ impl Scratch {
             .prepare_cached("UPDATE file SET ordinal = ?2 WHERE id = ?1")?
             .execute(rusqlite::params![i64::from(file) + 1, int(ordinal)?])?;
         Ok(())
+    }
+
+    /// 保存したファイル`file`の`FUNCTION_COUNT`のE（構成ごとの値。中身は呼び出し側が決める）。
+    /// シンボルとfindingの台帳が同じ値を読む（保存した順に並ぶ）。
+    pub fn store_function_count(&self, file: u32, counted: &[u8]) -> Result<(), Error> {
+        let seq = self.count_seq.get();
+        self.count_seq.set(seq + 1);
+        self.connection
+            .prepare_cached("INSERT INTO fn_count (file, seq, counted) VALUES (?1, ?2, ?3)")?
+            .execute(rusqlite::params![file, seq, counted])?;
+        Ok(())
+    }
+
+    /// `store_function_count`で保存したファイルを、保存した順に。
+    pub fn function_count_files(&self) -> Result<Vec<u32>, Error> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT file FROM fn_count ORDER BY seq")?;
+        let files = statement
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(files)
+    }
+
+    /// ファイル`file`について`store_function_count`が保存した値。
+    pub fn function_count(&self, file: u32) -> Result<Vec<u8>, Error> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT counted FROM fn_count WHERE file = ?1")?
+            .query_row([file], |row| row.get(0))?)
     }
 
     /// 保存されたファイル`file`の（入力順の番号、パス）。

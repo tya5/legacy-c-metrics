@@ -18,7 +18,7 @@ use lcm_cpp_bridge::{
 use lcm_storage::{Scratch, SymbolFound, SymbolRef, SymbolView};
 use sha2::{Digest, Sha256};
 
-use crate::analyze::{AnalyzeError, build_metric, function_count_e};
+use crate::analyze::{AnalyzeError, build_metric, function_counts};
 use crate::source_metrics::Reading;
 
 /// Where a unit says a reference's definition is.
@@ -171,28 +171,6 @@ impl SymbolLedger {
         Ok(())
     }
 
-    /// The file numbered `file` is stored with `values`.
-    pub(crate) fn stored(
-        &mut self,
-        scratch: &Scratch,
-        file: u32,
-        values: &[MetricValue],
-    ) -> Result<(), AnalyzeError> {
-        if self.profiles.is_empty() {
-            return Ok(());
-        }
-        // `FUNCTION_COUNT` in E by profile number.
-        let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> = self
-            .profiles
-            .iter()
-            .map(|profile| function_count_e(values, profile))
-            .collect();
-        let counted =
-            serde_json::to_vec(&counted).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-        scratch.symbol_store(file, &counted)?;
-        Ok(())
-    }
-
     /// Hand the values and references of every stored file to `emit`, file by
     /// file, each as it is built (the values of all the files are never held
     /// at once). `emit` gives `false` to stop; this gives whether every file
@@ -204,11 +182,9 @@ impl SymbolLedger {
     ) -> Result<bool, AnalyzeError> {
         scratch.symbol_define()?;
         let path_of = |file: u32| Ok::<_, AnalyzeError>(scratch.path(file)?);
-        for file in scratch.symbol_stored()? {
+        for file in scratch.function_count_files()? {
             let (ordinal, path) = scratch.stored_file(file)?;
-            let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> =
-                serde_json::from_slice(&scratch.symbol_counted(file)?)
-                    .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            let counted = function_counts(scratch, file)?;
             let mut values = Vec::new();
             let mut references = Vec::new();
             for (number, profile) in self.profiles.iter().enumerate() {

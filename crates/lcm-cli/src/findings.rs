@@ -10,13 +10,13 @@
 use std::collections::BTreeMap;
 
 use lcm_core::{
-    Availability, FindingRecord, FindingSeverity, FindingsAvailability, MetricValue, RuleRef,
-    RuleStandard, Suppression, UnavailableReason,
+    Availability, FindingRecord, FindingSeverity, FindingsAvailability, RuleRef, RuleStandard,
+    Suppression,
 };
 use lcm_cpp_bridge::ProfileResult;
 use lcm_storage::{FindingRow, Scratch};
 
-use crate::analyze::{AnalyzeError, function_count_e};
+use crate::analyze::{AnalyzeError, function_counts};
 use crate::call_graph::{FunctionKey, only_key, unit_functions};
 use crate::config::Rules;
 
@@ -252,14 +252,14 @@ impl FindingLedger {
         Ok(())
     }
 
-    /// The file numbered `number` is stored with `values` and the findings of the external
-    /// tools' results in it, `imported` (ADR-076): what the tools found is not what `lcm`
-    /// examined, so they are kept whether or not the units checked the file.
+    /// The file numbered `number` is stored with the findings of the external tools'
+    /// results in it, `imported` (ADR-076): what the tools found is not what `lcm`
+    /// examined, so they are kept whether or not the units checked the file. Its Clang
+    /// version is the one the findings of the `clang` rules come from.
     pub(crate) fn stored(
         &mut self,
         scratch: &Scratch,
         number: u32,
-        values: &[MetricValue],
         clang_version: &str,
         imported: &[FindingRecord],
     ) -> Result<(), AnalyzeError> {
@@ -269,17 +269,9 @@ impl FindingLedger {
         if self.clang_version.is_empty() {
             clang_version.clone_into(&mut self.clang_version);
         }
-        // `FUNCTION_COUNT` in E by profile number.
-        let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> = self
-            .profiles
-            .iter()
-            .map(|profile| function_count_e(values, profile))
-            .collect();
-        let counted =
-            serde_json::to_vec(&counted).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
         let imported =
             serde_json::to_vec(imported).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-        scratch.finding_store(number, &counted, &imported)?;
+        scratch.finding_store(number, &imported)?;
         Ok(())
     }
 
@@ -291,11 +283,9 @@ impl FindingLedger {
         scratch: &Scratch,
         emit: &mut dyn FnMut(FileFindings) -> bool,
     ) -> Result<bool, AnalyzeError> {
-        for file in scratch.finding_stored()? {
+        for file in scratch.function_count_files()? {
             let (ordinal, path) = scratch.stored_file(file)?;
-            let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> =
-                serde_json::from_slice(&scratch.finding_counted(file)?)
-                    .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            let counted = function_counts(scratch, file)?;
             let mut findings = Vec::new();
             let mut availability = Vec::new();
             for (number, profile) in self.profiles.iter().enumerate() {

@@ -13,7 +13,8 @@ pub use scratch::{
     CallContent, CallTarget, Callee, FindingFound, FindingRow, FunctionAt, HeaderRow, HeaderUnit,
     IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
     MacroView, ObservedFunction, SarifInput, SarifResult, Scratch, StackInput, StackLine,
-    StoredFunction, StoredRow, SymbolFound, SymbolRef, SymbolView, TargetKind,
+    StoredFunction, StoredRow, SymbolFound, SymbolRef, SymbolView, TargetKind, TypeNode, TypePlace,
+    TypeRecord, TypeStored,
 };
 
 use lcm_core::{

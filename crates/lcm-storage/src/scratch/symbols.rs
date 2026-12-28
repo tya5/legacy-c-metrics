@@ -111,35 +111,6 @@ impl Scratch {
         Ok(id)
     }
 
-    /// The file `file` is stored (in the order the files are stored) with
-    /// `counted` (what the ledger keeps of its `FUNCTION_COUNT` values,
-    /// opaque here).
-    pub fn symbol_store(&self, file: u32, counted: &[u8]) -> Result<(), Error> {
-        self.connection
-            .prepare_cached("INSERT INTO s_stored (file, counted) VALUES (?1, ?2)")?
-            .execute(params![file, counted])?;
-        Ok(())
-    }
-
-    /// The stored files, in the order they were stored.
-    pub fn symbol_stored(&self) -> Result<Vec<u32>, Error> {
-        let mut statement = self
-            .connection
-            .prepare_cached("SELECT file FROM s_stored ORDER BY seq")?;
-        let files = statement
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        Ok(files)
-    }
-
-    /// What `symbol_store` kept for the file `file`.
-    pub fn symbol_counted(&self, file: u32) -> Result<Vec<u8>, Error> {
-        Ok(self
-            .connection
-            .prepare_cached("SELECT counted FROM s_stored WHERE file = ?1")?
-            .query_row([file], |row| row.get(0))?)
-    }
-
     /// After the last unit: the definitions of each profile. A name's
     /// definitions are those of the deciding views of every file: the file's
     /// own view, else the views of the units that read it (ADR-055, ADR-046
