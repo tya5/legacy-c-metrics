@@ -1628,4 +1628,9 @@ int f(int a, int b) {
   - 集計の分類はカタログの`artifact size`から`extrema`（max・min）に移す（関数ごとのフレームの和には意味がない）。カタログを`implemented`、scope `EXT`、entity `function`、構成必須trueにする。
 - Evidence Ledger（完了条件）: スナップショットに、取り込んだ証跡の入力の一覧`evidence_inputs`（ID、種類`stack_usage`、構成ID、パス（`--root`の中ならroot相対、外なら書かれたまま）、内容のSHA-256、`tool`、`tool_version`）を記録する。`.su`はツールと版を書かないので、`tool`・`tool_version`はnull（推定しない）。証跡から作った値は`estimated: true`（推定）または`measured: true`（測定）と、その値の元になった入力のIDの配列`evidence_inputs`を持つ。SQLiteには新しい表を作り、同じ形で保存して読み戻せるようにする（ADR-017）。
 - 版: スナップショットのスキーマ、SQLiteのスキーマを上げる。エンジンの結果は変えない（取り込みはRust側で、エンジンの結果の後に行う）。キャッシュ（ADR-056）のキーも変えない。
+- 補足（2026-12-28、S31の実装から）:
+  - 可用性の順: E_COMPLEXITYが利用できなければその可用性と理由、構成に`stack_usage`がなければ`missing_evidence`、対応する行がなければ`missing_evidence`、`dynamic`なら`unbounded_dynamic_stack`、それ以外は値。
+  - `missing_evidence`はADR-006の必須範囲の外とする（`missing_build_profile`・`missing_api_list`と同じ。`stack_usage`を使わない解析の`--require-complete`を落とさない）。指定したのに行がない場合も同じ。`unbounded_dynamic_stack`（unknown）は範囲に入る。
+  - どの構成にも`stack_usage`がなくても、構成のある解析ではすべての関数・構成に値を作る（ほかのEの指標と同じく、構成ごとの可用性を常に出す）。
+  - `evidence_inputs`のIDは0から、構成ID・パスの順に振る。`estimated: true`と`evidence_inputs`は、行から作った値（値、`unbounded_dynamic_stack`、`translation_unit_dependent`）にだけ付ける。`measured`は、測定の証跡を取り込むまで作らない。
 - この決定に含めないもの: 呼び出しの経路での最悪のスタック量、`-fcallgraph-info`、リンカマップ・カバレッジ・実行時測定・SARIFの取り込み（それぞれ別に決める）、`.su`のファイルの中の関数の重複の扱い以外の推測（名前からの推定など）。
