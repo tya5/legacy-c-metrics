@@ -1633,4 +1633,5 @@ int f(int a, int b) {
   - `missing_evidence`はADR-006の必須範囲の外とする（`missing_build_profile`・`missing_api_list`と同じ。`stack_usage`を使わない解析の`--require-complete`を落とさない）。指定したのに行がない場合も同じ。`unbounded_dynamic_stack`（unknown）は範囲に入る。
   - どの構成にも`stack_usage`がなくても、構成のある解析ではすべての関数・構成に値を作る（ほかのEの指標と同じく、構成ごとの可用性を常に出す）。
   - `evidence_inputs`のIDは0から、構成ID・パスの順に振る。`estimated: true`と`evidence_inputs`は、行から作った値（値、`unbounded_dynamic_stack`、`translation_unit_dependent`）にだけ付ける。`measured`は、測定の証跡を取り込むまで作らない。
+  - 対応しなかった行の数は、警告`evidence_unmatched`ではなく、その行のあった入力の`evidence_inputs`の`unmatched_lines`（関数に対応しなかった行の数。すべて対応すれば0）として記録する（件数はどのファイルの診断でもなく、その入力の性質であるため）。上の「警告`evidence_unmatched`」はこれで置き換える。
 - この決定に含めないもの: 呼び出しの経路での最悪のスタック量、`-fcallgraph-info`、リンカマップ・カバレッジ・実行時測定・SARIFの取り込み（それぞれ別に決める）、`.su`のファイルの中の関数の重複の扱い以外の推測（名前からの推定など）。
