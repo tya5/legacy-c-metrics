@@ -90,7 +90,7 @@
 
 - コンパイラスタック情報
 - コールグラフ・コールチェーン
-- リンカマップ
+- リンク後のELFのセクション（ADR-079。リンカマップは読まない）
 - text、BSS、data領域
 - gcov等のカバレッジ
 - 実行時スタック・メモリ
@@ -99,7 +99,7 @@
 
 ```text
 compiler_stack_adapter
-linker_map_adapter
+linked_artifact_adapter
 callgraph_adapter
 coverage_adapter
 runtime_measurement_adapter
@@ -123,7 +123,7 @@ unavailable_reason
 - 推定値と測定値を区別できる
 - 証跡のツール・バージョン・入力ハッシュを保持できる
 - 証跡がない場合に未知として返せる
-- リンカマップのセクション名を正規化できる
+- リンク後のELFのセクションを、名前によらずtext・data・bssに分類できる（ADR-079）
 
 ## 6. 推奨する実装順序
 

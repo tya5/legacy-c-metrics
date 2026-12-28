@@ -1741,3 +1741,29 @@ int f(int a, int b) {
 - カタログ: `STACK_PATH_ESTIMATE`を足す（P4、`implemented`、scope `EXT`、entity `function`、構成必須true、単位bytes、集計は`extrema`）。
 - 版: スナップショットのスキーマを上げる（新しい理由と指標）。SQLite、エンジンの結果、キャッシュのキーは変えない。
 - この決定に含めないもの: 割り込みの入れ子によるスタックの重なり、ISRごとの合計、ライブラリ関数のフレームを設定で与えること（#82のC）、関数ポインタの行き先の推定、最悪の経路の一覧の出力。
+
+## ADR-079: リンク後のELFから読む領域サイズ（`TEXT_SIZE`、`DATA_SIZE`、`BSS_SIZE`、`BINARY_SIZE`、P4）
+
+### 決定（2026-12-29。ロードマップP4「リンカマップ」「text、BSS、data領域」、FR-017、ADR-074の外部証跡の土台）
+
+- 入力はリンカマップではなく、リンクした結果のELFファイルとする。
+  - リンカマップは形式がリンカごとに違い、公開された共通の形式がない。リンカごとのアダプターと、セクション名を種類に直す表が要り、表にない名前は間違うか分からないままになる。
+  - ELFは、組み込みで使うコンパイラの多くが出力し、セクションの種類が名前ではなくフラグで書かれている。一つの読み取りで済み、名前の表が要らない（ADR-076のSARIF、ADR-077のLCOVと同じ考え方）。
+  - マップにしかないもの（オブジェクトファイルごとの内訳）は、カタログの4指標には要らない。
+  - ロードマップP4とM5の「リンカマップのセクション名を正規化できる」は、「ELFのセクションを、名前によらずtext・data・bssに分類できる」に置き換える。
+- 指定: `[[profiles]]`の`artifacts`（ELFファイルの配列。設定ファイルからの相対パス）と`--artifact NAME=FILE`（繰り返し可。指定した構成の`artifacts`を置き換える。ADR-074の`--stack-usage`と同じ規則）。ファイルがない、または同じ構成に同じファイルが二度あれば`invalid_artifact`（終了10）。
+- 読み取りはRustの`lcm-evidence`に書き、依存を増やさない。32・64ビット、リトル・ビッグエンディアンのELFヘッダー、セクションヘッダー、セクション名の表だけを読む（セクション数・名前の表の番号が拡張形式のものも含む）。ファイル全体をメモリに置かず、ハッシュは流しながら求める。
+  - ELFでない（PE、Mach-O、HEX、アーカイブなど）、セクションヘッダーがない、ヘッダーの位置や大きさがファイルに収まらない場合は`invalid_evidence`（ファイルと理由を示す）。
+- 分類: `SHF_ALLOC`の付いたセクションだけを、この順で分ける。
+  1. 種類が`SHT_NOBITS`なら`bss`。
+  2. `SHF_EXECINSTR`が付くか、`SHF_WRITE`が付かなければ`text`（読み取り専用データを含む）。
+  3. それ以外は`data`。
+- 値（構成ごと、`scope`は`EXT`、単位bytes、entityは新しい種類`artifact`）: `TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`はその分類のセクションの大きさの和。`BINARY_SIZE`は`TEXT_SIZE + DATA_SIZE`（ファイルの中身から実機に置かれる量）。ELFファイル自体の大きさは、デバッグ情報の有無で変わるので使わない。セクションの間の詰め物は含めない。
+  - 値は`measured: true`と、そのファイルを指す`evidence_inputs`を持つ。該当するセクションがなければ0（セクションの一覧があるので、ないことが分かる）。
+  - `artifacts`の指定がない構成には`artifact`がなく、値も作らない（ほかのentityと同じ。`--require-complete`には影響しない）。
+- entity `artifact`: IDは`evidence_inputs`と同じ規則のパス、同一性は（パス、構成）。スナップショットの最上位に`artifacts`（構成ID・パスの順）を足し、それぞれが`evidence_input`のID、`sections`（`SHF_ALLOC`のもの。ファイルの順に名前・大きさ・分類）、`metrics`を持つ。`evidence_inputs`の種類は`artifact`（種類の順の最後）、`tool`・`tool_version`はnull（ELFはリンカの版を決まった形で書かない）、`unmatched`は0。
+- SQLite: `artifact`とそのセクションの表を足し、値は`metric_value`に、関数・マクロ・型と同じ形で置く（ソースファイルに属さない値になる）。
+- 使えるところ: `lcm compare`（パスと構成で対応させる）、`lcm gate`の規則のentity `artifact`（ROM・RAMの上限の検査。例外は`path`と`metric`で指定し、`symbol`は付けない）、それらのCSV・HTML・SARIF。
+- 集計: `lcm report`では集計しない（`no group aggregate`。要求されたら今の未対応の指標と同じエラー）。一つの構成の複数の成果物は、別々に書き込むものか、同じものの別の形か分からず、和に決まった意味がないため。カタログの`artifact size`の行から4指標を移す。
+- 版: スナップショットとSQLiteのスキーマを上げる。エンジンの結果とキャッシュのキーは変えない。カタログの4指標を`implemented`、entity `artifact`、構成必須trueにし、`lcm.toml.example`に`artifacts`を足す。
+- この決定に含めないもの: リンカマップ、オブジェクトファイル・関数ごとの内訳、メモリ領域（ROM・RAMの範囲）との対応、起動時にRAMへコピーされる`data`を二重に数えること、ELF以外の形式、ELFと解析したソースの版の一致の検査。
