@@ -269,3 +269,123 @@ fn call_graph_per_profile() {
         ]
     );
 }
+
+/// The `call_graph_units` fixture's project.
+fn units_project() -> PathBuf {
+    project().with_file_name("call_graph_units")
+}
+
+/// A compilation database of the units of `call_graph_units`, each with its
+/// extra compiler arguments.
+fn units_database(tree: &Fixture, name: &str, files: &[(&str, &[&str])]) -> String {
+    let entries: Vec<Value> = files
+        .iter()
+        .map(|(file, extra)| {
+            let mut arguments = vec!["clang", "-c"];
+            arguments.extend_from_slice(extra);
+            arguments.push(file);
+            json!({
+                "directory": units_project().to_str().unwrap(),
+                "file": file,
+                "arguments": arguments,
+            })
+        })
+        .collect();
+    tree.write(
+        &format!("{name}/compile_commands.json"),
+        serde_json::to_string(&entries).unwrap().as_bytes(),
+    )
+    .to_str()
+    .unwrap()
+    .to_owned()
+}
+
+fn units_run(tree: &Fixture, jobs: &str) -> Output {
+    let p = units_database(
+        tree,
+        "p",
+        &[
+            ("l.c", &[]),
+            ("u1.c", &["-DVARIANT_A"]),
+            ("u2.c", &[]),
+            ("u3.c", &[]),
+        ],
+    );
+    let q = units_database(tree, "q", &[("l.c", &[]), ("u2.c", &[]), ("u3.c", &[])]);
+    lcm(&[
+        "analyze",
+        "--no-cache",
+        "--jobs",
+        jobs,
+        "--root",
+        units_project().to_str().unwrap(),
+        "--compile-commands",
+        &format!("p={p}"),
+        "--compile-commands",
+        &format!("q={q}"),
+    ])
+}
+
+/// 契約: ヘッダーの関数への辺は、それを読む翻訳単位をまたいで和を取る（ADR-046）。
+/// 3つの単位が同じ内容を観測する関数（`viaheader`）も、単位ごとに違う内容を観測する
+/// 関数（`pick`）も、辺の数は単位ごとの数の和で、`FAN_IN`は呼び先の側の合計になる。
+#[test]
+fn header_function_edges_are_summed_over_the_units_that_read_it() {
+    let tree = Fixture::new();
+    let out = units_run(&tree, "4");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (values, edges) = tables(&json);
+    // The fixture's profiles are `p` and `q`: `u1.c` is not a unit of `q`, so
+    // `hdr.h` is read by two units there and `pick` selects the `other` arm
+    // in both.
+    let mut expected = Vec::new();
+    for edge in [
+        "viaheader p -> function leaf x6",
+        "pick p -> function leaf x1",
+        "pick p -> function other x2",
+        "u1 p -> function viaheader x1",
+        "u1 p -> function pick x1",
+        "u2 p -> function viaheader x1",
+        "u2 p -> function pick x1",
+        "u3 p -> function viaheader x1",
+        "u3 p -> function pick x1",
+        "viaheader q -> function leaf x4",
+        "pick q -> function other x2",
+        "u2 q -> function viaheader x1",
+        "u2 q -> function pick x1",
+        "u3 q -> function viaheader x1",
+        "u3 q -> function pick x1",
+    ] {
+        expected.push(edge.to_owned());
+    }
+    expected.sort();
+    assert_eq!(edges, expected);
+    let fan = |name: &str, profile: &str| {
+        let row = values
+            .iter()
+            .find(|row| row.contains(&format!(" {name} {profile} |")))
+            .unwrap_or_else(|| panic!("{name} {profile}: {values:?}"));
+        row.split(" | ").skip(1).collect::<Vec<_>>().join("/")
+    };
+    assert_eq!(fan("viaheader", "p"), "1/3");
+    assert_eq!(fan("pick", "p"), "2/3");
+    assert_eq!(fan("leaf", "p"), "0/7");
+    assert_eq!(fan("other", "p"), "0/2");
+    assert_eq!(fan("viaheader", "q"), "1/2");
+    assert_eq!(fan("pick", "q"), "1/2");
+    assert_eq!(fan("leaf", "q"), "0/4");
+    assert_eq!(fan("other", "q"), "0/2");
+}
+
+/// 契約: 単位の結果は入力順に合わせるので、台帳の値は`--jobs`にもジョブの完了順にも
+/// よらない（NFR-004）。
+#[test]
+fn call_values_do_not_depend_on_jobs() {
+    let tree = Fixture::new();
+    let one = units_run(&tree, "1");
+    let many = units_run(&tree, "6");
+    assert_eq!(one.status.code(), Some(0), "{one:?}");
+    assert_eq!(many.status.code(), Some(0), "{many:?}");
+    assert_eq!(one.stdout, many.stdout);
+}

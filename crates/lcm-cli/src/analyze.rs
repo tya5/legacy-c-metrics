@@ -20,7 +20,7 @@ use lcm_cpp_bridge::{
     ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
     Severity, SourceOnlyResult, VariableDefinition, WrittenBraces,
 };
-use lcm_storage::SnapshotWriter;
+use lcm_storage::{Scratch, SnapshotWriter};
 
 use crate::call_graph::{CallLedger, FunctionCallValues, FunctionKey};
 use crate::compile_commands::{Entry, Input, normalize};
@@ -55,6 +55,9 @@ pub enum AnalyzeError {
     /// 翻訳単位のキャッシュを読み書きできない（終了コード40）。
     #[error("{0}")]
     Cache(String),
+    /// 解析の作業用データベースに書けない、または読めない（終了コード40）。値は黙って捨てない。
+    #[error("{0}")]
+    Scratch(String),
     /// `--cache-verify`: キャッシュの結果が、解析し直した結果と違う（終了コード31）。
     #[error("cache verification failed for {path} (stage {stage})")]
     Verification {
@@ -62,6 +65,12 @@ pub enum AnalyzeError {
         path: String,
         build_profile_id: Option<String>,
     },
+}
+
+impl From<lcm_storage::Error> for AnalyzeError {
+    fn from(err: lcm_storage::Error) -> Self {
+        Self::Scratch(err.to_string())
+    }
 }
 
 impl From<AnalyzeError> for crate::failure::Failure {
@@ -74,6 +83,9 @@ impl From<AnalyzeError> for crate::failure::Failure {
             } => Self::input(code, message, details),
             AnalyzeError::Analysis(message) => Self::analysis(message),
             AnalyzeError::Cache(message) => Self::cache(message),
+            AnalyzeError::Scratch(message) => {
+                Self::storage_at(None, "keep the analysis work tables", &message)
+            }
             AnalyzeError::Verification {
                 stage,
                 path,
@@ -314,6 +326,8 @@ pub(crate) fn run_jobs(
 ) -> Result<Stored, Failure> {
     let writer = SnapshotWriter::open(destination.db)
         .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
+    let scratch = Scratch::open()
+        .map_err(|err| Failure::storage_at(None, "keep the analysis work tables", &err))?;
     let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
     // After the inputs, the database and the engine: a failure of the cache
     // is the last thing that can stop an analysis before it starts.
@@ -324,7 +338,7 @@ pub(crate) fn run_jobs(
         destination,
         writer,
         &Pending::new(PENDING_RESULTS),
-        Analyzer::new(&engine, input, root, excluder, cache.as_ref()),
+        Analyzer::new(&engine, input, root, excluder, cache.as_ref(), scratch),
     )?;
     stored.cache = cache.map(|cache| cache.report());
     Ok(stored)
@@ -799,6 +813,8 @@ pub(crate) struct Analyzer<'a> {
     ledger: MacroLedger,
     /// ADR-046: the calls the units observed in the analyzed functions.
     call_graph: CallLedger,
+    /// ADR-072: the work tables the ledgers keep the units' observations in.
+    scratch: Scratch,
     /// ADR-055: the references the units observed in the analyzed files.
     symbol_deps: SymbolLedger,
     /// ADR-069: the findings the units observed in the analyzed files.
@@ -823,6 +839,7 @@ impl<'a> Analyzer<'a> {
         root: Option<&'a Path>,
         excluder: Excluder<'a>,
         cache: Option<&'a UnitCache>,
+        scratch: Scratch,
     ) -> Self {
         Self {
             calls: Calls {
@@ -855,6 +872,7 @@ impl<'a> Analyzer<'a> {
                     .collect(),
                 &input.embedded,
             ),
+            scratch,
             symbol_deps: SymbolLedger::new(
                 input
                     .profiles
@@ -1051,7 +1069,8 @@ impl<'a> Analyzer<'a> {
             .collect();
         self.ledger
             .observe_includes(profile, &files, &nodes, &includes, withheld)?;
-        self.call_graph.observe_unit(profile, &files, result)?;
+        self.call_graph
+            .observe_unit(&self.scratch, profile, &files, result)?;
         self.symbol_deps.observe_unit(profile, &files, result)?;
         self.findings.observe_unit(profile, &files, result)?;
         self.type_graph
@@ -1134,8 +1153,14 @@ impl<'a> Analyzer<'a> {
         self.type_graph.stored(ordinal, number, &file)?;
         self.findings
             .stored(ordinal, number, &file, &keys, &clang_version);
-        self.call_graph
-            .stored(ordinal, number, &file.path, &file.functions, keys);
+        self.call_graph.stored(
+            &self.scratch,
+            ordinal,
+            number,
+            &file.path,
+            &file.functions,
+            &keys,
+        )?;
         self.ledger.stored(
             &file.path,
             ordinal,
@@ -1333,7 +1358,7 @@ impl<'a> Analyzer<'a> {
         }
         if !self
             .call_graph
-            .into_values(&mut |values| store(Arrived::Calls(values)))?
+            .into_values(&self.scratch, &mut |values| store(Arrived::Calls(values)))?
         {
             return Ok(added_excluded);
         }

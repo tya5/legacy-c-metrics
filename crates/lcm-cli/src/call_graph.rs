@@ -5,8 +5,16 @@
 //! `FAN_OUT`/`FAN_IN` are written once every unit has been analyzed. ADR-066:
 //! `RECURSIVE_CALL_COUNT` is read from the same graph's strongly connected
 //! components.
+//!
+//! ADR-072: the units' observations are not held here. Each unit's observation
+//! of a function is a content kept once in the analysis's work tables
+//! (`lcm_storage::Scratch`); this ledger keeps only what the rules decide with:
+//! the profiles, the lists of names and the stored files' numbers. The graph's
+//! targets, `FAN_IN` and the counts of calls to the listed names are decided by
+//! the work tables' queries ([`Scratch::resolve_calls`]); the values, their
+//! availability and the order of the edges are decided here.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
     Availability, CallRecord, CallTargetKind, EntityKind, FunctionSnapshot, MetricValue, Scope,
@@ -15,6 +23,11 @@ use lcm_core::{
 use lcm_cpp_bridge::{
     CalleeRecord, FunctionCalls, ProfileResult, ProfileStatus, SourceEffect, WrittenBraces,
 };
+use lcm_storage::{
+    CallContent, CallTarget, Callee as StoredCallee, FunctionAt, ObservedFunction, Scratch,
+    StoredFunction, TargetKind,
+};
+use sha2::{Digest, Sha256};
 
 use crate::analyze::{AnalyzeError, build_metric};
 use crate::config::Embedded;
@@ -51,19 +64,37 @@ enum Callee {
     Name(String, bool),
 }
 
-/// What the units observed of one function in one profile.
-#[derive(Default)]
-struct Observed {
-    /// The function's Clang name.
-    name: String,
-    external_linkage: bool,
-    /// The calls by callee, in the order of the callees (a list: a map of
-    /// each of a hundred thousand functions costs a node of its own).
-    direct: Vec<(Callee, i64)>,
-    indirect: i64,
-    /// ADR-069 supplement: how often each library name is called, Clang's
-    /// `__builtin_` functions included (ADR-067's counts read it).
-    named: BTreeMap<String, i64>,
+impl FunctionKey {
+    /// The key as the work tables hold it. Compared as bytes it orders as the
+    /// keys do: the variants in their order, then their fields, each number
+    /// big-endian and the name last.
+    fn encode(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        match self {
+            Self::Source(index) => {
+                bytes.push(0);
+                bytes.extend(index.to_be_bytes());
+            }
+            Self::Written(braces) => {
+                bytes.push(1);
+                for number in [braces.open, braces.close].into_iter().flatten() {
+                    bytes.extend(number.to_be_bytes());
+                }
+            }
+            Self::Unit(index) => {
+                bytes.push(2);
+                bytes.extend(index.to_be_bytes());
+            }
+            Self::Generated { start, name } => {
+                bytes.push(3);
+                for number in start {
+                    bytes.extend(number.to_be_bytes());
+                }
+                bytes.extend(name.as_bytes());
+            }
+        }
+        bytes
+    }
 }
 
 /// Count `count` calls to `to` in `calls`, kept in the order of the callees.
@@ -74,55 +105,15 @@ fn add_calls<T: Ord>(calls: &mut Vec<(T, i64)>, to: T, count: i64) {
     }
 }
 
-/// The functions of one file in one profile, as the units observed them.
-#[derive(Default)]
-struct Bucket {
-    functions: HashMap<FunctionKey, Observed>,
-    /// A unit that observed the file is `partial`.
-    partial: bool,
-}
-
-/// One file in one profile: as its own unit observed it, and as the units
-/// that read it as a header did. A file that is a unit of the profile takes
-/// its record from that unit only (ADR-024), so its calls do too.
-#[derive(Default)]
-struct FileCalls {
-    own: Option<Bucket>,
-    read: Bucket,
-}
-
-impl FileCalls {
-    fn decided(&self) -> &Bucket {
-        self.own.as_ref().unwrap_or(&self.read)
-    }
-
-    fn decided_mut(&mut self) -> &mut Bucket {
-        self.own.as_mut().unwrap_or(&mut self.read)
-    }
-}
-
-/// A stored function record.
-struct Stored {
-    ordinal: usize,
-    path: String,
-    /// Its position in its file.
-    function: usize,
-    id: String,
-    file: u32,
-    key: FunctionKey,
-    /// Its `E_COMPLEXITY` availability by profile number; a profile it has no
-    /// value in has no record of it.
-    effective: Vec<Option<(Availability, Option<UnavailableReason>)>>,
-}
-
-/// The calls the units of each profile observed in the analyzed files.
+/// The calls the units of each profile observed in the analyzed files, whose
+/// observations are in the work tables.
 pub(crate) struct CallLedger {
     profiles: Vec<String>,
-    /// By profile, then by file ledger number.
-    files: Vec<HashMap<u32, FileCalls>>,
     /// By profile: a unit of the profile is `partial`.
     partial: Vec<bool>,
-    stored: Vec<Stored>,
+    /// The ledger numbers of the files that have stored functions, in the
+    /// order they were stored.
+    stored: Vec<u32>,
     /// ADR-067: the names `HEAP_API_COUNT` counts calls to.
     heap_apis: BTreeSet<String>,
     /// ADR-067: the names `BLOCKING_CALL_COUNT` counts calls to; `None`
@@ -194,12 +185,48 @@ fn number(index: usize) -> u32 {
     u32::try_from(index).expect("fewer than 2^32 functions")
 }
 
+/// What the ledger keeps of a stored function's `E_COMPLEXITY` values: its
+/// availability by profile number; a profile it has no value in has none.
+type Effective = Vec<Option<(Availability, Option<UnavailableReason>)>>;
+
+/// ADR-072: the contents hashed are the normalized observations; the encoding
+/// below must tell two different observations apart.
+fn content_hash(indirect: i64, direct: &[(Callee, i64)], named: &BTreeMap<&str, i64>) -> [u8; 32] {
+    fn text(hash: &mut Sha256, text: &[u8]) {
+        hash.update((text.len() as u64).to_be_bytes());
+        hash.update(text);
+    }
+    let mut hash = Sha256::new();
+    hash.update(indirect.to_be_bytes());
+    hash.update((direct.len() as u64).to_be_bytes());
+    for (callee, count) in direct {
+        match callee {
+            Callee::Record((file, key)) => {
+                hash.update([0]);
+                hash.update(file.to_be_bytes());
+                text(&mut hash, &key.encode());
+            }
+            Callee::Name(name, external) => {
+                hash.update([1]);
+                text(&mut hash, name.as_bytes());
+                hash.update([u8::from(*external)]);
+            }
+        }
+        hash.update(count.to_be_bytes());
+    }
+    hash.update((named.len() as u64).to_be_bytes());
+    for (name, count) in named {
+        text(&mut hash, name.as_bytes());
+        hash.update(count.to_be_bytes());
+    }
+    hash.finalize().into()
+}
+
 impl CallLedger {
     pub(crate) fn new(profiles: Vec<String>, embedded: &Embedded) -> Self {
         let count = profiles.len();
         Self {
             profiles,
-            files: (0..count).map(|_| HashMap::new()).collect(),
             partial: vec![false; count],
             stored: Vec::new(),
             heap_apis: STANDARD_HEAP_APIS
@@ -217,6 +244,7 @@ impl CallLedger {
     /// no calls.
     pub(crate) fn observe_unit(
         &mut self,
+        scratch: &Scratch,
         profile: usize,
         files: &[Option<u32>],
         result: &ProfileResult,
@@ -269,44 +297,65 @@ impl CallLedger {
             };
             Ok::<_, AnalyzeError>(Callee::Record((file, key)))
         };
+        let profile_number = u32::try_from(profile).expect("fewer than 2^32 profiles");
         for (at, (file, (_, functions))) in files.iter().zip(&unit_files).enumerate() {
             // The calls of an excluded file's functions are not recorded.
             let Some(file) = *file else { continue };
-            let entry = self.files[profile].entry(file).or_default();
-            let bucket = if at == 0 {
-                entry.own.get_or_insert_with(Bucket::default)
-            } else {
-                &mut entry.read
-            };
-            bucket.partial |= partial;
+            // A file that is a unit of the profile takes its record from that
+            // unit only (ADR-024), so its calls do too.
+            let own = at == 0;
+            scratch.observe_call_file(profile_number, file, own, partial)?;
             for (key, name, calls) in functions {
-                let mut direct = Vec::with_capacity(calls.direct.len());
+                let mut direct: Vec<(Callee, i64)> = Vec::with_capacity(calls.direct.len());
                 for call in &calls.direct {
                     let to = match &call.record {
                         Some(record) => callee(record, &call.name, call.external_linkage)?,
                         None => Callee::Name(call.name.clone(), call.external_linkage),
                     };
-                    direct.push((to, call.count));
+                    add_calls(&mut direct, to, call.count);
                 }
-                let observed = bucket
-                    .functions
-                    .entry(key.clone())
-                    .or_insert_with(|| Observed {
-                        name: (*name).to_owned(),
-                        external_linkage: calls.external_linkage,
-                        ..Observed::default()
-                    });
-                // ADR-046: a header function's edges are summed across units.
-                for (to, count) in direct {
-                    add_calls(&mut observed.direct, to, count);
-                }
-                observed.indirect += calls.indirect;
+                let mut named: BTreeMap<&str, i64> = BTreeMap::new();
                 for site in &calls.sites {
-                    *observed
-                        .named
-                        .entry(library_name(&site.name).to_owned())
-                        .or_default() += 1;
+                    *named.entry(library_name(&site.name)).or_default() += 1;
                 }
+                let hash = content_hash(calls.indirect, &direct, &named);
+                let encoded = key.encode();
+                // ADR-046: a header function's edges are summed across units,
+                // as the number of units that gave each content.
+                scratch.observe_call_function(
+                    &FunctionAt {
+                        profile: profile_number,
+                        file,
+                        own,
+                        key: &encoded,
+                    },
+                    name,
+                    calls.external_linkage,
+                    &hash,
+                    || CallContent {
+                        indirect: calls.indirect,
+                        calls: direct
+                            .iter()
+                            .map(|(callee, count)| {
+                                let callee = match callee {
+                                    Callee::Record((file, key)) => StoredCallee::Record {
+                                        file: *file,
+                                        key: key.encode(),
+                                    },
+                                    Callee::Name(name, external) => StoredCallee::Name {
+                                        name: name.clone(),
+                                        external: *external,
+                                    },
+                                };
+                                (callee, *count)
+                            })
+                            .collect(),
+                        named: named
+                            .iter()
+                            .map(|(name, count)| ((*name).to_owned(), *count))
+                            .collect(),
+                    },
+                )?;
             }
         }
         Ok(())
@@ -316,17 +365,19 @@ impl CallLedger {
     /// whose keys are `keys`.
     pub(crate) fn stored(
         &mut self,
+        scratch: &Scratch,
         ordinal: usize,
         file: u32,
         path: &str,
         functions: &[FunctionSnapshot],
-        keys: Vec<FunctionKey>,
-    ) {
-        if self.profiles.is_empty() {
-            return;
+        keys: &[FunctionKey],
+    ) -> Result<(), AnalyzeError> {
+        if self.profiles.is_empty() || functions.is_empty() {
+            return Ok(());
         }
+        scratch.store_file(file, ordinal, path)?;
         for (index, (function, key)) in functions.iter().zip(keys).enumerate() {
-            let effective = self
+            let effective: Effective = self
                 .profiles
                 .iter()
                 .map(|profile| {
@@ -340,16 +391,25 @@ impl CallLedger {
                         .map(|value| (value.availability, value.unavailable_reason))
                 })
                 .collect();
-            self.stored.push(Stored {
-                ordinal,
-                path: path.to_owned(),
-                function: index,
-                id: function.id.clone(),
+            let built: Vec<u8> = effective
+                .iter()
+                .map(|one| u8::from(one.is_some()))
+                .collect();
+            let effective = serde_json::to_vec(&effective)
+                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            scratch.store_function(
                 file,
-                key,
-                effective,
-            });
+                &StoredFunction {
+                    position: index,
+                    key: &key.encode(),
+                    id: &function.id,
+                    built: &built,
+                    effective: &effective,
+                },
+            )?;
         }
+        self.stored.push(file);
+        Ok(())
     }
 
     /// Hand the edges and values of every stored function to `emit`, function
@@ -357,112 +417,111 @@ impl CallLedger {
     /// never held at once). `emit` gives `false` to stop; this gives whether
     /// every function was handed over.
     pub(crate) fn into_values(
-        mut self,
+        self,
+        scratch: &Scratch,
         emit: &mut dyn FnMut(FunctionCallValues) -> bool,
     ) -> Result<bool, AnalyzeError> {
-        let graphs: Vec<Graph> = (0..self.profiles.len())
-            .map(|profile| Graph::new(&mut self, profile))
-            .collect();
-        let recursion: Vec<Recursion> = graphs
-            .iter()
-            .map(|graph| (graph.recursive_calls(false), graph.recursive_calls(true)))
-            .collect();
-        for stored in &self.stored {
-            let mut values = Vec::new();
-            let mut calls = Vec::new();
-            for ((profile, graph), recursion) in self.profiles.iter().zip(&graphs).zip(&recursion) {
-                let number = graph.profile;
-                let Some(effective) = stored.effective[number] else {
-                    continue;
-                };
-                let record = (stored.file, stored.key.clone());
-                let observed = self.files[number]
-                    .get(&stored.file)
-                    .and_then(|file| file.decided().functions.get(&stored.key));
-                let edges = graph.edges.get(&record);
-                let fan_out = match effective {
-                    (Availability::Available, _) => {
-                        let edges = edges.ok_or_else(|| no_calls(&stored.id))?;
-                        Reading::available(
-                            (edges
-                                .iter()
-                                .filter(|(target, _)| *target != Target::Indirect)
-                                .count() as i64)
-                                .into(),
-                        )
-                    }
-                    (availability, reason) => Reading::unavailable(
-                        availability,
-                        reason.expect("an unavailable value has a reason"),
-                    ),
-                };
-                let fan_in = self.fan_in(graph, stored, effective, observed)?;
-                let recursive = self.recursive_call_count(
-                    recursion,
-                    stored,
-                    effective,
-                    number,
-                    edges.is_some(),
-                )?;
-                let heap = api_calls(effective, observed, Some(&self.heap_apis))?;
-                let blocking = api_calls(effective, observed, self.blocking_apis.as_ref())?;
-                for (metric, reading) in [
-                    ("FAN_OUT", fan_out),
-                    ("FAN_IN", fan_in),
-                    ("RECURSIVE_CALL_COUNT", recursive),
-                    ("HEAP_API_COUNT", heap),
-                    ("BLOCKING_CALL_COUNT", blocking),
-                ] {
-                    values.push(build_metric(
-                        metric,
-                        Scope::I,
-                        EntityKind::Function,
-                        &stored.id,
-                        Some(profile),
-                        reading,
-                    )?);
-                }
-                for (target, count) in edges
-                    .into_iter()
-                    .flatten()
-                    .map(|(target, count)| (target, *count))
-                {
-                    let (target_kind, target) = match target {
-                        Target::Function(record) => (
-                            CallTargetKind::Function,
-                            Some(
-                                graph
-                                    .ids
-                                    .get(record)
-                                    .ok_or_else(|| {
-                                        AnalyzeError::Analysis(format!(
-                                            "{}: a call names a function that was not stored",
-                                            stored.id
-                                        ))
-                                    })?
-                                    .clone(),
-                            ),
-                        ),
-                        Target::External(name) => (CallTargetKind::External, Some(name.clone())),
-                        Target::Ambiguous(name) => (CallTargetKind::Ambiguous, Some(name.clone())),
-                        Target::Indirect => (CallTargetKind::Indirect, None),
+        let count = u32::try_from(self.profiles.len()).expect("fewer than 2^32 profiles");
+        scratch.resolve_calls(count, &self.heap_apis, self.blocking_apis.as_ref())?;
+        // ADR-066: by profile number, each function's `RECURSIVE_CALL_COUNT`
+        // as the graph is written and with every `ambiguous` edge expanded,
+        // by the function's number in the graph.
+        let recursion: Vec<Recursion> = (0..count)
+            .map(|profile| {
+                Ok((
+                    recursive_calls(scratch, profile, false)?,
+                    recursive_calls(scratch, profile, true)?,
+                ))
+            })
+            .collect::<Result<_, AnalyzeError>>()?;
+        for &file in &self.stored {
+            let (ordinal, path) = scratch.stored_file(file)?;
+            for stored in scratch.stored_functions(file)? {
+                let effective: Effective = serde_json::from_slice(&stored.effective)
+                    .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+                let mut values = Vec::new();
+                let mut calls = Vec::new();
+                for (number, profile) in self.profiles.iter().enumerate() {
+                    let Some(effective) = effective[number] else {
+                        continue;
                     };
-                    calls.push(CallRecord {
-                        build_profile_id: profile.clone(),
-                        target_kind,
-                        target,
-                        count,
+                    let profile_number = number as u32;
+                    let observed = scratch.observed_function(profile_number, file, &stored.key)?;
+                    let mut targets = scratch.call_targets(profile_number, file, &stored.key)?;
+                    // The order the edges are written in (ADR-046 supplement).
+                    targets.sort_by(|a, b| {
+                        (a.kind, a.file, &a.key, &a.name).cmp(&(b.kind, b.file, &b.key, &b.name))
                     });
+                    let fan_out = match effective {
+                        (Availability::Available, _) => {
+                            if observed.is_none() {
+                                return Err(no_calls(&stored.id));
+                            }
+                            Reading::available(
+                                (targets
+                                    .iter()
+                                    .filter(|target| target.kind != TargetKind::Indirect)
+                                    .count() as i64)
+                                    .into(),
+                            )
+                        }
+                        (availability, reason) => Reading::unavailable(
+                            availability,
+                            reason.expect("an unavailable value has a reason"),
+                        ),
+                    };
+                    let fan_in = self.fan_in(
+                        scratch,
+                        profile_number,
+                        file,
+                        &stored.key,
+                        &stored.id,
+                        effective,
+                        observed.as_ref(),
+                    )?;
+                    let recursive = self.recursive_call_count(
+                        &recursion[number],
+                        &stored.id,
+                        effective,
+                        number,
+                        observed.as_ref(),
+                    )?;
+                    let heap = api_calls(effective, observed.as_ref(), true, |one| one.heap)?;
+                    let blocking = api_calls(
+                        effective,
+                        observed.as_ref(),
+                        self.blocking_apis.is_some(),
+                        |one| one.blocking,
+                    )?;
+                    for (metric, reading) in [
+                        ("FAN_OUT", fan_out),
+                        ("FAN_IN", fan_in),
+                        ("RECURSIVE_CALL_COUNT", recursive),
+                        ("HEAP_API_COUNT", heap),
+                        ("BLOCKING_CALL_COUNT", blocking),
+                    ] {
+                        values.push(build_metric(
+                            metric,
+                            Scope::I,
+                            EntityKind::Function,
+                            &stored.id,
+                            Some(profile),
+                            reading,
+                        )?);
+                    }
+                    for target in targets {
+                        calls.push(call_record(scratch, profile, number, &stored.id, target)?);
+                    }
                 }
-            }
-            if !emit(FunctionCallValues {
-                ordinal: stored.ordinal,
-                path: stored.path.clone(),
-                function: stored.function,
-                values,
-                calls,
-            }) {
-                return Ok(false);
+                if !emit(FunctionCallValues {
+                    ordinal,
+                    path: path.clone(),
+                    function: stored.position,
+                    values,
+                    calls,
+                }) {
+                    return Ok(false);
+                }
             }
         }
         Ok(true)
@@ -475,10 +534,10 @@ impl CallLedger {
     fn recursive_call_count(
         &self,
         (certain, expanded): &Recursion,
-        stored: &Stored,
+        id: &str,
         effective: (Availability, Option<UnavailableReason>),
         profile: usize,
-        has_edges: bool,
+        observed: Option<&ObservedFunction>,
     ) -> Result<Reading, AnalyzeError> {
         if let (availability, Some(reason)) = effective {
             return Ok(Reading::unavailable(availability, reason));
@@ -486,24 +545,32 @@ impl CallLedger {
         if self.partial[profile] {
             return Ok(Reading::unknown(UnavailableReason::IncompleteCallGraph));
         }
-        if !has_edges {
-            return Err(no_calls(&stored.id));
-        }
-        let record = (stored.file, stored.key.clone());
-        let value = certain.get(&record).copied().unwrap_or(0);
-        if value != expanded.get(&record).copied().unwrap_or(0) {
+        let Some(observed) = observed else {
+            return Err(no_calls(id));
+        };
+        let at = |sums: &[i64]| {
+            observed
+                .node
+                .map_or(0, |node| sums.get(node as usize).copied().unwrap_or(0))
+        };
+        let value = at(certain);
+        if value != at(expanded) {
             return Ok(Reading::unknown(UnavailableReason::AmbiguousCallTarget));
         }
         Ok(Reading::available(value.into()))
     }
 
     /// ADR-046 `FAN_IN`, in the supplement's order.
+    #[allow(clippy::too_many_arguments)]
     fn fan_in(
         &self,
-        graph: &Graph,
-        stored: &Stored,
+        scratch: &Scratch,
+        profile: u32,
+        file: u32,
+        key: &[u8],
+        id: &str,
         effective: (Availability, Option<UnavailableReason>),
-        observed: Option<&Observed>,
+        observed: Option<&ObservedFunction>,
     ) -> Result<Reading, AnalyzeError> {
         use Availability::{NotApplicable, NotAvailable, Unknown};
         use UnavailableReason::{MissingBuildProfile, UnmatchedFunction};
@@ -518,68 +585,92 @@ impl CallLedger {
             }
             _ => {}
         }
-        let profile = graph.profile;
         // An error that withheld every unit's E leaves no calls: such a
         // unit is partial, so its callers may be missed as well.
         let external = match observed {
             Some(observed) => {
                 // A duplicate name that no function calls leaves each
                 // definition's FAN_IN 0 (ADR-046 supplement from the review).
-                if observed.external_linkage && graph.ambiguous.contains(&observed.name) {
+                if observed.external && observed.ambiguous {
                     return Ok(Reading::unknown(UnavailableReason::AmbiguousCallTarget));
                 }
-                observed.external_linkage
+                observed.external
             }
             None => false,
         };
         let complete = if external {
-            !self.partial[profile]
+            !self.partial[profile as usize]
         } else {
-            !self.files[profile]
-                .get(&stored.file)
-                .is_some_and(|file| file.decided().partial)
+            !scratch.call_file_partial(profile, file)?
         };
         if !complete {
             return Ok(Reading::unknown(UnavailableReason::IncompleteCallGraph));
         }
         if observed.is_none() {
-            return Err(no_calls(&stored.id));
+            return Err(no_calls(id));
         }
-        let record = (stored.file, stored.key.clone());
         Ok(Reading::available(
-            graph.fan_in.get(&record).copied().unwrap_or(0).into(),
+            scratch.call_fan_in(profile, file, key)?.into(),
         ))
     }
 }
 
-/// ADR-067: the calls of a function whose callee's library name is in `apis`
+/// The stored form of one edge of the function `id` in profile number
+/// `number`.
+fn call_record(
+    scratch: &Scratch,
+    profile: &str,
+    number: usize,
+    id: &str,
+    target: CallTarget,
+) -> Result<CallRecord, AnalyzeError> {
+    let (target_kind, name) = match target.kind {
+        TargetKind::Function => {
+            let found = scratch
+                .stored_built_id(number, target.file, &target.key)?
+                .ok_or_else(|| {
+                    AnalyzeError::Analysis(format!(
+                        "{id}: a call names a function that was not stored"
+                    ))
+                })?;
+            (CallTargetKind::Function, Some(found))
+        }
+        TargetKind::External => (CallTargetKind::External, Some(target.name)),
+        TargetKind::Ambiguous => (CallTargetKind::Ambiguous, Some(target.name)),
+        TargetKind::Indirect => (CallTargetKind::Indirect, None),
+    };
+    Ok(CallRecord {
+        build_profile_id: profile.to_owned(),
+        target_kind,
+        target: name,
+        count: target.count,
+    })
+}
+
+/// ADR-067: the calls of a function whose callee's library name is in the list
 /// (ADR-069 supplement: the direct calls the engine reports, `__builtin_`
 /// functions included), with the availability of its `FAN_OUT`; where that is
-/// a number but there is no list (`None`), `not_available/missing_api_list`.
+/// a number but there is no list (`listed` is false),
+/// `not_available/missing_api_list`.
 fn api_calls(
     effective: (Availability, Option<UnavailableReason>),
-    observed: Option<&Observed>,
-    apis: Option<&BTreeSet<String>>,
+    observed: Option<&ObservedFunction>,
+    listed: bool,
+    count: fn(&ObservedFunction) -> i64,
 ) -> Result<Reading, AnalyzeError> {
     if let (availability, Some(reason)) = effective {
         return Ok(Reading::unavailable(availability, reason));
     }
-    let Some(apis) = apis else {
+    if !listed {
         return Ok(Reading::unavailable(
             Availability::NotAvailable,
             UnavailableReason::MissingApiList,
         ));
-    };
+    }
     let observed = observed.ok_or_else(|| {
         AnalyzeError::Analysis("the engine gave a compiled function without its calls".into())
     })?;
-    let count = observed
-        .named
-        .iter()
-        .filter(|(name, _)| apis.contains(*name))
-        .map(|(_, count)| count)
-        .sum::<i64>();
-    Ok(Reading::available(count.into()))
+    Ok(Reading::available(count(observed).into()))
 }
 
 fn no_calls(id: &str) -> AnalyzeError {
@@ -588,146 +679,33 @@ fn no_calls(id: &str) -> AnalyzeError {
     ))
 }
 
-/// A profile's `RECURSIVE_CALL_COUNT` per function record as the graph is
-/// written, and with every `ambiguous` edge expanded (ADR-066).
-type Recursion<'a> = (HashMap<&'a Record, i64>, HashMap<&'a Record, i64>);
+/// A profile's `RECURSIVE_CALL_COUNT` by the function's number in the graph as
+/// the graph is written, and with every `ambiguous` edge expanded (ADR-066).
+type Recursion = (Vec<i64>, Vec<i64>);
 
-/// A node an edge points to (ADR-046 supplement).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Target {
-    Function(Record),
-    External(String),
-    Ambiguous(String),
-    Indirect,
-}
-
-/// One profile's call graph.
-struct Graph {
-    profile: usize,
-    /// The external-linkage definitions of each name.
-    definitions: HashMap<String, BTreeSet<Record>>,
-    /// The names with two or more external-linkage definitions that some
-    /// function of the profile calls (`ambiguous` edges).
-    ambiguous: HashSet<String>,
-    /// Each caller's edges.
-    edges: HashMap<Record, Vec<(Target, i64)>>,
-    /// The calls into each function.
-    fan_in: HashMap<Record, i64>,
-    /// The stored records' IDs.
-    ids: HashMap<Record, String>,
-}
-
-impl Graph {
-    /// The graph of the profile number `profile`. The calls the units observed
-    /// become its edges and leave the ledger as they do, so the calls are
-    /// never held twice (the ledger keeps what else it reads of a function:
-    /// its name and linkage, and whether a unit was `partial`).
-    fn new(ledger: &mut CallLedger, profile: usize) -> Self {
-        let files = &mut ledger.files[profile];
-        let mut definitions: HashMap<String, BTreeSet<Record>> = HashMap::new();
-        for (&file, calls) in files.iter() {
-            for (key, observed) in &calls.decided().functions {
-                if observed.external_linkage {
-                    definitions
-                        .entry(observed.name.clone())
-                        .or_default()
-                        .insert((file, key.clone()));
-                }
-            }
-        }
-        let mut edges = HashMap::new();
-        let mut fan_in: HashMap<Record, i64> = HashMap::new();
-        let mut ambiguous = HashSet::new();
-        for (&file, calls) in files.iter_mut() {
-            for (key, observed) in &mut calls.decided_mut().functions {
-                let direct = std::mem::take(&mut observed.direct);
-                let indirect = std::mem::take(&mut observed.indirect);
-                let mut targets: BTreeMap<Target, i64> = BTreeMap::new();
-                for (callee, count) in direct {
-                    let target = match callee {
-                        Callee::Record(record) => Target::Function(record),
-                        Callee::Name(name, true) => match definitions.get(&name) {
-                            Some(records) if records.len() == 1 => {
-                                Target::Function(records.first().expect("one definition").clone())
-                            }
-                            Some(records) if records.len() >= 2 => Target::Ambiguous(name),
-                            _ => Target::External(name),
-                        },
-                        Callee::Name(name, false) => Target::External(name),
-                    };
-                    match &target {
-                        Target::Function(record) => {
-                            *fan_in.entry(record.clone()).or_default() += count;
-                        }
-                        Target::Ambiguous(name) => {
-                            ambiguous.insert(name.clone());
-                        }
-                        Target::External(_) | Target::Indirect => {}
-                    }
-                    *targets.entry(target).or_default() += count;
-                }
-                if indirect > 0 {
-                    targets.insert(Target::Indirect, indirect);
-                }
-                edges.insert((file, key.clone()), targets.into_iter().collect());
-            }
-        }
-        let ids = ledger
-            .stored
-            .iter()
-            .filter(|stored| stored.effective[profile].is_some())
-            .map(|stored| ((stored.file, stored.key.clone()), stored.id.clone()))
-            .collect();
-        Self {
-            profile,
-            definitions,
-            ambiguous,
-            edges,
-            fan_in,
-            ids,
+/// ADR-066: the sum of the counts of each function's `function` edges to
+/// functions of its own strongly connected component (itself included), by
+/// the function's number in the graph. With `expand`, an `ambiguous` edge
+/// counts as an edge to every definition of its name.
+fn recursive_calls(
+    scratch: &Scratch,
+    profile: u32,
+    expand: bool,
+) -> Result<Vec<i64>, AnalyzeError> {
+    let mut calls: Vec<(u32, u32, i64)> = Vec::new();
+    let nodes = scratch.call_graph(profile, expand, &mut |from, to, count| {
+        calls.push((from, to, count));
+    })?;
+    let mut successors = vec![Vec::new(); nodes];
+    for &(from, to, _) in &calls {
+        successors[from as usize].push(to);
+    }
+    let component = scc::components(&successors);
+    let mut sums = vec![0i64; nodes];
+    for &(from, to, count) in &calls {
+        if component[from as usize] == component[to as usize] {
+            sums[from as usize] += count;
         }
     }
-    /// ADR-066: the sum of the counts of each function's `function` edges to
-    /// functions of its own strongly connected component (itself included).
-    /// With `expand`, an `ambiguous` edge counts as an edge to every definition
-    /// of its name.
-    fn recursive_calls(&self, expand: bool) -> HashMap<&Record, i64> {
-        let mut calls: Vec<(&Record, &Record, i64)> = Vec::new();
-        for (caller, targets) in &self.edges {
-            for (target, count) in targets.iter().map(|(target, count)| (target, *count)) {
-                match target {
-                    Target::Function(callee) => calls.push((caller, callee, count)),
-                    Target::Ambiguous(name) if expand => {
-                        for callee in self.definitions.get(name).into_iter().flatten() {
-                            calls.push((caller, callee, count));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut numbers: HashMap<&Record, usize> = HashMap::new();
-        let mut nodes: Vec<&Record> = Vec::new();
-        for &(from, to, _) in &calls {
-            for record in [from, to] {
-                numbers.entry(record).or_insert_with(|| {
-                    nodes.push(record);
-                    nodes.len() - 1
-                });
-            }
-        }
-        let mut successors = vec![Vec::new(); nodes.len()];
-        for &(from, to, _) in &calls {
-            successors[numbers[from]]
-                .push(u32::try_from(numbers[to]).expect("fewer than 2^32 functions"));
-        }
-        let component = scc::components(&successors);
-        let mut sums: HashMap<&Record, i64> = HashMap::new();
-        for &(from, to, count) in &calls {
-            if component[numbers[from]] == component[numbers[to]] {
-                *sums.entry(from).or_default() += count;
-            }
-        }
-        sums
-    }
+    Ok(sums)
 }

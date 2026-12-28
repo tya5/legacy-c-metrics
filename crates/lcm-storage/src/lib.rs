@@ -7,6 +7,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+mod scratch;
+
+pub use scratch::{
+    CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, Scratch, StoredFunction,
+    StoredRow, TargetKind,
+};
+
 use lcm_core::{
     AccessRecord, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile,
     FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits,

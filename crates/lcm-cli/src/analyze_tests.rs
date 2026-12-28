@@ -481,7 +481,14 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
             jobs: workers,
             ..TEMPORARY
         };
-        let analyzer = Analyzer::new(&engine, &input, Some(&root), Excluder::new(&[]), None);
+        let analyzer = Analyzer::new(
+            &engine,
+            &input,
+            Some(&root),
+            Excluder::new(&[]),
+            None,
+            lcm_storage::Scratch::open().unwrap(),
+        );
         let analyzer = match finished {
             Some(finished) => analyzer.with_finished(finished),
             None => analyzer,
