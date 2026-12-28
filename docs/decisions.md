@@ -1656,3 +1656,26 @@ int f(int a, int b) {
 - カタログ: 2指標を`implemented`、構成必須true、entity `function`。`CALL_CHAIN_DEPTH`はscope `I`、`REALTIME_PATH_DEPTH`はscope `EMB`。集計は`extrema`（max・min）のまま。説明文を上の定義に置き換える。
 - 版: エンジンの結果は変えない。新しい理由と指標でスナップショットのスキーマを上げる（SQLiteは値の表に入るので変えない）。
 - この決定に含めないもの: 呼び出しの経路での最悪のスタック量（Issue #82の残り。`external`の呼び出し先にスタックの証跡がない場合の扱いを利用者と決める）、`RECURSIVE_CALL_FEASIBLE`（真偽値の指標の集計の形を決めていない）、関数ポインタの行き先の推定、最長経路の一覧の出力、ファイル・グループの値。
+
+## ADR-076: 外部ツールの検出をSARIFで取り込む（P4、Issue #81）
+
+### 決定（2026-12-29。ADR-073の「SARIFで取り込む」の形。ADR-074の外部証跡の土台、ADR-069のfinding、ADR-070の`lcm findings`）
+
+- 指定: `lcm.toml`の`[[profiles]]`の`sarif`（規格の名前からディレクトリの配列への表。例`sarif = { cppcheck = ["out/cppcheck"], gcc = ["out/gcc-sarif"] }`。設定ファイルからの相対パス。その下の`*.sarif`をすべて読む）と、`lcm analyze`の`--sarif NAME=STANDARD=DIR`（繰り返し可。指定した構成について設定の`sarif`を置き換える。ADR-074の`--stack-usage`と同じ）。`--compile-commands`のときも使える。
+  - 規格の名前（取り込んだfindingの`rule.standard`）は利用者が付ける。ツールが書く`tool.driver.name`は版や言語を含むことがあり（GCCの`GNU C17`など）、規則の名前に使うと版を上げるたびに変わるため。名前は英小文字・数字・`-`・`_`（先頭は英小文字か数字）で、`lcm`・`clang`は使えない。違えば`invalid_config`。
+- 1つのファイルはSARIF 2.1.0のJSON（`version`が`2.1.0`）。そうでなければ`invalid_evidence`（終了10。ファイルとJSONの位置を示す）。`runs`の1つが証跡の入力1つ（ADR-074の`evidence_inputs`に、種類`sarif`、規格の名前`standard`、ファイルの中の位置`run`（0から）を足す。`tool`は`tool.driver.name`、`tool_version`は`tool.driver.version`）。`tool.driver.version`がなければ`invalid_evidence`（findingの`edition`になり、ADR-070の版の照合に使うため。推定しない）。
+- 結果1つ（`results`の1件）から、finding（ADR-069）を1件作る。
+  - 対象: `kind`が`fail`（ない場合の既定）で、`level`が`none`でないもの。ほかの結果（`pass`・`review`など）はfindingにせず、その入力の`other_kinds`（件数）に数える。
+  - 規則: `standard`は規格の名前、`edition`は`tool_version`、`rule_id`は結果の`ruleId`、なければ`rule.id`、なければ`rule.index`・`ruleIndex`が指す`tool.driver.rules`の`id`（SARIFが規則を示す方法の順。§3.27.5）。どれもなければ`invalid_evidence`。
+  - `severity`: `level`（`error`・`warning`・`note`）。なければ規則の`defaultConfiguration.level`、それもなければ`warning`（SARIFの既定。§3.27.10）。
+  - `message`: `message.text`。なければ`message.id`を規則の`messageStrings`、次に`tool.driver.globalMessageStrings`で引き、`{n}`を`arguments`で置き換える（§3.11）。どれもなければ`invalid_evidence`。
+  - 位置: `locations`の最初のもの（検出した場所。§3.27.12）の`physicalLocation`。パスは`artifactLocation`の`uri`（`index`なら`artifacts`のそれ）。`file:`の絶対URIはそのパス、`uriBaseId`のある相対URIは`originalUriBaseIds`で絶対パスに直す。基準のない相対URIは、ADR-074の`.su`と同じ一つの規則（その構成のコンパイルコマンドの`directory`のそれぞれからたどり、`--root`の下に実在するファイルにちょうど一つ当たる）で決める。行は`region.startLine`、列は`region.startColumn`（なければ1。§3.30.5）を、`run.columnKind`（既定は`utf16CodeUnits`）に従い、そのファイルの行の内容からADR-004のバイト位置に直す。`macro`はnull（展開の情報がない）。
+  - 対応しない結果: 位置がない、行がない、パスが決まらない、解析したファイルでない、行・列がそのファイルの範囲の外（ツールが別の版のソースを見た）。findingにせず、その入力の`unmatched`（件数）に数える。ADR-074の`unmatched_lines`は、種類によらない`unmatched`（`.su`では対応しなかった行の数）に名前を改める。
+  - 含む関数: その構成で、そのファイルの関数のうち、レコードの範囲（関数の開始から本体の終わりまで）に位置が入るもの。なければnull。
+  - 除外: `[[rules.exclusions]]`（ADR-069）を取り込んだfindingにも同じく当てる（`rule`は`cppcheck:nullPointer`の形）。当たらず、結果の`suppressions`に`status`が`accepted`（ない場合の既定）のものがあれば、`suppression`は`reason`がその`justification`（なければnull）、`exclusion`がnull。`[[rules.exclusions]]`の`rule`の規格は、`lcm`・`clang`か、その解析のどれかの構成に指定した規格の名前でなければ`invalid_config`。
+  - 同じfinding: 同じ構成・規格で、（パス、行、列、`rule_id`、`message`）が同じ結果は、1つの入力の中では件数のまま、複数の入力にあれば件数の最大を取る（翻訳単位ごとのログがヘッダーの同じ結果を重ねて書くため。ADR-024と同じ考え方）。findingは`evidence_input`（その結果のあった入力のID。複数なら最小。`lcm`・`clang`のfindingではnull）を持つ。
+- 可用性: 取り込みは解析の状態（`analysis_status`、`--require-complete`）とADR-069の`findings_availability`を変えない（`findings_availability`は`lcm`・`clang`の規則が調べたかを表す）。`lcm`は外部ツールがどのファイルを調べたかを知らないので、取り込んだ規格のfindingがないファイルを「調べて0件」とは言わない。`lcm findings`の`counts`は取り込んだ規格の結果をそのまま数え、`unexamined`は変えない。
+- `lcm findings`の`fail_on`（ADR-070）: 取り込んだ規格の`standard:rule_id`も書ける。規格が`lcm`・`clang`でなく、読むスナップショットの`evidence_inputs`のどの`sarif`の規格でもなければ`invalid_config`（`rules.fail_on[i]`）。取り込んだ規格の`rule_id`は照らさない（ツールの規則の一覧を`lcm`は持たない）。
+- 読み方: ログは1つずつ読み、結果をパスごとに解析の作業用の表（ADR-072）に置き、各ファイルを保存する時にfindingにする（ADR-074の`.su`と同じ）。
+- 版: スナップショットのスキーマ、SQLiteのスキーマ（`evidence_input`の列、findingの`evidence_input`）、`lcm findings`の出力のスキーマを上げる。エンジンの結果とキャッシュのキーは変えない。`lcm.toml.example`に`sarif`を足す。
+- この決定に含めないもの: `codeFlows`・`relatedLocations`・`fixes`・`partialFingerprints`・`baselineState`の取り込み、`taxonomies`（MISRAなどの規格への対応付け。ADR-073）、2つめ以降の`locations`、外部ツールを`lcm`から起動すること、取り込んだ規格の規則の一覧の検査。
