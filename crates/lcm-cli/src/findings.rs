@@ -294,9 +294,13 @@ impl FindingLedger {
         });
     }
 
-    /// The findings of every stored file.
-    pub(crate) fn into_values(self) -> Result<Vec<FileFindings>, AnalyzeError> {
-        let mut out = Vec::with_capacity(self.stored.len());
+    /// Hand the findings of every stored file to `emit`, one file at a time
+    /// (ADR-015: output records are never held); `emit` gives false to stop,
+    /// and then this gives `Ok(false)`.
+    pub(crate) fn into_values(
+        self,
+        emit: &mut dyn FnMut(FileFindings) -> bool,
+    ) -> Result<bool, AnalyzeError> {
         for stored in &self.stored {
             let mut findings = Vec::new();
             let mut availability = Vec::new();
@@ -387,12 +391,14 @@ impl FindingLedger {
                     ))
             });
             availability.sort_by(|a, b| a.build_profile_id.cmp(&b.build_profile_id));
-            out.push(FileFindings {
+            if !emit(FileFindings {
                 ordinal: stored.ordinal,
                 findings,
                 availability,
-            });
+            }) {
+                return Ok(false);
+            }
         }
-        Ok(out)
+        Ok(true)
     }
 }

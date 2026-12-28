@@ -57,6 +57,7 @@ struct Resolved {
 }
 
 /// What one unit observed of one file.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct View {
     /// `None` when an error withheld the unit's E.
     references: Option<Vec<UnitReference>>,
@@ -66,20 +67,21 @@ struct View {
     definitions: Vec<(SymbolKind, String)>,
 }
 
-/// One file in one profile: as its own unit observed it, and as each unit
-/// that read it as a header did (ADR-024).
+/// One file in one profile: as its own unit observed it, and as the units
+/// that read it as a header did (ADR-024). The units that saw the same are
+/// one view: what is decided from the views (the definitions found, whether
+/// the units agree on the references) is the same for a view seen once or by
+/// every unit, so the ledger holds each distinct view once, not one per unit.
 #[derive(Default)]
 struct FileViews {
     own: Option<View>,
-    read: Vec<View>,
+    read: BTreeSet<View>,
 }
 
 impl FileViews {
-    fn decided(&self) -> &[View] {
-        match &self.own {
-            Some(own) => std::slice::from_ref(own),
-            None => &self.read,
-        }
+    fn decided(&self) -> impl Iterator<Item = &View> {
+        let read = self.own.is_none().then_some(&self.read);
+        self.own.iter().chain(read.into_iter().flatten())
     }
 }
 
@@ -193,7 +195,7 @@ impl SymbolLedger {
             if at == 0 {
                 entry.own = Some(view);
             } else {
-                entry.read.push(view);
+                entry.read.insert(view);
             }
         }
         if count != files.len() {
@@ -223,12 +225,16 @@ impl SymbolLedger {
         });
     }
 
-    /// The values and references of every stored file; `paths` are the
-    /// files' root-relative paths by ledger number.
+    /// Hand the values and references of every stored file to `emit`, file by
+    /// file, each as it is built (the values of all the files are never held
+    /// at once); `paths` are the files' root-relative paths by ledger number.
+    /// `emit` gives `false` to stop; this gives whether every file was handed
+    /// over.
     pub(crate) fn into_values(
         self,
         paths: &[String],
-    ) -> Result<Vec<FileSymbolValues>, AnalyzeError> {
+        emit: &mut dyn FnMut(FileSymbolValues) -> bool,
+    ) -> Result<bool, AnalyzeError> {
         let definitions: Vec<BTreeMap<(SymbolKind, String), BTreeSet<u32>>> = self
             .files
             .iter()
@@ -249,7 +255,6 @@ impl SymbolLedger {
                 AnalyzeError::Analysis("a reference names a file without a path".into())
             })
         };
-        let mut out = Vec::with_capacity(self.stored.len());
         for stored in &self.stored {
             let mut values = Vec::new();
             let mut references = Vec::new();
@@ -259,24 +264,24 @@ impl SymbolLedger {
                 };
                 let readings = match counted {
                     (Availability::Available, _) => {
-                        let views = self.files[number]
+                        let mut sets = self.files[number]
                             .get(&stored.file)
-                            .map(FileViews::decided)
-                            .unwrap_or_default();
-                        let mut sets = views.iter().map(|view| {
-                            let references = view.references.as_ref().ok_or_else(|| {
-                                AnalyzeError::Analysis(format!(
-                                    "{}: a unit withheld the references of a counted file",
-                                    stored.path
-                                ))
-                            })?;
-                            Ok::<_, AnalyzeError>(
-                                references
-                                    .iter()
-                                    .map(|reference| resolve(reference, &definitions[number]))
-                                    .collect::<BTreeSet<_>>(),
-                            )
-                        });
+                            .into_iter()
+                            .flat_map(FileViews::decided)
+                            .map(|view| {
+                                let references = view.references.as_ref().ok_or_else(|| {
+                                    AnalyzeError::Analysis(format!(
+                                        "{}: a unit withheld the references of a counted file",
+                                        stored.path
+                                    ))
+                                })?;
+                                Ok::<_, AnalyzeError>(
+                                    references
+                                        .iter()
+                                        .map(|reference| resolve(reference, &definitions[number]))
+                                        .collect::<BTreeSet<_>>(),
+                                )
+                            });
                         let first = sets.next().ok_or_else(|| {
                             AnalyzeError::Analysis(format!(
                                 "{}: FUNCTION_COUNT is known without a unit",
@@ -335,14 +340,16 @@ impl SymbolLedger {
                         &b.target,
                     ))
             });
-            out.push(FileSymbolValues {
+            if !emit(FileSymbolValues {
                 ordinal: stored.ordinal,
                 path: stored.path.clone(),
                 values,
                 references,
-            });
+            }) {
+                return Ok(false);
+            }
         }
-        Ok(out)
+        Ok(true)
     }
 }
 

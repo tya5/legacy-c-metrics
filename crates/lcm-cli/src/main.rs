@@ -54,8 +54,12 @@ const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
 
 /// How many jobs `lcm analyze` runs at once without `--jobs`.
 ///
-/// The fastest number whose peak RSS stays within the 256 MiB threshold on the
-/// 1M LOC benchmark (ADR-028).
+/// ADR-028's rule is the fastest number whose peak RSS stays within the
+/// 256 MiB threshold on the 1M LOC benchmark. Since the macro, call, symbol and
+/// type ledgers hold the units' observations of the whole input, no number
+/// does for the two-profile run (Issue #11, C36: 1 job 248-252 MiB in 225 s;
+/// 2 jobs 279-287 MiB; 4 jobs 300-312 MiB; 6 jobs 315-337 MiB in 59-84 s), so
+/// the value stays the fastest one until that is settled.
 const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(6).unwrap();
 
 #[derive(Parser)]
@@ -222,8 +226,8 @@ enum Command {
         /// not_availableまたはunknownの値が一つでもあれば、公開・出力せず終了30にする
         #[arg(long)]
         require_complete: bool,
-        /// 同時に走らせるジョブ（翻訳単位×ビルド構成、構成なしならファイル）の数
-        /// （既定: 2）。結果はこの値に依らない
+        /// 同時に走らせるジョブ（翻訳単位×ビルド構成、構成なしならファイル）の数。
+        /// 結果はこの値に依らない
         #[arg(long, value_name = "N", default_value_t = DEFAULT_JOBS)]
         jobs: NonZeroUsize,
         #[command(flatten)]

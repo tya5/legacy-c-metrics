@@ -201,8 +201,16 @@ impl TypeLedger {
         Ok(())
     }
 
-    /// The values of every stored file and its records.
-    pub(crate) fn into_values(self) -> Result<Vec<FileTypeValues>, AnalyzeError> {
+    /// Hand the values of every stored file and its records to `emit`, file by
+    /// file, each as it is built: what the graphs of all the files decide is
+    /// kept as readings, and a value record is made only when its file is
+    /// handed over (the values of all the files are never held at once).
+    /// `emit` gives `false` to stop; this gives whether every file was handed
+    /// over.
+    pub(crate) fn into_values(
+        self,
+        emit: &mut dyn FnMut(FileTypeValues) -> bool,
+    ) -> Result<bool, AnalyzeError> {
         // The record entities, numbered in storing order.
         let nodes: Vec<(usize, &StoredRecord)> = self
             .stored
@@ -215,20 +223,11 @@ impl TypeLedger {
             .enumerate()
             .map(|(node, (file, record))| ((self.stored[*file].file, record.position), node))
             .collect();
-        let mut out: Vec<FileTypeValues> = self
-            .stored
-            .iter()
-            .map(|stored| FileTypeValues {
-                ordinal: stored.ordinal,
-                path: stored.path.clone(),
-                file: Vec::new(),
-                records: stored
-                    .records
-                    .iter()
-                    .map(|record| (record.index, Vec::new()))
-                    .collect(),
-            })
-            .collect();
+        // By profile number, in the order of `nodes` and of the stored files:
+        // `TYPE_FAN_OUT` and `TYPE_FAN_IN` of each record, `TYPE_CYCLE_COUNT`
+        // of each file.
+        let mut record_readings: Vec<std::vec::IntoIter<[Reading; 2]>> = Vec::new();
+        let mut file_readings: Vec<std::vec::IntoIter<Reading>> = Vec::new();
         // The number of each stored file's first record node.
         let mut starts = Vec::with_capacity(self.stored.len());
         let mut start = 0;
@@ -236,7 +235,7 @@ impl TypeLedger {
             starts.push(start);
             start += stored.records.len();
         }
-        for (number, profile) in self.profiles.iter().enumerate() {
+        for number in 0..self.profiles.len() {
             let fan_out = nodes
                 .iter()
                 .map(|(file, record)| {
@@ -281,7 +280,8 @@ impl TypeLedger {
                 sizes[number as usize] += 1;
             }
             let graph_unknown = || Reading::unknown(UnavailableReason::IncompleteDependencyGraph);
-            for (node, (file, record)) in nodes.iter().enumerate() {
+            let mut records = Vec::with_capacity(nodes.len());
+            for (node, (_, record)) in nodes.iter().enumerate() {
                 let out_reading = match &fan_out[node] {
                     FanOut::Targets(targets) => Reading::available((targets.len() as i64).into()),
                     FanOut::Unavailable(availability, reason) => {
@@ -296,20 +296,10 @@ impl TypeLedger {
                         status => reading_of(status, &record.id)?,
                     }
                 };
-                let index = node - starts[*file];
-                for (metric, reading) in
-                    [("TYPE_FAN_OUT", out_reading), ("TYPE_FAN_IN", in_reading)]
-                {
-                    out[*file].records[index].1.push(build_metric(
-                        metric,
-                        Scope::I,
-                        EntityKind::Record,
-                        &record.id,
-                        Some(profile),
-                        reading,
-                    )?);
-                }
+                records.push([out_reading, in_reading]);
             }
+            record_readings.push(records.into_iter());
+            let mut files = Vec::with_capacity(self.stored.len());
             for (at, stored) in self.stored.iter().enumerate() {
                 let cycles = if incomplete {
                     graph_unknown()
@@ -331,17 +321,54 @@ impl TypeLedger {
                         status => reading_of(status, &stored.path)?,
                     }
                 };
-                out[at].file.push(build_metric(
+                files.push(cycles);
+            }
+            file_readings.push(files.into_iter());
+        }
+        for stored in &self.stored {
+            let mut file = Vec::with_capacity(self.profiles.len());
+            let mut records: Vec<(usize, Vec<MetricValue>)> = stored
+                .records
+                .iter()
+                .map(|record| (record.index, Vec::new()))
+                .collect();
+            for (number, profile) in self.profiles.iter().enumerate() {
+                file.push(build_metric(
                     "TYPE_CYCLE_COUNT",
                     Scope::I,
                     EntityKind::File,
                     &stored.path,
                     Some(profile),
-                    cycles,
+                    file_readings[number].next().expect("a reading per file"),
                 )?);
+                for (record, (_, values)) in stored.records.iter().zip(&mut records) {
+                    let readings = record_readings[number]
+                        .next()
+                        .expect("a reading pair per record");
+                    for (metric, reading) in
+                        ["TYPE_FAN_OUT", "TYPE_FAN_IN"].into_iter().zip(readings)
+                    {
+                        values.push(build_metric(
+                            metric,
+                            Scope::I,
+                            EntityKind::Record,
+                            &record.id,
+                            Some(profile),
+                            reading,
+                        )?);
+                    }
+                }
+            }
+            if !emit(FileTypeValues {
+                ordinal: stored.ordinal,
+                path: stored.path.clone(),
+                file,
+                records,
+            }) {
+                return Ok(false);
             }
         }
-        Ok(out)
+        Ok(true)
     }
 }
 

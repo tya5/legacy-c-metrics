@@ -1331,26 +1331,26 @@ impl<'a> Analyzer<'a> {
                 return Ok(added_excluded);
             }
         }
-        for values in self.call_graph.into_values()? {
-            if !store(Arrived::Calls(values)) {
-                return Ok(added_excluded);
-            }
+        if !self
+            .call_graph
+            .into_values(&mut |values| store(Arrived::Calls(values)))?
+        {
+            return Ok(added_excluded);
         }
-        for values in self.symbol_deps.into_values(&paths)? {
-            if !store(Arrived::Symbols(values)) {
-                return Ok(added_excluded);
-            }
+        if !self
+            .symbol_deps
+            .into_values(&paths, &mut |values| store(Arrived::Symbols(values)))?
+        {
+            return Ok(added_excluded);
         }
-        for values in self.findings.into_values()? {
-            if !store(Arrived::Findings(values)) {
-                return Ok(added_excluded);
-            }
+        if !self
+            .findings
+            .into_values(&mut |values| store(Arrived::Findings(values)))?
+        {
+            return Ok(added_excluded);
         }
-        for values in self.type_graph.into_values()? {
-            if !store(Arrived::Types(values)) {
-                break;
-            }
-        }
+        self.type_graph
+            .into_values(&mut |values| store(Arrived::Types(values)))?;
         Ok(added_excluded)
     }
 }

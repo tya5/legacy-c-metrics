@@ -57,11 +57,21 @@ struct Observed {
     /// The function's Clang name.
     name: String,
     external_linkage: bool,
-    direct: BTreeMap<Callee, i64>,
+    /// The calls by callee, in the order of the callees (a list: a map of
+    /// each of a hundred thousand functions costs a node of its own).
+    direct: Vec<(Callee, i64)>,
     indirect: i64,
     /// ADR-069 supplement: how often each library name is called, Clang's
     /// `__builtin_` functions included (ADR-067's counts read it).
     named: BTreeMap<String, i64>,
+}
+
+/// Count `count` calls to `to` in `calls`, kept in the order of the callees.
+fn add_calls<T: Ord>(calls: &mut Vec<(T, i64)>, to: T, count: i64) {
+    match calls.binary_search_by(|(callee, _)| callee.cmp(&to)) {
+        Ok(at) => calls[at].1 += count,
+        Err(at) => calls.insert(at, (to, count)),
+    }
 }
 
 /// The functions of one file in one profile, as the units observed them.
@@ -84,6 +94,10 @@ struct FileCalls {
 impl FileCalls {
     fn decided(&self) -> &Bucket {
         self.own.as_ref().unwrap_or(&self.read)
+    }
+
+    fn decided_mut(&mut self) -> &mut Bucket {
+        self.own.as_mut().unwrap_or(&mut self.read)
     }
 }
 
@@ -284,7 +298,7 @@ impl CallLedger {
                     });
                 // ADR-046: a header function's edges are summed across units.
                 for (to, count) in direct {
-                    *observed.direct.entry(to).or_default() += count;
+                    add_calls(&mut observed.direct, to, count);
                 }
                 observed.indirect += calls.indirect;
                 for site in &calls.sites {
@@ -338,16 +352,21 @@ impl CallLedger {
         }
     }
 
-    /// The edges and values of every stored function, function by function.
-    pub(crate) fn into_values(self) -> Result<Vec<FunctionCallValues>, AnalyzeError> {
+    /// Hand the edges and values of every stored function to `emit`, function
+    /// by function, each as it is built (the values of all the functions are
+    /// never held at once). `emit` gives `false` to stop; this gives whether
+    /// every function was handed over.
+    pub(crate) fn into_values(
+        mut self,
+        emit: &mut dyn FnMut(FunctionCallValues) -> bool,
+    ) -> Result<bool, AnalyzeError> {
         let graphs: Vec<Graph> = (0..self.profiles.len())
-            .map(|profile| Graph::new(&self, profile))
+            .map(|profile| Graph::new(&mut self, profile))
             .collect();
         let recursion: Vec<Recursion> = graphs
             .iter()
             .map(|graph| (graph.recursive_calls(false), graph.recursive_calls(true)))
             .collect();
-        let mut out = Vec::with_capacity(self.stored.len());
         for stored in &self.stored {
             let mut values = Vec::new();
             let mut calls = Vec::new();
@@ -366,8 +385,8 @@ impl CallLedger {
                         let edges = edges.ok_or_else(|| no_calls(&stored.id))?;
                         Reading::available(
                             (edges
-                                .keys()
-                                .filter(|target| **target != Target::Indirect)
+                                .iter()
+                                .filter(|(target, _)| *target != Target::Indirect)
                                 .count() as i64)
                                 .into(),
                         )
@@ -403,7 +422,11 @@ impl CallLedger {
                         reading,
                     )?);
                 }
-                for (target, &count) in edges.into_iter().flatten() {
+                for (target, count) in edges
+                    .into_iter()
+                    .flatten()
+                    .map(|(target, count)| (target, *count))
+                {
                     let (target_kind, target) = match target {
                         Target::Function(record) => (
                             CallTargetKind::Function,
@@ -432,15 +455,17 @@ impl CallLedger {
                     });
                 }
             }
-            out.push(FunctionCallValues {
+            if !emit(FunctionCallValues {
                 ordinal: stored.ordinal,
                 path: stored.path.clone(),
                 function: stored.function,
                 values,
                 calls,
-            });
+            }) {
+                return Ok(false);
+            }
         }
-        Ok(out)
+        Ok(true)
     }
 
     /// ADR-066 `RECURSIVE_CALL_COUNT`: the function's `E_COMPLEXITY`
@@ -585,7 +610,7 @@ struct Graph {
     /// function of the profile calls (`ambiguous` edges).
     ambiguous: HashSet<String>,
     /// Each caller's edges.
-    edges: HashMap<Record, BTreeMap<Target, i64>>,
+    edges: HashMap<Record, Vec<(Target, i64)>>,
     /// The calls into each function.
     fan_in: HashMap<Record, i64>,
     /// The stored records' IDs.
@@ -593,10 +618,14 @@ struct Graph {
 }
 
 impl Graph {
-    fn new(ledger: &CallLedger, profile: usize) -> Self {
-        let files = &ledger.files[profile];
+    /// The graph of the profile number `profile`. The calls the units observed
+    /// become its edges and leave the ledger as they do, so the calls are
+    /// never held twice (the ledger keeps what else it reads of a function:
+    /// its name and linkage, and whether a unit was `partial`).
+    fn new(ledger: &mut CallLedger, profile: usize) -> Self {
+        let files = &mut ledger.files[profile];
         let mut definitions: HashMap<String, BTreeSet<Record>> = HashMap::new();
-        for (&file, calls) in files {
+        for (&file, calls) in files.iter() {
             for (key, observed) in &calls.decided().functions {
                 if observed.external_linkage {
                     definitions
@@ -609,20 +638,22 @@ impl Graph {
         let mut edges = HashMap::new();
         let mut fan_in: HashMap<Record, i64> = HashMap::new();
         let mut ambiguous = HashSet::new();
-        for (&file, calls) in files {
-            for (key, observed) in &calls.decided().functions {
+        for (&file, calls) in files.iter_mut() {
+            for (key, observed) in &mut calls.decided_mut().functions {
+                let direct = std::mem::take(&mut observed.direct);
+                let indirect = std::mem::take(&mut observed.indirect);
                 let mut targets: BTreeMap<Target, i64> = BTreeMap::new();
-                for (callee, &count) in &observed.direct {
+                for (callee, count) in direct {
                     let target = match callee {
-                        Callee::Record(record) => Target::Function(record.clone()),
-                        Callee::Name(name, true) => match definitions.get(name) {
+                        Callee::Record(record) => Target::Function(record),
+                        Callee::Name(name, true) => match definitions.get(&name) {
                             Some(records) if records.len() == 1 => {
                                 Target::Function(records.first().expect("one definition").clone())
                             }
-                            Some(records) if records.len() >= 2 => Target::Ambiguous(name.clone()),
-                            _ => Target::External(name.clone()),
+                            Some(records) if records.len() >= 2 => Target::Ambiguous(name),
+                            _ => Target::External(name),
                         },
-                        Callee::Name(name, false) => Target::External(name.clone()),
+                        Callee::Name(name, false) => Target::External(name),
                     };
                     match &target {
                         Target::Function(record) => {
@@ -635,10 +666,10 @@ impl Graph {
                     }
                     *targets.entry(target).or_default() += count;
                 }
-                if observed.indirect > 0 {
-                    targets.insert(Target::Indirect, observed.indirect);
+                if indirect > 0 {
+                    targets.insert(Target::Indirect, indirect);
                 }
-                edges.insert((file, key.clone()), targets);
+                edges.insert((file, key.clone()), targets.into_iter().collect());
             }
         }
         let ids = ledger
@@ -663,7 +694,7 @@ impl Graph {
     fn recursive_calls(&self, expand: bool) -> HashMap<&Record, i64> {
         let mut calls: Vec<(&Record, &Record, i64)> = Vec::new();
         for (caller, targets) in &self.edges {
-            for (target, &count) in targets {
+            for (target, count) in targets.iter().map(|(target, count)| (target, *count)) {
                 match target {
                     Target::Function(callee) => calls.push((caller, callee, count)),
                     Target::Ambiguous(name) if expand => {
