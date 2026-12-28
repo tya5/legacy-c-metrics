@@ -89,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 32);
+    assert_eq!(snapshot["snapshot_schema_version"], 33);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -313,6 +313,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         // ADR-077: from the profile's LCOV tracefiles, likewise.
         "COVERAGE_LINES",
         "COVERAGE_BRANCHES",
+        // ADR-075: the longest paths of the call graph.
+        "CALL_CHAIN_DEPTH",
+        "REALTIME_PATH_DEPTH",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [
@@ -458,7 +461,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                     | "FAN_IN"
                     | "RECURSIVE_CALL_COUNT"
                     | "HEAP_API_COUNT"
-                    | "BLOCKING_CALL_COUNT" => "I",
+                    | "BLOCKING_CALL_COUNT"
+                    | "CALL_CHAIN_DEPTH" => "I",
+                    "REALTIME_PATH_DEPTH" => "EMB",
                     "STACK_ALLOCATION_ESTIMATE" | "COVERAGE_LINES" | "COVERAGE_BRANCHES" => "EXT",
                     _ => "E",
                 };

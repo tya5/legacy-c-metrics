@@ -4,7 +4,8 @@
 //! can call it, also units analyzed after its file was stored, so the edges and
 //! `FAN_OUT`/`FAN_IN` are written once every unit has been analyzed. ADR-066:
 //! `RECURSIVE_CALL_COUNT` is read from the same graph's strongly connected
-//! components.
+//! components; ADR-075: `CALL_CHAIN_DEPTH` and `REALTIME_PATH_DEPTH` from the
+//! longest paths of the same graph.
 //!
 //! ADR-072: the units' observations are not held here. Each unit's observation
 //! of a function is a content kept once in the analysis's work tables
@@ -27,6 +28,7 @@ use lcm_storage::{
     CallContent, CallTarget, Callee as StoredCallee, FunctionAt, ObservedFunction, Scratch,
     StoredFunction, TargetKind,
 };
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::analyze::{AnalyzeError, build_metric};
@@ -185,9 +187,24 @@ fn number(index: usize) -> u32 {
     u32::try_from(index).expect("fewer than 2^32 functions")
 }
 
-/// What the ledger keeps of a stored function's `E_COMPLEXITY` values: its
-/// availability by profile number; a profile it has no value in has none.
-type Effective = Vec<Option<(Availability, Option<UnavailableReason>)>>;
+/// An availability and its reason, as a stored value has them.
+type Judged = (Availability, Option<UnavailableReason>);
+
+/// What the ledger keeps of a stored function in a profile it has an
+/// `E_COMPLEXITY` value in.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Built {
+    /// The availability of its `E_COMPLEXITY`.
+    effective: Judged,
+    /// ADR-075: `None` when ADR-068 judges it a handler, else the
+    /// availability of its `ISR_COMPLEXITY` (`not_applicable`, or why the
+    /// judgement or the compilation is not known).
+    not_handler: Option<Judged>,
+}
+
+/// What the ledger keeps of a stored function, by profile number; a profile
+/// it has no `E_COMPLEXITY` value in has none.
+type Effective = Vec<Option<Built>>;
 
 /// ADR-072: the contents hashed are the normalized observations; the encoding
 /// below must tell two different observations apart.
@@ -377,17 +394,8 @@ impl CallLedger {
             let effective: Effective = self
                 .profiles
                 .iter()
-                .map(|profile| {
-                    function
-                        .values
-                        .iter()
-                        .find(|value| {
-                            value.metric_id == "E_COMPLEXITY"
-                                && value.build_profile_id.as_deref() == Some(profile)
-                        })
-                        .map(|value| (value.availability, value.unavailable_reason))
-                })
-                .collect();
+                .map(|profile| kept(function, profile))
+                .collect::<Result<_, _>>()?;
             let built: Vec<u8> = effective
                 .iter()
                 .map(|one| u8::from(one.is_some()))
@@ -431,6 +439,10 @@ impl CallLedger {
                 ))
             })
             .collect::<Result<_, AnalyzeError>>()?;
+        // ADR-075: by profile number, the depth of each function in the graph.
+        let depths: Vec<Vec<Depth>> = (0..count)
+            .map(|profile| call_depths(scratch, profile))
+            .collect::<Result<_, AnalyzeError>>()?;
         for &file in &self.stored {
             let (ordinal, path) = scratch.stored_file(file)?;
             for stored in scratch.stored_functions(file)? {
@@ -439,9 +451,10 @@ impl CallLedger {
                 let mut values = Vec::new();
                 let mut calls = Vec::new();
                 for (number, profile) in self.profiles.iter().enumerate() {
-                    let Some(effective) = effective[number] else {
+                    let Some(built) = effective[number] else {
                         continue;
                     };
+                    let effective = built.effective;
                     let profile_number = number as u32;
                     let observed = scratch.observed_function(profile_number, file, &stored.key)?;
                     let mut targets = scratch.call_targets(profile_number, file, &stored.key)?;
@@ -490,12 +503,29 @@ impl CallLedger {
                         self.blocking_apis.is_some(),
                         |one| one.blocking,
                     )?;
+                    let depth = self.call_chain_depth(
+                        &depths[number],
+                        &stored.id,
+                        effective,
+                        number,
+                        observed.as_ref(),
+                        &targets,
+                    )?;
+                    // ADR-075: a handler's depth, else its judgement's.
+                    let realtime = match built.not_handler {
+                        None => depth.clone(),
+                        Some((availability, reason)) => Reading::unavailable(
+                            availability,
+                            reason.expect("an unavailable value has a reason"),
+                        ),
+                    };
                     for (metric, reading) in [
                         ("FAN_OUT", fan_out),
                         ("FAN_IN", fan_in),
                         ("RECURSIVE_CALL_COUNT", recursive),
                         ("HEAP_API_COUNT", heap),
                         ("BLOCKING_CALL_COUNT", blocking),
+                        ("CALL_CHAIN_DEPTH", depth),
                     ] {
                         values.push(build_metric(
                             metric,
@@ -506,6 +536,14 @@ impl CallLedger {
                             reading,
                         )?);
                     }
+                    values.push(build_metric(
+                        "REALTIME_PATH_DEPTH",
+                        Scope::Emb,
+                        EntityKind::Function,
+                        &stored.id,
+                        Some(profile),
+                        realtime,
+                    )?);
                     for target in targets {
                         calls.push(call_record(scratch, profile, number, &stored.id, target)?);
                     }
@@ -532,7 +570,7 @@ impl CallLedger {
         &self,
         (certain, expanded): &Recursion,
         id: &str,
-        effective: (Availability, Option<UnavailableReason>),
+        effective: Judged,
         profile: usize,
         observed: Option<&ObservedFunction>,
     ) -> Result<Reading, AnalyzeError> {
@@ -557,6 +595,47 @@ impl CallLedger {
         Ok(Reading::available(value.into()))
     }
 
+    /// ADR-075 `CALL_CHAIN_DEPTH`: the function's `E_COMPLEXITY`
+    /// availability, else `incomplete_call_graph` when any unit of the profile
+    /// is not complete, else its depth in the graph (`depths`, by node); a
+    /// function that is no end of a `function` edge reaches only itself, so
+    /// its own edges (`targets`) decide.
+    fn call_chain_depth(
+        &self,
+        depths: &[Depth],
+        id: &str,
+        effective: Judged,
+        profile: usize,
+        observed: Option<&ObservedFunction>,
+        targets: &[CallTarget],
+    ) -> Result<Reading, AnalyzeError> {
+        if let (availability, Some(reason)) = effective {
+            return Ok(Reading::unavailable(availability, reason));
+        }
+        if self.partial[profile] {
+            return Ok(Reading::unknown(UnavailableReason::IncompleteCallGraph));
+        }
+        let Some(observed) = observed else {
+            return Err(no_calls(id));
+        };
+        let depth = match observed.node {
+            Some(node) => *depths
+                .get(node as usize)
+                .ok_or_else(|| AnalyzeError::Analysis(format!("{id}: no node {node}")))?,
+            None => {
+                let mut reach = Reach::default();
+                for target in targets {
+                    reach.own(target.kind);
+                }
+                reach.depth()
+            }
+        };
+        Ok(match depth {
+            Depth::Edges(edges) => Reading::available(edges.into()),
+            Depth::Unknown(reason) => Reading::unknown(reason),
+        })
+    }
+
     /// ADR-046 `FAN_IN`, in the supplement's order.
     #[allow(clippy::too_many_arguments)]
     fn fan_in(
@@ -566,7 +645,7 @@ impl CallLedger {
         file: u32,
         key: &[u8],
         id: &str,
-        effective: (Availability, Option<UnavailableReason>),
+        effective: Judged,
         observed: Option<&ObservedFunction>,
     ) -> Result<Reading, AnalyzeError> {
         use Availability::{NotApplicable, NotAvailable, Unknown};
@@ -705,4 +784,142 @@ fn recursive_calls(
         }
     }
     Ok(sums)
+}
+
+/// What the ledger keeps of `function` in `profile`: nothing where it has no
+/// `E_COMPLEXITY` value there.
+fn kept(function: &FunctionSnapshot, profile: &str) -> Result<Option<Built>, AnalyzeError> {
+    let value_of = |metric: &str| {
+        function.values.iter().find(|value| {
+            value.metric_id == metric && value.build_profile_id.as_deref() == Some(profile)
+        })
+    };
+    let Some(effective) = value_of("E_COMPLEXITY") else {
+        return Ok(None);
+    };
+    let handler = function
+        .isr_evidence
+        .iter()
+        .any(|evidence| evidence.build_profile_id == profile);
+    let not_handler = if handler {
+        None
+    } else {
+        let judged = value_of("ISR_COMPLEXITY").ok_or_else(|| {
+            AnalyzeError::Analysis(format!(
+                "{}: E_COMPLEXITY without ISR_COMPLEXITY",
+                function.id
+            ))
+        })?;
+        if judged.availability == Availability::Available {
+            return Err(AnalyzeError::Analysis(format!(
+                "{}: an ISR_COMPLEXITY value without its evidence",
+                function.id
+            )));
+        }
+        Some((judged.availability, judged.unavailable_reason))
+    };
+    Ok(Some(Built {
+        effective: (effective.availability, effective.unavailable_reason),
+        not_handler,
+    }))
+}
+
+/// ADR-075: a function's longest path in edges, or the first of the rules 3
+/// to 5 that leaves it without one.
+#[derive(Clone, Copy)]
+enum Depth {
+    Edges(i64),
+    Unknown(UnavailableReason),
+}
+
+/// ADR-075: what the functions a function reaches by `function` edges
+/// (itself included) have, and its longest path.
+#[derive(Clone, Copy, Default)]
+struct Reach {
+    ambiguous: bool,
+    recursive: bool,
+    indirect: bool,
+    edges: i64,
+}
+
+impl Reach {
+    /// The function itself has an edge of `kind`; an `external` one is a
+    /// path of one edge, to a leaf.
+    fn own(&mut self, kind: TargetKind) {
+        match kind {
+            TargetKind::Function => {}
+            TargetKind::External => self.edges = self.edges.max(1),
+            TargetKind::Ambiguous => self.ambiguous = true,
+            TargetKind::Indirect => self.indirect = true,
+        }
+    }
+
+    /// The function has a `function` edge to one that reaches `callee`.
+    fn call(&mut self, callee: Self) {
+        self.ambiguous |= callee.ambiguous;
+        self.recursive |= callee.recursive;
+        self.indirect |= callee.indirect;
+        self.edges = self.edges.max(callee.edges + 1);
+    }
+
+    /// The rules 3 to 6 in their order.
+    fn depth(self) -> Depth {
+        if self.ambiguous {
+            Depth::Unknown(UnavailableReason::AmbiguousCallTarget)
+        } else if self.recursive {
+            Depth::Unknown(UnavailableReason::RecursiveCallPath)
+        } else if self.indirect {
+            Depth::Unknown(UnavailableReason::IndirectCallPath)
+        } else {
+            Depth::Edges(self.edges)
+        }
+    }
+}
+
+/// ADR-075: each function's depth in the profile's graph as it is written
+/// (ADR-066's `function` edges), by its number in the graph. A function in a
+/// recursive component (two or more functions, or a call to itself) reaches
+/// a cycle; the components are taken in their numbers' order, each after the
+/// ones it reaches.
+fn call_depths(scratch: &Scratch, profile: u32) -> Result<Vec<Depth>, AnalyzeError> {
+    let mut edges: Vec<(u32, u32)> = Vec::new();
+    let nodes = scratch.call_graph(profile, false, &mut |from, to, _| edges.push((from, to)))?;
+    let mut successors = vec![Vec::new(); nodes];
+    for &(from, to) in &edges {
+        successors[from as usize].push(to);
+    }
+    let mut own = vec![Reach::default(); nodes];
+    scratch.call_node_kinds(profile, &mut |node, kind| own[node as usize].own(kind))?;
+    let component = scc::components(&successors);
+    let count = component.iter().max().map_or(0, |last| *last as usize + 1);
+    let mut members = vec![Vec::new(); count];
+    for (node, &number) in component.iter().enumerate() {
+        members[number as usize].push(node);
+    }
+    let mut reach = vec![Reach::default(); count];
+    for (number, nodes) in members.iter().enumerate() {
+        let mut found = Reach {
+            recursive: nodes.len() > 1,
+            ..Reach::default()
+        };
+        for &node in nodes {
+            let mine = own[node];
+            found.ambiguous |= mine.ambiguous;
+            found.indirect |= mine.indirect;
+            found.edges = found.edges.max(mine.edges);
+            for &callee in &successors[node] {
+                let to = component[callee as usize] as usize;
+                if to == number {
+                    found.recursive = true;
+                } else {
+                    found.call(reach[to]);
+                }
+            }
+        }
+        reach[number] = found;
+    }
+    Ok(component
+        .iter()
+        .map(|&number| reach[number as usize].depth())
+        .collect())
 }

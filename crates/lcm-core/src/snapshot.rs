@@ -78,7 +78,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 32;
+    pub const SCHEMA_VERSION: u32 = 33;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -623,6 +623,12 @@ pub enum UnavailableReason {
     MissingEvidence,
     // ADR-074: 関数のスタック使用量に上限がない（`.su`の種類が`dynamic`）。
     UnboundedDynamicStack,
+    // ADR-075: 関数からたどり着く関数が再帰の強連結成分に入り、経路の長さに上限がない
+    // （`CALL_CHAIN_DEPTH`）。
+    RecursiveCallPath,
+    // ADR-075: 関数からたどり着く関数が関数ポインタを通して呼び、その先の経路を推定しない
+    // （`CALL_CHAIN_DEPTH`）。
+    IndirectCallPath,
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと

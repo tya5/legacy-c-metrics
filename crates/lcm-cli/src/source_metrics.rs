@@ -8,6 +8,7 @@ use lcm_cpp_bridge::Measurement;
 use serde_json::Number;
 
 /// What a metric value record states about its measurement.
+#[derive(Clone)]
 pub(crate) struct Reading {
     pub(crate) value: Option<Number>,
     pub(crate) availability: Availability,

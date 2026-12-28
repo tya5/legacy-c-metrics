@@ -370,7 +370,9 @@
         "incomplete_dependency_graph",
         "missing_api_list",
         "missing_evidence",
-        "unbounded_dynamic_stack"
+        "unbounded_dynamic_stack",
+        "recursive_call_path",
+        "indirect_call_path"
       ]
     },
     "Unexamined": {

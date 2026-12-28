@@ -1772,29 +1772,35 @@
       "id": "CALL_CHAIN_DEPTH",
       "name": "コールチェーン深度",
       "scopes": [
-        "I",
-        "EXT"
+        "I"
       ],
       "unit": "depth",
       "phase": "P4",
-      "definition": "コールグラフ上の最大深度",
+      "definition": "この関数から、構成の呼び出しグラフ（ADR-046の辺。functionの辺で解析した関数をたどり、externalの行き先は葉）をたどる経路のうち、最も長いものの辺の数。呼び出しのない関数は0、ライブラリ関数を呼ぶだけの関数は1。たどり着く関数（自分を含む）のどれかがambiguousの辺を持てばunknown/ambiguous_call_target、再帰の強連結成分（RECURSIVE_CALL_COUNTと同じ）に入ればunknown/recursive_call_path、関数ポインタを通して呼べばunknown/indirect_call_path（この順）。E_COMPLEXITYが利用不可ならその可用性と理由、構成に不完全な翻訳単位があればunknown/incomplete_call_graphが先（ADR-075）",
       "formula_version": "CALL_CHAIN_DEPTH/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "REALTIME_PATH_DEPTH",
       "name": "リアルタイム経路深度",
       "scopes": [
-        "EMB",
-        "I"
+        "EMB"
       ],
       "unit": "depth",
       "phase": "P4",
-      "definition": "ISR等から到達する最大経路",
+      "definition": "ISRと判定した関数（判定はISR_COUNTと同じ）の、その構成のCALL_CHAIN_DEPTHの値と可用性（ISRから到達する経路の長さを、ISRの関数の値として持つ）。ISRでなければnot_applicable、判定が決められなければISR_COMPLEXITYと同じ理由（ADR-075）",
       "formula_version": "REALTIME_PATH_DEPTH/v1",
       "aggregation_class": "extrema",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "STACK_ALLOCATION_ESTIMATE",

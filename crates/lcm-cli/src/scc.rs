@@ -3,7 +3,9 @@
 
 /// The strongly connected component of each node of the graph whose edges
 /// are `targets` (each node's direct targets, by node number): equal numbers
-/// for the nodes of one component.
+/// for the nodes of one component. A component's number is greater than the
+/// number of every other component it reaches (ADR-075 reads the components
+/// in this order).
 pub(crate) fn components(targets: &[Vec<u32>]) -> Vec<u32> {
     const UNVISITED: usize = usize::MAX;
     let nodes = targets.len();
@@ -79,5 +81,18 @@ mod tests {
         assert_eq!(distinct.len(), 4);
         assert_ne!(component[0], component[1]);
         assert_ne!(component[4], component[5]);
+    }
+
+    /// A component's number is greater than the numbers of the components it
+    /// reaches, whichever node the search starts from.
+    #[test]
+    fn a_component_is_numbered_after_what_it_reaches() {
+        // 0 -> 3 -> {1 <-> 2} -> 4, and 5 -> 0.
+        let component = components(&[vec![3], vec![2], vec![1, 4], vec![1], vec![], vec![0]]);
+        assert!(component[5] > component[0]);
+        assert!(component[0] > component[3]);
+        assert!(component[3] > component[1]);
+        assert_eq!(component[1], component[2]);
+        assert!(component[2] > component[4]);
     }
 }

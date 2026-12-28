@@ -208,8 +208,8 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 | HEAP_API_COUNT | heap API使用数 | I | count | function | true | P3 | その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先が標準のmalloc・calloc・realloc・free・aligned_allocか、lcm.tomlの[embedded]のheap_apisにある名前のものの数（呼び出し箇所の数）。プロジェクトが同じ名前の関数を定義していても数える。可用性はFAN_OUTと同じ（ADR-067） |
 | RECURSIVE_CALL_COUNT | 再帰呼び出し数 | I | count | function | true | P3 | この関数から、構成の呼び出しグラフで同じ強連結成分の関数（自分を含む）への直接の呼び出しの数（呼び出し箇所の数）。直接再帰と間接再帰を含み、成分に入らない関数は0。関数ポインタを通した呼び出しは数えない（ADR-066） |
 | BLOCKING_CALL_COUNT | ブロッキング呼び出し数 | I | count | function | true | P3 | その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先がlcm.tomlの[embedded]のblocking_apisにある名前のものの数（呼び出し箇所の数）。既定の一覧はなく、可用性はFAN_OUTと同じで、blocking_apisがなければ値が数になる関数でnot_available/missing_api_list、空の配列は0（ADR-067） |
-| CALL_CHAIN_DEPTH | コールチェーン深度 | I/EXT | depth | — | — | P4 | コールグラフ上の最大深度 |
-| REALTIME_PATH_DEPTH | リアルタイム経路深度 | EMB/I | depth | — | — | P4 | ISR等から到達する最大経路 |
+| CALL_CHAIN_DEPTH | コールチェーン深度 | I | depth | function | true | P4 | この関数から、構成の呼び出しグラフ（ADR-046の辺。functionの辺で解析した関数をたどり、externalの行き先は葉）をたどる経路のうち、最も長いものの辺の数。呼び出しのない関数は0、ライブラリ関数を呼ぶだけの関数は1。たどり着く関数（自分を含む）のどれかがambiguousの辺を持てばunknown/ambiguous_call_target、再帰の強連結成分（RECURSIVE_CALL_COUNTと同じ）に入ればunknown/recursive_call_path、関数ポインタを通して呼べばunknown/indirect_call_path（この順）。E_COMPLEXITYが利用不可ならその可用性と理由、構成に不完全な翻訳単位があればunknown/incomplete_call_graphが先（ADR-075） |
+| REALTIME_PATH_DEPTH | リアルタイム経路深度 | EMB | depth | function | true | P4 | ISRと判定した関数（判定はISR_COUNTと同じ）の、その構成のCALL_CHAIN_DEPTHの値と可用性（ISRから到達する経路の長さを、ISRの関数の値として持つ）。ISRでなければnot_applicable、判定が決められなければISR_COMPLEXITYと同じ理由（ADR-075） |
 
 ## 9. コンパイラ・リンカ・実行証跡
 

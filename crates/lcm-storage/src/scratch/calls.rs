@@ -425,6 +425,26 @@ impl Scratch {
             .query_row([profile], |row| row.get(0))?;
         usize::try_from(nodes).map_err(|_| Error::Corrupt("a negative node count".into()))
     }
+
+    /// ADR-075: the kinds other than `function` of the edges of each node of
+    /// [`Scratch::call_graph`]: hands (node, kind) to `kind` once for each
+    /// kind a node's edges have.
+    pub fn call_node_kinds(
+        &self,
+        profile: u32,
+        kind: &mut dyn FnMut(u32, TargetKind),
+    ) -> Result<(), Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT DISTINCT n.node, r.kind FROM c_res r \
+             JOIN c_node n ON n.profile = r.profile AND n.file = r.caller_file AND n.key = r.caller_key \
+             WHERE r.profile = ?1 AND r.kind <> 0",
+        )?;
+        let mut rows = statement.query([profile])?;
+        while let Some(row) = rows.next()? {
+            kind(row.get(0)?, TargetKind::from_column(row.get(1)?)?);
+        }
+        Ok(())
+    }
 }
 
 /// The statements that decide one profile's call graph, in order; each takes

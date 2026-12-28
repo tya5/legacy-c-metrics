@@ -668,7 +668,7 @@ fn a_rule_or_exception_that_cannot_be_used_is_invalid_config() {
         ),
         (
             "metric not implemented",
-            rule.replace("S_COMPLEXITY", "CALL_CHAIN_DEPTH"),
+            rule.replace("S_COMPLEXITY", "RECURSIVE_CALL_FEASIBLE"),
             "gate.rules[0].metric",
         ),
         (
