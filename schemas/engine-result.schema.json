@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 43
+      "const": 44
     },
     "values": {
       "type": "array",
@@ -751,7 +751,7 @@
           "format": "int64"
         },
         "sites": {
-          "description": "ADR-069: where the direct calls are written, in the function's file;\nsorted and distinct.",
+          "description": "ADR-069: where the direct calls are written, in the function's file,\none per call, sorted; Clang's `__builtin_` functions are among them\n(unlike `direct`).",
           "type": "array",
           "items": {
             "$ref": "#/$defs/CallSite"

@@ -1234,13 +1234,14 @@ callsOf(const FunctionEvidence &fn,
            int64_t>
       counts;
   std::vector<CallSite> sites;
-  for (std::size_t call = 0; call < fn.calls.size(); ++call) {
-    const auto *callee = fn.calls[call];
-    const auto offset = fileOffset(sm, inclusions, fn.callLocations[call]);
+  for (const auto &[callee, at] : fn.named) {
+    const auto offset = fileOffset(sm, inclusions, at);
     if (!offset)
       throw std::logic_error("a call without a position in its file");
     sites.push_back({callee->getNameAsString(), position(bytes, *offset),
-                     outermostMacro(sm, lang, inclusions, fn.callLocations[call])});
+                     outermostMacro(sm, lang, inclusions, at)});
+  }
+  for (const auto *callee : fn.calls) {
     const bool external = callee->isExternallyVisible();
     std::optional<CalleeRecord> record;
     if (const auto *definition = callee->getDefinition())

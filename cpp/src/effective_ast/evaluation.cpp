@@ -281,10 +281,9 @@ private:
         if (const auto *name = calleeName(*call);
             name && name->getDecl() == callee)
           callees.insert(name);
-        if (!callee->getName().starts_with("__builtin_")) {
+        result.named.push_back({callee, call->getBeginLoc()});
+        if (!callee->getName().starts_with("__builtin_"))
           result.calls.push_back(callee);
-          result.callLocations.push_back(call->getBeginLoc());
-        }
       } else {
         ++result.indirectCalls;
       }

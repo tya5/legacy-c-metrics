@@ -18,6 +18,7 @@ use lcm_cpp_bridge::{
 
 use crate::analyze::{AnalyzeError, build_metric};
 use crate::config::Embedded;
+use crate::findings::library_name;
 use crate::scc;
 use crate::source_metrics::Reading;
 
@@ -58,6 +59,9 @@ struct Observed {
     external_linkage: bool,
     direct: BTreeMap<Callee, i64>,
     indirect: i64,
+    /// ADR-069 supplement: how often each library name is called, Clang's
+    /// `__builtin_` functions included (ADR-067's counts read it).
+    named: BTreeMap<String, i64>,
 }
 
 /// The functions of one file in one profile, as the units observed them.
@@ -283,6 +287,12 @@ impl CallLedger {
                     *observed.direct.entry(to).or_default() += count;
                 }
                 observed.indirect += calls.indirect;
+                for site in &calls.sites {
+                    *observed
+                        .named
+                        .entry(library_name(&site.name).to_owned())
+                        .or_default() += 1;
+                }
             }
         }
         Ok(())
@@ -375,8 +385,8 @@ impl CallLedger {
                     number,
                     edges.is_some(),
                 )?;
-                let heap = api_calls(graph, effective, edges, Some(&self.heap_apis))?;
-                let blocking = api_calls(graph, effective, edges, self.blocking_apis.as_ref())?;
+                let heap = api_calls(effective, observed, Some(&self.heap_apis))?;
+                let blocking = api_calls(effective, observed, self.blocking_apis.as_ref())?;
                 for (metric, reading) in [
                     ("FAN_OUT", fan_out),
                     ("FAN_IN", fan_in),
@@ -517,13 +527,13 @@ impl CallLedger {
     }
 }
 
-/// ADR-067: the calls of a function whose callee's name is in `apis`, with the
-/// availability of its `FAN_OUT`; where that is a number but there is no list
-/// (`None`), `not_available/missing_api_list`.
+/// ADR-067: the calls of a function whose callee's library name is in `apis`
+/// (ADR-069 supplement: the direct calls the engine reports, `__builtin_`
+/// functions included), with the availability of its `FAN_OUT`; where that is
+/// a number but there is no list (`None`), `not_available/missing_api_list`.
 fn api_calls(
-    graph: &Graph,
     effective: (Availability, Option<UnavailableReason>),
-    edges: Option<&BTreeMap<Target, i64>>,
+    observed: Option<&Observed>,
     apis: Option<&BTreeSet<String>>,
 ) -> Result<Reading, AnalyzeError> {
     if let (availability, Some(reason)) = effective {
@@ -535,22 +545,15 @@ fn api_calls(
             UnavailableReason::MissingApiList,
         ));
     };
-    let edges = edges.ok_or_else(|| {
+    let observed = observed.ok_or_else(|| {
         AnalyzeError::Analysis("the engine gave a compiled function without its calls".into())
     })?;
-    let mut count = 0;
-    for (target, &calls) in edges {
-        let name = match target {
-            Target::Function(record) => graph.names.get(record).ok_or_else(|| {
-                AnalyzeError::Analysis("a call names a function that was not analyzed".into())
-            })?,
-            Target::External(name) | Target::Ambiguous(name) => name,
-            Target::Indirect => continue,
-        };
-        if apis.contains(name) {
-            count += calls;
-        }
-    }
+    let count = observed
+        .named
+        .iter()
+        .filter(|(name, _)| apis.contains(*name))
+        .map(|(_, count)| count)
+        .sum::<i64>();
     Ok(Reading::available(count.into()))
 }
 
@@ -587,8 +590,6 @@ struct Graph {
     fan_in: HashMap<Record, i64>,
     /// The stored records' IDs.
     ids: HashMap<Record, String>,
-    /// The Clang name of every analyzed function.
-    names: HashMap<Record, String>,
 }
 
 impl Graph {
@@ -606,7 +607,6 @@ impl Graph {
             }
         }
         let mut edges = HashMap::new();
-        let mut names = HashMap::new();
         let mut fan_in: HashMap<Record, i64> = HashMap::new();
         let mut ambiguous = HashSet::new();
         for (&file, calls) in files {
@@ -638,7 +638,6 @@ impl Graph {
                 if observed.indirect > 0 {
                     targets.insert(Target::Indirect, observed.indirect);
                 }
-                names.insert((file, key.clone()), observed.name.clone());
                 edges.insert((file, key.clone()), targets);
             }
         }
@@ -655,7 +654,6 @@ impl Graph {
             edges,
             fan_in,
             ids,
-            names,
         }
     }
     /// ADR-066: the sum of the counts of each function's `function` edges to

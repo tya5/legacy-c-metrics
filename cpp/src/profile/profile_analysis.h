@@ -197,7 +197,8 @@ struct FunctionCalls {
   std::vector<DirectCalls> direct;
   // Calls whose callee is no function declaration.
   int64_t indirect;
-  // ADR-069: the places of the direct calls, one per call, sorted.
+  // ADR-069: the places of the direct calls, one per call, sorted; Clang's
+  // `__builtin_` functions are among them (unlike `direct`).
   std::vector<CallSite> sites;
 };
 

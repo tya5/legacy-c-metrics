@@ -39,6 +39,19 @@ const CLANG_RULES: [&str; 11] = [
     "-Wuninitialized",
 ];
 
+/// The name a call is matched to the lists of `lcm.toml` by (ADR-069
+/// supplement): `_FORTIFY_SOURCE` headers turn `memcpy` into
+/// `__builtin___memcpy_chk`, and `__builtin_memcpy` is `memcpy` too.
+pub(crate) fn library_name(callee: &str) -> &str {
+    if let Some(name) = callee
+        .strip_prefix("__builtin___")
+        .and_then(|name| name.strip_suffix("_chk"))
+    {
+        return name;
+    }
+    callee.strip_prefix("__builtin_").unwrap_or(callee)
+}
+
 /// A rule as `lcm.toml` writes it, `standard:rule_id`: the standard and the
 /// rule's ID, if the rule is registered.
 pub(crate) fn parse_rule(text: &str) -> Result<(RuleStandard, String), String> {
@@ -176,18 +189,19 @@ impl FindingLedger {
                 .map(|clang| {
                     let mut found: BTreeMap<Found, usize> = BTreeMap::new();
                     for (key, _, calls) in unit_functions(functions, effective_only, main) {
-                        for site in calls
-                            .sites
-                            .iter()
-                            .filter(|site| self.rules.banned_apis.contains(&site.name))
-                        {
+                        for site in calls.sites.iter().filter(|site| {
+                            self.rules.banned_apis.contains(library_name(&site.name))
+                        }) {
                             let banned = Found {
                                 standard: RuleStandard::Lcm,
                                 rule_id: BANNED_API.to_owned(),
                                 position: site.position,
                                 macro_name: site.macro_name.clone(),
                                 function: Some(key.clone()),
-                                message: format!("call of the banned API `{}`", site.name),
+                                message: format!(
+                                    "call of the banned API `{}`",
+                                    library_name(&site.name)
+                                ),
                             };
                             *found.entry(banned).or_default() += 1;
                         }

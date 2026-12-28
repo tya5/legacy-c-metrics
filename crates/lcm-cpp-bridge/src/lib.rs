@@ -19,7 +19,7 @@ pub use profile::*;
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 6;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 43;
+pub const RESULT_VERSION: u32 = 44;
 
 #[repr(C)]
 struct LcmStatus {

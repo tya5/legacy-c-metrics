@@ -45,6 +45,12 @@ struct EvaluationIssue {
       location; // Physical outer expansion, not presumed location.
 };
 
+// ADR-069: a call whose callee is a function declaration, and where it begins.
+struct DirectCall {
+  const clang::FunctionDecl *callee;
+  clang::SourceLocation at;
+};
+
 struct FunctionEvaluation {
   static constexpr std::string_view formula = "LCM-BC-v1";
   std::vector<EvaluatedPoint> points;
@@ -68,9 +74,10 @@ struct FunctionEvaluation {
   // `(*f)(x)`), in walk order, Clang's `__builtin_` functions left out; and
   // the calls whose callee is no function declaration (through a pointer).
   std::vector<const clang::FunctionDecl *> calls;
-  // ADR-069: where each of `calls` begins (macro ancestry kept), aligned with
-  // it.
-  std::vector<clang::SourceLocation> callLocations;
+  // ADR-069: every direct call, Clang's `__builtin_` functions included
+  // (`_FORTIFY_SOURCE` headers turn `memcpy` into `__builtin___memcpy_chk`),
+  // with where it begins (macro ancestry kept).
+  std::vector<DirectCall> named;
   int64_t indirectCalls = 0;
   // ADR-055: the other references to file-scope functions and variables
   // (local `static` excluded), in walk order, Clang's `__builtin_` functions

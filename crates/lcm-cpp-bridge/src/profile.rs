@@ -459,8 +459,9 @@ pub struct FunctionCalls {
     pub direct: Vec<DirectCalls>,
     /// Calls through a function pointer.
     pub indirect: i64,
-    /// ADR-069: where the direct calls are written, in the function's file;
-    /// sorted and distinct.
+    /// ADR-069: where the direct calls are written, in the function's file,
+    /// one per call, sorted; Clang's `__builtin_` functions are among them
+    /// (unlike `direct`).
     pub sites: Vec<CallSite>,
 }
 

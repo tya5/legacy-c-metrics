@@ -209,7 +209,7 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
          evaluation.nesting, evaluation.mutations, evaluation.dereferences,
          evaluation.globalAccesses, locals, evaluation.bitwise,
          evaluation.calls,
-         evaluation.callLocations,
+         evaluation.named,
          evaluation.indirectCalls, std::move(macros), evaluation.references});
   }
   return result;
