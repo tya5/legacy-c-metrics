@@ -1534,4 +1534,8 @@ int f(int a, int b) {
 - 記録: スナップショットのJSONではファイルの`findings`（構成ID、位置、規則の順）と`findings_availability`（構成ごと）。SQLiteには新しい表を作り、同じ形で保存して読み戻せるようにする（ADR-017）。
 - 数の値: この決定ではmetric IDを作らない（カタログ§11のdiagnostic集計は、`lcm report`での表示と合わせて別に決める）。`lcm gate`の規則にもしない。
 - 版: エンジンの結果、スナップショットのスキーマ、SQLiteのスキーマを上げる。`lcm.toml.example`に`[rules]`と`[[rules.exclusions]]`を足す。
+- 補足（2026-12-28、S28の実装とレビューから）:
+  - Clangの警告を出すため、エンジンは`IgnoreWarnings`を使わず、既定でエラーでない警告と拡張を1つずつ無視に写像する（`-w`と同じ結果）。この決定の11個（とADR-027の`-Wundef`）だけを残す。ソースの`#pragma clang diagnostic`があっても、Eとfindingは変わらない。
+  - findingは呼び出し1つにつき1件（マクロの1つの展開が同じ関数を2回呼べば、同じ位置に2件）。位置が解析したファイルの外（システムヘッダーなど）にあるClangの警告は記録しない。severityは両方の規則で`warning`とし、`note`は記録しない。findingは解析したファイルのパスを持つ。
+  - 組み込み関数の名前（ADR-067にも適用）: `_FORTIFY_SOURCE`を使うヘッダー（macOSのSDK、glibc）は、`memcpy`・`strcpy`・`sprintf`などをマクロで`__builtin___memcpy_chk`のような組み込み関数に置き換える。ADR-046は`__builtin_`の呼び出しを辺にしないため、そのままではこれらが`banned_apis`にも`heap_apis`にも当たらず、ホストの構成で禁止APIを見落とす。そこで、名前の一覧と照らす呼び出しは、ADR-046の辺ではなく、エンジンが出す直接の呼び出しの一覧（組み込み関数を含む）とし、呼び出し先が`__builtin_<名前>`または`__builtin___<名前>_chk`なら`<名前>`として照らす。`HEAP_API_COUNT`・`BLOCKING_CALL_COUNT`もこの一覧から数える。ADR-046の辺と`FAN_OUT`・`FAN_IN`は変えない。
 - この決定に含めないもの: Clangの静的解析器（scan-build、`core.NullDereference`など）、clang-tidy、MISRA・CERTの規則ID、ソースのコメントによる除外（`// NOLINT`など）（Issue #80）。SARIFへの出力、`lcm report`での集計、`lcm gate`の規則（Issue #79）。ISRの中だけの禁止API。
