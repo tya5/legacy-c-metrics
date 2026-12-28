@@ -29,7 +29,7 @@ fn source_projection_of_bom_crlf_arms() {
     let tree = Fixture::new();
     let file = tree.write(DISPLAY, bytes);
     let engine = Engine::load().unwrap();
-    let (file, diagnostics, _) = project_source_with(
+    let (file, diagnostics, _, _) = project_source_with(
         DISPLAY.into(),
         engine.analyze_source_only(&file).unwrap(),
         Vec::new(),
@@ -128,6 +128,8 @@ fn metric(entity_kind: EntityKind, entity_id: &str, availability: Availability) 
         formula_version: "SLOC/v1".into(),
         availability,
         unavailable_reason: None,
+        estimated: false,
+        evidence_inputs: Vec::new(),
     }
 }
 
@@ -474,7 +476,7 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
         database("narrow", &[("main.c", &main(&[]))]),
         database("broken", &[("main.c", &main(&["-DBROKEN"]))]),
     ];
-    let input = Input::load(&specs, &[]).unwrap();
+    let input = Input::load(&specs, &[], &[]).unwrap();
     let engine = Engine::load().unwrap();
     // As `lcm analyze` does: the root is canonical, the files are named as given.
     let root = project.canonicalize().unwrap();

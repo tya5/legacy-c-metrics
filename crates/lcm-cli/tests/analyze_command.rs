@@ -89,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 29);
+    assert_eq!(snapshot["snapshot_schema_version"], 30);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -307,6 +307,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         // ADR-067: the calls whose callee's name is in a list.
         "HEAP_API_COUNT",
         "BLOCKING_CALL_COUNT",
+        // ADR-074: from the profile's `.su` files; a function is given a value
+        // also where there are none (`missing_evidence`).
+        "STACK_ALLOCATION_ESTIMATE",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [
@@ -448,6 +451,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                     | "RECURSIVE_CALL_COUNT"
                     | "HEAP_API_COUNT"
                     | "BLOCKING_CALL_COUNT" => "I",
+                    "STACK_ALLOCATION_ESTIMATE" => "EXT",
                     _ => "E",
                 };
                 assert_eq!(value["scope"], scope, "{id}");

@@ -43,6 +43,9 @@ pub(crate) struct Profile {
     /// Absolute, existing `--system-include` directories for this profile:
     /// the unnamed ones and the ones naming it, in command-line order.
     pub(crate) system_includes: Vec<PathBuf>,
+    /// Absolute, existing `--stack-usage` directories for this profile, in
+    /// command-line order (ADR-074).
+    pub(crate) stack_usage: Vec<PathBuf>,
 }
 
 impl Profile {
@@ -58,6 +61,15 @@ impl Profile {
     /// file, not as it was found from the current directory (ADR-023).
     pub(crate) fn record_as_written(&mut self, written: &str) {
         self.compile_commands = posix_separators(written);
+    }
+
+    /// The distinct working directories of the database's entries: what a
+    /// relative path in a `.su` file may be relative to (ADR-074).
+    pub(crate) fn directories(&self) -> BTreeSet<PathBuf> {
+        self.entries
+            .values()
+            .map(|entry| entry.directory.clone())
+            .collect()
     }
 
     /// The entry of `file`, if the database has one. Aliases of one file
@@ -85,7 +97,11 @@ impl Input {
     /// `system_includes` the `--system-include [NAME=]DIR` values. Every
     /// failure is an input error (exit 10) whose message names the offending
     /// option value or entry.
-    pub(crate) fn load(specs: &[String], system_includes: &[String]) -> Result<Self, Failure> {
+    pub(crate) fn load(
+        specs: &[String],
+        system_includes: &[String],
+        stack_usage: &[String],
+    ) -> Result<Self, Failure> {
         let mut named = Vec::with_capacity(specs.len());
         let mut names = BTreeSet::new();
         for spec in specs {
@@ -102,6 +118,10 @@ impl Input {
         let system_includes = system_includes
             .iter()
             .map(|spec| parse_system_include(spec, &names))
+            .collect::<Result<Vec<_>, _>>()?;
+        let stack_usage = stack_usage
+            .iter()
+            .map(|spec| parse_stack_usage(spec, &names))
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut profiles = Vec::with_capacity(named.len());
@@ -126,12 +146,18 @@ impl Input {
                 .filter(|(profile, _)| profile.as_ref().is_none_or(|profile| *profile == name))
                 .map(|(_, dir)| dir.clone())
                 .collect();
+            let stack_usage = stack_usage
+                .iter()
+                .filter(|(profile, _)| *profile == name)
+                .map(|(_, dir)| dir.clone())
+                .collect();
             profiles.push(Profile {
                 id: name,
                 compile_commands: posix_separators(path_of(spec)),
                 entry_count,
                 entries,
                 system_includes,
+                stack_usage,
             });
         }
         Ok(Self {
@@ -259,6 +285,46 @@ fn parse_system_include(
         name.map(str::to_owned),
         resolve_system_include(Path::new(dir))?,
     ))
+}
+
+/// A `--stack-usage NAME=DIR` value: the profile (one of `names`) and the directory
+/// whose `*.su` files are its stack usage (ADR-074).
+fn parse_stack_usage(spec: &str, names: &BTreeSet<String>) -> Result<(String, PathBuf), Failure> {
+    let Some((name, dir)) = spec.split_once('=') else {
+        return Err(Failure::input(
+            "usage_error",
+            format!("--stack-usage `{spec}` must be NAME=DIR"),
+            json!({"option": spec}),
+        ));
+    };
+    if !valid_name(name) {
+        return Err(Failure::input(
+            "invalid_build_profile_name",
+            format!(
+                "build profile NAME `{name}` must match [A-Za-z0-9._-]+ (--stack-usage `{spec}`)"
+            ),
+            json!({"name": name, "option": spec}),
+        ));
+    }
+    if !names.contains(name) {
+        return Err(Failure::input(
+            "unknown_build_profile",
+            format!(
+                "--stack-usage `{spec}` names build profile `{name}`, which no --compile-commands gives"
+            ),
+            json!({"name": name, "option": spec}),
+        ));
+    }
+    let invalid =
+        |message: String| Failure::input("invalid_stack_usage", message, json!({"path": dir}));
+    if !Path::new(dir).is_dir() {
+        return Err(invalid(format!(
+            "--stack-usage {dir} is not an existing directory"
+        )));
+    }
+    let absolute =
+        std::path::absolute(dir).map_err(|err| invalid(format!("--stack-usage {dir}: {err}")))?;
+    Ok((name.to_owned(), absolute))
 }
 
 fn resolve_system_include(dir: &Path) -> Result<PathBuf, Failure> {

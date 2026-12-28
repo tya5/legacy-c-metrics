@@ -121,6 +121,9 @@ pub(crate) struct ConfigProfile {
     /// The same path joined to the configuration file's directory, to read it.
     pub(crate) compile_commands: String,
     pub(crate) system_include: Vec<String>,
+    /// `stack_usage` (ADR-074): the directories of the `.su` files, joined to the
+    /// configuration file's directory.
+    pub(crate) stack_usage: Vec<String>,
 }
 
 /// `[[modules]]` (ADR-040): the files of a module are those that match any of its globs.
@@ -440,7 +443,7 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                 .ok_or_else(|| bad(&format!("profiles[{index}]"), "must be a table"))?;
             unknown_keys(
                 profile,
-                &["name", "compile_commands", "system_include"],
+                &["name", "compile_commands", "system_include", "stack_usage"],
                 &format!("profiles[{index}]."),
                 &bad,
             )?;
@@ -468,11 +471,20 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                     .map(|dir| join(directory, dir))
                     .collect(),
             };
+            let stack_usage = match profile.get("stack_usage") {
+                None => Vec::new(),
+                Some(value) => strings(value)
+                    .ok_or_else(|| bad(&at("stack_usage"), "must be an array of strings"))?
+                    .into_iter()
+                    .map(|dir| join(directory, dir))
+                    .collect(),
+            };
             config.profiles.push(ConfigProfile {
                 name: name.to_owned(),
                 recorded: written.to_owned(),
                 compile_commands,
                 system_include,
+                stack_usage,
             });
         }
     }

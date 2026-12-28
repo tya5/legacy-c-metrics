@@ -26,6 +26,13 @@
         }
       ]
     },
+    "evidence_inputs": {
+      "description": "ADR-074: 取り込んだ外部証跡の入力。ID順（構成ID、パスの順）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EvidenceInput"
+      }
+    },
     "excluded_file_count": {
       "description": "設定の`exclude`で対象から外したファイルの数（ADR-023）。",
       "type": "integer",
@@ -55,7 +62,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 29
+      "const": 30
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -69,6 +76,7 @@
     "config",
     "excluded_file_count",
     "cache",
+    "evidence_inputs",
     "files"
   ],
   "$defs": {
@@ -292,6 +300,71 @@
           "description": "ADR-054: struct/unionの定義。",
           "type": "string",
           "const": "record"
+        }
+      ]
+    },
+    "EvidenceInput": {
+      "description": "ADR-074: 取り込んだ外部証跡の入力ファイル一つ。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "id": {
+          "description": "0から、構成ID・パスの順に振った番号。値の`evidence_inputs`がこれを指す。",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/EvidenceKind"
+        },
+        "path": {
+          "description": "`--root`の中ならroot相対のPOSIXパス、外なら書かれたまま（絶対パス）。",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "ファイル内容のSHA-256（`sha256:<hex>`）。",
+          "type": "string"
+        },
+        "tool": {
+          "description": "証跡がツールを書かないときはnull（推定しない）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unmatched_lines": {
+          "description": "この入力の行のうち、解析したどの関数にも対応しなかった数（すべて対応したら0）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "build_profile_id",
+        "path",
+        "sha256",
+        "tool",
+        "tool_version",
+        "unmatched_lines"
+      ]
+    },
+    "EvidenceKind": {
+      "description": "ADR-074: 外部証跡の種類。",
+      "oneOf": [
+        {
+          "description": "GCC・Clangの`-fstack-usage`が書く`.su`。",
+          "type": "string",
+          "const": "stack_usage"
         }
       ]
     },
@@ -811,6 +884,19 @@
         "entity_kind": {
           "$ref": "#/$defs/EntityKind"
         },
+        "estimated": {
+          "description": "ADR-074: 外部証跡の行から作った推定値（証跡の行を使わない値では出さない）。",
+          "type": "boolean"
+        },
+        "evidence_inputs": {
+          "description": "ADR-074: 値の元になった入力（スナップショットの`evidence_inputs`）のID。",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
         "formula_version": {
           "type": "string"
         },
@@ -1235,7 +1321,9 @@
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",
-        "missing_api_list"
+        "missing_api_list",
+        "missing_evidence",
+        "unbounded_dynamic_stack"
       ]
     }
   }

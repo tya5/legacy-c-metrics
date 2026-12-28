@@ -1,0 +1,3 @@
+t2.c:2:5:t2	16	static
+h.h:1:19:twice	16	static
+h.h:2:19:scale	32	static

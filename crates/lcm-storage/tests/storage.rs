@@ -3,11 +3,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, Availability, CallRecord, CallTargetKind,
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile,
-    FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin,
-    FunctionSnapshot, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind, MacroKind,
-    MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef,
-    RuleStandard, Scope, Snapshot, SourceRange, Suppression, ToolInfo, UnavailableReason,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput,
+    EvidenceKind, FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
+    FunctionOrigin, FunctionSnapshot, IncludeRecord, IncludeTargetKind, IsrEvidence,
+    IsrEvidenceKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope, Snapshot, SourceRange, Suppression,
+    ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -28,6 +29,7 @@ fn load_snapshot(path: &Path, id: Option<i64>) -> Result<(i64, Snapshot), Error>
             config: stored.config()?,
             excluded_file_count: stored.excluded_file_count()?,
             cache: None,
+            evidence_inputs: stored.evidence_inputs()?,
             files,
         },
     ))
@@ -40,6 +42,7 @@ fn save_snapshot(path: &Path, snapshot: &Snapshot) -> Result<i64, Error> {
     for (ordinal, file) in snapshot.files.iter().enumerate() {
         writer.write_file(ordinal, file, &[])?;
     }
+    writer.write_evidence_inputs(&snapshot.evidence_inputs)?;
     Ok(writer.publish(snapshot.excluded_file_count)?.snapshot_id())
 }
 
@@ -97,6 +100,8 @@ fn value(
         denominator: None,
         formula_version: format!("{metric_id}/v1"),
         unavailable_reason: reason,
+        estimated: false,
+        evidence_inputs: Vec::new(),
     }
 }
 
@@ -148,6 +153,18 @@ fn snapshot() -> Snapshot {
                 None,
                 Some(UnavailableReason::UnprovenSourceStructure),
             ),
+            // ADR-074: a value made from lines of two evidence inputs.
+            MetricValue {
+                estimated: true,
+                evidence_inputs: vec![0, 1],
+                ..value(
+                    EntityKind::Function,
+                    "f-id",
+                    "STACK_ALLOCATION_ESTIMATE",
+                    Some(48.into()),
+                    None,
+                )
+            },
         ],
     };
     Snapshot {
@@ -169,6 +186,28 @@ fn snapshot() -> Snapshot {
         }),
         excluded_file_count: 3,
         cache: None,
+        evidence_inputs: vec![
+            EvidenceInput {
+                id: 0,
+                kind: EvidenceKind::StackUsage,
+                build_profile_id: "debug".into(),
+                path: "build/a.su".into(),
+                sha256: "sha256:su0".into(),
+                tool: None,
+                tool_version: None,
+                unmatched_lines: 0,
+            },
+            EvidenceInput {
+                id: 1,
+                kind: EvidenceKind::StackUsage,
+                build_profile_id: "debug".into(),
+                path: "/outside/b.su".into(),
+                sha256: "sha256:su1".into(),
+                tool: Some("gcc".into()),
+                tool_version: Some("13".into()),
+                unmatched_lines: 4,
+            },
+        ],
         files: vec![
             file(
                 "a.c",
@@ -249,6 +288,14 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
                 None,
                 "unknown",
                 Some("unproven_source_structure")
+            ),
+            (
+                "function",
+                "f-id",
+                "STACK_ALLOCATION_ESTIMATE",
+                Some(48.0),
+                "available",
+                None
             ),
             ("file", "b.c", "LOC", Some(0.0), "available", None),
         ]
@@ -331,7 +378,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 20);
+    assert_eq!(version, 21);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -352,7 +399,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 20,
+            supported: 21,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -392,7 +439,10 @@ fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
     save_snapshot(&temp.0, &nameless).unwrap();
     temp.open()
         .execute_batch(
-            "DROP TABLE function_isr_evidence; DROP TABLE function_access;
+            "DROP TABLE evidence_input;
+             ALTER TABLE metric_value DROP COLUMN estimated;
+             ALTER TABLE metric_value DROP COLUMN evidence_inputs;
+             DROP TABLE function_isr_evidence; DROP TABLE function_access;
              DROP TABLE translation_unit_value; DROP TABLE function_translation_unit;
              ALTER TABLE metric_value DROP COLUMN record_definition_id;
              DROP TABLE record_definition;
@@ -601,7 +651,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 20);
+    assert_eq!(version, 21);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -684,7 +734,10 @@ fn a_version_9_file_keeps_its_repeated_ids() {
     // without the records, 14 is 15 without the translation units).
     temp.open()
         .execute_batch(
-            "DROP INDEX function_record_identity;
+            "DROP TABLE evidence_input;
+             ALTER TABLE metric_value DROP COLUMN estimated;
+             ALTER TABLE metric_value DROP COLUMN evidence_inputs;
+             DROP INDEX function_record_identity;
              DROP TABLE function_isr_evidence;
              DROP TABLE function_access;
              DROP TABLE translation_unit_value;
@@ -1168,7 +1221,10 @@ fn a_version_18_register_access_is_by_address() {
     save_snapshot(&temp.0, &snapshot).unwrap();
     temp.open()
         .execute_batch(
-            "ALTER TABLE function_access DROP COLUMN register_pattern;
+            "DROP TABLE evidence_input;
+             ALTER TABLE metric_value DROP COLUMN estimated;
+             ALTER TABLE metric_value DROP COLUMN evidence_inputs;
+             ALTER TABLE function_access DROP COLUMN register_pattern;
              ALTER TABLE function_access DROP COLUMN register_rule;
              PRAGMA user_version = 18;",
         )
@@ -1300,7 +1356,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 20
+            supported: 21
         })
     ));
     let version: i64 = temp

@@ -1,0 +1,5 @@
+main.c:1:5:leaf	16	static
+main.c:2:12:fixed	32	static
+main.c:3:5:vla	48	dynamic
+main.c:4:5:bounded	64	dynamic,bounded
+main.c:9:5:ghost	8	static

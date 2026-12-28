@@ -14,6 +14,7 @@
 mod calls;
 mod headers;
 mod macros;
+mod stack;
 mod symbols;
 
 pub use calls::{
@@ -27,6 +28,7 @@ pub use macros::{
 };
 pub use symbols::{SymbolFound, SymbolRef, SymbolView};
 
+pub use stack::{StackInput, StackLine};
 use std::cell::Cell;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -160,6 +162,24 @@ const SCHEMA: &str = "
         heap INTEGER NOT NULL,
         blocking INTEGER NOT NULL,
         PRIMARY KEY (profile, file, key)
+    ) WITHOUT ROWID;
+    CREATE TABLE s_input (
+        id INTEGER PRIMARY KEY,
+        profile INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL
+    );
+    CREATE TABLE s_line (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        name_id INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        input INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        kind INTEGER NOT NULL,
+        matched INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, name_id, line, input, seq)
     ) WITHOUT ROWID;
     CREATE TABLE c_node (
         profile INTEGER NOT NULL,

@@ -8,7 +8,9 @@
 //! configuration, so it is outside the required scope (ADR-006); the value is
 //! still output. So is a list the user did not register
 //! (`not_available`/`missing_api_list`, ADR-067): `BLOCKING_CALL_COUNT` is
-//! outside what was asked for, and the value is still output. The envelope
+//! outside what was asked for, and the value is still output. So is evidence the
+//! user did not give (`not_available`/`missing_evidence`, ADR-074): the stack
+//! estimate needs `.su` files, and the value is still output. The envelope
 //! `status` and `--require-complete` both use this.
 
 use lcm_core::{AnalysisStatus, Availability, FileSnapshot, MetricValue, UnavailableReason};
@@ -69,7 +71,11 @@ impl Completeness {
     fn count(&mut self, value: &MetricValue) {
         if matches!(
             value.unavailable_reason,
-            Some(UnavailableReason::MissingBuildProfile | UnavailableReason::MissingApiList)
+            Some(
+                UnavailableReason::MissingBuildProfile
+                    | UnavailableReason::MissingApiList
+                    | UnavailableReason::MissingEvidence
+            )
         ) {
             return;
         }

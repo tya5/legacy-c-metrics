@@ -215,7 +215,7 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 
 | ID | 指標 | スコープ | 単位 | entity | 構成必須 | フェーズ | 追加証跡 |
 |---|---|---|---|---|---|---|---|
-| STACK_ALLOCATION_ESTIMATE | 推定スタック量 | EXT | bytes | — | — | P4 | コンパイラスタック情報またはプロファイル |
+| STACK_ALLOCATION_ESTIMATE | 推定スタック量 | EXT | bytes | function | true | P4 | 関数自身のスタックフレームの大きさ（呼び先を含めない）の推定。コンパイラの`-fstack-usage`が書く`.su`（`[[profiles]]`の`stack_usage`・`--stack-usage`）の、その構成の行から読む。`static`と`dynamic,bounded`はその数（推定値）、`dynamic`（上限なし）はunknown/unbounded_dynamic_stack。その構成に`stack_usage`の指定がない、または指定したが関数に対応する行がなければnot_available/missing_evidence。関数のE_COMPLEXITYが利用できない構成はE_COMPLEXITYと同じ可用性と理由。ヘッダーの関数は、同じ構成の複数の`.su`の行がすべて同じ値なら値、違えばunknown/translation_unit_dependent。値は証跡の入力（`evidence_inputs`）を指す（ADR-074） |
 | STACK_ALLOCATION_MEASURED | 測定スタック量 | EXT | bytes | — | — | P4 | 実行時計測 |
 | RECURSIVE_CALL_FEASIBLE | 再帰実行可能性 | EXT/I | boolean | — | — | P4 | コールグラフ |
 | BINARY_SIZE | バイナリサイズ | EXT | bytes | — | — | P4 | リンカ成果物 |
@@ -258,9 +258,9 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存。`lcm report`は実装済みの`D_MACRO_SHARE`・`D_CONDITION_SHARE`・`PP_DIRECTIVE_DENSITY`・`PP_CONDITIONAL_RATIO`・`STATIC_FUNCTION_RATIO`・`FIXED_WIDTH_TYPE_RATIO`・`M_SOURCE_EXPANSION_RATIO`・`MACRO_TRACE_COVERAGE`の値の`numerator`・`denominator`の和から`ratio`を出し、分母の和が0ならnull（ADR-040） |
 | graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, TYPE_FAN_IN, TYPE_FAN_OUT, TYPE_CYCLE_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
 | distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
-| extrema | PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |
+| extrema | STACK_ALLOCATION_ESTIMATE, PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |
 | boolean/evidence | RECURSIVE_CALL_FEASIBLE | true/false/unknown件数と一意対象数。算術平均禁止 |
-| artifact size | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE, STACK_ALLOCATION_ESTIMATE, STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |
+| artifact size | BINARY_SIZE, TEXT_SIZE, BSS_SIZE, DATA_SIZE, STACK_ALLOCATION_MEASURED | 一意artifact/profileごとに計数。異なるprofileのサイズを暗黙に合算しない |
 | diagnostic | finding（ADR-069。metric IDは作らない） | `lcm findings`の`counts`（ADR-070）: 構成・ルールID・severity別count（ADR-024でまとめた後のunique finding count）、除外済み・失敗に数える件数。調べていないファイルは0件と数えず`unexamined`に数える |
 | no group aggregate | 指標に必要な根拠が欠落、または意味のあるgroup operationが定義されない値 | `aggregation_policy=none`; 要求時は明示エラー |
 

@@ -312,6 +312,7 @@ dependencies = [
  "lcm-core",
  "lcm-cpp-bridge",
  "lcm-diff",
+ "lcm-evidence",
  "lcm-storage",
  "rusqlite",
  "serde",
@@ -351,6 +352,10 @@ dependencies = [
  "lcm-core",
  "serde_json",
 ]
+
+[[package]]
+name = "lcm-evidence"
+version = "0.1.0"
 
 [[package]]
 name = "lcm-storage"

@@ -299,6 +299,7 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         config: Some(config),
         excluded_file_count: 2,
         cache: None,
+        evidence_inputs: Vec::new(),
         files,
     };
     let expected = original_bytes(&success_envelope(
@@ -451,6 +452,8 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
             formula_version: "LCM-BC-v1".into(),
             availability: Availability::Available,
             unavailable_reason: None,
+            estimated: false,
+            evidence_inputs: Vec::new(),
         };
     let file = |path: &str| FileSnapshot {
         path: path.into(),

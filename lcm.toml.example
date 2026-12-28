@@ -8,6 +8,7 @@
 # A command-line option replaces the whole item of this file (it is never
 # merged): any `--compile-commands` means the `[[profiles]]` below are not
 # used, and `--system-include` replaces every profile's `system_include`.
+# `--stack-usage NAME=DIR` replaces the `stack_usage` of the profile it names.
 # `--source-list` does not use `[[profiles]]`.
 #
 # `lcm gate --db PATH --config PATH` reads `[[gate.rules]]` and `[[gate.exceptions]]`
@@ -95,6 +96,11 @@ compile_commands = "build/compile_commands.json"
 # Directories searched for system headers for this profile only, like
 # `--system-include NAME=DIR`; relative paths are relative to this file's directory.
 system_include = ["/opt/sdk/include"]
+# Directories of the `.su` files that the compiler's `-fstack-usage` wrote when it built
+# this profile (every `*.su` below them is read), like `--stack-usage NAME=DIR`;
+# relative paths are relative to this file's directory. They give the profile's
+# STACK_ALLOCATION_ESTIMATE; a line that is not a `.su` line is `invalid_evidence`.
+stack_usage = ["build/su"]
 
 # One table per module: the files whose root-relative path matches any of `paths`
 # (the same globs as `exclude`: `*`, `?` and `**` only). A file in two modules is

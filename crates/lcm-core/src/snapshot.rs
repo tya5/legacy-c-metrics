@@ -22,7 +22,35 @@ pub struct Snapshot {
     /// この実行で翻訳単位のキャッシュ（ADR-056）が再利用した・解析し直した件数。`--no-cache`ならnull。
     /// 出力だけの情報で、`--db`のスナップショットには保存しない。値・可用性・診断はキャッシュの有無で変わらない。
     pub cache: Option<CacheReport>,
+    /// ADR-074: 取り込んだ外部証跡の入力。ID順（構成ID、パスの順）。
+    pub evidence_inputs: Vec<EvidenceInput>,
     pub files: Vec<FileSnapshot>,
+}
+
+/// ADR-074: 取り込んだ外部証跡の入力ファイル一つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct EvidenceInput {
+    /// 0から、構成ID・パスの順に振った番号。値の`evidence_inputs`がこれを指す。
+    pub id: u32,
+    pub kind: EvidenceKind,
+    pub build_profile_id: String,
+    /// `--root`の中ならroot相対のPOSIXパス、外なら書かれたまま（絶対パス）。
+    pub path: String,
+    /// ファイル内容のSHA-256（`sha256:<hex>`）。
+    pub sha256: String,
+    /// 証跡がツールを書かないときはnull（推定しない）。
+    pub tool: Option<String>,
+    pub tool_version: Option<String>,
+    /// この入力の行のうち、解析したどの関数にも対応しなかった数（すべて対応したら0）。
+    pub unmatched_lines: u64,
+}
+
+/// ADR-074: 外部証跡の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    /// GCC・Clangの`-fstack-usage`が書く`.su`。
+    StackUsage,
 }
 
 /// 解析に使った設定ファイル。同じ設定で解析したと分かるように記録する（ADR-023）。
@@ -35,7 +63,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 29;
+    pub const SCHEMA_VERSION: u32 = 30;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -482,6 +510,12 @@ pub struct MetricValue {
     pub formula_version: String,
     pub availability: Availability,
     pub unavailable_reason: Option<UnavailableReason>,
+    /// ADR-074: 外部証跡の行から作った推定値（証跡の行を使わない値では出さない）。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
+    /// ADR-074: 値の元になった入力（スナップショットの`evidence_inputs`）のID。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence_inputs: Vec<u32>,
 }
 
 /// 値の対象。関数・マクロ等は、それを計測するmetricの実装時に追加する。
@@ -537,6 +571,10 @@ pub enum UnavailableReason {
     IncompleteDependencyGraph,
     // ADR-067: `lcm.toml`の`[embedded]`に`blocking_apis`がない（`BLOCKING_CALL_COUNT`）。
     MissingApiList,
+    // ADR-074: その構成に外部証跡の指定がない、または指定したが関数に対応する行がない。
+    MissingEvidence,
+    // ADR-074: 関数のスタック使用量に上限がない（`.su`の種類が`dynamic`）。
+    UnboundedDynamicStack,
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと

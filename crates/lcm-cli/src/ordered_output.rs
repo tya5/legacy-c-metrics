@@ -3,9 +3,9 @@
 
 use lcm_core::{
     AccessRecord, CacheReport, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation,
-    FileProfile, FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot,
-    FunctionTranslationUnits, IncludeRecord, IsrEvidence, MacroSnapshot, MetricValue,
-    ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange, Suppression,
+    EvidenceInput, FileProfile, FileSnapshot, FindingRecord, FindingsAvailability,
+    FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence, MacroSnapshot,
+    MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange, Suppression,
     SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
 };
 use lcm_storage::{Error, StoredSnapshot};
@@ -58,12 +58,13 @@ ordered!(FunctionTranslationUnits,3,x=>{"build_profile_id":x.build_profile_id,"t
 ordered!(TranslationUnitValues,2,x=>{"translation_unit":x.translation_unit,"values":Array(&x.values)});
 ordered!(MacroSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
 ordered!(RecordSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
+ordered!(EvidenceInput,8,x=>{"build_profile_id":x.build_profile_id,"id":x.id,"kind":x.kind,"path":x.path,"sha256":x.sha256,"tool":x.tool,"tool_version":x.tool_version,"unmatched_lines":x.unmatched_lines});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
 impl Serialize for Ordered<'_, MetricValue> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let x = self.0;
-        let mut w = s.serialize_struct("MetricValue", 11)?;
+        let mut w = s.serialize_struct("MetricValue", 13)?;
         w.serialize_field("availability", &x.availability)?;
         w.serialize_field("build_profile_id", &x.build_profile_id)?;
         if let Some(denominator) = &x.denominator {
@@ -71,6 +72,12 @@ impl Serialize for Ordered<'_, MetricValue> {
         }
         w.serialize_field("entity_id", &x.entity_id)?;
         w.serialize_field("entity_kind", &x.entity_kind)?;
+        if x.estimated {
+            w.serialize_field("estimated", &x.estimated)?;
+        }
+        if !x.evidence_inputs.is_empty() {
+            w.serialize_field("evidence_inputs", &x.evidence_inputs)?;
+        }
         w.serialize_field("formula_version", &x.formula_version)?;
         w.serialize_field("metric_id", &x.metric_id)?;
         if let Some(numerator) = &x.numerator {
@@ -117,6 +124,7 @@ impl Serialize for StoredDiagnostics<'_> {
 struct ResultView<'a> {
     cache: Option<CacheReport>,
     config: Option<Ordered<'a, ConfigSnapshot>>,
+    evidence_inputs: Array<'a, EvidenceInput>,
     excluded_file_count: u64,
     files: StoredFiles<'a>,
     profiles: Array<'a, ProfileSnapshot>,
@@ -152,6 +160,7 @@ pub(super) fn analyze<'a>(
         result: ResultView {
             cache,
             config: header.config.as_ref().map(Ordered),
+            evidence_inputs: Array(&header.evidence_inputs),
             excluded_file_count: header.excluded_file_count,
             files: StoredFiles(stored),
             profiles: Array(&header.profiles),
@@ -168,6 +177,7 @@ pub(super) struct Header {
     pub(super) profiles: Vec<ProfileSnapshot>,
     pub(super) tool: ToolInfo,
     config: Option<ConfigSnapshot>,
+    evidence_inputs: Vec<EvidenceInput>,
     excluded_file_count: u64,
 }
 
@@ -177,6 +187,7 @@ impl Header {
             profiles: stored.profiles()?,
             tool: stored.tool()?,
             config: stored.config()?,
+            evidence_inputs: stored.evidence_inputs()?,
             excluded_file_count: stored.excluded_file_count()?,
         })
     }

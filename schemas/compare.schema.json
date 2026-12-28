@@ -370,7 +370,9 @@
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",
-        "missing_api_list"
+        "missing_api_list",
+        "missing_evidence",
+        "unbounded_dynamic_stack"
       ]
     }
   }

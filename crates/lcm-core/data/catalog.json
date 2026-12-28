@@ -1804,10 +1804,14 @@
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "コンパイラスタック情報またはプロファイル",
+      "definition": "関数自身のスタックフレームの大きさ（呼び先を含めない）の推定。コンパイラの`-fstack-usage`が書く`.su`（`[[profiles]]`の`stack_usage`・`--stack-usage`）の、その構成の行から読む。`static`と`dynamic,bounded`はその数（推定値）、`dynamic`（上限なし）はunknown/unbounded_dynamic_stack。その構成に`stack_usage`の指定がない、または指定したが関数に対応する行がなければnot_available/missing_evidence。関数のE_COMPLEXITYが利用できない構成はE_COMPLEXITYと同じ可用性と理由。ヘッダーの関数は、同じ構成の複数の`.su`の行がすべて同じ値なら値、違えばunknown/translation_unit_dependent。値は証跡の入力（`evidence_inputs`）を指す（ADR-074）",
       "formula_version": "STACK_ALLOCATION_ESTIMATE/v1",
-      "aggregation_class": "artifact_size",
-      "catalog_status": "planned"
+      "aggregation_class": "extrema",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "STACK_ALLOCATION_MEASURED",

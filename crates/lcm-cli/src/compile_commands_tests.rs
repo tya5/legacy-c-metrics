@@ -217,7 +217,7 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
     let first = database("one/compile_commands.json", &["a.c", "b.c"]);
     let second = database("two/compile_commands.json", &["b.c", "./c.c"]);
 
-    let input = Input::load(&[second.clone(), format!("x={first}")], &[]).unwrap();
+    let input = Input::load(&[second.clone(), format!("x={first}")], &[], &[]).unwrap();
     assert_eq!(
         input
             .profiles
@@ -230,13 +230,20 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
         input.files,
         ["b.c", "c.c", "a.c"].map(|file| tree.0.join(file))
     );
-    assert!(Input::load(&[], &[]).unwrap().profiles.is_empty());
+    assert!(Input::load(&[], &[], &[]).unwrap().profiles.is_empty());
 
     let duplicate_name = [format!("n={first}"), format!("n={second}")];
-    assert!(Input::load(&duplicate_name, &[]).is_err());
+    assert!(Input::load(&duplicate_name, &[], &[]).is_err());
     let missing = tree.0.join("missing").display().to_string();
-    assert!(Input::load(std::slice::from_ref(&first), &[missing]).is_err());
-    assert!(Input::load(std::slice::from_ref(&first), std::slice::from_ref(&first)).is_err());
+    assert!(Input::load(std::slice::from_ref(&first), &[missing], &[]).is_err());
+    assert!(
+        Input::load(
+            std::slice::from_ref(&first),
+            std::slice::from_ref(&first),
+            &[]
+        )
+        .is_err()
+    );
 
     let one = tree.0.join("one");
     let two = tree.0.join("two");
@@ -247,6 +254,7 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
             two.display().to_string(),
             format!("two={}", one.display()),
         ],
+        &[],
     )
     .unwrap();
     assert_eq!(
@@ -261,12 +269,72 @@ fn input_names_profiles_selects_the_union_and_checks_system_includes() {
         ]
     );
     let unknown = [format!("y={}", one.display())];
-    assert!(Input::load(std::slice::from_ref(&first), &unknown).is_err());
-    assert!(Input::load(&[format!("{first}.absent")], &[]).is_err());
+    assert!(Input::load(std::slice::from_ref(&first), &unknown, &[]).is_err());
+    assert!(Input::load(&[format!("{first}.absent")], &[], &[]).is_err());
 
     assert!(
         resolve_system_include(Path::new("."))
             .unwrap()
             .is_absolute()
     );
+}
+
+/// ADR-074: `--stack-usage NAME=DIR` names a profile and an existing directory,
+/// and each profile keeps its own, in command-line order.
+#[test]
+fn stack_usage_names_a_profile_and_an_existing_directory() {
+    let tree = Fixture::new();
+    let database = tree
+        .write(
+            "db/compile_commands.json",
+            format!(
+                r#"[{{"directory":{},"file":"a.c","arguments":["cc"]}}]"#,
+                dir_json(&tree.0)
+            )
+            .as_bytes(),
+        )
+        .display()
+        .to_string();
+    let specs = [format!("x={database}"), format!("y={database}")];
+    let one = tree.0.join("one");
+    let two = tree.0.join("two");
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    let input = Input::load(
+        &specs,
+        &[],
+        &[
+            format!("y={}", two.display()),
+            format!("x={}", one.display()),
+            format!("y={}", one.display()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        input
+            .profiles
+            .iter()
+            .map(|p| (p.id.as_str(), p.stack_usage.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("x", vec![one.clone()]),
+            ("y", vec![two.clone(), one.clone()])
+        ]
+    );
+    for (spec, code) in [
+        (one.display().to_string(), "usage_error"),
+        (format!("z={}", one.display()), "unknown_build_profile"),
+        (
+            format!("x={}", tree.0.join("absent").display()),
+            "invalid_stack_usage",
+        ),
+        (
+            format!("x y={}", one.display()),
+            "invalid_build_profile_name",
+        ),
+    ] {
+        let error = Input::load(&specs, &[], std::slice::from_ref(&spec)).unwrap_err();
+        assert_eq!(error.code, code, "{spec}");
+        assert_eq!(error.exit, 10);
+    }
 }

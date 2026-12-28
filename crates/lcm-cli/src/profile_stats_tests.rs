@@ -16,6 +16,8 @@ fn value(id: &str, scope: Scope, cell: Cell) -> MetricValue {
         formula_version: "LCM-BC-v1".into(),
         availability,
         unavailable_reason: reason,
+        estimated: false,
+        evidence_inputs: Vec::new(),
     }
 }
 

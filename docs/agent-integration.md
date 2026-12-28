@@ -71,7 +71,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 
 | `error.code` | 終了 | `details`のキー | 原因 |
 |---|---|---|---|
-| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`や`--profile-stats`に対して構成がない、など） |
+| `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`・`--stack-usage`や`--profile-stats`に対して構成がない、など） |
 | `conflicting_options` | 10 | なし | 併用できないオプション（`--source-list`と位置引数） |
 | `invalid_root` | 10 | `path` | `--root`（または既定のカレントディレクトリ）を解決できない。カレントディレクトリが読めない場合`path`は`null` |
 | `source_path_invalid` | 10 | `path`, `reason` | 位置引数・データベースのファイルが使えない。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io` |
@@ -80,10 +80,12 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `compile_commands_io` | 10 | `path` | `--compile-commands`のファイルを読めない（存在しない、通常ファイルでない、UTF-8でない） |
 | `invalid_compile_commands` | 10 | `path`, `entry`, `entries` | データベースの内容が不正。`entry`は不正なエントリの番号、同じファイルを指す2エントリでは`entries`が`[先, 後]`、特定できなければ`null` |
 | `invalid_compile_commands_option` | 10 | `option` | `--compile-commands`の値の形が不正（PATHが空など） |
-| `invalid_build_profile_name` | 10 | `name`, `option` | `--compile-commands`・`--system-include`のNAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
+| `invalid_build_profile_name` | 10 | `name`, `option` | `--compile-commands`・`--system-include`・`--stack-usage`のNAMEが`[A-Za-z0-9._-]+`でない、または親ディレクトリ名から決められない（`name`は`null`） |
 | `duplicate_build_profile` | 10 | `name` | 同じNAMEが複数回指定された |
-| `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
+| `unknown_build_profile` | 10 | `name`, `option` | `--system-include NAME=DIR`・`--stack-usage NAME=DIR`のNAMEがどの`--compile-commands`の構成でもない |
 | `invalid_system_include` | 10 | `path` | `--system-include`のDIRが存在するディレクトリでない |
+| `invalid_stack_usage` | 10 | `path` | `--stack-usage`のDIRが存在するディレクトリでない（ADR-074） |
+| `invalid_evidence` | 10 | `build_profile_id`, `path`, `line` | `stack_usage`のディレクトリの下の`*.su`が読めない、UTF-8でない、または`パス:行[:列]:関数名<TAB>バイト数<TAB>種類`の形でない行がある（ADR-074）。`path`はそのファイル（またはディレクトリ）、`line`は不正な行の番号（1始まり。ファイルを読めないときは`null`）。何も解析・保存せずに終わる |
 | `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
@@ -149,6 +151,15 @@ canonicalキーが重複すれば、両方の行番号を示して失敗する�
 上限は入力文書と入力計画に対するもので、**結果メモリは有界化していない**。
 確定までファイル結果・診断を全件保持し、従来どおりJSON全体を組み立てる。
 SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入口とは別の実装単位。
+
+### 2.5.1 外部証跡: `analyze --stack-usage NAME=DIR`（ADR-074）
+
+コンパイラの`-fstack-usage`が書く`.su`を、構成ごとに読み、関数の`STACK_ALLOCATION_ESTIMATE`（scope `EXT`、bytes）にする。`--stack-usage NAME=DIR`は繰り返せ、`--compile-commands`と併用でき（`--compile-commands`なしでは`[[profiles]]`の構成に付ける）、`lcm.toml`の`[[profiles]]`の`stack_usage`（ディレクトリの配列。設定ファイルからの相対パス）のうち、名前を挙げた構成の分を置き換える。DIRの下の`*.su`をすべて読み、読めない・形の違う行は`invalid_evidence`（§2.3）。
+
+- 行のパスが絶対パスなら`--root`からの相対に直す。相対パスなら、その構成のコンパイルコマンドの`directory`のそれぞれからたどり、`--root`の下に実在するファイルにちょうど一つ当たればそれとする（コンパイルコマンドの`file`と同じ解決。複数に当たれば、どれでもない）。関数は、そのファイルで、その構成でのClangの名前が行の名前と同じもので、複数あれば頭の範囲（頭の開始から本体の`{`まで）に行が入るもの。当たらない行（解析していない・除外したファイル、システムヘッダー、対応する関数がない、など）は捨て、入力ごとの件数を`result.evidence_inputs[].unmatched_lines`に出す。
+- 値は、その関数のE_COMPLEXITYが利用できない構成ではE_COMPLEXITYと同じ可用性と理由。`stack_usage`がない構成、またはあってもその関数の行がなければ`not_available`/`missing_evidence`（ADR-006の必須範囲の外で、`--require-complete`の未完了に数えない）。行が`dynamic`なら`unknown`/`unbounded_dynamic_stack`、ヘッダーの関数で同じ構成の複数の行の値・種類が違えば`unknown`/`translation_unit_dependent`。ほかは`static`・`dynamic,bounded`のバイト数。
+- 証跡の行から作った値（バイト数、`unbounded_dynamic_stack`、`translation_unit_dependent`）は`estimated: true`と、元の入力のIDの配列`evidence_inputs`を持つ。それ以外の値にこの2つのキーはない。
+- `result.evidence_inputs`は取り込んだ入力の一覧で、各要素は`id`（0始まり。構成の順、パスの順）、`kind`（`stack_usage`）、`build_profile_id`、`path`（`--root`の中ならroot相対、外なら書かれたまま）、`sha256`（`sha256:<hex>`、ファイルのバイト列）、`tool`・`tool_version`（`.su`は書かないのでnull）、`unmatched_lines`。
 
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 

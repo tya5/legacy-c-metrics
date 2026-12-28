@@ -8,10 +8,10 @@ use sha2::{Digest, Sha256};
 use crate::unit_cache::{CacheSettings, UnitCache, profile as cached_profile, source_only};
 use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot,
-    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot,
-    FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, MacroKind, MacroSnapshot,
-    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, Scope, SourceRange,
-    ToolInfo, TranslationUnitValues, UnavailableReason,
+    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput, FileProfile,
+    FileSnapshot, FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, MacroKind,
+    MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, Scope,
+    SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, DiagnosticCode, EffectiveMeasurement,
@@ -38,6 +38,7 @@ use crate::parallel::ordered;
 use crate::pending::{Pending, pipelined};
 use crate::profile_stats;
 use crate::source_metrics::{self, Reading};
+use crate::stack_usage::{StackEvidence, StackProbe};
 use crate::symbol_deps::{FileSymbolValues, SymbolLedger};
 use crate::type_graph::{FileTypeValues, TypeLedger};
 
@@ -328,10 +329,16 @@ pub(crate) fn run_jobs(
     destination: Destination,
     excluder: Excluder,
 ) -> Result<Stored, Failure> {
-    let writer = SnapshotWriter::open(destination.db)
-        .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
     let scratch = Scratch::open()
         .map_err(|err| Failure::storage_at(None, "keep the analysis work tables", &err))?;
+    // The evidence is read first: a file that is not a `.su` file stops the run
+    // before the snapshot's database is opened.
+    let evidence = match root {
+        Some(root) => StackEvidence::load(input, root, &scratch)?,
+        None => StackEvidence::default(),
+    };
+    let writer = SnapshotWriter::open(destination.db)
+        .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
     let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
     // After the inputs, the database and the engine: a failure of the cache
     // is the last thing that can stop an analysis before it starts.
@@ -342,7 +349,8 @@ pub(crate) fn run_jobs(
         destination,
         writer,
         &Pending::new(PENDING_RESULTS),
-        Analyzer::new(&engine, input, root, excluder, cache.as_ref(), scratch),
+        Analyzer::new(&engine, input, root, excluder, cache.as_ref(), scratch)
+            .with_stack_evidence(evidence),
     )?;
     stored.cache = cache.map(|cache| cache.report());
     Ok(stored)
@@ -397,6 +405,9 @@ pub(crate) enum Arrived {
     /// A stored file's findings of the rules and whether it was checked, known
     /// once every unit has been analyzed (ADR-069).
     Findings(FileFindings),
+    /// The external evidence's inputs and how many of their lines no function
+    /// took, known once every file is stored (ADR-074).
+    Evidence(Vec<EvidenceInput>),
 }
 
 /// The storage side of the pipeline: writes each result as it arrives, in any
@@ -472,6 +483,10 @@ impl<'a> Storing<'a> {
             Arrived::Findings(file) => {
                 self.writer
                     .write_findings(file.ordinal, &file.findings, &file.availability)?;
+                return Ok(());
+            }
+            Arrived::Evidence(inputs) => {
+                self.writer.write_evidence_inputs(&inputs)?;
                 return Ok(());
             }
             Arrived::Types(file) => {
@@ -826,6 +841,8 @@ pub(crate) struct Analyzer<'a> {
     findings: FindingLedger,
     /// ADR-062: the record targets the units observed in the analyzed files.
     type_graph: TypeLedger,
+    /// ADR-074: the analyzed functions and the `.su` files' lines.
+    stack: StackEvidence,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
 }
@@ -899,8 +916,15 @@ impl<'a> Analyzer<'a> {
                     .map(|profile| profile.id.clone())
                     .collect(),
             ),
+            stack: StackEvidence::default(),
             assembling: Assembling::default(),
         }
+    }
+
+    /// ADR-074: the `.su` files read before the analysis.
+    fn with_stack_evidence(mut self, evidence: StackEvidence) -> Self {
+        self.stack = evidence;
+        self
     }
 
     /// Tests: `finished` runs when each job's engine call is over.
@@ -1157,7 +1181,7 @@ impl<'a> Analyzer<'a> {
     ) -> Result<FileResult, AnalyzeError> {
         self.record_points(&runs)?;
         let clang_version = source.clang_version.clone();
-        let (file, diagnostics, keys) = project_source_with(
+        let (mut file, diagnostics, keys, probes) = project_source_with(
             relative,
             source,
             runs,
@@ -1167,6 +1191,20 @@ impl<'a> Analyzer<'a> {
                 profile_stats: self.input.profile_stats,
                 isr_names: &self.input.embedded.isr_names,
             },
+        )?;
+        // ADR-074: the values from the `.su` lines of this file.
+        let profiles: Vec<String> = self
+            .input
+            .profiles
+            .iter()
+            .map(|profile| profile.id.clone())
+            .collect();
+        self.stack.add_values(
+            &self.scratch,
+            &profiles,
+            &file.path,
+            &mut file.functions,
+            &probes,
         )?;
         let number = self.scratch.file(&file.path)?;
         self.scratch.store_file(number, ordinal)?;
@@ -1395,11 +1433,34 @@ impl<'a> Analyzer<'a> {
         {
             return Ok(added_excluded);
         }
-        self.type_graph
-            .into_values(&mut |values| store(Arrived::Types(values)))?;
+        if !self
+            .type_graph
+            .into_values(&mut |values| store(Arrived::Types(values)))?
+        {
+            return Ok(added_excluded);
+        }
+        let profiles: Vec<String> = self
+            .input
+            .profiles
+            .iter()
+            .map(|profile| profile.id.clone())
+            .collect();
+        let inputs = self.stack.inputs(&self.scratch, &profiles)?;
+        if !inputs.is_empty() {
+            store(Arrived::Evidence(inputs));
+        }
         Ok(added_excluded)
     }
 }
+
+/// A projected file: its snapshot, its diagnostics, and for each function how
+/// the units identify it and what the `.su` lines are matched to it with.
+type ProjectedFile = (
+    FileSnapshot,
+    Vec<Diagnostic>,
+    Vec<FunctionKey>,
+    Vec<StackProbe>,
+);
 
 /// A file's result without build profiles (source-only analysis).
 pub(crate) fn analyze_source(
@@ -1410,7 +1471,7 @@ pub(crate) fn analyze_source(
 ) -> Result<FileResult, AnalyzeError> {
     let source = source_only(engine, cache, absolute, &relative)?;
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics, _) = project_source_with(
+    let (file, diagnostics, _, _) = project_source_with(
         relative,
         source,
         Vec::new(),
@@ -1455,7 +1516,7 @@ fn project_source_with(
     units: &[String],
     root: Option<&Path>,
     options: FunctionOptions,
-) -> Result<(FileSnapshot, Vec<Diagnostic>, Vec<FunctionKey>), AnalyzeError> {
+) -> Result<ProjectedFile, AnalyzeError> {
     let FunctionOptions {
         profile_stats,
         isr_names,
@@ -1491,6 +1552,8 @@ fn project_source_with(
     // ADR-051: for each function (source functions, then `effective_only`
     // ones), its linkage in each profile.
     let mut linkages: Vec<Vec<Linkage>> = Vec::new();
+    // ADR-074: for each function, where its head is and what it is called.
+    let mut probes: Vec<StackProbe> = Vec::new();
     let preprocessed = runs
         .iter()
         .map(preprocessed)
@@ -1702,6 +1765,13 @@ fn project_source_with(
                 push_profile_statistics(&mut values, &id)?;
             }
             linkages.push(function_linkage);
+            probes.push(StackProbe {
+                names: names
+                    .iter()
+                    .map(|(profile, name)| ((*profile).to_owned(), (*name).to_owned()))
+                    .collect(),
+                head: (range.start[0], function.braces.open[0]),
+            });
             let effective_name = match effective_name(&names) {
                 Ok(name) => name.filter(|&name| Some(name) != function.name.as_deref()),
                 Err(()) => {
@@ -1856,6 +1926,15 @@ fn project_source_with(
         &mut dependent_diagnostics,
         &mut linkages,
     )? {
+        // ADR-074: no braces are known of every record; its whole range is
+        // its head, and the profiles that compile it name it alike.
+        probes.push(StackProbe {
+            names: runs
+                .iter()
+                .filter_map(|run| Some((run.id.to_owned(), function.name.clone()?)))
+                .collect(),
+            head: (function.source_range.start[0], function.source_range.end[0]),
+        });
         functions.push(function);
         keys.push(key);
     }
@@ -2065,7 +2144,7 @@ fn project_source_with(
         findings: Vec::new(),
         findings_availability: Vec::new(),
     };
-    Ok((snapshot, diagnostics, keys))
+    Ok((snapshot, diagnostics, keys, probes))
 }
 
 /// The envelope's snake_case spelling of a diagnostic code.
@@ -3787,6 +3866,8 @@ pub(crate) fn build_metric(
         formula_version: spec.formula_version.clone(),
         availability: reading.availability,
         unavailable_reason: reading.reason,
+        estimated: false,
+        evidence_inputs: Vec::new(),
     })
 }
 
@@ -3801,7 +3882,7 @@ fn source_path_invalid(file: &Path, reason: &str, message: String) -> AnalyzeErr
 }
 
 /// ルートからの相対パス（POSIX区切り）。ルート外・存在しないファイルは使用法エラー。
-fn root_relative(root: &Path, file: &Path) -> Result<String, AnalyzeError> {
+pub(crate) fn root_relative(root: &Path, file: &Path) -> Result<String, AnalyzeError> {
     let canonical = file.canonicalize().map_err(|err| {
         let reason = if err.kind() == std::io::ErrorKind::NotFound {
             "missing"

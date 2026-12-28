@@ -12,23 +12,23 @@ mod scratch;
 pub use scratch::{
     CallContent, CallTarget, Callee, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall,
     MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView,
-    ObservedFunction, Scratch, StoredFunction, StoredRow, SymbolFound, SymbolRef, SymbolView,
-    TargetKind,
+    ObservedFunction, Scratch, StackInput, StackLine, StoredFunction, StoredRow, SymbolFound,
+    SymbolRef, SymbolView, TargetKind,
 };
 
 use lcm_core::{
-    AccessRecord, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile,
-    FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits,
-    IncludeRecord, IsrEvidence, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
-    RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
-    TranslationUnitValues,
+    AccessRecord, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, EvidenceInput,
+    FileProfile, FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot,
+    FunctionTranslationUnits, IncludeRecord, IsrEvidence, MacroSnapshot, MetricValue,
+    ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange, Suppression,
+    SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 20;
+const SCHEMA_VERSION: u32 = 21;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -371,6 +371,31 @@ impl SnapshotWriter {
         insert_calls(connection, function_id, calls)
     }
 
+    /// 取り込んだ外部証跡の入力（ADR-074）。`unmatched_lines`は全ファイルの保存後に決まる。
+    pub fn write_evidence_inputs(&mut self, inputs: &[EvidenceInput]) -> Result<(), Error> {
+        let connection = self.connection();
+        for input in inputs {
+            connection
+                .prepare_cached(
+                    "INSERT INTO evidence_input (snapshot_id, id, kind, build_profile_id, path, \
+                     sha256, tool, tool_version, unmatched_lines) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                )?
+                .execute(params![
+                    self.snapshot_id,
+                    input.id,
+                    tag(&input.kind),
+                    input.build_profile_id,
+                    input.path,
+                    input.sha256,
+                    input.tool,
+                    input.tool_version,
+                    int(input.unmatched_lines)?,
+                ])?;
+        }
+        Ok(())
+    }
+
     /// 入力順で`ordinal`番目のファイルに、includeの辺を足す。辺は全翻訳単位の解析後に
     /// 決まるので、ファイルより後に書く（ADR-035）。
     pub fn write_includes(
@@ -584,6 +609,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 20 {
         migrate_to_20(connection)?;
+    }
+    if found < 21 {
+        migrate_to_21(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -1083,6 +1111,31 @@ fn migrate_to_20(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-074: the external evidence's inputs, and on a value whether it is an estimate and
+/// which inputs it comes from.
+fn migrate_to_21(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE evidence_input (
+            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+            id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            build_profile_id TEXT NOT NULL,
+            path TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            tool TEXT,
+            tool_version TEXT,
+            unmatched_lines INTEGER NOT NULL,
+            PRIMARY KEY (snapshot_id, id)
+        );
+        ALTER TABLE metric_value ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE metric_value ADD COLUMN evidence_inputs TEXT;
+        PRAGMA user_version = 21;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -1346,8 +1399,8 @@ fn insert_values(
         "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, \
          macro_definition_id, record_definition_id, entity_kind, entity_id, build_profile_id, \
          metric_id, scope, value, numerator, denominator, formula_version, availability, \
-         unavailable_reason) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+         unavailable_reason, estimated, evidence_inputs) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
     )?;
     for value in values {
         insert.execute(params![
@@ -1367,9 +1420,16 @@ fn insert_values(
             value.formula_version,
             tag(&value.availability),
             value.unavailable_reason.as_ref().map(tag),
+            value.estimated,
+            (!value.evidence_inputs.is_empty()).then(|| ids_text(&value.evidence_inputs)),
         ])?;
     }
     Ok(())
+}
+
+/// The IDs of evidence inputs as stored on a value: a JSON array.
+fn ids_text(ids: &[u32]) -> String {
+    serde_json::to_string(ids).expect("numbers serialize")
 }
 
 fn insert_diagnostics(
@@ -1499,6 +1559,30 @@ impl StoredSnapshot {
             |row| row.get(0),
         )?;
         u64::try_from(count).map_err(|_| Error::Corrupt(format!("excluded_file_count {count}")))
+    }
+
+    /// 取り込んだ外部証跡の入力（ADR-074）。IDの順。
+    pub fn evidence_inputs(&self) -> Result<Vec<EvidenceInput>, Error> {
+        let mut select = self.connection.prepare(
+            "SELECT id, kind, build_profile_id, path, sha256, tool, tool_version, unmatched_lines \
+             FROM evidence_input WHERE snapshot_id = ?1 ORDER BY id",
+        )?;
+        let mut rows = select.query([self.snapshot_id])?;
+        let mut inputs = Vec::new();
+        while let Some(row) = rows.next()? {
+            inputs.push(EvidenceInput {
+                id: row.get(0)?,
+                kind: parse(&row.get::<_, String>(1)?)?,
+                build_profile_id: row.get(2)?,
+                path: row.get(3)?,
+                sha256: row.get(4)?,
+                tool: row.get(5)?,
+                tool_version: row.get(6)?,
+                unmatched_lines: u64::try_from(row.get::<_, i64>(7)?)
+                    .map_err(|_| Error::Corrupt("unmatched_lines is negative".into()))?,
+            });
+        }
+        Ok(inputs)
     }
 
     /// 書いた順（`--compile-commands`の指定順）のビルド構成。
@@ -1803,12 +1887,20 @@ impl StoredSnapshot {
         let mut select = connection.prepare_cached(
             "SELECT function_record_id, entity_kind, entity_id, build_profile_id, metric_id, \
              scope, value, numerator, denominator, formula_version, availability, \
-             unavailable_reason, macro_definition_id, record_definition_id FROM metric_value WHERE source_file_id = ?1 \
+             unavailable_reason, macro_definition_id, record_definition_id, estimated, \
+             evidence_inputs FROM metric_value WHERE source_file_id = ?1 \
              ORDER BY rowid",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
-            let value = metric_value_of(row)?;
+            let mut value = metric_value_of(row)?;
+            value.estimated = row.get(14)?;
+            value.evidence_inputs = row
+                .get::<_, Option<String>>(15)?
+                .map(|text| serde_json::from_str(&text))
+                .transpose()
+                .map_err(|err| Error::Corrupt(format!("evidence_inputs of a value: {err}")))?
+                .unwrap_or_default();
             match (
                 row.get::<_, Option<i64>>(0)?,
                 row.get::<_, Option<i64>>(12)?,
@@ -1954,6 +2046,8 @@ fn metric_value_of(row: &rusqlite::Row) -> Result<MetricValue, Error> {
         formula_version: row.get(9)?,
         availability: parse(&row.get::<_, String>(10)?)?,
         unavailable_reason: reason.as_deref().map(parse).transpose()?,
+        estimated: false,
+        evidence_inputs: Vec::new(),
     })
 }
 

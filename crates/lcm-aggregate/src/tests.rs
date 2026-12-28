@@ -50,6 +50,8 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             formula_version: "LCM-BC-v1".into(),
             availability,
             unavailable_reason: reason,
+            estimated: false,
+            evidence_inputs: Vec::new(),
         })
         .collect();
     Snapshot {
@@ -71,6 +73,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
                 entry_count: 1,
             })
             .collect(),
+        evidence_inputs: Vec::new(),
         files: vec![FileSnapshot {
             path: "x.c".into(),
             input_hash: "sha256:x".into(),
@@ -225,6 +228,8 @@ fn value(metric: &str, scope: Scope, kind: EntityKind, entity_id: &str, n: i64) 
         formula_version: "LCM-BC-v1".into(),
         availability: Availability::Available,
         unavailable_reason: None,
+        estimated: false,
+        evidence_inputs: Vec::new(),
     }
 }
 
