@@ -1761,9 +1761,14 @@ int f(int a, int b) {
 - 値（構成ごと、`scope`は`EXT`、単位bytes、entityは新しい種類`artifact`）: `TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`はその分類のセクションの大きさの和。`BINARY_SIZE`は`TEXT_SIZE + DATA_SIZE`（ファイルの中身から実機に置かれる量）。ELFファイル自体の大きさは、デバッグ情報の有無で変わるので使わない。セクションの間の詰め物は含めない。
   - 値は`measured: true`と、そのファイルを指す`evidence_inputs`を持つ。該当するセクションがなければ0（セクションの一覧があるので、ないことが分かる）。
   - `artifacts`の指定がない構成には`artifact`がなく、値も作らない（ほかのentityと同じ。`--require-complete`には影響しない）。
-- entity `artifact`: IDは`evidence_inputs`と同じ規則のパス、同一性は（パス、構成）。スナップショットの最上位に`artifacts`（構成ID・パスの順）を足し、それぞれが`evidence_input`のID、`sections`（`SHF_ALLOC`のもの。ファイルの順に名前・大きさ・分類）、`metrics`を持つ。`evidence_inputs`の種類は`artifact`（種類の順の最後）、`tool`・`tool_version`はnull（ELFはリンカの版を決まった形で書かない）、`unmatched`は0。
+- entity `artifact`: IDは`evidence_inputs`と同じ規則のパス、同一性は（パス、構成）。スナップショットの最上位に`artifacts`（構成ID・パスの順）を足し、それぞれが`evidence_input`のID、`sections`（`SHF_ALLOC`のもの。ファイルの順に名前・大きさ・分類）、`values`（ほかのentityと同じキー）を持つ。`evidence_inputs`の種類は`artifact`（種類の順の最後）、`tool`・`tool_version`はnull（ELFはリンカの版を決まった形で書かない）、`unmatched`は0。
 - SQLite: `artifact`とそのセクションの表を足し、値は`metric_value`に、関数・マクロ・型と同じ形で置く（ソースファイルに属さない値になる）。
 - 使えるところ: `lcm compare`（パスと構成で対応させる）、`lcm gate`の規則のentity `artifact`（ROM・RAMの上限の検査。例外は`path`と`metric`で指定し、`symbol`は付けない）、それらのCSV・HTML・SARIF。
 - 集計: `lcm report`では集計しない（`no group aggregate`。要求されたら今の未対応の指標と同じエラー）。一つの構成の複数の成果物は、別々に書き込むものか、同じものの別の形か分からず、和に決まった意味がないため。カタログの`artifact size`の行から4指標を移す。
 - 版: スナップショットとSQLiteのスキーマを上げる。エンジンの結果とキャッシュのキーは変えない。カタログの4指標を`implemented`、entity `artifact`、構成必須trueにし、`lcm.toml.example`に`artifacts`を足す。
+- 補足（2026-12-29、S34の実装から）:
+  - 受け付けるのは`e_type`が`ET_EXEC`か`ET_DYN`のものだけで、ほかは`invalid_evidence`。リンク前のオブジェクト（`ET_REL`）では、COMMONシンボルの領域がまだセクションになく、`BSS_SIZE`が小さく出ることがあるため。同じ`ET_REL`のカーネルモジュール（`.ko`）も対象にしない。
+  - セクション名の表がない（`e_shstrndx`が`SHN_UNDEF`）ファイルは受け付け、`sections`の名前は空文字列とする（分類は名前を使わない）。
+  - `SHF_ALLOC`の付いた`SHT_NOBITS`でないセクションの中身がファイルに収まらなければ`invalid_evidence`（切れたファイル）。
+  - デバッグ情報だけを分けたファイル（`objcopy --only-keep-debug`）は、割り当てるセクションが`SHT_NOBITS`になるため、`BSS_SIZE`に入る。書かれているとおりに読み、見分ける仕組みは作らない。`lcm.toml.example`に、書き込むELF本体を指定すると書く。
 - この決定に含めないもの: リンカマップ、オブジェクトファイル・関数ごとの内訳、メモリ領域（ROM・RAMの範囲）との対応、起動時にRAMへコピーされる`data`を二重に数えること、ELF以外の形式、ELFと解析したソースの版の一致の検査。
