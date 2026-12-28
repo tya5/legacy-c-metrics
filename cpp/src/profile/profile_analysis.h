@@ -1,6 +1,7 @@
 #ifndef LCM_PROFILE_PROFILE_ANALYSIS_H
 #define LCM_PROFILE_PROFILE_ANALYSIS_H
 
+#include "effective_ast/evaluation.h"
 #include "profile/read_record.h"
 #include "source_index/source_index.h"
 
@@ -29,6 +30,20 @@ struct ProfileInput {
   std::string root;
 };
 
+// ADR-065: the accesses of one function at one position with the same kind,
+// flags and macro. `position` is where the target expression starts
+// (expansion location; an access from an #include in the body is at that
+// directive's `#`) in the function's file; `macro` names the outermost macro
+// expansion the target comes from.
+struct AccessRecord {
+  Position position;
+  AccessKind kind;
+  bool isVolatile;
+  bool fixedAddress;
+  std::optional<std::string> macro;
+  int64_t count;
+};
+
 // ADR-002 per-function E counts. `total` is the sum of the four origins;
 // `conditionalActive` is a separate count and never part of `total`.
 // MACRO_TRACE_COVERAGE is macroBody / (macroBody + unresolvedMacro), null
@@ -51,6 +66,10 @@ struct EffectiveCounts {
   int64_t locals;          // ADR-049 LOCAL_VARIABLE_COUNT.
   int64_t exitPoints;      // ADR-061 EXIT_POINT_COUNT.
   int64_t bitwise;         // ADR-064 BITWISE_EXPRESSION_COUNT.
+  int64_t volatileAccesses; // ADR-065 VOLATILE_ACCESS_COUNT.
+  int64_t registerAccesses; // ADR-065 REGISTER_ACCESS_COUNT.
+  // ADR-065: sorted by position, kind, the flags and the macro.
+  std::vector<AccessRecord> accesses;
 };
 
 // ADR-006/ADR-016 reasons why one function has no E value in this profile.

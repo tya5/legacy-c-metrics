@@ -1629,29 +1629,35 @@
       "id": "VOLATILE_ACCESS_COUNT",
       "name": "volatile参照数",
       "scopes": [
-        "EMB",
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "volatile変数への読み書き数",
+      "definition": "関数本体の評価される式（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除き、文式の中とマクロ由来を含む）のアクセスのうち、対象の型がvolatile修飾されているものの数。アクセスは、値の読み出し（左辺値から値への変換）、単純代入の左辺への書き込み、複合代入の左辺と++・--の対象への読み書き（演算子1つで1アクセス）。volatileな構造体のmemberを含む。アクセスの列挙（位置・種類・マクロ）をスナップショットに持つ。構成ごと、Eだけ（ADR-065）",
       "formula_version": "VOLATILE_ACCESS_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "REGISTER_ACCESS_COUNT",
       "name": "レジスタ操作数",
       "scopes": [
-        "EMB",
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "レジスタ型・MMIO参照数",
+      "definition": "関数本体の評価される式のアクセス（VOLATILE_ACCESS_COUNTと同じ）のうち、対象が固定アドレスにあるものの数（volatileかどうかは問わない）。対象から、メンバー参照の左辺、添字のポインタ・配列の側、単項*の被演算子、型がポインタの+・-のポインタの側を、括弧とキャストを外してたどった先が整数の定数式なら固定アドレス（((T *) BASE)->member、*(volatile uint32_t *)0x40021000、((volatile uint32_t *)0x4000)[i]、*((volatile uint32_t *)0x4000 + 1)。アドレス0も含む）。ポインタの変数・memberを通したアクセス、リンカやコンパイラ固有の配置で置いた変数は数えない。構成ごと、Eだけ（ADR-065）",
       "formula_version": "REGISTER_ACCESS_COUNT/v1",
       "aggregation_class": "unique_source_additive",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "BIT_FIELD_COUNT",

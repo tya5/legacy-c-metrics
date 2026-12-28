@@ -110,6 +110,9 @@ ConditionalRanges withoutIncludeGuard(const SourceManager &sm,
 // Every inclusion of each file the preprocessor entered, in order.
 using Inclusions = std::map<const FileEntry *, std::vector<FileID>>;
 
+// ADR-065: the `#` of the directive that entered each inclusion.
+using IncludedAt = llvm::DenseMap<FileID, SourceLocation>;
+
 // ADR-035: an #include/#include_next the preprocessor processed, whether it
 // entered the file or not (an include guard skips it).
 struct IncludeEvent {
@@ -123,8 +126,8 @@ struct IncludeEvent {
 class InclusionCallbacks final : public PPCallbacks {
 public:
   InclusionCallbacks(const SourceManager &sm, Inclusions &out,
-                     std::vector<IncludeEvent> &includes)
-      : sm(sm), out(out), includes(includes) {}
+                     std::vector<IncludeEvent> &includes, IncludedAt &entered)
+      : sm(sm), out(out), includes(includes), entered(entered) {}
 
   void InclusionDirective(SourceLocation hash, const Token &, StringRef name,
                           bool angled, CharSourceRange,
@@ -132,6 +135,8 @@ public:
                           const Module *, SrcMgr::CharacteristicKind) override {
     includes.push_back(
         {hash, file, (angled ? "<" + name + ">" : "\"" + name + "\"").str()});
+    // The file it enters, if any, is the next one entered.
+    pending = hash;
   }
 
   void LexedFileChanged(FileID id, LexedFileChangeReason reason,
@@ -139,6 +144,9 @@ public:
                         SourceLocation) override {
     if (reason != LexedFileChangeReason::EnterFile)
       return;
+    if (pending.isValid())
+      entered.try_emplace(id, pending);
+    pending = SourceLocation();
     if (const auto file = sm.getFileEntryRefForID(id))
       out[&file->getFileEntry()].push_back(id);
   }
@@ -147,6 +155,8 @@ private:
   const SourceManager &sm;
   Inclusions &out;
   std::vector<IncludeEvent> &includes;
+  IncludedAt &entered;
+  SourceLocation pending;
 };
 
 // Does `loc` map to a location in a file (not a scratch, built-in or
@@ -741,12 +751,20 @@ readHeaders(const SourceManager &sm, const llvm::sys::fs::UniqueID &root,
   return headers;
 }
 
-EffectiveValue effectiveValue(const FunctionEvidence &fn) {
+EffectiveValue effectiveValue(const FunctionEvidence &fn,
+                              std::vector<AccessRecord> accesses) {
   const auto &complexity = fn.complexity;
   const auto total = complexity.exact();
   if (!total)
     return EffectiveUnavailable::UnresolvedEffectiveStructure;
   const auto &origins = *complexity.observed;
+  // ADR-065: each access counts once in each value whose property it has.
+  const auto volatileAccesses =
+      std::count_if(fn.accesses.begin(), fn.accesses.end(),
+                    [](const Access &access) { return access.isVolatile; });
+  const auto registerAccesses =
+      std::count_if(fn.accesses.begin(), fn.accesses.end(),
+                    [](const Access &access) { return access.fixedAddress; });
   const EffectiveCounts counts{*total,
                                origins.source,
                                origins.macroBody,
@@ -763,7 +781,11 @@ EffectiveValue effectiveValue(const FunctionEvidence &fn) {
                                fn.continuations,
                                fn.locals,
                                fn.exitPoints,
-                               fn.bitwise};
+                               fn.bitwise,
+
+                               volatileAccesses,
+                               registerAccesses,
+                               std::move(accesses)};
   // ADR-002: E_TOTAL = E_SOURCE + E_MACRO_BODY + E_BUILTIN_OR_GENERATED +
   // E_UNRESOLVED; E_CONDITIONAL_ACTIVE_COUNT is never added.
   if (counts.total != counts.source + counts.macroBody +
@@ -989,7 +1011,47 @@ struct Observed {
   // ADR-062: where a file location is among the unit's analyzed files; none
   // outside them.
   std::function<std::optional<RecordTarget>(SourceLocation)> analyzedAt;
+  const IncludedAt &includedAt;
 };
+
+// ADR-065: the accesses of `fn`, a function of `file` (whose inclusions in the
+// unit are `inclusions`), merged by position, kind, flags and macro. The
+// position is the expansion location where the target starts; one in a file
+// an #include in the body entered is that directive's `#` in the function's
+// file. The macro is the name of the outermost expansion the target's start
+// comes from.
+std::vector<AccessRecord> accessRecords(const Observed &observed,
+                                        const IndexedMain &file,
+                                        llvm::ArrayRef<FileID> inclusions,
+                                        const FunctionEvidence &fn) {
+  const auto &sm = observed.ctx.getSourceManager();
+  std::map<
+      std::tuple<Position, AccessKind, bool, bool, std::optional<std::string>>,
+      int64_t>
+      counts;
+  for (const auto &access : fn.accesses) {
+    const auto begin = access.target->getBeginLoc();
+    auto at = sm.getExpansionLoc(begin);
+    while (at.isValid() && !llvm::is_contained(inclusions, sm.getFileID(at)))
+      at = observed.includedAt.lookup(sm.getFileID(at));
+    if (at.isInvalid())
+      throw std::logic_error("an access outside its function's file");
+    std::optional<std::string> macro;
+    if (begin.isMacroID())
+      macro = Lexer::getSourceText(
+                  CharSourceRange::getTokenRange(sm.getExpansionLoc(begin)), sm,
+                  observed.ctx.getLangOpts())
+                  .str();
+    ++counts[{position(file.bytes(), sm.getFileOffset(at)), access.kind,
+              access.isVolatile, access.fixedAddress, std::move(macro)}];
+  }
+  std::vector<AccessRecord> result;
+  for (auto &[key, count] : counts) {
+    const auto &[at, kind, isVolatile, fixedAddress, macro] = key;
+    result.push_back({at, kind, isVolatile, fixedAddress, macro, count});
+  }
+  return result;
+}
 
 // ADR-025 R2: for each function of the file, whether the arms `selected` make
 // its (`{`, `}`) pair exist. The pair's condition is a formula over the arms
@@ -1090,8 +1152,9 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
       throw std::logic_error("paired definition without E evidence");
     const auto &fn = evidence.functions[found->second];
     result.source[pair.sourceIndex] = {
-        effectiveValue(fn), fn.definition->getNameAsString(),
-        contributions(fn), !fn.definition->hasExternalFormalLinkage()};
+        effectiveValue(fn, accessRecords(observed, file, inclusions, fn)),
+        fn.definition->getNameAsString(), contributions(fn),
+        !fn.definition->hasExternalFormalLinkage()};
     placed[found->second] = CalleeRecord{
         fileNumber, false, static_cast<unsigned>(pair.sourceIndex)};
     paired.insert(found->second);
@@ -1129,14 +1192,17 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     }
     placed[i] = CalleeRecord{
         fileNumber, true, static_cast<unsigned>(result.effectiveOnly.size())};
-    result.effectiveOnly.push_back({fn.getNameAsString(),
-                                    fileRange(sm, observed.ctx.getLangOpts(),
-                                              file.bytes(), inclusions, fn),
-                                    written,
-                                    effectiveValue(evidence.functions[i]),
-                                    contributions(evidence.functions[i]),
-                                    !fn.hasExternalFormalLinkage(),
-                                    {}});
+    result.effectiveOnly.push_back(
+        {fn.getNameAsString(),
+         fileRange(sm, observed.ctx.getLangOpts(), file.bytes(), inclusions,
+                   fn),
+         written,
+         effectiveValue(
+             evidence.functions[i],
+             accessRecords(observed, file, inclusions, evidence.functions[i])),
+         contributions(evidence.functions[i]),
+         !fn.hasExternalFormalLinkage(),
+         {}});
   }
   // ADR-051: where the definition's name is written in this file.
   std::set<VariableDefinition> variables;
@@ -1384,8 +1450,9 @@ ProfileAnalysis analyzeTranslationUnit(
   pp.addPPCallbacks(readRecordCallbacks(result.read));
   Inclusions inclusions;
   std::vector<IncludeEvent> includeEvents;
-  pp.addPPCallbacks(
-      std::make_unique<InclusionCallbacks>(sm, inclusions, includeEvents));
+  IncludedAt includedAt;
+  pp.addPPCallbacks(std::make_unique<InclusionCallbacks>(
+      sm, inclusions, includeEvents, includedAt));
   Expansions expansions;
   ExpansionTree tree(sm);
   pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(pp, expansions, tree));
@@ -1470,8 +1537,8 @@ ProfileAnalysis analyzeTranslationUnit(
         position(indexes[found->second]->bytes(), sm.getFileOffset(at));
     return RecordTarget{found->second, placed[0], placed[1]};
   };
-  const Observed observed{ctx,        evidence,  conditionals,
-                          expansions, undefined, analyzedAt};
+  const Observed observed{ctx,       evidence,   conditionals, expansions,
+                          undefined, analyzedAt, includedAt};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions, 0, placed);

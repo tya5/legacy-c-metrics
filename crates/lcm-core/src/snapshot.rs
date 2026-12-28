@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 25;
+    pub const SCHEMA_VERSION: u32 = 26;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -264,6 +264,42 @@ pub struct FunctionSnapshot {
     /// ADR-058: 構成ごとの、この関数をコンパイルした翻訳単位。関数をコンパイルした構成だけを、
     /// 構成の順に持つ。
     pub translation_units: Vec<FunctionTranslationUnits>,
+    /// ADR-065: 構成ごとの、volatileアクセスとレジスタアクセスの列挙。値が利用可能な構成の
+    /// ものだけを、構成ID・位置・種類・`volatile`・`register`・`macro`の順に並べる。
+    pub accesses: Vec<AccessRecord>,
+}
+
+/// ADR-065: 1つの構成で、位置・種類・2つの真偽・`macro`が同じアクセスをまとめたもの。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct AccessRecord {
+    pub build_profile_id: String,
+    /// 対象の式の開始位置のexpansion locationの[行, 列]（関数のファイルの中。関数本体の
+    /// 中の`#include`から来たアクセスは、その`#include`ディレクティブの位置）。
+    pub position: [u32; 2],
+    pub kind: AccessKind,
+    /// 対象の型がvolatile修飾されている。
+    pub volatile: bool,
+    /// 対象が固定アドレスにある。
+    pub register: bool,
+    /// 対象の式がマクロの展開から来たとき、最も外側のマクロの名前。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
+    /// まとめたアクセスの数。
+    pub count: i64,
+}
+
+/// ADR-065: アクセスの種類。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessKind {
+    /// glvalueから値を読む変換。
+    Read,
+    /// 単純代入`=`の左辺。
+    Write,
+    /// 複合代入の左辺、`++`・`--`の対象。
+    ReadWrite,
 }
 
 /// ADR-058: 1つの構成で関数をコンパイルした翻訳単位（その関数のEが`not_applicable`

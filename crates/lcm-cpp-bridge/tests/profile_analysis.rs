@@ -23,11 +23,12 @@ fn fixtures() -> PathBuf {
 /// This test owns the ADR-002 and ADR-026 values. STATEMENT_COUNT, the
 /// ADR-030 contributions, COGNITIVE_COMPLEXITY, NESTING_DEPTH (ADR-041), the
 /// ADR-044 counts, CONTINUATION_COUNT (ADR-043), LOCAL_VARIABLE_COUNT
-/// (ADR-049), EXIT_POINT_COUNT (ADR-061) and BITWISE_EXPRESSION_COUNT
-/// (ADR-064) are the contract of `crates/lcm-cli/tests/statement_count.rs`,
-/// `cognitive_complexity.rs`, `e_nesting.rs`, `e_state.rs`,
-/// `continuation_count.rs`, `local_variable_count.rs`, `exit_point_count.rs`
-/// and `bit_metrics.rs`, so they are cleared here. The linkage of a definition (ADR-051) is that of `linkage.rs`.
+/// (ADR-049), EXIT_POINT_COUNT (ADR-061), BITWISE_EXPRESSION_COUNT (ADR-064)
+/// and the ADR-065 accesses are the contract of
+/// `crates/lcm-cli/tests/statement_count.rs`, `cognitive_complexity.rs`,
+/// `e_nesting.rs`, `e_state.rs`, `continuation_count.rs`,
+/// `local_variable_count.rs`, `exit_point_count.rs`, `bit_metrics.rs` and
+/// `accesses.rs`, so they are cleared here. The linkage of a definition (ADR-051) is that of `linkage.rs`.
 fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
     let mut effective = effective.clone();
     if let EffectiveMeasurement::Available {
@@ -41,6 +42,9 @@ fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
         local_variable_count,
         exit_point_count,
         bitwise_expression_count,
+        volatile_access_count,
+        register_access_count,
+        accesses,
         ..
     } = &mut effective
     {
@@ -54,6 +58,9 @@ fn adr002(effective: &EffectiveMeasurement) -> EffectiveMeasurement {
         *local_variable_count = 0;
         *exit_point_count = 0;
         *bitwise_expression_count = 0;
+        *volatile_access_count = 0;
+        *register_access_count = 0;
+        accesses.clear();
     }
     effective
 }
@@ -96,6 +103,9 @@ fn counts(e: [i64; 6], coverage: Option<[i64; 2]>) -> EffectiveMeasurement {
         local_variable_count: 0,
         exit_point_count: 0,
         bitwise_expression_count: 0,
+        volatile_access_count: 0,
+        register_access_count: 0,
+        accesses: Vec::new(),
     }
 }
 

@@ -18,11 +18,11 @@ pub use report::{
     ModuleEdge, Report, ReportRow, WorstProfile,
 };
 pub use snapshot::{
-    AnalysisStatus, Availability, CallRecord, CallTargetKind, ConfigSnapshot, Diagnostic,
-    DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FindingRecord,
-    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
-    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, MacroKind, MacroSnapshot,
-    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RuleRef, RuleStandard, Snapshot,
-    SourceRange, Suppression, SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage,
-    ToolInfo, TranslationUnitValues, UnavailableReason,
+    AccessKind, AccessRecord, AnalysisStatus, Availability, CallRecord, CallTargetKind,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile,
+    FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin,
+    FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, MacroKind,
+    MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RuleRef, RuleStandard,
+    Snapshot, SourceRange, Suppression, SymbolKind, SymbolReferenceRecord, SymbolTargetKind,
+    SymbolUsage, ToolInfo, TranslationUnitValues, UnavailableReason,
 };

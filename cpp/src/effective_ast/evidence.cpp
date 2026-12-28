@@ -205,12 +205,11 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
          summarizeEffective(counts, conditionalActive, unresolvedMacro,
                             physicalIssues(sm, evaluation.issues)),
          statements, continuations, exitPoints(ctx, *fn),
-         cognitiveComplexity(*fn),
-         evaluation.nesting, evaluation.mutations, evaluation.dereferences,
-         evaluation.globalAccesses, locals, evaluation.bitwise,
-         evaluation.calls,
-         evaluation.named,
-         evaluation.indirectCalls, std::move(macros), evaluation.references});
+         cognitiveComplexity(*fn), evaluation.nesting, evaluation.mutations,
+         evaluation.dereferences, evaluation.globalAccesses, locals,
+         evaluation.bitwise, evaluation.calls, evaluation.named,
+         evaluation.indirectCalls, std::move(macros), evaluation.references,
+         evaluation.accesses});
   }
   return result;
 }

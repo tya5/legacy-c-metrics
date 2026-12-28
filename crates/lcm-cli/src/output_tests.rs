@@ -462,6 +462,7 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
             .map(|k| {
                 let id = format!("{path}#{k}");
                 FunctionSnapshot {
+                    accesses: Vec::new(),
                     translation_units: Vec::new(),
                     calls: Vec::new(),
                     values: vec![

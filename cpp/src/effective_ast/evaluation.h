@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace clang {
+class Expr;
 class FunctionDecl;
 class ValueDecl;
 class VarDecl;
@@ -37,6 +38,22 @@ enum class SymbolUse { Address, Data };
 struct SymbolReference {
   const clang::ValueDecl *symbol;
   SymbolUse use;
+};
+
+// ADR-065: what an access does with the object of its target: reads its
+// value (an lvalue-to-rvalue conversion), writes it (the left operand of `=`)
+// or both (the left operand of a compound assignment, the operand of `++` or
+// `--`).
+enum class AccessKind { Read, Write, ReadWrite };
+
+// ADR-065: an access whose target has a volatile-qualified type or is at a
+// fixed address (reached through member access, subscript and `*` from an
+// integer constant expression).
+struct Access {
+  const clang::Expr *target;
+  AccessKind kind;
+  bool isVolatile;
+  bool fixedAddress;
 };
 
 struct EvaluationIssue {
@@ -84,6 +101,9 @@ struct FunctionEvaluation {
   // left out; also those in the initializers of local `static` variables,
   // which the evaluated tree does not walk.
   std::vector<SymbolReference> references;
+  // ADR-065: the volatile and register accesses of the evaluated tree, in
+  // walk order.
+  std::vector<Access> accesses;
   bool covered() const { return issues.empty(); }
 };
 

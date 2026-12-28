@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 25
+      "const": 26
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -72,6 +72,78 @@
     "files"
   ],
   "$defs": {
+    "AccessKind": {
+      "description": "ADR-065: アクセスの種類。",
+      "oneOf": [
+        {
+          "description": "glvalueから値を読む変換。",
+          "type": "string",
+          "const": "read"
+        },
+        {
+          "description": "単純代入`=`の左辺。",
+          "type": "string",
+          "const": "write"
+        },
+        {
+          "description": "複合代入の左辺、`++`・`--`の対象。",
+          "type": "string",
+          "const": "read_write"
+        }
+      ]
+    },
+    "AccessRecord": {
+      "description": "ADR-065: 1つの構成で、位置・種類・2つの真偽・`macro`が同じアクセスをまとめたもの。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "count": {
+          "description": "まとめたアクセスの数。",
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "$ref": "#/$defs/AccessKind"
+        },
+        "macro": {
+          "description": "対象の式がマクロの展開から来たとき、最も外側のマクロの名前。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "description": "対象の式の開始位置のexpansion locationの[行, 列]（関数のファイルの中。関数本体の\n中の`#include`から来たアクセスは、その`#include`ディレクティブの位置）。",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "register": {
+          "description": "対象が固定アドレスにある。",
+          "type": "boolean"
+        },
+        "volatile": {
+          "description": "対象の型がvolatile修飾されている。",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "position",
+        "kind",
+        "volatile",
+        "register",
+        "macro",
+        "count"
+      ]
+    },
     "AnalysisStatus": {
       "type": "string",
       "enum": [
@@ -461,6 +533,13 @@
     "FunctionSnapshot": {
       "type": "object",
       "properties": {
+        "accesses": {
+          "description": "ADR-065: 構成ごとの、volatileアクセスとレジスタアクセスの列挙。値が利用可能な構成の\nものだけを、構成ID・位置・種類・`volatile`・`register`・`macro`の順に並べる。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AccessRecord"
+          }
+        },
         "arm_names": {
           "description": "`name`がnullのとき、アームの頭部が付ける異なる名前を読む順に並べたもの（2つ以上）。\n`name`があるとき、および版15までに保存された関数ではnull（Issue #71）。",
           "type": [
@@ -525,7 +604,8 @@
         "source_range",
         "values",
         "calls",
-        "translation_units"
+        "translation_units",
+        "accesses"
       ]
     },
     "FunctionTranslationUnits": {

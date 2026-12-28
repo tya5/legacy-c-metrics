@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 44;
+constexpr int64_t kResultVersion = 45;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -225,6 +225,39 @@ void callsObject(OStream &j, const lcm::FunctionCalls &calls) {
   });
 }
 
+const char *accessKindName(lcm::AccessKind kind) {
+  switch (kind) {
+  case lcm::AccessKind::Read:
+    return "read";
+  case lcm::AccessKind::Write:
+    return "write";
+  case lcm::AccessKind::ReadWrite:
+    return "read_write";
+  }
+  return "";
+}
+
+// ADR-065.
+void accessesAttribute(OStream &j,
+                       const std::vector<lcm::AccessRecord> &accesses) {
+  j.attributeArray("accesses", [&] {
+    for (const auto &access : accesses)
+      j.object([&] {
+        j.attribute("count", access.count);
+        j.attribute("kind", accessKindName(access.kind));
+        j.attributeBegin("macro");
+        if (access.macro)
+          j.value(*access.macro);
+        else
+          j.value(nullptr);
+        j.attributeEnd();
+        positionAttribute(j, "position", access.position);
+        j.attribute("register", access.fixedAddress);
+        j.attribute("volatile", access.isVolatile);
+      });
+  });
+}
+
 void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
   j.attributeObject("effective", [&] {
     if (const auto *reason = std::get_if<lcm::EffectiveUnavailable>(&value)) {
@@ -233,6 +266,7 @@ void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
       return;
     }
     const auto &counts = std::get<lcm::EffectiveCounts>(value);
+    accessesAttribute(j, counts.accesses);
     j.attribute("bitwise_expression_count", counts.bitwise);
     j.attribute("builtin_or_generated", counts.builtinOrGenerated);
     j.attribute("cognitive_complexity", counts.cognitive);
@@ -248,11 +282,13 @@ void effectiveAttribute(OStream &j, const lcm::EffectiveValue &value) {
     j.attributeEnd();
     j.attribute("mutations", counts.mutations);
     j.attribute("nesting", counts.nesting);
+    j.attribute("register_access_count", counts.registerAccesses);
     j.attribute("source", counts.source);
     j.attribute("statements", counts.statements);
     j.attribute("status", "available");
     j.attribute("total", counts.total);
     j.attribute("unresolved", counts.unresolved);
+    j.attribute("volatile_access_count", counts.volatileAccesses);
   });
 }
 

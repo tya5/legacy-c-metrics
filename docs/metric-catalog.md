@@ -200,8 +200,8 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 |---|---|---|---|---|---|---|---|
 | ISR_COUNT | 割込みハンドラ数 | EMB | count | — | — | P3 | 属性・命名・設定で判定したISR数 |
 | ISR_COMPLEXITY | ISR複雑度 | EMB/E | points | — | — | P3 | ISRの展開後複雑度 |
-| VOLATILE_ACCESS_COUNT | volatile参照数 | EMB/E | count | — | — | P3 | volatile変数への読み書き数 |
-| REGISTER_ACCESS_COUNT | レジスタ操作数 | EMB/E | count | — | — | P3 | レジスタ型・MMIO参照数 |
+| VOLATILE_ACCESS_COUNT | volatile参照数 | E | count | function | true | P3 | 関数本体の評価される式（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除き、文式の中とマクロ由来を含む）のアクセスのうち、対象の型がvolatile修飾されているものの数。アクセスは、値の読み出し（左辺値から値への変換）、単純代入の左辺への書き込み、複合代入の左辺と++・--の対象への読み書き（演算子1つで1アクセス）。volatileな構造体のmemberを含む。アクセスの列挙（位置・種類・マクロ）をスナップショットに持つ。構成ごと、Eだけ（ADR-065） |
+| REGISTER_ACCESS_COUNT | レジスタ操作数 | E | count | function | true | P3 | 関数本体の評価される式のアクセス（VOLATILE_ACCESS_COUNTと同じ）のうち、対象が固定アドレスにあるものの数（volatileかどうかは問わない）。対象から、メンバー参照の左辺、添字のポインタ・配列の側、単項*の被演算子、型がポインタの+・-のポインタの側を、括弧とキャストを外してたどった先が整数の定数式なら固定アドレス（((T *) BASE)->member、*(volatile uint32_t *)0x40021000、((volatile uint32_t *)0x4000)[i]、*((volatile uint32_t *)0x4000 + 1)。アドレス0も含む）。ポインタの変数・memberを通したアクセス、リンカやコンパイラ固有の配置で置いた変数は数えない。構成ごと、Eだけ（ADR-065） |
 | BIT_FIELD_COUNT | ビットフィールド数 | E | count | record | true | P3 | その構成でClangが読んだstruct/unionの定義の、ビットフィールドのFieldDeclの数。名前のないビットフィールド（unsigned : 3; や : 0）も数える。匿名の入れ子の中のビットフィールドは入れ子のrecordに属する。構成ごと、Eだけ（ADR-064） |
 | BITWISE_EXPRESSION_COUNT | ビット演算式数 | E | count | function | true | P3 | 関数本体の、ビットAND・ビットOR・ビットXORと左シフト・右シフトの二項演算子、それらの複合代入、単項のビットNOT（~）の数（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除く。マクロ由来も数える）。論理演算子（論理AND・論理OR・論理NOT）とアドレス取得の&は数えない。構成ごと、Eだけ（ADR-064） |
 | FIXED_WIDTH_TYPE_RATIO | 固定幅型比率 | E | ratio | file | true | P3 | そのファイルに書かれた整数型の宣言（変数・関数の仮引数・struct/unionのmember。配列は要素型。_Bool・enum・ポインタは除き、charは含む）のうち、書かれた型のtypedefの連鎖にint8_t〜uint64_tの8つの名前のどれかがあるものの割合。整数型の宣言が0ならnot_applicable。構成ごと、Eだけ（ADR-064） |

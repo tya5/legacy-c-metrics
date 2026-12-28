@@ -2,10 +2,11 @@
 //! the key order of the former `serde_json::Value` (sorted) document (ADR-015).
 
 use lcm_core::{
-    CacheReport, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile,
-    FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits,
-    IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
-    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    AccessRecord, CacheReport, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation,
+    FileProfile, FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot,
+    FunctionTranslationUnits, IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot,
+    RecordSnapshot, RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
+    TranslationUnitValues,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -50,7 +51,8 @@ ordered!(FindingsAvailability,3,x=>{"availability":x.availability,"build_profile
 ordered!(IncludeRecord,4,x=>{"build_profile_id":x.build_profile_id,"position":x.position,"target":x.target,"target_kind":x.target_kind});
 ordered!(SymbolReferenceRecord,6,x=>{"build_profile_id":x.build_profile_id,"name":x.name,"symbol_kind":x.symbol_kind,"target":x.target,"target_kind":x.target_kind,"usage":x.usage});
 ordered!(CallRecord,4,x=>{"build_profile_id":x.build_profile_id,"count":x.count,"target":x.target,"target_kind":x.target_kind});
-ordered!(FunctionSnapshot,9,x=>{"arm_names":x.arm_names,"calls":Array(&x.calls),"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"translation_units":Array(&x.translation_units),"values":Array(&x.values)});
+ordered!(AccessRecord,7,x=>{"build_profile_id":x.build_profile_id,"count":x.count,"kind":x.kind,"macro":x.macro_name,"position":x.position,"register":x.register,"volatile":x.volatile});
+ordered!(FunctionSnapshot,10,x=>{"accesses":Array(&x.accesses),"arm_names":x.arm_names,"calls":Array(&x.calls),"effective_name":x.effective_name,"id":x.id,"name":x.name,"origin":x.origin,"source_range":Ordered(&x.source_range),"translation_units":Array(&x.translation_units),"values":Array(&x.values)});
 ordered!(FunctionTranslationUnits,3,x=>{"build_profile_id":x.build_profile_id,"translation_unit_values":x.translation_unit_values.as_deref().map(Array),"translation_units":x.translation_units});
 ordered!(TranslationUnitValues,2,x=>{"translation_unit":x.translation_unit,"values":Array(&x.values)});
 ordered!(MacroSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});

@@ -8,17 +8,17 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use lcm_core::{
-    CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile, FileSnapshot,
-    FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
-    MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange,
-    Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    AccessRecord, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, FileProfile,
+    FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits,
+    IncludeRecord, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
+    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 16;
+const SCHEMA_VERSION: u32 = 17;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -203,6 +203,7 @@ impl SnapshotWriter {
             )?;
             insert_calls(connection, function_id, &function.calls)?;
             insert_translation_units(connection, function_id, &function.translation_units)?;
+            insert_accesses(connection, function_id, &function.accesses)?;
         }
         for (position, definition) in file.macros.iter().enumerate() {
             let range = definition.source_range;
@@ -563,6 +564,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     }
     if found < 16 {
         migrate_to_16(connection)?;
+    }
+    if found < 17 {
+        migrate_to_17(connection)?;
     }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
@@ -1007,6 +1011,29 @@ fn migrate_to_16(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-065 版17: 構成ごとの関数のvolatileアクセスとレジスタアクセスの列挙（位置・種類・
+/// 2つの真偽・マクロ名・数）。版16までのスナップショットには列挙がなく、そのまま（推測しない）。
+fn migrate_to_17(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        CREATE TABLE function_access (
+            id INTEGER PRIMARY KEY,
+            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+            build_profile_id TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            column INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            volatile INTEGER NOT NULL,
+            register INTEGER NOT NULL,
+            macro TEXT,
+            count INTEGER NOT NULL
+        );
+        PRAGMA user_version = 17;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -1165,6 +1192,33 @@ fn insert_translation_units(
                     ])?;
             }
         }
+    }
+    Ok(())
+}
+
+fn insert_accesses(
+    connection: &Connection,
+    function_id: i64,
+    accesses: &[AccessRecord],
+) -> Result<(), Error> {
+    for access in accesses {
+        connection
+            .prepare_cached(
+                "INSERT INTO function_access (function_record_id, build_profile_id, line, \
+                 column, kind, volatile, register, macro, count) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?
+            .execute(params![
+                function_id,
+                access.build_profile_id,
+                access.position[0],
+                access.position[1],
+                tag(&access.kind),
+                access.volatile,
+                access.register,
+                access.macro_name,
+                access.count,
+            ])?;
     }
     Ok(())
 }
@@ -1505,6 +1559,7 @@ impl StoredSnapshot {
                 values: Vec::new(),
                 calls: Vec::new(),
                 translation_units: Vec::new(),
+                accesses: Vec::new(),
             });
         }
         // ADR-058: the units per profile in the order they were written (the
@@ -1585,6 +1640,28 @@ impl StoredSnapshot {
                 target_kind: parse(&row.get::<_, String>(2)?)?,
                 target: row.get(3)?,
                 count: row.get(4)?,
+            });
+        }
+        // ADR-065: in the order they were written.
+        let mut select = connection.prepare_cached(
+            "SELECT a.function_record_id, a.build_profile_id, a.line, a.column, a.kind, \
+             a.volatile, a.register, a.macro, a.count \
+             FROM function_access AS a JOIN function_record AS r \
+             ON r.id = a.function_record_id WHERE r.source_file_id = ?1 ORDER BY a.id",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let index = function_rows.get(&row.get::<_, i64>(0)?).ok_or_else(|| {
+                Error::Corrupt(format!("an access of {path} names an unknown function"))
+            })?;
+            functions[*index].accesses.push(AccessRecord {
+                build_profile_id: row.get(1)?,
+                position: [row.get(2)?, row.get(3)?],
+                kind: parse(&row.get::<_, String>(4)?)?,
+                volatile: row.get(5)?,
+                register: row.get(6)?,
+                macro_name: row.get(7)?,
+                count: row.get(8)?,
             });
         }
         let mut macros = Vec::new();

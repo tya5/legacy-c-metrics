@@ -89,6 +89,8 @@ struct FunctionEvidence {
   std::map<MacroKey, MacroPoints> macros;
   // ADR-055 (see FunctionEvaluation).
   std::vector<SymbolReference> references;
+  // ADR-065 (see FunctionEvaluation).
+  std::vector<Access> accesses;
 };
 
 // ADR-055: the references of the initializer of a file-scope variable whose

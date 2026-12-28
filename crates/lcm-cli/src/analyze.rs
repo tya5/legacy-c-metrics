@@ -7,15 +7,16 @@ use sha2::{Digest, Sha256};
 
 use crate::unit_cache::{CacheSettings, UnitCache, profile as cached_profile, source_only};
 use lcm_core::{
-    AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot, Diagnostic, DiagnosticLocation,
-    DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    FunctionTranslationUnits, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
+    AccessKind, AccessRecord, AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot,
+    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot,
+    FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, MacroKind, MacroSnapshot,
+    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, Scope, SourceRange, ToolInfo,
+    TranslationUnitValues, UnavailableReason,
 };
 use lcm_cpp_bridge::{
-    ABI_VERSION, DiagnosticCode, EffectiveMeasurement, EffectiveOnlyFunction,
-    EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro, EngineRecord,
-    EngineRecordKind, MacroPoints, Measurement, ProfileAnalysis, ProfileDiagnostic,
+    ABI_VERSION, AccessKind as EngineAccessKind, DiagnosticCode, EffectiveMeasurement,
+    EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro,
+    EngineRecord, EngineRecordKind, MacroPoints, Measurement, ProfileAnalysis, ProfileDiagnostic,
     ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus, Severity,
     SourceOnlyResult, VariableDefinition, WrittenBraces,
 };
@@ -1518,6 +1519,7 @@ fn project_source_with(
             let mut names = Vec::new();
             let mut function_linkage = Vec::with_capacity(runs.len());
             let mut translation_units = Vec::new();
+            let mut accesses = Vec::new();
             for (run, preprocessed) in runs.iter().zip(&preprocessed) {
                 let effect = match &run.built {
                     Built::Missing => {
@@ -1571,6 +1573,7 @@ fn project_source_with(
                         )
                     }
                 };
+                accesses.extend(accesses_of(run.id, &effect));
                 values.extend(effective_values(&id, run.id, effect, Some(&s_measurement))?);
                 // ADR-027: the selected arms that start in the function's range.
                 let skipped = match &run.built {
@@ -1610,9 +1613,11 @@ fn project_source_with(
                     None
                 }
             };
+            accesses.sort();
             Ok(FunctionSnapshot {
                 calls: Vec::new(),
                 translation_units,
+                accesses,
                 values,
                 id,
                 name: function.name,
@@ -2053,6 +2058,29 @@ fn agreed<'a>(
     }
 }
 
+/// ADR-065: the accesses of a function in a profile where its E is available.
+fn accesses_of(profile_id: &str, effect: &Effect) -> Vec<AccessRecord> {
+    let Effect::Measured(EffectiveMeasurement::Available { accesses, .. }) = effect else {
+        return Vec::new();
+    };
+    accesses
+        .iter()
+        .map(|access| AccessRecord {
+            build_profile_id: profile_id.to_owned(),
+            position: access.position,
+            kind: match access.kind {
+                EngineAccessKind::Read => AccessKind::Read,
+                EngineAccessKind::Write => AccessKind::Write,
+                EngineAccessKind::ReadWrite => AccessKind::ReadWrite,
+            },
+            volatile: access.volatile,
+            register: access.register,
+            macro_name: access.macro_name.clone(),
+            count: access.count,
+        })
+        .collect()
+}
+
 fn effective_text(value: &EffectiveMeasurement) -> String {
     match value {
         EffectiveMeasurement::Available {
@@ -2073,7 +2101,28 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
             local_variable_count,
             exit_point_count,
             bitwise_expression_count,
+            volatile_access_count,
+            register_access_count,
+            accesses,
         } => {
+            let accesses: Vec<String> = accesses
+                .iter()
+                .map(|access| {
+                    format!(
+                        "{}:{} {:?}{}{}{} x{}",
+                        access.position[0],
+                        access.position[1],
+                        access.kind,
+                        if access.volatile { " volatile" } else { "" },
+                        if access.register { " register" } else { "" },
+                        access
+                            .macro_name
+                            .as_ref()
+                            .map_or_else(String::new, |name| format!(" {name}")),
+                        access.count
+                    )
+                })
+                .collect();
             let coverage = macro_trace_coverage.as_ref().map_or_else(
                 || "null".to_owned(),
                 |ratio| format!("{}/{}", ratio.numerator, ratio.denominator),
@@ -2090,7 +2139,11 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
                  CONTINUATION_COUNT {continuation_count}, \
                  LOCAL_VARIABLE_COUNT {local_variable_count}, \
                  EXIT_POINT_COUNT {exit_point_count}, \
-                 BITWISE_EXPRESSION_COUNT {bitwise_expression_count}"
+                 BITWISE_EXPRESSION_COUNT {bitwise_expression_count}, \
+                 VOLATILE_ACCESS_COUNT {volatile_access_count}, \
+                 REGISTER_ACCESS_COUNT {register_access_count}, \
+                 accesses [{}]",
+                accesses.join(", ")
             )
         }
         EffectiveMeasurement::Unavailable { reason } => format!("unavailable ({reason:?})"),
@@ -2230,6 +2283,9 @@ fn effective_values(
             local_variable_count,
             exit_point_count,
             bitwise_expression_count,
+            volatile_access_count,
+            register_access_count,
+            accesses: _,
         }) => (
             Some((
                 [
@@ -2249,6 +2305,8 @@ fn effective_values(
                     *local_variable_count,
                     *exit_point_count,
                     *bitwise_expression_count,
+                    *volatile_access_count,
+                    *register_access_count,
                 ],
                 *macro_trace_coverage,
             )),
@@ -2285,6 +2343,10 @@ fn effective_values(
         "EXIT_POINT_COUNT",
         // ADR-064: the bitwise operators of the function's expanded AST.
         "BITWISE_EXPRESSION_COUNT",
+        // ADR-065: the accesses whose target is volatile, or at a fixed
+        // address.
+        "VOLATILE_ACCESS_COUNT",
+        "REGISTER_ACCESS_COUNT",
     ];
     let counts = counted.map(|(counts, _)| counts);
     let outcome = |i: usize| match (counts, e_unavailable) {
@@ -2502,18 +2564,15 @@ fn effective_only_functions(
                         })
                         .collect(),
                 );
+                let effect = Effect::Measured(function.effective.clone());
                 Ok((
                     FunctionSnapshot {
                         calls: Vec::new(),
                         translation_units: unit_compiled(profile_id, relative, &function.effective)
                             .into_iter()
                             .collect(),
-                        values: effective_values(
-                            &id,
-                            profile_id,
-                            Effect::Measured(function.effective.clone()),
-                            None,
-                        )?,
+                        accesses: accesses_of(profile_id, &effect),
+                        values: effective_values(&id, profile_id, effect, None)?,
                         id,
                         name: Some(function.name.clone()),
                         arm_names: None,
@@ -2569,6 +2628,7 @@ fn effective_only_functions(
                     FunctionSnapshot {
                         calls: Vec::new(),
                         translation_units,
+                        accesses: accesses_of(profile_id, &effect),
                         values: effective_values(&id, profile_id, effect, None)?,
                         id,
                         name: Some(record.name.clone()),
@@ -2596,6 +2656,7 @@ fn effective_only_functions(
                 let mut names = Vec::new();
                 let mut function_linkage = Vec::with_capacity(runs.len());
                 let mut translation_units = Vec::new();
+                let mut accesses = Vec::new();
                 for run in runs {
                     let effect = match &run.built {
                         Built::Missing => {
@@ -2673,8 +2734,10 @@ fn effective_only_functions(
                             }
                         },
                     };
+                    accesses.extend(accesses_of(run.id, &effect));
                     values.extend(effective_values(&id, run.id, effect, None)?);
                 }
+                accesses.sort();
                 linkages.push(function_linkage);
                 if profile_stats {
                     push_profile_statistics(&mut values, &id)?;
@@ -2686,6 +2749,7 @@ fn effective_only_functions(
                     FunctionSnapshot {
                         calls: Vec::new(),
                         translation_units,
+                        accesses,
                         values,
                         id,
                         name: Some(name.to_owned()),

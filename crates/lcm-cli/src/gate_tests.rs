@@ -50,6 +50,7 @@ fn database(dir: &Dir, name: Option<&str>) -> PathBuf {
         profiles: Vec::new(),
         values: Vec::new(),
         functions: vec![FunctionSnapshot {
+            accesses: Vec::new(),
             translation_units: Vec::new(),
             calls: Vec::new(),
             id: id.into(),

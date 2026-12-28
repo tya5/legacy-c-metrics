@@ -189,6 +189,7 @@ public:
         continue;
       collectPoint(*stmt, result.points);
       countAccess(*stmt);
+      collectAccess(*stmt);
       const auto level = around.lookup(stmt);
       const bool control =
           llvm::isa<IfStmt, SwitchStmt, WhileStmt, DoStmt, ForStmt>(stmt);
@@ -287,6 +288,63 @@ private:
       } else {
         ++result.indirectCalls;
       }
+    }
+  }
+
+  // ADR-065: the access one evaluated expression makes, kept when its target
+  // is volatile or at a fixed address.
+  void collectAccess(const Stmt &stmt) {
+    const Expr *target = nullptr;
+    auto kind = AccessKind::Read;
+    if (const auto *cast = llvm::dyn_cast<ImplicitCastExpr>(&stmt)) {
+      if (cast->getCastKind() == CK_LValueToRValue)
+        target = cast->getSubExpr();
+    } else if (const auto *op = llvm::dyn_cast<BinaryOperator>(&stmt)) {
+      if (op->getOpcode() == BO_Assign) {
+        target = op->getLHS();
+        kind = AccessKind::Write;
+      } else if (op->isCompoundAssignmentOp()) {
+        target = op->getLHS();
+        kind = AccessKind::ReadWrite;
+      }
+    } else if (const auto *op = llvm::dyn_cast<UnaryOperator>(&stmt)) {
+      if (op->isIncrementDecrementOp()) {
+        target = op->getSubExpr();
+        kind = AccessKind::ReadWrite;
+      }
+    }
+    if (!target)
+      return;
+    const bool isVolatile = target->getType().isVolatileQualified();
+    const bool fixed = fixedAddress(*target);
+    if (isVolatile || fixed)
+      result.accesses.push_back({target, kind, isVolatile, fixed});
+  }
+
+  // ADR-065: whether the target's object is at a fixed address: from the
+  // target through `.` and `->` (to the left operand), a subscript (to its
+  // pointer or array operand), unary `*` (to its operand) and a pointer-typed
+  // `+` or `-` (to its pointer operand, whatever the other one is),
+  // parentheses and casts removed, an integer constant expression is reached.
+  bool fixedAddress(const Expr &target) const {
+    const Expr *at = &target;
+    for (;;) {
+      at = at->IgnoreParenCasts();
+      if (const auto *member = llvm::dyn_cast<MemberExpr>(at))
+        at = member->getBase();
+      else if (const auto *subscript = llvm::dyn_cast<ArraySubscriptExpr>(at))
+        at = subscript->getBase();
+      else if (const auto *op = llvm::dyn_cast<UnaryOperator>(at);
+               op && op->getOpcode() == UO_Deref)
+        at = op->getSubExpr();
+      else if (const auto *arithmetic = llvm::dyn_cast<BinaryOperator>(at);
+               arithmetic && arithmetic->isAdditiveOp() &&
+               arithmetic->getType()->isPointerType())
+        at = arithmetic->getLHS()->getType()->isPointerType()
+                 ? arithmetic->getLHS()
+                 : arithmetic->getRHS();
+      else
+        return at->isIntegerConstantExpr(ctx);
     }
   }
 

@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 44
+      "const": 45
     },
     "values": {
       "type": "array",
@@ -92,6 +92,74 @@
     "diagnostics"
   ],
   "$defs": {
+    "Access": {
+      "description": "ADR-065: the accesses of one function at one position with the same kind,\nflags and macro.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "The number of such accesses (one macro expansion can make several).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "$ref": "#/$defs/AccessKind"
+        },
+        "macro": {
+          "description": "The name of the outermost macro expansion the target comes from.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "description": "`[line, column]` in the function's file where the target starts (its\nexpansion location; from an `#include` in the body, that directive).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "register": {
+          "description": "The target is at a fixed address.",
+          "type": "boolean"
+        },
+        "volatile": {
+          "description": "The target's type is volatile-qualified.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "kind",
+        "position",
+        "register",
+        "volatile"
+      ]
+    },
+    "AccessKind": {
+      "description": "ADR-065: what an access does with its target.",
+      "oneOf": [
+        {
+          "description": "An lvalue-to-rvalue conversion.",
+          "type": "string",
+          "const": "read"
+        },
+        {
+          "description": "The left operand of `=`.",
+          "type": "string",
+          "const": "write"
+        },
+        {
+          "description": "The left operand of a compound assignment, the operand of `++`/`--`.",
+          "type": "string",
+          "const": "read_write"
+        }
+      ]
+    },
     "CallSite": {
       "description": "ADR-069: the place of a direct call.",
       "type": "object",
@@ -208,6 +276,13 @@
           "description": "`total = source + macro_body + builtin_or_generated + unresolved`;\n`conditional_active` is a separate count, not part of `total`.",
           "type": "object",
           "properties": {
+            "accesses": {
+              "description": "ADR-065: the volatile and register accesses, sorted by position,\nkind, the two flags and the macro.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Access"
+              }
+            },
             "bitwise_expression_count": {
               "description": "ADR-064 BITWISE_EXPRESSION_COUNT.",
               "type": "integer",
@@ -276,6 +351,11 @@
               "type": "integer",
               "format": "int64"
             },
+            "register_access_count": {
+              "description": "ADR-065 REGISTER_ACCESS_COUNT.",
+              "type": "integer",
+              "format": "int64"
+            },
             "source": {
               "type": "integer",
               "format": "int64"
@@ -294,6 +374,11 @@
               "format": "int64"
             },
             "unresolved": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "volatile_access_count": {
+              "description": "ADR-065 VOLATILE_ACCESS_COUNT.",
               "type": "integer",
               "format": "int64"
             }
@@ -316,7 +401,10 @@
             "continuation_count",
             "local_variable_count",
             "exit_point_count",
-            "bitwise_expression_count"
+            "bitwise_expression_count",
+            "volatile_access_count",
+            "register_access_count",
+            "accesses"
           ]
         },
         {

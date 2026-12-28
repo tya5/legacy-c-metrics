@@ -89,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 25);
+    assert_eq!(snapshot["snapshot_schema_version"], 26);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -294,6 +294,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "EXIT_POINT_COUNT",
         // ADR-064: measured only in E.
         "BITWISE_EXPRESSION_COUNT",
+        // ADR-065: measured only in E.
+        "VOLATILE_ACCESS_COUNT",
+        "REGISTER_ACCESS_COUNT",
         // ADR-046: from the profile's call graph.
         "FAN_OUT",
         "FAN_IN",

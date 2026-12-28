@@ -540,10 +540,49 @@ pub enum EffectiveMeasurement {
         exit_point_count: i64,
         /// ADR-064 BITWISE_EXPRESSION_COUNT.
         bitwise_expression_count: i64,
+        /// ADR-065 VOLATILE_ACCESS_COUNT.
+        volatile_access_count: i64,
+        /// ADR-065 REGISTER_ACCESS_COUNT.
+        register_access_count: i64,
+        /// ADR-065: the volatile and register accesses, sorted by position,
+        /// kind, the two flags and the macro.
+        accesses: Vec<Access>,
     },
     Unavailable {
         reason: EffectiveUnavailableReason,
     },
+}
+
+/// ADR-065: the accesses of one function at one position with the same kind,
+/// flags and macro.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Access {
+    /// The number of such accesses (one macro expansion can make several).
+    pub count: i64,
+    pub kind: AccessKind,
+    /// The name of the outermost macro expansion the target comes from.
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
+    /// `[line, column]` in the function's file where the target starts (its
+    /// expansion location; from an `#include` in the body, that directive).
+    pub position: [u32; 2],
+    /// The target is at a fixed address.
+    pub register: bool,
+    /// The target's type is volatile-qualified.
+    pub volatile: bool,
+}
+
+/// ADR-065: what an access does with its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessKind {
+    /// An lvalue-to-rvalue conversion.
+    Read,
+    /// The left operand of `=`.
+    Write,
+    /// The left operand of a compound assignment, the operand of `++`/`--`.
+    ReadWrite,
 }
 
 /// A ratio kept as its counts, so groups recompute it (metric catalog).
