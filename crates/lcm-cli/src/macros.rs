@@ -375,7 +375,7 @@ impl MacroLedger {
         store: &mut dyn FnMut(FileMacroValues) -> bool,
     ) -> Result<bool, AnalyzeError> {
         let profiles = &self.profiles;
-        let paths = scratch.paths()?;
+        let files = scratch.file_count()?;
         let externals = scratch.macro_external_names()?;
         let failed: Vec<Option<EffectiveUnavailableReason>> = scratch
             .macro_failures(profiles.len())?
@@ -384,7 +384,7 @@ impl MacroLedger {
             .collect::<Result<_, _>>()?;
         let graphs: Vec<Graph> = (0..profiles.len())
             .map(|profile| {
-                let targets = scratch.macro_include_targets(number(profile), paths.len())?;
+                let targets = scratch.macro_include_targets(number(profile), files)?;
                 Ok(Graph::new(
                     targets
                         .into_iter()
@@ -452,20 +452,26 @@ impl MacroLedger {
                         reading,
                     )?);
                 }
-                includes.extend(read.includes.iter().map(|&(position, target)| {
-                    let (target, target_kind) = match target {
-                        Node::File(file) => (&paths[file as usize], IncludeTargetKind::File),
-                        Node::External(name) => {
-                            (&externals[name as usize], IncludeTargetKind::External)
-                        }
-                    };
-                    IncludeRecord {
-                        build_profile_id: profile.clone(),
-                        position,
-                        target: target.clone(),
-                        target_kind,
-                    }
-                }));
+                includes.extend(
+                    read.includes
+                        .iter()
+                        .map(|&(position, target)| {
+                            let (target, target_kind) = match target {
+                                Node::File(file) => (scratch.path(file)?, IncludeTargetKind::File),
+                                Node::External(name) => (
+                                    externals[name as usize].clone(),
+                                    IncludeTargetKind::External,
+                                ),
+                            };
+                            Ok::<_, AnalyzeError>(IncludeRecord {
+                                build_profile_id: profile.clone(),
+                                position,
+                                target,
+                                target_kind,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
             }
             let definitions = definition_values(profiles, &uses, &ids)?;
             let more = store(FileMacroValues {

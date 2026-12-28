@@ -12,7 +12,8 @@ mod scratch;
 pub use scratch::{
     CallContent, CallTarget, Callee, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall,
     MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView,
-    ObservedFunction, Scratch, StoredFunction, StoredRow, TargetKind,
+    ObservedFunction, Scratch, StoredFunction, StoredRow, SymbolFound, SymbolRef, SymbolView,
+    TargetKind,
 };
 
 use lcm_core::{

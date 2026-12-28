@@ -14,6 +14,7 @@
 mod calls;
 mod headers;
 mod macros;
+mod symbols;
 
 pub use calls::{
     CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, StoredFunction, StoredRow,
@@ -24,6 +25,7 @@ pub use macros::{
     IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
     MacroView,
 };
+pub use symbols::{SymbolFound, SymbolRef, SymbolView};
 
 use std::cell::Cell;
 
@@ -282,6 +284,52 @@ const SCHEMA: &str = "
         withheld INTEGER,
         PRIMARY KEY (file, profile, seq)
     ) WITHOUT ROWID;
+    CREATE TABLE s_view (
+        id INTEGER PRIMARY KEY,
+        hash BLOB NOT NULL UNIQUE,
+        withheld INTEGER NOT NULL
+    );
+    CREATE TABLE s_ref (
+        view INTEGER NOT NULL,
+        name_id INTEGER NOT NULL,
+        symbol INTEGER NOT NULL,
+        usage INTEGER NOT NULL,
+        external INTEGER NOT NULL,
+        target_kind INTEGER NOT NULL,
+        target_file INTEGER NOT NULL,
+        PRIMARY KEY (view, name_id, symbol, usage, external, target_kind, target_file)
+    ) WITHOUT ROWID;
+    CREATE TABLE s_def (
+        view INTEGER NOT NULL,
+        symbol INTEGER NOT NULL,
+        name_id INTEGER NOT NULL,
+        PRIMARY KEY (view, symbol, name_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE s_own (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        view INTEGER NOT NULL,
+        PRIMARY KEY (profile, file)
+    ) WITHOUT ROWID;
+    CREATE TABLE s_read (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        view INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, view)
+    ) WITHOUT ROWID;
+    CREATE TABLE s_stored (
+        seq INTEGER PRIMARY KEY,
+        file INTEGER NOT NULL,
+        counted BLOB NOT NULL
+    );
+    CREATE TABLE s_defn (
+        profile INTEGER NOT NULL,
+        symbol INTEGER NOT NULL,
+        name_id INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        PRIMARY KEY (profile, symbol, name_id, file)
+    ) WITHOUT ROWID;
+
     CREATE TABLE w_seen (
         profile INTEGER NOT NULL,
         code INTEGER NOT NULL,
@@ -369,15 +417,21 @@ impl Scratch {
         .transpose()
     }
 
-    /// 番号を振った全ファイルのパス。番号順。
-    pub fn paths(&self) -> Result<Vec<String>, Error> {
-        let mut statement = self
+    /// 番号を振ったファイルの数。
+    pub fn file_count(&self) -> Result<usize, Error> {
+        let count: i64 = self
             .connection
-            .prepare_cached("SELECT path FROM file ORDER BY id")?;
-        let paths = statement
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        Ok(paths)
+            .prepare_cached("SELECT COUNT(*) FROM file")?
+            .query_row([], |row| row.get(0))?;
+        usize::try_from(count).map_err(|_| Error::Corrupt("a negative count".into()))
+    }
+
+    /// ファイル番号`file`のルート相対パス。
+    pub fn path(&self, file: u32) -> Result<String, Error> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT path FROM file WHERE id = ?1")?
+            .query_row([i64::from(file) + 1], |row| row.get(0))?)
     }
 
     /// ファイル番号`file`が入力順で`ordinal`番目に保存されたこと。

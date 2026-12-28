@@ -5,7 +5,7 @@
 //! every unit has been analyzed, so the values and the stored `address`/`data`
 //! references are written then.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use lcm_core::{
     Availability, EntityKind, MetricValue, Scope, SymbolKind, SymbolReferenceRecord,
@@ -15,6 +15,8 @@ use lcm_cpp_bridge::{
     EffectiveOnlyFunction, ProfileResult, SourceEffect, SymbolReference, SymbolUse,
     VariableDefinition,
 };
+use lcm_storage::{Scratch, SymbolFound, SymbolRef, SymbolView};
+use sha2::{Digest, Sha256};
 
 use crate::analyze::{AnalyzeError, build_metric, function_count_e};
 use crate::source_metrics::Reading;
@@ -56,8 +58,8 @@ struct Resolved {
     target: Target,
 }
 
-/// What one unit observed of one file.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+/// The references of one unit's view of one file, and the definitions it
+/// compiled, as the work tables keep them (ADR-072).
 struct View {
     /// `None` when an error withheld the unit's E.
     references: Option<Vec<UnitReference>>,
@@ -67,40 +69,10 @@ struct View {
     definitions: Vec<(SymbolKind, String)>,
 }
 
-/// One file in one profile: as its own unit observed it, and as the units
-/// that read it as a header did (ADR-024). The units that saw the same are
-/// one view: what is decided from the views (the definitions found, whether
-/// the units agree on the references) is the same for a view seen once or by
-/// every unit, so the ledger holds each distinct view once, not one per unit.
-#[derive(Default)]
-struct FileViews {
-    own: Option<View>,
-    read: BTreeSet<View>,
-}
-
-impl FileViews {
-    fn decided(&self) -> impl Iterator<Item = &View> {
-        let read = self.own.is_none().then_some(&self.read);
-        self.own.iter().chain(read.into_iter().flatten())
-    }
-}
-
-/// A stored file.
-struct Stored {
-    ordinal: usize,
-    path: String,
-    file: u32,
-    entity: String,
-    /// `FUNCTION_COUNT` in E by profile number.
-    counted: Vec<Option<(Availability, Option<UnavailableReason>)>>,
-}
-
-/// The references the units of each profile observed in the analyzed files.
+/// The decisions about the references the units of each profile observed in
+/// the analyzed files; the observations are in the work tables.
 pub(crate) struct SymbolLedger {
     profiles: Vec<String>,
-    /// By profile, then by file ledger number.
-    files: Vec<HashMap<u32, FileViews>>,
-    stored: Vec<Stored>,
 }
 
 /// The values and the `address`/`data` references of one stored file.
@@ -141,12 +113,7 @@ fn definitions(
 
 impl SymbolLedger {
     pub(crate) fn new(profiles: Vec<String>) -> Self {
-        let count = profiles.len();
-        Self {
-            profiles,
-            files: (0..count).map(|_| HashMap::new()).collect(),
-            stored: Vec::new(),
-        }
+        Self { profiles }
     }
 
     /// The references one unit of profile number `profile` observed. `files`
@@ -154,6 +121,7 @@ impl SymbolLedger {
     /// headers; `None`: excluded, ADR-023).
     pub(crate) fn observe_unit(
         &mut self,
+        scratch: &Scratch,
         profile: usize,
         files: &[Option<u32>],
         result: &ProfileResult,
@@ -172,6 +140,7 @@ impl SymbolLedger {
                 header.symbol_references.as_ref(),
             )
         }));
+        let profile = u32::try_from(profile).expect("fewer than 2^32 profiles");
         let mut count = 0;
         for (at, (functions, effective_only, variables, references)) in unit_files.enumerate() {
             count += 1;
@@ -191,12 +160,8 @@ impl SymbolLedger {
                 references,
                 definitions: definitions(functions, effective_only, variables),
             };
-            let entry = self.files[profile].entry(file).or_default();
-            if at == 0 {
-                entry.own = Some(view);
-            } else {
-                entry.read.insert(view);
-            }
+            let hash = view_hash(&view);
+            scratch.symbol_observe(profile, file, at == 0, &hash, || stored_view(view))?;
         }
         if count != files.len() {
             return Err(AnalyzeError::Analysis(
@@ -206,86 +171,71 @@ impl SymbolLedger {
         Ok(())
     }
 
-    /// The file numbered `file` is stored as the `ordinal`th with `values`.
-    pub(crate) fn stored(&mut self, ordinal: usize, file: u32, path: &str, values: &[MetricValue]) {
+    /// The file numbered `file` is stored with `values`.
+    pub(crate) fn stored(
+        &mut self,
+        scratch: &Scratch,
+        file: u32,
+        values: &[MetricValue],
+    ) -> Result<(), AnalyzeError> {
         if self.profiles.is_empty() {
-            return;
+            return Ok(());
         }
-        let counted = self
+        // `FUNCTION_COUNT` in E by profile number.
+        let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> = self
             .profiles
             .iter()
             .map(|profile| function_count_e(values, profile))
             .collect();
-        self.stored.push(Stored {
-            ordinal,
-            path: path.to_owned(),
-            file,
-            entity: path.to_owned(),
-            counted,
-        });
+        let counted =
+            serde_json::to_vec(&counted).map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+        scratch.symbol_store(file, &counted)?;
+        Ok(())
     }
 
     /// Hand the values and references of every stored file to `emit`, file by
     /// file, each as it is built (the values of all the files are never held
-    /// at once); `paths` are the files' root-relative paths by ledger number.
-    /// `emit` gives `false` to stop; this gives whether every file was handed
-    /// over.
+    /// at once). `emit` gives `false` to stop; this gives whether every file
+    /// was handed over.
     pub(crate) fn into_values(
         self,
-        paths: &[String],
+        scratch: &Scratch,
         emit: &mut dyn FnMut(FileSymbolValues) -> bool,
     ) -> Result<bool, AnalyzeError> {
-        let definitions: Vec<BTreeMap<(SymbolKind, String), BTreeSet<u32>>> = self
-            .files
-            .iter()
-            .map(|files| {
-                let mut found: BTreeMap<_, BTreeSet<u32>> = BTreeMap::new();
-                for (&file, views) in files {
-                    for view in views.decided() {
-                        for definition in &view.definitions {
-                            found.entry(definition.clone()).or_default().insert(file);
-                        }
-                    }
-                }
-                found
-            })
-            .collect();
-        let path_of = |file: u32| {
-            paths.get(file as usize).cloned().ok_or_else(|| {
-                AnalyzeError::Analysis("a reference names a file without a path".into())
-            })
-        };
-        for stored in &self.stored {
+        scratch.symbol_define()?;
+        let path_of = |file: u32| Ok::<_, AnalyzeError>(scratch.path(file)?);
+        for file in scratch.symbol_stored()? {
+            let (ordinal, path) = scratch.stored_file(file)?;
+            let counted: Vec<Option<(Availability, Option<UnavailableReason>)>> =
+                serde_json::from_slice(&scratch.symbol_counted(file)?)
+                    .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
             let mut values = Vec::new();
             let mut references = Vec::new();
             for (number, profile) in self.profiles.iter().enumerate() {
-                let Some(counted) = stored.counted[number] else {
+                let Some(counted) = counted[number] else {
                     continue;
                 };
+                let profile_number = u32::try_from(number).expect("fewer than 2^32 profiles");
                 let readings = match counted {
                     (Availability::Available, _) => {
-                        let mut sets = self.files[number]
-                            .get(&stored.file)
+                        let mut sets = scratch
+                            .symbol_decided(profile_number, file)?
                             .into_iter()
-                            .flat_map(FileViews::decided)
                             .map(|view| {
-                                let references = view.references.as_ref().ok_or_else(|| {
-                                    AnalyzeError::Analysis(format!(
-                                        "{}: a unit withheld the references of a counted file",
-                                        stored.path
-                                    ))
-                                })?;
+                                let found = scratch
+                                    .symbol_found(profile_number, view)?
+                                    .ok_or_else(|| {
+                                        AnalyzeError::Analysis(format!(
+                                            "{path}: a unit withheld the references of a counted file"
+                                        ))
+                                    })?;
                                 Ok::<_, AnalyzeError>(
-                                    references
-                                        .iter()
-                                        .map(|reference| resolve(reference, &definitions[number]))
-                                        .collect::<BTreeSet<_>>(),
+                                    found.into_iter().map(resolve).collect::<BTreeSet<_>>(),
                                 )
                             });
                         let first = sets.next().ok_or_else(|| {
                             AnalyzeError::Analysis(format!(
-                                "{}: FUNCTION_COUNT is known without a unit",
-                                stored.path
+                                "{path}: FUNCTION_COUNT is known without a unit"
                             ))
                         })??;
                         let mut dependent = false;
@@ -302,7 +252,7 @@ impl SymbolLedger {
                                     references.push(record);
                                 }
                             }
-                            counts(&first, stored.file)
+                            counts(&first, file)
                         }
                     }
                     (availability, reason) => {
@@ -316,7 +266,7 @@ impl SymbolLedger {
                         metric,
                         Scope::I,
                         EntityKind::File,
-                        &stored.entity,
+                        &path,
                         Some(profile),
                         reading,
                     )?);
@@ -341,8 +291,8 @@ impl SymbolLedger {
                     ))
             });
             if !emit(FileSymbolValues {
-                ordinal: stored.ordinal,
-                path: stored.path.clone(),
+                ordinal,
+                path,
                 values,
                 references,
             }) {
@@ -351,6 +301,100 @@ impl SymbolLedger {
         }
         Ok(true)
     }
+}
+
+/// The codes the work tables keep of a symbol kind and a use.
+fn symbol_code(symbol: SymbolKind) -> u8 {
+    match symbol {
+        SymbolKind::Function => 0,
+        SymbolKind::Variable => 1,
+    }
+}
+
+fn symbol_from_code(code: u8) -> SymbolKind {
+    match code {
+        0 => SymbolKind::Function,
+        _ => SymbolKind::Variable,
+    }
+}
+
+fn usage_code(usage: SymbolUse) -> u8 {
+    match usage {
+        SymbolUse::Call => 0,
+        SymbolUse::Address => 1,
+        SymbolUse::Data => 2,
+    }
+}
+
+fn usage_from_code(code: u8) -> SymbolUse {
+    match code {
+        0 => SymbolUse::Call,
+        1 => SymbolUse::Address,
+        _ => SymbolUse::Data,
+    }
+}
+
+/// A view in the form the work tables keep.
+fn stored_view(view: View) -> SymbolView {
+    SymbolView {
+        references: view.references.map(|references| {
+            references
+                .into_iter()
+                .map(|reference| SymbolRef {
+                    name: reference.name,
+                    symbol: symbol_code(reference.symbol),
+                    usage: usage_code(reference.usage),
+                    external: reference.external,
+                    target: match reference.target {
+                        UnitTarget::File(file) => Some(file),
+                        UnitTarget::Name => None,
+                    },
+                })
+                .collect()
+        }),
+        definitions: view
+            .definitions
+            .into_iter()
+            .map(|(symbol, name)| (symbol_code(symbol), name))
+            .collect(),
+    }
+}
+
+/// The SHA-256 that tells two views apart.
+fn view_hash(view: &View) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    let text = |hash: &mut Sha256, text: &str| {
+        hash.update((text.len() as u64).to_le_bytes());
+        hash.update(text.as_bytes());
+    };
+    match &view.references {
+        None => hash.update([0]),
+        Some(references) => {
+            hash.update([1]);
+            hash.update((references.len() as u64).to_le_bytes());
+            for reference in references {
+                text(&mut hash, &reference.name);
+                hash.update([
+                    symbol_code(reference.symbol),
+                    usage_code(reference.usage),
+                    u8::from(reference.external),
+                ]);
+                match reference.target {
+                    UnitTarget::File(file) => {
+                        hash.update([0]);
+                        hash.update(file.to_le_bytes());
+                    }
+                    UnitTarget::Name => hash.update([1]),
+                }
+            }
+        }
+    }
+    hash.update((view.definitions.len() as u64).to_le_bytes());
+    for (symbol, name) in &view.definitions {
+        hash.update([symbol_code(*symbol)]);
+        text(&mut hash, name);
+    }
+    hash.finalize().into()
 }
 
 fn unit_reference(
@@ -380,28 +424,22 @@ fn unit_reference(
 }
 
 /// ADR-055 (ADR-046 supplement): the unit's own definition, else the profile's
-/// external-linkage definitions of the same kind and name.
-fn resolve(
-    reference: &UnitReference,
-    definitions: &BTreeMap<(SymbolKind, String), BTreeSet<u32>>,
-) -> Resolved {
-    let target = match (&reference.target, reference.external) {
-        (UnitTarget::File(file), _) => Target::File(*file),
-        (UnitTarget::Name, true) => {
-            match definitions.get(&(reference.symbol, reference.name.clone())) {
-                Some(files) if files.len() == 1 => {
-                    Target::File(*files.first().expect("one definition"))
-                }
-                Some(files) if files.len() >= 2 => Target::Ambiguous,
-                _ => Target::External,
-            }
-        }
-        (UnitTarget::Name, false) => Target::External,
+/// external-linkage definitions of the same kind and name (`defined` of them).
+fn resolve(found: SymbolFound) -> Resolved {
+    let reference = found.reference;
+    let target = match (reference.target, reference.external) {
+        (Some(file), _) => Target::File(file),
+        (None, true) => match (found.defined, found.first) {
+            (1, Some(file)) => Target::File(file),
+            (defined, _) if defined >= 2 => Target::Ambiguous,
+            _ => Target::External,
+        },
+        (None, false) => Target::External,
     };
     Resolved {
-        name: reference.name.clone(),
-        symbol: reference.symbol,
-        usage: reference.usage,
+        name: reference.name,
+        symbol: symbol_from_code(reference.symbol),
+        usage: usage_from_code(reference.usage),
         external: reference.external,
         target,
     }

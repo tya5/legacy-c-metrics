@@ -1081,7 +1081,8 @@ impl<'a> Analyzer<'a> {
         )?;
         self.call_graph
             .observe_unit(&self.scratch, profile, &files, result)?;
-        self.symbol_deps.observe_unit(profile, &files, result)?;
+        self.symbol_deps
+            .observe_unit(&self.scratch, profile, &files, result)?;
         self.findings.observe_unit(profile, &files, result)?;
         self.type_graph
             .observe_unit(profile, &files, &nodes, result)
@@ -1167,7 +1168,7 @@ impl<'a> Analyzer<'a> {
         let number = self.scratch.file(&file.path)?;
         self.scratch.store_file(number, ordinal)?;
         self.symbol_deps
-            .stored(ordinal, number, &file.path, &file.values);
+            .stored(&self.scratch, number, &file.values)?;
         self.type_graph.stored(ordinal, number, &file)?;
         self.findings
             .stored(ordinal, number, &file, &keys, &clang_version);
@@ -1367,7 +1368,6 @@ impl<'a> Analyzer<'a> {
         added_excluded: u64,
         store: &mut dyn FnMut(Arrived) -> bool,
     ) -> Result<u64, AnalyzeError> {
-        let paths = self.scratch.paths()?;
         if !self
             .ledger
             .into_values(&self.scratch, &mut |values| store(Arrived::Macros(values)))?
@@ -1382,7 +1382,7 @@ impl<'a> Analyzer<'a> {
         }
         if !self
             .symbol_deps
-            .into_values(&paths, &mut |values| store(Arrived::Symbols(values)))?
+            .into_values(&self.scratch, &mut |values| store(Arrived::Symbols(values)))?
         {
             return Ok(added_excluded);
         }
