@@ -371,8 +371,7 @@ const SCHEMA: &str = "
     CREATE TABLE s_stored (
         seq INTEGER PRIMARY KEY,
         file INTEGER NOT NULL,
-        counted BLOB NOT NULL,
-        imported BLOB NOT NULL
+        counted BLOB NOT NULL
     );
     CREATE TABLE s_defn (
         profile INTEGER NOT NULL,

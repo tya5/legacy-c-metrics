@@ -322,6 +322,15 @@ fn expected_findings() -> Vec<Found> {
             Value::Null,
             4,
         ),
+        expected(
+            "util.c",
+            [2, 5],
+            "gcc:-Wunused-value",
+            "13.2.0/warning/value of 'argc' is unused",
+            "util",
+            Value::Null,
+            4,
+        ),
     ]
 }
 
@@ -682,6 +691,7 @@ fn lcm_findings_counts_and_judges_the_imported_ones() {
             ("cppcheck:unreachableCode/note".to_owned(), 1, 1, 0),
             ("cppcheck:unusedVariable/warning".to_owned(), 1, 0, 0),
             ("gcc:-Wunused-parameter/warning".to_owned(), 1, 0, 0),
+            ("gcc:-Wunused-value/warning".to_owned(), 1, 0, 0),
             ("gcc:-Wunused-variable/warning".to_owned(), 1, 0, 0),
         ]
     );

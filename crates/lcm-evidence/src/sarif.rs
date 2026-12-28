@@ -283,8 +283,14 @@ fn message_of(
     let message = result
         .get("message")
         .ok_or_else(|| bad(&at, "is missing"))?;
+    let arguments = array(message, "arguments", &at)?;
+    // Placeholders are replaced in a `text` too, when the message has `arguments` (§3.11.5).
     if let Some(text) = string(message, "text", &at)? {
-        return Ok(text.to_owned());
+        return if message.get("arguments").is_some() {
+            substitute(text, arguments, &at)
+        } else {
+            Ok(text.to_owned())
+        };
     }
     let id = string(message, "id", &at)?.ok_or_else(|| {
         bad(
@@ -304,7 +310,6 @@ fn message_of(
             format!("the message \"{id}\" is in no messageStrings of the rule or the tool"),
         )
     })?;
-    let arguments = array(message, "arguments", &at)?;
     substitute(template, arguments, &at)
 }
 
@@ -418,9 +423,9 @@ fn place_of(context: &Context, result: &Value, at: &str) -> Result<Option<Place>
     )
 }
 
-/// The path a URI names. A relative URI with a `uriBaseId` is joined to what the
-/// base resolves to (`originalUriBaseIds`); a base the log does not give, or a URI of
-/// another scheme, resolves to nothing.
+/// The path a URI names. A relative URI with a `uriBaseId` the log defines is joined to
+/// what the base resolves to (`originalUriBaseIds`); one whose base the log does not define
+/// is relative like one with no base. A URI of another scheme resolves to nothing.
 fn resolve(
     uri: &str,
     base_id: Option<&str>,
@@ -439,7 +444,9 @@ fn resolve(
         return None;
     }
     let path = decode(uri)?;
-    let Some(base_id) = base_id else {
+    // A base the log does not define (`%SRCROOT%`: the reader gives it) is no base.
+    let defined = base_id.filter(|id| bases.is_some_and(|bases| bases.contains_key(*id)));
+    let Some(base_id) = defined else {
         return Some(if is_absolute(&path) {
             PlacePath::Absolute(path)
         } else {
@@ -669,6 +676,30 @@ mod tests {
         );
     }
 
+    /// ADR-076: `{n}` is replaced in a `text` that comes with `arguments` as in a message
+    /// string; a `text` with no `arguments` is taken as it is.
+    #[test]
+    fn placeholders_of_a_text_are_replaced_when_there_are_arguments() {
+        let at = r#""locations": [{"physicalLocation": {"artifactLocation": {"uri": "/a.c"},
+                                  "region": {"startLine": 1}}}]"#;
+        let message = |message: &str| {
+            let run = parse_sarif(&log(&format!(
+                r#"{{{DRIVER}, "results": [{{"ruleId": "r", "message": {message}, {at}}}]}}"#
+            )));
+            run.map(|mut runs| runs.remove(0).items.remove(0).message)
+        };
+        assert_eq!(
+            message(r#"{"text": "'{0}' of {1}", "arguments": ["a", "b"]}"#).as_deref(),
+            Ok("'a' of b")
+        );
+        assert_eq!(
+            message(r#"{"text": "braces {0} stay"}"#).as_deref(),
+            Ok("braces {0} stay")
+        );
+        let missing = message(r#"{"text": "{1}", "arguments": ["a"]}"#).expect_err("no argument");
+        assert_eq!(missing.at.as_deref(), Some("runs[0].results[0].message"));
+    }
+
     /// ADR-076: a result that is not a failure is only counted, and what it does not
     /// say (rule, message) is not asked of it.
     #[test]
@@ -705,9 +736,15 @@ mod tests {
             located(bases, "a.c", "SUB"),
             Some(PlacePath::Absolute("/w/proj/src/a.c".into()))
         );
-        // A base the log does not give resolves to no path.
-        assert_eq!(located(bases, "a.c", "OTHER"), None);
-        assert_eq!(located(r#""x": 0"#, "a.c", "SRC"), None);
+        // A base the log does not define is no base: the path stays relative.
+        assert_eq!(
+            located(bases, "a.c", "OTHER"),
+            Some(PlacePath::Relative("a.c".into()))
+        );
+        assert_eq!(
+            located(r#""x": 0"#, "a.c", "%SRCROOT%"),
+            Some(PlacePath::Relative("a.c".into()))
+        );
     }
 
     /// ADR-076: `artifactLocation.index` takes the `artifacts` entry's location; a

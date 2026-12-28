@@ -29,8 +29,16 @@
           "level": "warning",
           "message": {"id": "unusedParam", "arguments": ["argc"]},
           "locations": [{"physicalLocation": {
-            "artifactLocation": {"uri": "util.c"},
+            "artifactLocation": {"uri": "util.c", "uriBaseId": "%SRCROOT%"},
             "region": {"startLine": 1, "startColumn": 14}}}]
+        },
+        {
+          "ruleId": "-Wunused-value",
+          "level": "warning",
+          "message": {"text": "value of '{0}' is unused", "arguments": ["argc"]},
+          "locations": [{"physicalLocation": {
+            "artifactLocation": {"uri": "util.c", "uriBaseId": "%SRCROOT%"},
+            "region": {"startLine": 2, "startColumn": 5}}}]
         },
         {
           "ruleId": "-Wunused-variable",

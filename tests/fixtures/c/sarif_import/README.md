@@ -49,11 +49,12 @@ column 999; the line has 15 bytes, so it is `unmatched` too.
 | `main.c` 3:13 | `cppcheck:nullPointer` | error | `run` (2 to 5) | none | 0 | Written by input 0 and input 1 (the same result): one finding, as the counts are 1 and 1. The URI is relative, `uriBaseId` `SRCROOT`, which `originalUriBaseIds` gives as the root. |
 | `main.c` 4:5 | `cppcheck:constParameter` | warning | `run` | reason `vendor style`, exclusion 0 | 0 | The exclusion applies first; the result's own `inSource` suppression (`ignored in source`) is not used. |
 | `main.c` 8:5 | `cppcheck:unreachableCode` | note | `other` (7 to 9) | reason `checked by review`, exclusion null | 0 | The rule comes from `ruleIndex` 0; the level is that rule's `defaultConfiguration`; of the two suppressions only the `accepted` one counts (the `underReview` one does not). |
-| `util.c` 1:14 | `gcc:-Wunused-parameter` | warning | `util` | none | 4 | The message is `messageStrings.unusedParam` with `{0}` = `argc`. The URI has no base: from the compile's directory (the root) it names the one file `util.c`. Edition `13.2.0`. |
+| `util.c` 1:14 | `gcc:-Wunused-parameter` | warning | `util` | none | 4 | The message is `messageStrings.unusedParam` with `{0}` = `argc`. The URI's `uriBaseId` is `%SRCROOT%`, which the log does not define (the reader gives it), so it is a relative URI with no base: from the compile's directory (the root) it names the one file `util.c`. Edition `13.2.0`. |
+| `util.c` 2:5 | `gcc:-Wunused-value` | warning | `util` | none | 4 | The message is a `text`, `value of '{0}' is unused`, with `arguments` `["argc"]`: the placeholder is replaced in a `text` too (SARIF 2.1.0 §3.11.5). |
 | `utf.c` 2:20 (`cppcheck`) | `cppcheck:unusedVariable` | warning | `jp` (1 to 4) | none | 0 | Column 18 in UTF-16 code units (the default `columnKind`): before `v` there are 4 spaces, `/*`, a space, the emoji (2 units; 4 bytes), a space, `*/`, a space, `int`, a space = 17 units and 19 bytes: byte column 20. |
 | `utf.c` 2:20 (`gcc`) | `gcc:-Wunused-variable` | warning | `jp` | none | 4 | Column 17 in Unicode code points (`columnKind` `unicodeCodePoints`): 16 code points before `v`, the same 19 bytes: byte column 20. A different standard is a different finding. |
 
-That is 8 findings in `debug` (`h.h` twice). `macro` is null for all of them; every `rule.edition` is the
+That is 9 findings in `debug` (`h.h` twice). `macro` is null for all of them; every `rule.edition` is the
 log's `tool.driver.version` (`2.13.0`, `13.2.0`). `bare` has none of them: its `findings` have no imported
 finding, and `findings_availability` of every file in both profiles is what the units give, as without any
 log.
@@ -62,7 +63,7 @@ log.
 
 `counts` of `debug`: `cppcheck` `integerOverflow` warning 2; `nullPointer` error 1; `constParameter`
 warning 1 (suppressed 1); `unreachableCode` note 1 (suppressed 1); `unusedVariable` warning 1; `gcc`
-`-Wunused-parameter` 1, `-Wunused-variable` 1. With `fail_on = ["cppcheck:nullPointer"]` the `main.c` 3:13
+`-Wunused-parameter` 1, `-Wunused-value` 1, `-Wunused-variable` 1. With `fail_on = ["cppcheck:nullPointer"]` the `main.c` 3:13
 finding is failing; `fail_on = ["misra:1.1"]` is `invalid_config` at `rules.fail_on[0]` (no input of the
 snapshot has the standard `misra`), and `["cppcheck:neverSeen"]` is accepted (the rule list of an imported
 standard is not checked).
