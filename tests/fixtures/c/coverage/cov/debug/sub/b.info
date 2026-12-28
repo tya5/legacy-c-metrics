@@ -1,0 +1,26 @@
+# a second run of the same build
+TN:run_b
+SF:0,main.c
+DA:3,1
+DA:4,1
+DA:5,0
+DA:7,1,0123456789abcdef,8
+BRDA:4,0,0,0
+BRDA:4,0,1,1
+BRDA:4,eU1,f(x, 1) != 0,0
+end_of_record
+SF:h.h
+DA:2,3
+BRDA:2,0,0,0
+BRDA:2,0,1,1
+end_of_record
+SF:nobranch.c
+DA:1,1
+DA:2,1
+DA:3,0
+DA:5,1
+end_of_record
+SF:gone.c
+DA:1,1
+BRDA:1,0,0,1
+end_of_record

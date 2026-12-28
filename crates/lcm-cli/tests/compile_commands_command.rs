@@ -92,7 +92,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 31);
+    assert_eq!(json["result"]["snapshot_schema_version"], 32);
     assert_eq!(
         json["result"]["profiles"],
         json!([
@@ -115,6 +115,8 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
                     "PP_UNDEFINED_MACRO_COUNT",
                     "M_REDEFINITION_COUNT",
                     "M_UNUSED_COUNT",
+                    "COVERAGE_LINES",
+                    "COVERAGE_BRANCHES",
                     "INCLUDE_COUNT",
                     "INCLUDE_FAN_OUT",
                     "RECURSIVE_INCLUDE_COUNT",

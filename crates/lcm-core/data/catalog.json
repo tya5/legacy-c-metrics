@@ -1900,10 +1900,15 @@
       ],
       "unit": "ratio",
       "phase": "P4",
-      "definition": "gcov等",
+      "definition": "実行行数 / 計測した行の数。LCOVのトレースファイル（`[[profiles]]`の`coverage`・`--coverage`）の、その構成の`DA`のある行が分母、回数が1以上の行が分子。関数は開始から本体の終わりまでの行、ファイルは全行。E（関数はE_COMPLEXITY、ファイルはFUNCTION_COUNT）が利用できない構成は同じ可用性と理由、`coverage`の指定がないか範囲に`DA`がなければnot_available/missing_evidence。測定値（`measured`）で証跡の入力を指す（ADR-077）",
       "formula_version": "COVERAGE_LINES/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "function"
+      ],
+      "build_profile_required": true
     },
     {
       "id": "COVERAGE_BRANCHES",
@@ -1913,10 +1918,15 @@
       ],
       "unit": "ratio",
       "phase": "P4",
-      "definition": "gcov等",
+      "definition": "通った分岐の数 / 分岐の数。`BRDA`の枝（行・ブロック・位置・枝）のうち`U`の付かないものが分母、回数が1以上のものが分子。範囲と可用性はCOVERAGE_LINESと同じ。範囲に`DA`があり枝がなければ、ファイルに`BRDA`が一つもないときnot_available/missing_evidence、あるときnot_applicable（ADR-077）",
       "formula_version": "COVERAGE_BRANCHES/v1",
       "aggregation_class": "ratio",
-      "catalog_status": "planned"
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "file",
+        "function"
+      ],
+      "build_profile_required": true
     }
   ]
 }

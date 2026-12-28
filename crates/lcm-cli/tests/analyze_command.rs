@@ -89,7 +89,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 31);
+    assert_eq!(snapshot["snapshot_schema_version"], 32);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -310,6 +310,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         // ADR-074: from the profile's `.su` files; a function is given a value
         // also where there are none (`missing_evidence`).
         "STACK_ALLOCATION_ESTIMATE",
+        // ADR-077: from the profile's LCOV tracefiles, likewise.
+        "COVERAGE_LINES",
+        "COVERAGE_BRANCHES",
     ];
     // Per file and profile, beside the file's S/P values, with their scope.
     let file_effective = [
@@ -341,6 +344,9 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
         "FIXED_WIDTH_TYPE_RATIO",
         // ADR-068.
         "ISR_COUNT",
+        // ADR-077.
+        "COVERAGE_LINES",
+        "COVERAGE_BRANCHES",
     ];
     // ADR-059: per struct/union definition and profile; the other record
     // values are in E too, beside their S values. ADR-062: the type graph's
@@ -432,6 +438,8 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 )
             {
                 "I"
+            } else if id.starts_with("COVERAGE_") {
+                "EXT"
             } else {
                 "E"
             };
@@ -451,7 +459,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                     | "RECURSIVE_CALL_COUNT"
                     | "HEAP_API_COUNT"
                     | "BLOCKING_CALL_COUNT" => "I",
-                    "STACK_ALLOCATION_ESTIMATE" => "EXT",
+                    "STACK_ALLOCATION_ESTIMATE" | "COVERAGE_LINES" | "COVERAGE_BRANCHES" => "EXT",
                     _ => "E",
                 };
                 assert_eq!(value["scope"], scope, "{id}");

@@ -453,6 +453,7 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
             availability: Availability::Available,
             unavailable_reason: None,
             estimated: false,
+            measured: false,
             evidence_inputs: Vec::new(),
         };
     let file = |path: &str| FileSnapshot {

@@ -101,6 +101,7 @@ fn value(
         formula_version: format!("{metric_id}/v1"),
         unavailable_reason: reason,
         estimated: false,
+        measured: false,
         evidence_inputs: Vec::new(),
     }
 }
@@ -397,7 +398,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 22);
+    assert_eq!(version, 23);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -418,7 +419,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 22,
+            supported: 23,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -459,6 +460,7 @@ fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
     temp.open()
         .execute_batch(
             "DROP TABLE evidence_input;
+             ALTER TABLE metric_value DROP COLUMN measured;
              ALTER TABLE metric_value DROP COLUMN estimated;
              ALTER TABLE metric_value DROP COLUMN evidence_inputs;
              DROP TABLE function_isr_evidence; DROP TABLE function_access;
@@ -670,7 +672,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 22);
+    assert_eq!(version, 23);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -754,6 +756,7 @@ fn a_version_9_file_keeps_its_repeated_ids() {
     temp.open()
         .execute_batch(
             "DROP TABLE evidence_input;
+             ALTER TABLE metric_value DROP COLUMN measured;
              ALTER TABLE metric_value DROP COLUMN estimated;
              ALTER TABLE metric_value DROP COLUMN evidence_inputs;
              DROP INDEX function_record_identity;
@@ -1258,6 +1261,7 @@ fn a_version_18_register_access_is_by_address() {
     temp.open()
         .execute_batch(
             "DROP TABLE evidence_input;
+             ALTER TABLE metric_value DROP COLUMN measured;
              ALTER TABLE metric_value DROP COLUMN estimated;
              ALTER TABLE metric_value DROP COLUMN evidence_inputs;
              ALTER TABLE finding DROP COLUMN evidence_input;
@@ -1394,7 +1398,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 22
+            supported: 23
         })
     ));
     let version: i64 = temp

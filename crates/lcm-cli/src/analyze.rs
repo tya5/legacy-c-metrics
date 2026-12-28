@@ -27,6 +27,7 @@ use crate::call_graph::{CallLedger, FunctionCallValues, FunctionKey};
 use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
 use crate::config::{Excluder, NamePattern};
+use crate::coverage::CoverageEvidence;
 use crate::failure::Failure;
 use crate::findings::{FileFindings, FindingLedger};
 use crate::headers::{
@@ -321,21 +322,32 @@ pub(crate) fn no_files_left(excluded: u64) -> AnalyzeError {
     }
 }
 
-/// ADR-074, ADR-076: every external evidence input of the profiles, into `scratch`: for
-/// each profile its `.su` files, then its SARIF logs, numbered in that order.
-fn load_evidence(
-    input: &Input,
-    root: &Path,
-    scratch: &Scratch,
-) -> Result<(StackEvidence, SarifEvidence), Failure> {
+/// The external evidence's work of one analysis.
+#[derive(Default)]
+struct Evidence {
+    stack: StackEvidence,
+    sarif: SarifEvidence,
+    coverage: CoverageEvidence,
+}
+
+/// ADR-074, ADR-076, ADR-077: every external evidence input of the profiles, into
+/// `scratch`: for each profile its `.su` files, then its SARIF logs, then its LCOV
+/// tracefiles, numbered in that order.
+fn load_evidence(input: &Input, root: &Path, scratch: &Scratch) -> Result<Evidence, Failure> {
+    let mut coverage = CoverageEvidence::default();
     let mut stack = StackEvidence::default();
     let mut sarif = SarifEvidence::new(input.profiles.len(), input.rules.clone());
     let mut next_input = 0;
     for (number, profile) in input.profiles.iter().enumerate() {
         stack.load_profile(number, profile, root, scratch, &mut next_input)?;
         sarif.load_profile(number, profile, root, scratch, &mut next_input)?;
+        coverage.load_profile(number, profile, root, scratch, &mut next_input)?;
     }
-    Ok((stack, sarif))
+    Ok(Evidence {
+        stack,
+        sarif,
+        coverage,
+    })
 }
 
 /// Execute a nonempty list of validated jobs in input order: open the database
@@ -353,7 +365,7 @@ pub(crate) fn run_jobs(
     // the run before the snapshot's database is opened.
     let evidence = match root {
         Some(root) => load_evidence(input, root, &scratch)?,
-        None => (StackEvidence::default(), SarifEvidence::default()),
+        None => Evidence::default(),
     };
     let writer = SnapshotWriter::open(destination.db)
         .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
@@ -863,6 +875,8 @@ pub(crate) struct Analyzer<'a> {
     stack: StackEvidence,
     /// ADR-076: the external tools' SARIF results.
     sarif: SarifEvidence,
+    /// ADR-077: the LCOV tracefiles.
+    coverage: CoverageEvidence,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
 }
@@ -938,14 +952,16 @@ impl<'a> Analyzer<'a> {
             ),
             stack: StackEvidence::default(),
             sarif: SarifEvidence::default(),
+            coverage: CoverageEvidence::default(),
             assembling: Assembling::default(),
         }
     }
 
     /// ADR-074: the `.su` files read before the analysis.
-    fn with_evidence(mut self, (stack, sarif): (StackEvidence, SarifEvidence)) -> Self {
-        self.stack = stack;
-        self.sarif = sarif;
+    fn with_evidence(mut self, evidence: Evidence) -> Self {
+        self.stack = evidence.stack;
+        self.sarif = evidence.sarif;
+        self.coverage = evidence.coverage;
         self
     }
 
@@ -1229,6 +1245,8 @@ impl<'a> Analyzer<'a> {
             &mut file.functions,
             &probes,
         )?;
+        self.coverage
+            .add_values(&self.scratch, &profiles, self.root, &mut file)?;
         let number = self.scratch.file(&file.path)?;
         self.scratch.store_file(number, ordinal)?;
         store_function_counts(&self.scratch, number, &file.values, &profiles)?;
@@ -1476,6 +1494,7 @@ impl<'a> Analyzer<'a> {
             .collect();
         let mut inputs = self.stack.inputs(&self.scratch, &profiles)?;
         inputs.extend(self.sarif.inputs(&self.scratch, &profiles)?);
+        inputs.extend(self.coverage.inputs(&self.scratch, &profiles)?);
         inputs.sort_by_key(|input| input.id);
         if !inputs.is_empty() {
             store(Arrived::Evidence(inputs));
@@ -3933,6 +3952,7 @@ pub(crate) fn build_metric(
         availability: reading.availability,
         unavailable_reason: reading.reason,
         estimated: false,
+        measured: false,
         evidence_inputs: Vec::new(),
     })
 }

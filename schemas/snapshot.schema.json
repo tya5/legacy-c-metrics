@@ -62,7 +62,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 31
+      "const": 32
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -367,7 +367,7 @@
           ]
         },
         "unmatched": {
-          "description": "この入力のうち、解析したどの関数・findingにも対応しなかった数（すべて対応したら0）。\n`stack_usage`では対応しなかった行、`sarif`では対応しなかった結果。",
+          "description": "この入力のうち、解析したどの関数・findingにも対応しなかった数（すべて対応したら0）。\n`stack_usage`では対応しなかった行、`sarif`では対応しなかった結果、`coverage`では\n対応しなかった`DA`・`BRDA`の行。",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -399,6 +399,11 @@
           "description": "外部ツールのSARIF 2.1.0のログ。`runs`の一つが入力一つ（ADR-076）。",
           "type": "string",
           "const": "sarif"
+        },
+        {
+          "description": "LCOVのトレースファイル（`*.info`、ADR-077）。",
+          "type": "string",
+          "const": "coverage"
         }
       ]
     },
@@ -943,6 +948,10 @@
         },
         "formula_version": {
           "type": "string"
+        },
+        "measured": {
+          "description": "ADR-077: 実行して測った値（カバレッジ）。",
+          "type": "boolean"
         },
         "metric_id": {
           "type": "string"

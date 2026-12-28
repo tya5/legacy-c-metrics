@@ -159,13 +159,14 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // HEADER_COUPLING (ADR-060: the profile has a failed unit) — fifty-five
     // values, all not_available (missing_header), and missing.c's
     // STACK_ALLOCATION_ESTIMATE (ADR-074), which has its E's availability and
-    // reason: fifty-six. The FAN_IN of `after` and of
+    // reason: fifty-six, and the two coverage values (ADR-077) of the function
+    // and of the file, likewise: sixty. The FAN_IN of `after` and of
     // update.c's `update` (external linkage) and the RECURSIVE_CALL_COUNT of
     // `update` (`after`'s is not_available with its E) are unknown
     // (incomplete_call_graph): the profile has a partial unit (ADR-046, ADR-066).
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 56, "unknown": 3, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 60, "unknown": 3, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

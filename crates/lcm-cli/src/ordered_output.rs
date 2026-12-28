@@ -64,7 +64,7 @@ ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});
 impl Serialize for Ordered<'_, MetricValue> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let x = self.0;
-        let mut w = s.serialize_struct("MetricValue", 13)?;
+        let mut w = s.serialize_struct("MetricValue", 14)?;
         w.serialize_field("availability", &x.availability)?;
         w.serialize_field("build_profile_id", &x.build_profile_id)?;
         if let Some(denominator) = &x.denominator {
@@ -79,6 +79,9 @@ impl Serialize for Ordered<'_, MetricValue> {
             w.serialize_field("evidence_inputs", &x.evidence_inputs)?;
         }
         w.serialize_field("formula_version", &x.formula_version)?;
+        if x.measured {
+            w.serialize_field("measured", &x.measured)?;
+        }
         w.serialize_field("metric_id", &x.metric_id)?;
         if let Some(numerator) = &x.numerator {
             w.serialize_field("numerator", numerator)?;

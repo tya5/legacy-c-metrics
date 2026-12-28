@@ -9,7 +9,7 @@
 # merged): any `--compile-commands` means the `[[profiles]]` below are not
 # used, and `--system-include` replaces every profile's `system_include`.
 # `--stack-usage NAME=DIR` replaces the `stack_usage` of the profile it names, and
-# `--sarif NAME=STANDARD=DIR` the `sarif`.
+# `--sarif NAME=STANDARD=DIR` the `sarif`, and `--coverage NAME=DIR` the `coverage`.
 # `--source-list` does not use `[[profiles]]`.
 #
 # `lcm gate --db PATH --config PATH` reads `[[gate.rules]]` and `[[gate.exceptions]]`
@@ -106,6 +106,11 @@ system_include = ["/opt/sdk/include"]
 # relative paths are relative to this file's directory. They give the profile's
 # STACK_ALLOCATION_ESTIMATE; a line that is not a `.su` line is `invalid_evidence`.
 stack_usage = ["build/su"]
+# Directories of the LCOV tracefiles (every `*.info` below them is read) of the tests run on
+# this profile's build, like `--coverage NAME=DIR`; relative paths are relative to this
+# file's directory. They give COVERAGE_LINES and COVERAGE_BRANCHES; a line that is not of
+# the format is `invalid_evidence`.
+coverage = ["build/coverage"]
 # What external tools found when they checked this profile's build: a table from the name
 # of a standard to the directories of its SARIF 2.1.0 logs (every `*.sarif` below them is
 # read), like `--sarif NAME=STANDARD=DIR`; relative paths are relative to this file's

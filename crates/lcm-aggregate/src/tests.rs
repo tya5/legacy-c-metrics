@@ -51,6 +51,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             availability,
             unavailable_reason: reason,
             estimated: false,
+            measured: false,
             evidence_inputs: Vec::new(),
         })
         .collect();
@@ -206,9 +207,9 @@ fn excluded_values_are_counted_and_unsupported_metrics_are_refused() {
     }
     let refused =
         |metric: &str| aggregate(&snapshot([known(1), known(1)]), &request(metric)).unwrap_err();
-    // A ratio that is not implemented has no counts to recompute from.
+    // A metric that is not implemented has nothing to recompute from.
     assert!(matches!(
-        refused("COVERAGE_LINES"),
+        refused("STACK_ALLOCATION_MEASURED"),
         Error::Unsupported { .. }
     ));
     assert!(matches!(refused("E_MAX"), Error::Unsupported { .. }));
@@ -229,6 +230,7 @@ fn value(metric: &str, scope: Scope, kind: EntityKind, entity_id: &str, n: i64) 
         availability: Availability::Available,
         unavailable_reason: None,
         estimated: false,
+        measured: false,
         evidence_inputs: Vec::new(),
     }
 }
@@ -452,7 +454,9 @@ fn every_implemented_ratio_metric_keeps_its_counts() {
             "MACRO_TRACE_COVERAGE",
             "PP_CONDITIONAL_RATIO",
             "STATIC_FUNCTION_RATIO",
-            "FIXED_WIDTH_TYPE_RATIO"
+            "FIXED_WIDTH_TYPE_RATIO",
+            "COVERAGE_LINES",
+            "COVERAGE_BRANCHES"
         ]
     );
 }

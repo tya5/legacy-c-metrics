@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 mod scratch;
 
 pub use scratch::{
-    CallContent, CallTarget, Callee, FindingFound, FindingRow, FunctionAt, HeaderRow, HeaderUnit,
-    IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
-    MacroView, ObservedFunction, SarifInput, SarifResult, Scratch, StackInput, StackLine,
-    StoredFunction, StoredRow, SymbolFound, SymbolRef, SymbolView, TargetKind, TypeNode, TypePlace,
-    TypeRecord, TypeStored,
+    CallContent, CallTarget, Callee, CoverageBranch, CoverageInput, CoverageRecord, FindingFound,
+    FindingRow, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall, MacroDefinition,
+    MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView, ObservedFunction, SarifInput,
+    SarifResult, Scratch, StackInput, StackLine, StoredFunction, StoredRow, SymbolFound, SymbolRef,
+    SymbolView, TargetKind, TypeNode, TypePlace, TypeRecord, TypeStored,
 };
 
 use lcm_core::{
@@ -29,7 +29,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 22;
+const SCHEMA_VERSION: u32 = 23;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -620,6 +620,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     if found < 22 {
         migrate_to_22(connection)?;
     }
+    if found < 23 {
+        migrate_to_23(connection)?;
+    }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
         return Err(Error::Corrupt("a migration broke a foreign key".into()));
@@ -1163,6 +1166,17 @@ fn migrate_to_22(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-077: on a value, whether it is a measurement.
+fn migrate_to_23(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        ALTER TABLE metric_value ADD COLUMN measured INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 23;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -1428,8 +1442,8 @@ fn insert_values(
         "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, \
          macro_definition_id, record_definition_id, entity_kind, entity_id, build_profile_id, \
          metric_id, scope, value, numerator, denominator, formula_version, availability, \
-         unavailable_reason, estimated, evidence_inputs) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+         unavailable_reason, estimated, evidence_inputs, measured) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
     )?;
     for value in values {
         insert.execute(params![
@@ -1451,6 +1465,7 @@ fn insert_values(
             value.unavailable_reason.as_ref().map(tag),
             value.estimated,
             (!value.evidence_inputs.is_empty()).then(|| ids_text(&value.evidence_inputs)),
+            value.measured,
         ])?;
     }
     Ok(())
@@ -1924,13 +1939,14 @@ impl StoredSnapshot {
             "SELECT function_record_id, entity_kind, entity_id, build_profile_id, metric_id, \
              scope, value, numerator, denominator, formula_version, availability, \
              unavailable_reason, macro_definition_id, record_definition_id, estimated, \
-             evidence_inputs FROM metric_value WHERE source_file_id = ?1 \
+             evidence_inputs, measured FROM metric_value WHERE source_file_id = ?1 \
              ORDER BY rowid",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
             let mut value = metric_value_of(row)?;
             value.estimated = row.get(14)?;
+            value.measured = row.get(16)?;
             value.evidence_inputs = row
                 .get::<_, Option<String>>(15)?
                 .map(|text| serde_json::from_str(&text))
@@ -2086,6 +2102,7 @@ fn metric_value_of(row: &rusqlite::Row) -> Result<MetricValue, Error> {
         availability: parse(&row.get::<_, String>(10)?)?,
         unavailable_reason: reason.as_deref().map(parse).transpose()?,
         estimated: false,
+        measured: false,
         evidence_inputs: Vec::new(),
     })
 }

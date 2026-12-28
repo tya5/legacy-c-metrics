@@ -610,11 +610,16 @@ fn unsupported_and_invalid_requests_are_error_envelopes() {
             "unsupported_aggregation",
             json!({"option": "metric", "value": "CIRCULAR_DEPENDENCY_COUNT"}),
         ),
-        // A ratio that is not implemented has no counts to recompute from.
+        // A metric that is not implemented has nothing to aggregate.
         (
-            &["--group-by", "file", "--metric", "COVERAGE_LINES"],
+            &[
+                "--group-by",
+                "file",
+                "--metric",
+                "STACK_ALLOCATION_MEASURED",
+            ],
             "unsupported_aggregation",
-            json!({"option": "metric", "value": "COVERAGE_LINES"}),
+            json!({"option": "metric", "value": "STACK_ALLOCATION_MEASURED"}),
         ),
         (
             &["--group-by", "file", "--metric", "NO_SUCH_METRIC"],

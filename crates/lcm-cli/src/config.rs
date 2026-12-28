@@ -124,6 +124,9 @@ pub(crate) struct ConfigProfile {
     /// `stack_usage` (ADR-074): the directories of the `.su` files, joined to the
     /// configuration file's directory.
     pub(crate) stack_usage: Vec<String>,
+    /// `coverage` (ADR-077): the directories of the LCOV tracefiles, joined to the
+    /// configuration file's directory.
+    pub(crate) coverage: Vec<String>,
     /// `sarif` (ADR-076): the standard's name and a directory of its SARIF logs, joined to
     /// the configuration file's directory; in the order of the standards' names.
     pub(crate) sarif: Vec<(String, String)>,
@@ -492,6 +495,7 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                     "compile_commands",
                     "system_include",
                     "stack_usage",
+                    "coverage",
                     "sarif",
                 ],
                 &format!("profiles[{index}]."),
@@ -529,6 +533,14 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                     .map(|dir| join(directory, dir))
                     .collect(),
             };
+            let coverage = match profile.get("coverage") {
+                None => Vec::new(),
+                Some(value) => strings(value)
+                    .ok_or_else(|| bad(&at("coverage"), "must be an array of strings"))?
+                    .into_iter()
+                    .map(|dir| join(directory, dir))
+                    .collect(),
+            };
             let mut sarif = Vec::new();
             if let Some(value) = profile.get("sarif") {
                 let table = value.as_table().ok_or_else(|| {
@@ -555,6 +567,7 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
                 compile_commands,
                 system_include,
                 stack_usage,
+                coverage,
                 sarif,
             });
         }

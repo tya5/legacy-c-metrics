@@ -222,8 +222,8 @@ Sは全条件アームのmember、Eはprofileで有効なmemberを数える。
 | TEXT_SIZE | text領域サイズ | EXT | bytes | — | — | P4 | リンカマップ |
 | BSS_SIZE | BSS領域サイズ | EXT | bytes | — | — | P4 | リンカマップ |
 | DATA_SIZE | data領域サイズ | EXT | bytes | — | — | P4 | リンカマップ |
-| COVERAGE_LINES | 行カバレッジ | EXT | ratio | — | — | P4 | gcov等 |
-| COVERAGE_BRANCHES | 分岐カバレッジ | EXT | ratio | — | — | P4 | gcov等 |
+| COVERAGE_LINES | 行カバレッジ | EXT | ratio | file/function | true | P4 | 実行行数 / 計測した行の数。LCOVのトレースファイル（`[[profiles]]`の`coverage`・`--coverage`）の、その構成の`DA`のある行が分母、回数が1以上の行が分子。関数は開始から本体の終わりまでの行、ファイルは全行。E（関数はE_COMPLEXITY、ファイルはFUNCTION_COUNT）が利用できない構成は同じ可用性と理由、`coverage`の指定がないか範囲に`DA`がなければnot_available/missing_evidence。測定値（`measured`）で証跡の入力を指す（ADR-077） |
+| COVERAGE_BRANCHES | 分岐カバレッジ | EXT | ratio | file/function | true | P4 | 通った分岐の数 / 分岐の数。`BRDA`の枝（行・ブロック・位置・枝）のうち`U`の付かないものが分母、回数が1以上のものが分子。範囲と可用性はCOVERAGE_LINESと同じ。範囲に`DA`があり枝がなければ、ファイルに`BRDA`が一つもないときnot_available/missing_evidence、あるときnot_applicable（ADR-077） |
 
 推定値には `estimated=true`、測定値には `measured=true` を付ける。
 
@@ -255,7 +255,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
 | profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |
-| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存。`lcm report`は実装済みの`D_MACRO_SHARE`・`D_CONDITION_SHARE`・`PP_DIRECTIVE_DENSITY`・`PP_CONDITIONAL_RATIO`・`STATIC_FUNCTION_RATIO`・`FIXED_WIDTH_TYPE_RATIO`・`M_SOURCE_EXPANSION_RATIO`・`MACRO_TRACE_COVERAGE`の値の`numerator`・`denominator`の和から`ratio`を出し、分母の和が0ならnull（ADR-040） |
+| ratios | D_MACRO_SHARE, D_CONDITION_SHARE, PP_DIRECTIVE_DENSITY, PP_CONDITIONAL_RATIO, STATIC_FUNCTION_RATIO, FIXED_WIDTH_TYPE_RATIO, COVERAGE_LINES, COVERAGE_BRANCHES, M_SOURCE_EXPANSION_RATIO, MACRO_TRACE_COVERAGE | numerator/denominatorを合算後に再計算。各metricは内部countを保存。`lcm report`は実装済みの`D_MACRO_SHARE`・`D_CONDITION_SHARE`・`PP_DIRECTIVE_DENSITY`・`PP_CONDITIONAL_RATIO`・`STATIC_FUNCTION_RATIO`・`FIXED_WIDTH_TYPE_RATIO`・`M_SOURCE_EXPANSION_RATIO`・`MACRO_TRACE_COVERAGE`・`COVERAGE_LINES`・`COVERAGE_BRANCHES`の値の`numerator`・`denominator`の和から`ratio`を出し、分母の和が0ならnull（ADR-040） |
 | graph-derived | INCLUDE_COUNT, RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_OUT, INCLUDE_FAN_IN, EXTERNAL_SYMBOL_COUNT, HEADER_COUPLING, DATA_COUPLING, CONTROL_COUPLING, MACRO_COUPLING, CIRCULAR_INCLUDE_COUNT, CIRCULAR_DEPENDENCY_COUNT, TYPE_FAN_IN, TYPE_FAN_OUT, TYPE_CYCLE_COUNT | group graphを再構築し、unique nodes/edges/SCCを再計数。ファイル値のsumは禁止 |
 | distinct set | PP_DEPENDENCY_COUNT, PP_UNDEFINED_MACRO_COUNT, M_DEFINITION_COUNT, M_REDEFINITION_COUNT, M_UNUSED_COUNT, PP_VARIANT_COUNT | 対象group内の一意識別子・条件ベクトル/profileをdistinct計数 |
 | extrema | STACK_ALLOCATION_ESTIMATE, PP_DEPTH, M_EXPANSION_DEPTH, CALL_CHAIN_DEPTH, REALTIME_PATH_DEPTH, TYPE_NESTING_DEPTH, TYPE_POINTER_INDIRECTION_MAX, TYPE_ARRAY_DIMENSION_MAX | group内のmax/min。異なるbuild profileは分離 |

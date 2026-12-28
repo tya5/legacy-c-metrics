@@ -51,7 +51,8 @@ pub struct EvidenceInput {
     /// `none`）の数。ほかの種類ではnull。
     pub other_kinds: Option<u64>,
     /// この入力のうち、解析したどの関数・findingにも対応しなかった数（すべて対応したら0）。
-    /// `stack_usage`では対応しなかった行、`sarif`では対応しなかった結果。
+    /// `stack_usage`では対応しなかった行、`sarif`では対応しなかった結果、`coverage`では
+    /// 対応しなかった`DA`・`BRDA`の行。
     pub unmatched: u64,
 }
 
@@ -63,6 +64,8 @@ pub enum EvidenceKind {
     StackUsage,
     /// 外部ツールのSARIF 2.1.0のログ。`runs`の一つが入力一つ（ADR-076）。
     Sarif,
+    /// LCOVのトレースファイル（`*.info`、ADR-077）。
+    Coverage,
 }
 
 /// 解析に使った設定ファイル。同じ設定で解析したと分かるように記録する（ADR-023）。
@@ -75,7 +78,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 31;
+    pub const SCHEMA_VERSION: u32 = 32;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -555,6 +558,9 @@ pub struct MetricValue {
     /// ADR-074: 外部証跡の行から作った推定値（証跡の行を使わない値では出さない）。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub estimated: bool,
+    /// ADR-077: 実行して測った値（カバレッジ）。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub measured: bool,
     /// ADR-074: 値の元になった入力（スナップショットの`evidence_inputs`）のID。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence_inputs: Vec<u32>,

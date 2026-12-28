@@ -46,6 +46,9 @@ pub(crate) struct Profile {
     /// Absolute, existing `--stack-usage` directories for this profile, in
     /// command-line order (ADR-074).
     pub(crate) stack_usage: Vec<PathBuf>,
+    /// Absolute, existing `--coverage` directories for this profile, in
+    /// command-line order (ADR-077).
+    pub(crate) coverage: Vec<PathBuf>,
     /// Absolute, existing `--sarif` directories for this profile with the name of the
     /// standard their logs are of, in command-line order (ADR-076).
     pub(crate) sarif: Vec<(String, PathBuf)>,
@@ -137,6 +140,7 @@ impl Input {
         system_includes: &[String],
         stack_usage: &[String],
         sarif: &[String],
+        coverage: &[String],
     ) -> Result<Self, Failure> {
         let mut named = Vec::with_capacity(specs.len());
         let mut names = BTreeSet::new();
@@ -157,7 +161,11 @@ impl Input {
             .collect::<Result<Vec<_>, _>>()?;
         let stack_usage = stack_usage
             .iter()
-            .map(|spec| parse_stack_usage(spec, &names))
+            .map(|spec| parse_directory(&STACK_USAGE, spec, &names))
+            .collect::<Result<Vec<_>, _>>()?;
+        let coverage = coverage
+            .iter()
+            .map(|spec| parse_directory(&COVERAGE, spec, &names))
             .collect::<Result<Vec<_>, _>>()?;
         let sarif = sarif
             .iter()
@@ -191,6 +199,11 @@ impl Input {
                 .filter(|(profile, _)| *profile == name)
                 .map(|(_, dir)| dir.clone())
                 .collect();
+            let coverage = coverage
+                .iter()
+                .filter(|(profile, _)| *profile == name)
+                .map(|(_, dir)| dir.clone())
+                .collect();
             let sarif = sarif
                 .iter()
                 .filter(|(profile, _, _)| *profile == name)
@@ -203,6 +216,7 @@ impl Input {
                 entries,
                 system_includes,
                 stack_usage,
+                coverage,
                 sarif,
             });
         }
@@ -333,22 +347,42 @@ fn parse_system_include(
     ))
 }
 
-/// A `--stack-usage NAME=DIR` value: the profile (one of `names`) and the directory
-/// whose `*.su` files are its stack usage (ADR-074).
-fn parse_stack_usage(spec: &str, names: &BTreeSet<String>) -> Result<(String, PathBuf), Failure> {
+/// An option `NAME=DIR` that gives a profile a directory of evidence.
+struct DirectoryOption {
+    option: &'static str,
+    /// The error code when DIR is not a directory.
+    invalid: &'static str,
+}
+
+const STACK_USAGE: DirectoryOption = DirectoryOption {
+    option: "--stack-usage",
+    invalid: "invalid_stack_usage",
+};
+
+const COVERAGE: DirectoryOption = DirectoryOption {
+    option: "--coverage",
+    invalid: "invalid_coverage",
+};
+
+/// A `--stack-usage` or `--coverage` value: the profile (one of `names`) and the
+/// directory whose `*.su` or `*.info` files are its evidence (ADR-074, ADR-077).
+fn parse_directory(
+    kind: &DirectoryOption,
+    spec: &str,
+    names: &BTreeSet<String>,
+) -> Result<(String, PathBuf), Failure> {
+    let option = kind.option;
     let Some((name, dir)) = spec.split_once('=') else {
         return Err(Failure::input(
             "usage_error",
-            format!("--stack-usage `{spec}` must be NAME=DIR"),
+            format!("{option} `{spec}` must be NAME=DIR"),
             json!({"option": spec}),
         ));
     };
     if !valid_name(name) {
         return Err(Failure::input(
             "invalid_build_profile_name",
-            format!(
-                "build profile NAME `{name}` must match [A-Za-z0-9._-]+ (--stack-usage `{spec}`)"
-            ),
+            format!("build profile NAME `{name}` must match [A-Za-z0-9._-]+ ({option} `{spec}`)"),
             json!({"name": name, "option": spec}),
         ));
     }
@@ -356,20 +390,19 @@ fn parse_stack_usage(spec: &str, names: &BTreeSet<String>) -> Result<(String, Pa
         return Err(Failure::input(
             "unknown_build_profile",
             format!(
-                "--stack-usage `{spec}` names build profile `{name}`, which no --compile-commands gives"
+                "{option} `{spec}` names build profile `{name}`, which no --compile-commands gives"
             ),
             json!({"name": name, "option": spec}),
         ));
     }
-    let invalid =
-        |message: String| Failure::input("invalid_stack_usage", message, json!({"path": dir}));
+    let invalid = |message: String| Failure::input(kind.invalid, message, json!({"path": dir}));
     if !Path::new(dir).is_dir() {
         return Err(invalid(format!(
-            "--stack-usage {dir} is not an existing directory"
+            "{option} {dir} is not an existing directory"
         )));
     }
     let absolute =
-        std::path::absolute(dir).map_err(|err| invalid(format!("--stack-usage {dir}: {err}")))?;
+        std::path::absolute(dir).map_err(|err| invalid(format!("{option} {dir}: {err}")))?;
     Ok((name.to_owned(), absolute))
 }
 

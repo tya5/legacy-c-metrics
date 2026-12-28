@@ -17,6 +17,7 @@ fn value(id: &str, scope: Scope, cell: Cell) -> MetricValue {
         availability,
         unavailable_reason: reason,
         estimated: false,
+        measured: false,
         evidence_inputs: Vec::new(),
     }
 }

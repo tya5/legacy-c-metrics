@@ -12,6 +12,7 @@
 //! かを数える（`n`）。
 
 mod calls;
+mod coverage;
 mod findings;
 mod headers;
 mod macros;
@@ -24,6 +25,7 @@ pub use calls::{
     CallContent, CallTarget, Callee, FunctionAt, ObservedFunction, StoredFunction, StoredRow,
     TargetKind,
 };
+pub use coverage::{CoverageBranch, CoverageInput, CoverageRecord};
 pub use findings::{FindingFound, FindingRow};
 pub use headers::{HeaderRow, HeaderUnit};
 pub use macros::{
@@ -191,6 +193,26 @@ const SCHEMA: &str = "
         kind INTEGER NOT NULL,
         matched INTEGER NOT NULL,
         PRIMARY KEY (profile, file, name_id, line, input, seq)
+    ) WITHOUT ROWID;
+    CREATE TABLE c_input (
+        id INTEGER PRIMARY KEY,
+        profile INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT NOT NULL
+    );
+    CREATE TABLE c_record (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        input INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        block INTEGER,
+        location INTEGER,
+        name_id INTEGER,
+        unreachable INTEGER NOT NULL,
+        hit INTEGER NOT NULL,
+        matched INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, input, seq)
     ) WITHOUT ROWID;
     CREATE TABLE r_input (
         id INTEGER PRIMARY KEY,

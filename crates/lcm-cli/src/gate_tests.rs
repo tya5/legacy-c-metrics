@@ -42,6 +42,7 @@ fn database(dir: &Dir, name: Option<&str>) -> PathBuf {
         availability: Availability::Available,
         unavailable_reason: None,
         estimated: false,
+        measured: false,
         evidence_inputs: Vec::new(),
     };
     let id = r#"["src/legacy/parser.c",[3,5],"int parse_line ( void )",[],[[3,26],[9,1]]]"#;
