@@ -1780,3 +1780,19 @@ int f(int a, int b) {
   - `SHF_ALLOC`の付いた`SHT_NOBITS`でないセクションの中身がファイルに収まらなければ`invalid_evidence`（切れたファイル）。
   - デバッグ情報だけを分けたファイル（`objcopy --only-keep-debug`）は、割り当てるセクションが`SHT_NOBITS`になるため、`BSS_SIZE`に入る。書かれているとおりに読み、見分ける仕組みは作らない。`lcm.toml.example`に、書き込むELF本体を指定すると書く。
 - この決定に含めないもの: リンカマップ、オブジェクトファイル・関数ごとの内訳、メモリ領域（ROM・RAMの範囲）との対応、起動時にRAMへコピーされる`data`を二重に数えること、ELF以外の形式、ELFと解析したソースの版の一致の検査。
+
+## ADR-080: struct/unionの配置の証跡（`clang_record_layout`、Issue #10の残り）
+
+### 決定（2026-12-29。ADR-008「size/alignment/member offsetはprofileのClang target layoutから`clang_record_layout`証跡として出力する」、FR-039）
+
+- `record`エンティティ（ADR-054）に、構成ごとの配置の配列`clang_record_layout`（構成の順）を持たせる。指標ではなく証跡なので、カタログには足さない。項目名に`clang`を付け、Clangの計算であることが値だけを見ても分かるようにする。
+- 要素: `build_profile_id`、`availability`、`unavailable_reason`、`size_bytes`、`alignment_bytes`、`members`。利用不可なら`size_bytes`・`alignment_bytes`・`members`はnull（0や推定値で埋めない）。
+  - `size_bytes`・`alignment_bytes`はClangの`ASTRecordLayout`の大きさと配置の境界（`packed`・`aligned`、`#pragma pack`、`-fpack-struct`など、Clangが解釈したものを反映する）。
+  - `members`は定義の`FieldDecl`の順。それぞれ`name`（匿名の入れ子と名前のないビットフィールドはnull）、`offset_bits`（このrecordの先頭から）、`size_bits`（ビットフィールドは宣言した幅、ほかは型の大きさ。可変長の末尾配列は0）、`bit_field`（真偽）。配置を決める宣言をすべて出すので、`TYPE_MEMBER_COUNT`が数えない名前のないビットフィールドも含む。匿名の入れ子の中のmemberは、入れ子のrecordに属する。
+- 可用性: 同じrecord・構成の`TYPE_MEMBER_COUNT`のEと同じ（ADR-059）。加えて、読んだ翻訳単位によって配置のどこかが違えば`unknown/translation_unit_dependent`（同じヘッダーを違う`#pragma pack`の下で読んだ場合など。memberの数が同じでも配置は違い得る）。
+- 必須範囲（ADR-006）: `clang_record_layout`は指標ではないので、`status`と`--require-complete`には数えない。
+- 商用コンパイラ・GCCの配置との一致は主張しない。`docs/agent-integration.md`とスキーマの説明にそう書く。
+- 異なる構成の配置を比べる・集計する出力は作らない。`lcm compare`・`gate`・`report`・CSV・HTMLの対象にしない（`lcm analyze`のJSONと`--db`だけ）。
+- 保存: SQLiteに配置とそのmemberの表を足し、同じ形で読み戻せるようにする（ADR-017）。翻訳単位の観測は解析の作業用の表に置く（ADR-072）。
+- 版: エンジンの結果、スナップショット、SQLiteのスキーマを上げる。エンジンの結果の版はキャッシュのキーに入っているので、古い結果は再利用されない（ADR-056）。
+- この決定に含めないもの: 詰め物の量や並べ替えの提案、配置の変化の検出、構成の間の比較、マクロの中に書かれた定義と解析対象の外の型の配置、enumの大きさ、DWARFとの照合。
