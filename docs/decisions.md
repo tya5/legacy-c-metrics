@@ -1556,4 +1556,5 @@ int f(int a, int b) {
 - CSV・HTML（ADR-038、ADR-048）: 行は`result.findings`の1件。列はスキーマの行のキーの名前順で、入れ子は`_`でつなぐ（`rule_edition`、`rule_rule_id`、`rule_standard`、`suppression_exclusion`、`suppression_reason`）。`arm_names`はJSONテキスト。`counts`と`unexamined`はCSVに出さず、HTMLでは行の表の後に`<table id="counts">`・`<table id="unexamined">`として出す。
 - エラーと終了コードは`lcm gate`と同じ（設定・オプション10、版の不一致32、DB40、失敗に数えるfindingがあれば30）。`result`は`schemas/findings.schema.json`。
 - CIの例（ADR-045）: `lcm-pr-gate.sh`は最後の引数をSARIFのディレクトリとし、`lcm gate`の`gate.sarif`と`lcm findings --base`の`findings.sarif`を書く。どちらかが30なら30で終わる。GitHub Actionsの例はSARIFを二つ、別の`category`（`lcm-gate`・`lcm-findings`）でアップロードする（同じツールの二つのrunを一度にアップロードしない）。
+- 補足（2026-12-28、S30の実装から）: `edition`は、baseとheadの両方にfindingがある規則についてだけ比べる（findingが0件の規則の`edition`はスナップショットに残らない）。違いは`incompatibilities`の新しい種類`rule_edition`とし、その行は規則を`rule`（`standard/rule_id`の文字列）で指し、`metric_id`はnull。`rule`はこの種類の行にだけあるキーで、`lcm compare`・`lcm gate`の出力のバイトは変わらない（両方のスキーマに任意のキーとして足す）。
 - この決定に含めないもの: findingの集計単位（ディレクトリ・モジュールごと。必要になったら`lcm report`の集計単位と合わせて別に決める）、`fail_on`の規則ごとの許容件数、`expires`付きの一時的な除外、SARIFの`partialFingerprints`。
