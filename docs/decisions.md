@@ -1678,4 +1678,12 @@ int f(int a, int b) {
 - `lcm findings`の`fail_on`（ADR-070）: 取り込んだ規格の`standard:rule_id`も書ける。規格が`lcm`・`clang`でなく、読むスナップショットの`evidence_inputs`のどの`sarif`の規格でもなければ`invalid_config`（`rules.fail_on[i]`）。取り込んだ規格の`rule_id`は照らさない（ツールの規則の一覧を`lcm`は持たない）。
 - 読み方: ログは1つずつ読み、結果をパスごとに解析の作業用の表（ADR-072）に置き、各ファイルを保存する時にfindingにする（ADR-074の`.su`と同じ）。
 - 版: スナップショットのスキーマ、SQLiteのスキーマ（`evidence_input`の列、findingの`evidence_input`）、`lcm findings`の出力のスキーマを上げる。エンジンの結果とキャッシュのキーは変えない。`lcm.toml.example`に`sarif`を足す。
+- 補足（2026-12-29、S32の実装とレビューから）:
+  - `uriBaseId`があっても`originalUriBaseIds`に定義のない相対URI（`%SRCROOT%`など、読む側が基準を与える前提のログ）は、基準のない相対URIと同じ一つの規則で決める（`lcm`はその基準を知らないので、基準がないのと同じ）。`file:`以外のスキームと、`localhost`以外のホストの`file:`は、パスが決まらないので`unmatched`。
+  - `message`の`{n}`の置き換え（§3.11.5）は、`text`から取った場合も`messageStrings`から取った場合も同じく行う（`arguments`がなく`{n}`もなければそのまま。`{n}`に対応する引数がなければ`invalid_evidence`）。
+  - `rule.standard`はスキーマでは文字列（`lcm`・`clang`・利用者の名前）。`suppression`は`reason`と`exclusion`のどちらもnullを取り得る（SARIFの除外で理由のないもの）。
+  - `evidence_inputs`のIDは、構成、種類（`stack_usage`、`sarif`の順）、パス、`run`の順に0から振る。`standard`・`run`・`other_kinds`は`stack_usage`ではnull。
+  - 指定したディレクトリがなければ`invalid_sarif`（終了10。`--stack-usage`の`invalid_stack_usage`と同じ）。`region.startLine`が0なら行がないとして`unmatched`。UTF-8でない行で列が1でなければ、列をバイト位置に直せないので`unmatched`。
+  - 含む関数は、その構成でコンパイルされた関数のうち、記録の範囲（両端を含む）に位置が入るもので、複数なら開始が最も後のもの。取り込んだfindingは、その構成の`findings_availability`が利用不可のファイルにも付ける（外部ツールが調べた結果で、`lcm`が調べたかとは別）。
+  - `[[rules.exclusions]]`の規格の検査は、構成の`sarif`の規格が決まる`lcm analyze`の時に行う（設定を読むだけの時は形だけを見る）。
 - この決定に含めないもの: `codeFlows`・`relatedLocations`・`fixes`・`partialFingerprints`・`baselineState`の取り込み、`taxonomies`（MISRAなどの規格への対応付け。ADR-073）、2つめ以降の`locations`、外部ツールを`lcm`から起動すること、取り込んだ規格の規則の一覧の検査。
