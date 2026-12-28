@@ -567,6 +567,8 @@ fn profile_effective_complexity_golden() {
                     vec![]
                 },
                 root: dir.clone(),
+                register_types: vec![],
+                register_variables: vec![],
             })
             .unwrap();
         assert_eq!(

@@ -17,9 +17,9 @@ mod profile;
 pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
-const PROFILE_REQUEST_VERSION: u32 = 6;
+const PROFILE_REQUEST_VERSION: u32 = 7;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 46;
+pub const RESULT_VERSION: u32 = 47;
 
 #[repr(C)]
 struct LcmStatus {
@@ -70,6 +70,10 @@ enum EngineRequest {
         system_include: Vec<String>,
         /// Absolute; the files the unit reads below it are its headers (ADR-024).
         root: String,
+        /// ADR-071: `[embedded] register_types`, sorted and distinct.
+        register_types: Vec<String>,
+        /// ADR-071: `[embedded] register_variables`, sorted and distinct.
+        register_variables: Vec<String>,
     },
 }
 
@@ -316,6 +320,8 @@ impl Engine {
                 .map(|dir| utf8(dir))
                 .collect::<Result<_, _>>()?,
             root: utf8(&request.root)?,
+            register_types: request.register_types.clone(),
+            register_variables: request.register_variables.clone(),
         })
         .expect("request serializes"))
     }
@@ -502,6 +508,8 @@ mod tests {
                     "arguments",
                     "system_include",
                     "root",
+                    "register_types",
+                    "register_variables",
                 ][..],
             ),
         ] {
@@ -539,6 +547,8 @@ mod tests {
             arguments: vec!["clang".into(), "-c".into(), "update.c".into()],
             system_include: vec![],
             root: utf8(&fixtures).unwrap(),
+            register_types: vec![],
+            register_variables: vec![],
         })
         .unwrap();
         for valid in [&source, &profile] {
@@ -557,6 +567,7 @@ mod tests {
             (&profile, "directory", json!("relative")),
             (&profile, "system_include", json!(["relative"])),
             (&profile, "root", json!("relative")),
+            (&profile, "register_types", json!(["GPIO-*"])),
         ] {
             let mut request = valid.clone();
             request[key] = value;

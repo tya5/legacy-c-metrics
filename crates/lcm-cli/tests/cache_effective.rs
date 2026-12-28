@@ -262,6 +262,34 @@ fn an_environment_variable_that_changed_is_a_miss() {
     assert_eq!(effective_report(&run.fast()), report((4, 0, 0, 0, 0, 2)));
 }
 
+/// 契約: ADR-071（キーはADR-056）。effectiveの1段目のキーに`register_types`と
+/// `register_variables`が別々にあるので、登録を変えれば解析し直し（not_found）、同じパターンを
+/// 型から変数へ移しても解析し直す。元の登録に戻せば再利用される。
+#[test]
+fn changed_register_registrations_are_a_miss() {
+    let tree = Fixture::new();
+    let databases = project(&tree, "root");
+    let run = Run {
+        tree: &tree,
+        project: "root",
+        databases: &databases,
+    };
+    let cache = cache_dir(&tree);
+    let with = |config: &str| {
+        let path = tree.write("lcm.toml", config.as_bytes());
+        run.analyze(
+            &["--cache-dir", &cache, "--config", path.to_str().unwrap()],
+            &[],
+        )
+    };
+    with("");
+    let types = with("[embedded]\nregister_types = [\"LIB*\"]\n");
+    assert_eq!(effective_report(&types), report((0, 4, 0, 0, 0, 2)));
+    let variables = with("[embedded]\nregister_variables = [\"LIB*\"]\n");
+    assert_eq!(effective_report(&variables), report((0, 4, 0, 0, 0, 2)));
+    assert_eq!(effective_report(&with("")), report((4, 0, 0, 0, 0, 2)));
+}
+
 /// 契約: ADR-009、ADR-056。artifactが壊れたエントリはcache_corruptのミスで、壊れた内容を結果にしない。
 /// 作り直されて、次は再利用される。
 #[test]

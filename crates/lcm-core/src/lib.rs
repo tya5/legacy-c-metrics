@@ -25,7 +25,7 @@ pub use snapshot::{
     FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin,
     FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence,
     IsrEvidenceKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, RuleRef, RuleStandard, Snapshot, SourceRange, Suppression, SymbolKind,
-    SymbolReferenceRecord, SymbolTargetKind, SymbolUsage, ToolInfo, TranslationUnitValues,
-    UnavailableReason,
+    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Snapshot, SourceRange, Suppression,
+    SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage, ToolInfo,
+    TranslationUnitValues, UnavailableReason,
 };

@@ -6,8 +6,8 @@ use lcm_core::{
     ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile,
     FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin,
     FunctionSnapshot, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind, MacroKind,
-    MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RuleRef, RuleStandard,
-    Scope, Snapshot, SourceRange, Suppression, ToolInfo, UnavailableReason,
+    MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef,
+    RuleStandard, Scope, Snapshot, SourceRange, Suppression, ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -331,7 +331,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 18);
+    assert_eq!(version, 20);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -352,7 +352,7 @@ fn a_newer_schema_version_is_refused_and_left_untouched() {
     match save_snapshot(&temp.0, &snapshot()) {
         Err(Error::NewerSchema {
             found: 99,
-            supported: 18,
+            supported: 20,
         }) => {}
         other => panic!("{other:?}"),
     }
@@ -601,7 +601,7 @@ fn a_version_1_file_is_migrated_in_place() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 18);
+    assert_eq!(version, 20);
     let old: (String, String, Option<String>) = db
         .query_row(
             "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
@@ -1079,38 +1079,105 @@ fn call_edges_read_back_by_function_profile_kind_and_target() {
     assert_eq!(function.values.last(), Some(&fan_out));
 }
 
-/// ADR-065: 関数のvolatileアクセスとレジスタアクセスの列挙は、書いた順に読み戻る。
+/// `register`: the rule and the pattern (ADR-071); `None` when not a register.
+type Register<'a> = Option<(RegisterRule, Option<&'a str>)>;
+
+fn access(
+    profile: &str,
+    line: u32,
+    kind: AccessKind,
+    volatile: bool,
+    register: Register,
+    name: Option<&str>,
+    count: i64,
+) -> AccessRecord {
+    AccessRecord {
+        build_profile_id: profile.into(),
+        position: [line, 5],
+        kind,
+        volatile,
+        register: register.is_some(),
+        register_rule: register.map(|(rule, _)| rule),
+        register_pattern: register.and_then(|(_, pattern)| pattern.map(Into::into)),
+        macro_name: name.map(Into::into),
+        count,
+    }
+}
+
+/// ADR-065、ADR-071: 関数のvolatileアクセスとレジスタアクセスの列挙は、規則とパターンも
+/// 含めて書いた順に読み戻る。
 #[test]
 fn accesses_read_back_with_their_function() {
     let temp = TempDb::new();
     let mut snapshot = snapshot();
-    let access =
-        |profile: &str, line, kind, volatile, register, name: Option<&str>, count| AccessRecord {
-            build_profile_id: profile.into(),
-            position: [line, 5],
-            kind,
-            volatile,
-            register,
-            macro_name: name.map(Into::into),
-            count,
-        };
     let accesses = vec![
-        access("debug", 4, AccessKind::Read, true, false, None, 1),
+        access("debug", 4, AccessKind::Read, true, None, None, 1),
         access(
             "debug",
             4,
             AccessKind::ReadWrite,
             true,
-            true,
+            Some((RegisterRule::Address, None)),
             Some("REG"),
             2,
         ),
-        access("release", 6, AccessKind::Write, false, true, None, 1),
+        access(
+            "release",
+            6,
+            AccessKind::Write,
+            false,
+            Some((RegisterRule::Type, Some("*_TypeDef"))),
+            None,
+            1,
+        ),
+        access(
+            "release",
+            7,
+            AccessKind::Write,
+            false,
+            Some((RegisterRule::Variable, Some("UART_*"))),
+            None,
+            1,
+        ),
     ];
     snapshot.files[0].functions[0].accesses = accesses.clone();
     save_snapshot(&temp.0, &snapshot).unwrap();
     let (_, stored) = load_snapshot(&temp.0, None).unwrap();
     assert_eq!(stored.files[0].functions[0].accesses, accesses);
+}
+
+/// ADR-071 版20: 版19までのレジスタアクセスは固定アドレスだけなので、移行で規則は`address`
+/// （パターンはnull）になり、レジスタでないアクセスはnullのまま。
+#[test]
+fn a_version_18_register_access_is_by_address() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    let accesses = vec![
+        access("debug", 4, AccessKind::Read, true, None, None, 1),
+        access(
+            "debug",
+            5,
+            AccessKind::Write,
+            false,
+            Some((RegisterRule::Address, None)),
+            None,
+            1,
+        ),
+    ];
+    snapshot.files[0].functions[0].accesses = accesses.clone();
+    save_snapshot(&temp.0, &snapshot).unwrap();
+    temp.open()
+        .execute_batch(
+            "ALTER TABLE function_access DROP COLUMN register_pattern;
+             ALTER TABLE function_access DROP COLUMN register_rule;
+             PRAGMA user_version = 18;",
+        )
+        .unwrap();
+    let stored = StoredSnapshot::open(&temp.0, Some(1))
+        .unwrap()
+        .read_file(0)
+        .unwrap();
+    assert_eq!(stored.functions[0].accesses, accesses);
 }
 
 /// ADR-068: 関数をISRと判定した根拠（構成・種類・詳細）を、その関数に書いた順で読み戻す。
@@ -1233,7 +1300,7 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NewerSchema {
             found: 99,
-            supported: 18
+            supported: 20
         })
     ));
     let version: i64 = temp

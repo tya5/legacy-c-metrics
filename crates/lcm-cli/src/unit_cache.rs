@@ -6,10 +6,10 @@
 //! Two stages. `source`: the result of a source-only analysis, by the file's
 //! root-relative path and content. `effective`: the result of a translation
 //! unit under one build profile, by the main file, the absolute root and
-//! compile directory, the compile command as written and the system include
-//! directories; under that key each result carries its read record, and is
-//! used only when the file system still answers every question of the record
-//! as it did ([`Probes`]).
+//! compile directory, the compile command as written, the system include
+//! directories and the register registrations (ADR-071); under that key each
+//! result carries its read record, and is used only when the file system still
+//! answers every question of the record as it did ([`Probes`]).
 //!
 //! With `--cache-verify` the engine analyzes every unit again and the result
 //! the cache would have given must be equal to it.
@@ -151,7 +151,8 @@ impl UnitCache {
 
     /// The effective stage's key: everything the compile command and the
     /// places it names put into the result (ADR-056: the absolute root and
-    /// compile directory are always in it, and the command is as written).
+    /// compile directory are always in it, and the command is as written),
+    /// and the two registrations of ADR-071, each sorted.
     fn effective_key(&self, relative: &str, content: String, request: &ProfileRequest) -> Key {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         let system_include: Vec<String> = request.system_include.iter().map(|p| text(p)).collect();
@@ -160,6 +161,8 @@ impl UnitCache {
             text(&request.directory),
             &request.arguments,
             system_include,
+            &request.register_types,
+            &request.register_variables,
         ))
         .expect("strings serialize");
         self.key(relative, content, context)

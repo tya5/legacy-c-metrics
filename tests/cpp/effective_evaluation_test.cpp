@@ -59,7 +59,8 @@ bool check(StringRef code, const std::vector<Expected> &expected) {
       ok = false;
       continue;
     }
-    const auto actual = lcm::evaluateFunction(*entry->second);
+    const auto actual =
+        lcm::evaluateFunction(*entry->second, lcm::RegisterPatterns{});
     std::vector<Point> points;
     for (auto point : actual.points) {
       const auto at = sm.getSpellingLoc(point.location);

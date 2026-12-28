@@ -29,18 +29,19 @@ struct ProfileInput {
   std::vector<std::string> arguments;
   std::vector<std::string> systemIncludes;
   std::string root;
+  RegisterPatterns registers; // ADR-071.
 };
 
 // ADR-065: the accesses of one function at one position with the same kind,
-// flags and macro. `position` is where the target expression starts
-// (expansion location; an access from an #include in the body is at that
-// directive's `#`) in the function's file; `macro` names the outermost macro
-// expansion the target comes from.
+// flags, register rule and pattern (ADR-071) and macro. `position` is where the
+// target expression starts (expansion location; an access from an #include in
+// the body is at that directive's `#`) in the function's file; `macro` names
+// the outermost macro expansion the target comes from.
 struct AccessRecord {
   Position position;
   AccessKind kind;
   bool isVolatile;
-  bool fixedAddress;
+  std::optional<RegisterMatch> registerMatch; // ADR-071; none: no register.
   std::optional<std::string> macro;
   int64_t count;
 };

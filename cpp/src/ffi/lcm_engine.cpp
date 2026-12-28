@@ -6,6 +6,7 @@
 #include "source_index/source_index.h"
 
 #include "clang/Basic/Version.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
@@ -24,8 +25,8 @@
 namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
-constexpr int64_t kProfileRequestVersion = 6;
-constexpr int64_t kResultVersion = 46;
+constexpr int64_t kProfileRequestVersion = 7;
+constexpr int64_t kResultVersion = 47;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -237,6 +238,19 @@ const char *accessKindName(lcm::AccessKind kind) {
   return "";
 }
 
+// ADR-071.
+const char *registerRuleName(lcm::RegisterRule rule) {
+  switch (rule) {
+  case lcm::RegisterRule::Address:
+    return "address";
+  case lcm::RegisterRule::Type:
+    return "type";
+  case lcm::RegisterRule::Variable:
+    return "variable";
+  }
+  return "";
+}
+
 // ADR-065.
 void accessesAttribute(OStream &j,
                        const std::vector<lcm::AccessRecord> &accesses) {
@@ -252,7 +266,20 @@ void accessesAttribute(OStream &j,
           j.value(nullptr);
         j.attributeEnd();
         positionAttribute(j, "position", access.position);
-        j.attribute("register", access.fixedAddress);
+        j.attribute("register", access.registerMatch.has_value());
+        // ADR-071.
+        j.attributeBegin("register_pattern");
+        if (access.registerMatch && access.registerMatch->pattern)
+          j.value(*access.registerMatch->pattern);
+        else
+          j.value(nullptr);
+        j.attributeEnd();
+        j.attributeBegin("register_rule");
+        if (access.registerMatch)
+          j.value(registerRuleName(access.registerMatch->rule));
+        else
+          j.value(nullptr);
+        j.attributeEnd();
         j.attribute("volatile", access.isVolatile);
       });
   });
@@ -308,21 +335,45 @@ std::optional<std::vector<std::string>> strings(const llvm::json::Array *array,
   return result;
 }
 
+// ADR-071: registration patterns, identifier characters and `*`; sorted and
+// distinct.
+std::optional<std::vector<std::string>>
+patterns(const llvm::json::Array *array) {
+  auto result = strings(array, false);
+  if (!result)
+    return std::nullopt;
+  for (const auto &pattern : *result)
+    if (!llvm::all_of(pattern, [](char c) {
+          return llvm::isAlnum(c) || c == '_' || c == '*';
+        }))
+      return std::nullopt;
+  llvm::sort(*result);
+  result->erase(std::unique(result->begin(), result->end()), result->end());
+  return result;
+}
+
 std::optional<lcm::ProfileInput> profileInput(const llvm::json::Object &request,
                                               llvm::StringRef path) {
   const auto directory = request.getString("directory");
   const auto root = request.getString("root");
   auto arguments = strings(request.getArray("arguments"), false);
   auto systemIncludes = strings(request.getArray("system_include"), true);
+  auto registerTypes = patterns(request.getArray("register_types"));
+  auto registerVariables = patterns(request.getArray("register_variables"));
   const auto absolute = [](std::optional<llvm::StringRef> text) {
     return text && !text->contains('\0') && llvm::sys::path::is_absolute(*text);
   };
-  if (request.size() != 7 || !absolute(directory) || !absolute(root) ||
-      !llvm::sys::path::is_absolute(path) || !arguments ||
-      arguments->empty() || !systemIncludes)
+  if (request.size() != 9 || !absolute(directory) || !absolute(root) ||
+      !llvm::sys::path::is_absolute(path) || !arguments || arguments->empty() ||
+      !systemIncludes || !registerTypes || !registerVariables)
     return std::nullopt;
-  return lcm::ProfileInput{path.str(), directory->str(), std::move(*arguments),
-                           std::move(*systemIncludes), root->str()};
+  return lcm::ProfileInput{
+      path.str(),
+      directory->str(),
+      std::move(*arguments),
+      std::move(*systemIncludes),
+      root->str(),
+      {std::move(*registerTypes), std::move(*registerVariables)}};
 }
 
 // ADR-026: a function's points per macro definition.

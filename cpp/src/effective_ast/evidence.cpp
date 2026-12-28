@@ -123,7 +123,8 @@ const VarDecl *variableDefinition(const VarDecl &var, ASTContext &ctx) {
 
 AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
                                FileConditions conditions,
-                               const MacroAttribution &attribution) {
+                               const MacroAttribution &attribution,
+                               const RegisterPatterns &registers) {
   const auto &sm = ctx.getSourceManager();
   for (auto &[id, ranges] : conditions)
     ranges = outerRanges(std::move(ranges));
@@ -155,7 +156,7 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
     const auto at = sm.getExpansionLoc(fn->getLocation());
     if (at.isInvalid() || !analyzed(sm.getFileID(at)))
       continue;
-    const auto evaluation = evaluateFunction(*fn);
+    const auto evaluation = evaluateFunction(*fn, registers);
     OriginCounts counts;
     int64_t conditionalActive = 0;
     int64_t unresolvedMacro = 0;

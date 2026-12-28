@@ -35,7 +35,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 27;
+    pub const SCHEMA_VERSION: u32 = 29;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -294,7 +294,8 @@ pub enum IsrEvidenceKind {
     Name,
 }
 
-/// ADR-065: 1つの構成で、位置・種類・2つの真偽・`macro`が同じアクセスをまとめたもの。
+/// ADR-065: 1つの構成で、位置・種類・2つの真偽・レジスタの規則とパターン（ADR-071）・
+/// `macro`が同じアクセスをまとめたもの。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct AccessRecord {
     pub build_profile_id: String,
@@ -304,13 +305,32 @@ pub struct AccessRecord {
     pub kind: AccessKind,
     /// 対象の型がvolatile修飾されている。
     pub volatile: bool,
-    /// 対象が固定アドレスにある。
+    /// 対象がレジスタ（固定アドレスにあるか、ADR-071の登録に当たる）。
     pub register: bool,
+    /// ADR-071: レジスタとした規則。レジスタでなければnull。
+    pub register_rule: Option<RegisterRule>,
+    /// ADR-071: `type`・`variable`の規則で合ったパターン（名前順で最初のもの）。
+    /// `address`とレジスタでないものはnull。
+    pub register_pattern: Option<String>,
     /// 対象の式がマクロの展開から来たとき、最も外側のマクロの名前。
     #[serde(rename = "macro")]
     pub macro_name: Option<String>,
     /// まとめたアクセスの数。
     pub count: i64,
+}
+
+/// ADR-071: アクセスをレジスタアクセスとした規則（優先の順）。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum RegisterRule {
+    /// たどった先が整数の定数式（ADR-065の固定アドレス）。
+    Address,
+    /// たどる途中のオブジェクトの型の名前が`register_types`のパターンに合う。
+    Type,
+    /// たどった先の変数の名前が`register_variables`のパターンに合う。
+    Variable,
 }
 
 /// ADR-065: アクセスの種類。

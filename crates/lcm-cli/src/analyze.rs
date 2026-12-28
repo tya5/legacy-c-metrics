@@ -10,22 +10,23 @@ use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot,
     Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, FileProfile, FileSnapshot,
     FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, MacroKind, MacroSnapshot,
-    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, Scope, SourceRange, ToolInfo,
-    TranslationUnitValues, UnavailableReason,
+    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, Scope, SourceRange,
+    ToolInfo, TranslationUnitValues, UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, DiagnosticCode, EffectiveMeasurement,
     EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro,
     EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
     ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
-    Severity, SourceOnlyResult, VariableDefinition, WrittenBraces,
+    RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult, VariableDefinition,
+    WrittenBraces,
 };
 use lcm_storage::{Scratch, SnapshotWriter};
 
 use crate::call_graph::{CallLedger, FunctionCallValues, FunctionKey};
 use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
-use crate::config::{Excluder, IsrName};
+use crate::config::{Excluder, NamePattern};
 use crate::failure::Failure;
 use crate::findings::{FileFindings, FindingLedger};
 use crate::headers::{
@@ -768,6 +769,8 @@ impl<'a> Calls<'a> {
                         arguments: entry.arguments.clone(),
                         system_include: profile.system_includes.clone(),
                         root: root.to_path_buf(),
+                        register_types: patterns(&self.input.embedded.register_types),
+                        register_variables: patterns(&self.input.embedded.register_variables),
                     },
                     &job.relative,
                     &profile.id,
@@ -1442,7 +1445,7 @@ pub(crate) struct FunctionOptions<'a> {
     /// `--profile-stats`: the statistics over the profiles' values.
     pub(crate) profile_stats: bool,
     /// ADR-068 `isr_names`.
-    pub(crate) isr_names: &'a BTreeSet<IsrName>,
+    pub(crate) isr_names: &'a BTreeSet<NamePattern>,
 }
 
 fn project_source_with(
@@ -2183,6 +2186,12 @@ fn accesses_of(profile_id: &str, effect: &Effect) -> Vec<AccessRecord> {
             },
             volatile: access.volatile,
             register: access.register,
+            register_rule: access.register_rule.map(|rule| match rule {
+                EngineRegisterRule::Address => RegisterRule::Address,
+                EngineRegisterRule::Type => RegisterRule::Type,
+                EngineRegisterRule::Variable => RegisterRule::Variable,
+            }),
+            register_pattern: access.register_pattern.clone(),
             macro_name: access.macro_name.clone(),
             count: access.count,
         })
@@ -2210,6 +2219,13 @@ fn agreed_interrupt<'a, 'b>(
             isr::Judgement::Dependent
         }
     }
+}
+
+/// ADR-071: a registration as the engine takes it, sorted and distinct.
+fn patterns(set: &BTreeSet<NamePattern>) -> Vec<String> {
+    set.iter()
+        .map(|pattern| pattern.as_str().to_owned())
+        .collect()
 }
 
 /// The Clang names a function has in `profile_id` among `names`.

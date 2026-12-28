@@ -13,6 +13,8 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
+#include <set>
+#include <string>
 
 namespace lcm {
 namespace {
@@ -162,9 +164,9 @@ const DeclRefExpr *calleeName(const CallExpr &call) {
 
 class Walker {
 public:
-  explicit Walker(const Decl &decl)
+  Walker(const Decl &decl, const RegisterPatterns &registers)
       : ctx(decl.getASTContext()), sm(ctx.getSourceManager()),
-        fallback(decl.getLocation()) {}
+        fallback(decl.getLocation()), registers(registers) {}
 
   FunctionEvaluation evaluate(const FunctionDecl &fn) {
     result.points.push_back({"base", fn.getLocation()});
@@ -213,7 +215,7 @@ public:
     // ADR-055: a local `static` initializer runs before the program starts,
     // not on entry, but the function's code names what it references.
     for (const auto *init : staticInitializers) {
-      auto references = Walker(fn).references(*init);
+      auto references = Walker(fn, registers).references(*init);
       result.references.insert(result.references.end(), references.begin(),
                                references.end());
     }
@@ -316,23 +318,52 @@ private:
     if (!target)
       return;
     const bool isVolatile = target->getType().isVolatileQualified();
-    const bool fixed = fixedAddress(*target);
-    if (isVolatile || fixed)
-      result.accesses.push_back({target, kind, isVolatile, fixed});
+    auto match = registerMatch(*target);
+    if (isVolatile || match)
+      result.accesses.push_back({target, kind, isVolatile, std::move(match)});
   }
 
-  // ADR-065: whether the target's object is at a fixed address: from the
-  // target through `.` and `->` (to the left operand), a subscript (to its
-  // pointer or array operand), unary `*` (to its operand) and a pointer-typed
-  // `+` or `-` (to its pointer operand, whatever the other one is),
-  // parentheses and casts removed, an integer constant expression is reached.
-  bool fixedAddress(const Expr &target) const {
+  // ADR-065, ADR-071: why the target's object is a register, if it is. The
+  // walk goes from the target through `.` and `->` (to the left operand), a
+  // subscript (to its pointer or array operand), unary `*` (to its operand)
+  // and a pointer-typed `+` or `-` (to its pointer operand, whatever the other
+  // one is), parentheses and casts removed. It is at a fixed address when it
+  // reaches an integer constant expression; else of a registered type when an
+  // expression on the way (each parenthesis and cast included) is of a type
+  // with a name a `register_types` pattern matches (for the left operand of
+  // `->`, the type it points to); else a registered variable when it ends at a
+  // variable a `register_variables` pattern matches. An access to a pointer's
+  // own value (no step taken, the target a pointer) is neither of the two
+  // (ADR-071 supplement).
+  std::optional<RegisterMatch> registerMatch(const Expr &target) const {
+    std::set<std::string> typeNames;
+    const auto passed = [&](const Expr *at, bool pointee) {
+      for (;;) {
+        if (!pointee)
+          namesOf(at->getType(), typeNames);
+        else if (const auto *pointer = at->getType()->getAs<PointerType>())
+          namesOf(pointer->getPointeeType(), typeNames);
+        if (const auto *paren = llvm::dyn_cast<ParenExpr>(at))
+          at = paren->getSubExpr();
+        else if (const auto *cast = llvm::dyn_cast<CastExpr>(at))
+          at = cast->getSubExpr();
+        else
+          return;
+      }
+    };
     const Expr *at = &target;
+    bool pointee = false;
+    bool stepped = false;
     for (;;) {
+      if (at != &target)
+        stepped = true;
+      passed(at, pointee);
+      pointee = false;
       at = at->IgnoreParenCasts();
-      if (const auto *member = llvm::dyn_cast<MemberExpr>(at))
+      if (const auto *member = llvm::dyn_cast<MemberExpr>(at)) {
+        pointee = member->isArrow();
         at = member->getBase();
-      else if (const auto *subscript = llvm::dyn_cast<ArraySubscriptExpr>(at))
+      } else if (const auto *subscript = llvm::dyn_cast<ArraySubscriptExpr>(at))
         at = subscript->getBase();
       else if (const auto *op = llvm::dyn_cast<UnaryOperator>(at);
                op && op->getOpcode() == UO_Deref)
@@ -344,8 +375,38 @@ private:
                  ? arithmetic->getLHS()
                  : arithmetic->getRHS();
       else
-        return at->isIntegerConstantExpr(ctx);
+        break;
     }
+    if (at->isIntegerConstantExpr(ctx))
+      return RegisterMatch{RegisterRule::Address, std::nullopt};
+    if (!stepped && target.getType()->isPointerType())
+      return std::nullopt;
+    for (const auto &pattern : registers.types)
+      for (const auto &name : typeNames)
+        if (matchesPattern(pattern, name))
+          return RegisterMatch{RegisterRule::Type, pattern};
+    if (const auto *reference = llvm::dyn_cast<DeclRefExpr>(at))
+      if (const auto *variable = llvm::dyn_cast<VarDecl>(reference->getDecl()))
+        for (const auto &pattern : registers.variables)
+          if (matchesPattern(pattern, variable->getName()))
+            return RegisterMatch{RegisterRule::Variable, pattern};
+    return std::nullopt;
+  }
+
+  // ADR-071: the names of `type`: the typedef names of its sugar and the tag
+  // of the structure or union it is, qualifiers aside.
+  static void namesOf(QualType type, std::set<std::string> &names) {
+    for (const auto *step = type.getTypePtr();;) {
+      if (const auto *alias = llvm::dyn_cast<TypedefType>(step))
+        names.insert(alias->getDecl()->getName().str());
+      const auto next = step->getLocallyUnqualifiedSingleStepDesugaredType();
+      if (next.getTypePtr() == step)
+        break;
+      step = next.getTypePtr();
+    }
+    if (const auto *record = type->getAsRecordDecl();
+        record && record->getIdentifier())
+      names.insert(record->getName().str());
   }
 
   void note(EvaluationUncertainty reason, SourceLocation at) {
@@ -575,6 +636,7 @@ private:
   const ASTContext &ctx;
   const SourceManager &sm;
   SourceLocation fallback;
+  const RegisterPatterns &registers;
   FunctionEvaluation result;
   // ADR-055: the callee names of the direct calls seen so far (a call comes
   // before its children in the walk).
@@ -585,13 +647,40 @@ private:
 
 } // namespace
 
-FunctionEvaluation evaluateFunction(const FunctionDecl &fn) {
-  return Walker(fn).evaluate(fn);
+FunctionEvaluation evaluateFunction(const FunctionDecl &fn,
+                                    const RegisterPatterns &registers) {
+  return Walker(fn, registers).evaluate(fn);
+}
+
+bool matchesPattern(std::string_view pattern, std::string_view name) {
+  const auto star = pattern.find('*');
+  // Without a `*` the pattern is the whole name.
+  if (star == std::string_view::npos)
+    return pattern == name;
+  const auto first = pattern.substr(0, star);
+  if (name.substr(0, first.size()) != first)
+    return false;
+  auto rest = name.substr(first.size());
+  auto parts = pattern.substr(star + 1);
+  for (auto next = parts.find('*'); next != std::string_view::npos;
+       next = parts.find('*')) {
+    const auto part = parts.substr(0, next);
+    const auto at = rest.find(part);
+    if (at == std::string_view::npos)
+      return false;
+    rest = rest.substr(at + part.size());
+    parts = parts.substr(next + 1);
+  }
+  return rest.size() >= parts.size() &&
+         rest.substr(rest.size() - parts.size()) == parts;
 }
 
 std::vector<SymbolReference> initializerReferences(const VarDecl &var) {
   const auto *init = var.getInit();
-  return init ? Walker(var).references(*init) : std::vector<SymbolReference>{};
+  // Its accesses are not collected, so no registration applies.
+  static const RegisterPatterns none;
+  return init ? Walker(var, none).references(*init)
+              : std::vector<SymbolReference>{};
 }
 
 } // namespace lcm

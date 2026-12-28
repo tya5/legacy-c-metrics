@@ -128,7 +128,8 @@ const clang::VarDecl *variableDefinition(const clang::VarDecl &var,
 
 AstEvidence collectAstEvidence(clang::ASTContext &ctx, AnalyzedFile analyzed,
                                FileConditions conditions,
-                               const MacroAttribution &attribution);
+                               const MacroAttribution &attribution,
+                               const RegisterPatterns &registers);
 
 } // namespace lcm
 #endif

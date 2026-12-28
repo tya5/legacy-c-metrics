@@ -39,6 +39,8 @@ fn record(file: &str) -> ReadRecord {
             arguments: arguments.iter().map(|arg| arg.to_string()).collect(),
             system_include: vec![],
             root,
+            register_types: vec![],
+            register_variables: vec![],
         })
         .unwrap()
         .profile

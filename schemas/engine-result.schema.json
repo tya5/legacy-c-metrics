@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 46
+      "const": 47
     },
     "values": {
       "type": "array",
@@ -123,8 +123,26 @@
           "minItems": 2
         },
         "register": {
-          "description": "The target is at a fixed address.",
+          "description": "The target is a register: at a fixed address, or registered\n(ADR-071).",
           "type": "boolean"
+        },
+        "register_pattern": {
+          "description": "ADR-071: for the `type` and `variable` rules, the first matching\npattern in name order.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "register_rule": {
+          "description": "ADR-071: why the target is a register; `None` when it is not.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RegisterRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "volatile": {
           "description": "The target's type is volatile-qualified.",
@@ -1755,6 +1773,26 @@
         "pointer_indirection_max",
         "position",
         "targets"
+      ]
+    },
+    "RegisterRule": {
+      "description": "ADR-071: why an access is a register access, in order of precedence.",
+      "oneOf": [
+        {
+          "description": "Its walk reaches an integer constant expression (ADR-065).",
+          "type": "string",
+          "const": "address"
+        },
+        {
+          "description": "An object on its walk has a type a `register_types` pattern names.",
+          "type": "string",
+          "const": "type"
+        },
+        {
+          "description": "Its walk ends at a variable a `register_variables` pattern names.",
+          "type": "string",
+          "const": "variable"
+        }
       ]
     },
     "RuleFinding": {

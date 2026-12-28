@@ -782,9 +782,9 @@ EffectiveValue effectiveValue(const FunctionEvidence &fn,
   const auto volatileAccesses =
       std::count_if(fn.accesses.begin(), fn.accesses.end(),
                     [](const Access &access) { return access.isVolatile; });
-  const auto registerAccesses =
-      std::count_if(fn.accesses.begin(), fn.accesses.end(),
-                    [](const Access &access) { return access.fixedAddress; });
+  const auto registerAccesses = std::count_if(
+      fn.accesses.begin(), fn.accesses.end(),
+      [](const Access &access) { return access.registerMatch.has_value(); });
   const EffectiveCounts counts{*total,
                                origins.source,
                                origins.macroBody,
@@ -1047,9 +1047,9 @@ std::vector<AccessRecord> accessRecords(const Observed &observed,
                                         llvm::ArrayRef<FileID> inclusions,
                                         const FunctionEvidence &fn) {
   const auto &sm = observed.ctx.getSourceManager();
-  std::map<
-      std::tuple<Position, AccessKind, bool, bool, std::optional<std::string>>,
-      int64_t>
+  std::map<std::tuple<Position, AccessKind, bool, std::optional<RegisterMatch>,
+                      std::optional<std::string>>,
+           int64_t>
       counts;
   for (const auto &access : fn.accesses) {
     const auto begin = access.target->getBeginLoc();
@@ -1065,12 +1065,12 @@ std::vector<AccessRecord> accessRecords(const Observed &observed,
                   observed.ctx.getLangOpts())
                   .str();
     ++counts[{position(file.bytes(), sm.getFileOffset(at)), access.kind,
-              access.isVolatile, access.fixedAddress, std::move(macro)}];
+              access.isVolatile, access.registerMatch, std::move(macro)}];
   }
   std::vector<AccessRecord> result;
   for (auto &[key, count] : counts) {
-    const auto &[at, kind, isVolatile, fixedAddress, macro] = key;
-    result.push_back({at, kind, isVolatile, fixedAddress, macro, count});
+    const auto &[at, kind, isVolatile, registerMatch, macro] = key;
+    result.push_back({at, kind, isVolatile, registerMatch, macro, count});
   }
   return result;
 }
@@ -1535,8 +1535,9 @@ ProfileAnalysis analyzeTranslationUnit(
   const auto atInnermost = [&](SourceLocation loc) {
     return macros.innermost(loc);
   };
-  const auto evidence = collectAstEvidence(ctx, isAnalyzed, std::move(groups),
-                                           {atBody, atInnermost});
+  const auto evidence =
+      collectAstEvidence(ctx, isAnalyzed, std::move(groups),
+                         {atBody, atInnermost}, input.registers);
   for (const auto loc : evidence.unresolved) {
     ProfileDiagnostic diagnostic{
         ProfileDiagnosticCode::UnresolvedOrigin, false,

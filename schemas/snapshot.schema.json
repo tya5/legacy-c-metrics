@@ -55,7 +55,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 27
+      "const": 29
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -93,7 +93,7 @@
       ]
     },
     "AccessRecord": {
-      "description": "ADR-065: 1つの構成で、位置・種類・2つの真偽・`macro`が同じアクセスをまとめたもの。",
+      "description": "ADR-065: 1つの構成で、位置・種類・2つの真偽・レジスタの規則とパターン（ADR-071）・\n`macro`が同じアクセスをまとめたもの。",
       "type": "object",
       "properties": {
         "build_profile_id": {
@@ -126,8 +126,26 @@
           "minItems": 2
         },
         "register": {
-          "description": "対象が固定アドレスにある。",
+          "description": "対象がレジスタ（固定アドレスにあるか、ADR-071の登録に当たる）。",
           "type": "boolean"
+        },
+        "register_pattern": {
+          "description": "ADR-071: `type`・`variable`の規則で合ったパターン（名前順で最初のもの）。\n`address`とレジスタでないものはnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "register_rule": {
+          "description": "ADR-071: レジスタとした規則。レジスタでなければnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RegisterRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "volatile": {
           "description": "対象の型がvolatile修飾されている。",
@@ -140,6 +158,8 @@
         "kind",
         "volatile",
         "register",
+        "register_rule",
+        "register_pattern",
         "macro",
         "count"
       ]
@@ -948,6 +968,26 @@
         "kind",
         "source_range",
         "values"
+      ]
+    },
+    "RegisterRule": {
+      "description": "ADR-071: アクセスをレジスタアクセスとした規則（優先の順）。",
+      "oneOf": [
+        {
+          "description": "たどった先が整数の定数式（ADR-065の固定アドレス）。",
+          "type": "string",
+          "const": "address"
+        },
+        {
+          "description": "たどる途中のオブジェクトの型の名前が`register_types`のパターンに合う。",
+          "type": "string",
+          "const": "type"
+        },
+        {
+          "description": "たどった先の変数の名前が`register_variables`のパターンに合う。",
+          "type": "string",
+          "const": "variable"
+        }
       ]
     },
     "RuleRef": {

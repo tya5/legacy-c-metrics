@@ -28,7 +28,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 18;
+const SCHEMA_VERSION: u32 = 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -582,6 +582,9 @@ fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
     if found < 18 {
         migrate_to_18(connection)?;
     }
+    if found < 20 {
+        migrate_to_20(connection)?;
+    }
     let mut check = connection.prepare("PRAGMA foreign_key_check")?;
     if check.query([])?.next()?.is_some() {
         return Err(Error::Corrupt("a migration broke a foreign key".into()));
@@ -1066,6 +1069,20 @@ fn migrate_to_18(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+/// ADR-071 版20: アクセスの列挙に、レジスタとした規則と合ったパターンを足す。版19までの
+/// レジスタアクセスは固定アドレスだけなので、規則は`address`（パターンはnull）。
+fn migrate_to_20(connection: &Connection) -> Result<(), Error> {
+    connection.execute_batch(
+        "
+        ALTER TABLE function_access ADD COLUMN register_rule TEXT;
+        ALTER TABLE function_access ADD COLUMN register_pattern TEXT;
+        UPDATE function_access SET register_rule = 'address' WHERE register = 1;
+        PRAGMA user_version = 20;
+        ",
+    )?;
+    Ok(())
+}
+
 /// The failure to insert an entity record. Its order key is unique by
 /// construction, so a violated uniqueness is the ID's.
 fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
@@ -1237,8 +1254,8 @@ fn insert_accesses(
         connection
             .prepare_cached(
                 "INSERT INTO function_access (function_record_id, build_profile_id, line, \
-                 column, kind, volatile, register, macro, count) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 column, kind, volatile, register, register_rule, register_pattern, macro, \
+                 count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?
             .execute(params![
                 function_id,
@@ -1248,6 +1265,8 @@ fn insert_accesses(
                 tag(&access.kind),
                 access.volatile,
                 access.register,
+                access.register_rule.as_ref().map(tag),
+                access.register_pattern,
                 access.macro_name,
                 access.count,
             ])?;
@@ -1699,7 +1718,7 @@ impl StoredSnapshot {
         // ADR-065: in the order they were written.
         let mut select = connection.prepare_cached(
             "SELECT a.function_record_id, a.build_profile_id, a.line, a.column, a.kind, \
-             a.volatile, a.register, a.macro, a.count \
+             a.volatile, a.register, a.register_rule, a.register_pattern, a.macro, a.count \
              FROM function_access AS a JOIN function_record AS r \
              ON r.id = a.function_record_id WHERE r.source_file_id = ?1 ORDER BY a.id",
         )?;
@@ -1714,8 +1733,13 @@ impl StoredSnapshot {
                 kind: parse(&row.get::<_, String>(4)?)?,
                 volatile: row.get(5)?,
                 register: row.get(6)?,
-                macro_name: row.get(7)?,
-                count: row.get(8)?,
+                register_rule: row
+                    .get::<_, Option<String>>(7)?
+                    .map(|rule| parse(&rule))
+                    .transpose()?,
+                register_pattern: row.get(8)?,
+                macro_name: row.get(9)?,
+                count: row.get(10)?,
             });
         }
         // ADR-068: in the order they were written.

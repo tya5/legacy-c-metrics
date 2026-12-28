@@ -13,7 +13,7 @@ use lcm_core::{
 use lcm_cpp_bridge::Interrupt;
 
 use crate::analyze::{AnalyzeError, build_metric};
-use crate::config::IsrName;
+use crate::config::NamePattern;
 use crate::source_metrics::Reading;
 
 /// What a profile says about a function being a handler, whatever its E
@@ -38,7 +38,7 @@ pub(crate) fn push_complexity(
     profile_id: &str,
     judgement: Judgement,
     names: &[&str],
-    patterns: &BTreeSet<IsrName>,
+    patterns: &BTreeSet<NamePattern>,
 ) -> Result<(), AnalyzeError> {
     let e = values
         .iter()

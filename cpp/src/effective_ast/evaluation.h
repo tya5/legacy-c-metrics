@@ -4,7 +4,10 @@
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <optional>
+#include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace clang {
@@ -46,14 +49,38 @@ struct SymbolReference {
 // `--`).
 enum class AccessKind { Read, Write, ReadWrite };
 
-// ADR-065: an access whose target has a volatile-qualified type or is at a
-// fixed address (reached through member access, subscript and `*` from an
-// integer constant expression).
+// ADR-071: the registrations of `[embedded]` (patterns of identifier
+// characters and `*`, matched against whole names), each sorted and distinct.
+struct RegisterPatterns {
+  std::vector<std::string> types;
+  std::vector<std::string> variables;
+};
+
+// ADR-071: why an access is a register access, in order of precedence: its
+// walk (ADR-065) reaches an integer constant expression, passes an object
+// whose type has a name `register_types` matches, or ends at a variable
+// `register_variables` matches.
+enum class RegisterRule { Address, Type, Variable };
+
+struct RegisterMatch {
+  RegisterRule rule;
+  // The first matching pattern in name order; none for `Address`.
+  std::optional<std::string> pattern;
+  bool operator<(const RegisterMatch &other) const {
+    return std::tie(rule, pattern) < std::tie(other.rule, other.pattern);
+  }
+  bool operator==(const RegisterMatch &other) const {
+    return std::tie(rule, pattern) == std::tie(other.rule, other.pattern);
+  }
+};
+
+// ADR-065: an access whose target has a volatile-qualified type or is a
+// register (ADR-071).
 struct Access {
   const clang::Expr *target;
   AccessKind kind;
   bool isVolatile;
-  bool fixedAddress;
+  std::optional<RegisterMatch> registerMatch;
 };
 
 struct EvaluationIssue {
@@ -109,7 +136,12 @@ struct FunctionEvaluation {
 
 // Internal only. Coverage describes evaluation-context handling, not spelling
 // origin, Clang/PP status, or public availability. Requires a valid definition.
-FunctionEvaluation evaluateFunction(const clang::FunctionDecl &fn);
+FunctionEvaluation evaluateFunction(const clang::FunctionDecl &fn,
+                                    const RegisterPatterns &registers);
+
+// ADR-068, ADR-071: does the whole of `name` match `pattern`, whose `*` matches
+// any run of characters (also none)?
+bool matchesPattern(std::string_view pattern, std::string_view name);
 
 // ADR-055: the references of a file-scope variable's initializer, walked as
 // an evaluated expression (unevaluated operands left out).

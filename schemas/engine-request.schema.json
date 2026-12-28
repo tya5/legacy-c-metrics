@@ -49,9 +49,23 @@
           "description": "Absolute.",
           "type": "string"
         },
+        "register_types": {
+          "description": "ADR-071: `[embedded] register_types`, sorted and distinct.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "register_variables": {
+          "description": "ADR-071: `[embedded] register_variables`, sorted and distinct.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "request_version": {
           "type": "integer",
-          "const": 6
+          "const": 7
         },
         "root": {
           "description": "Absolute; the files the unit reads below it are its headers (ADR-024).",
@@ -73,7 +87,9 @@
         "directory",
         "arguments",
         "system_include",
-        "root"
+        "root",
+        "register_types",
+        "register_variables"
       ]
     }
   ]

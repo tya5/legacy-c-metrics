@@ -48,6 +48,12 @@ blocking_apis = ["vTaskDelay", "xQueueReceive", "xSemaphoreTake"]
 # profile's target. A pattern is identifier characters and `*` (any run of
 # characters); there are no default patterns.
 isr_names = ["*_IRQHandler", "*_Handler"]
+# Register accesses (REGISTER_ACCESS_COUNT) besides those at a constant address: an
+# access whose target is reached through an object of a type with a matching name (a
+# typedef name or a struct/union tag; for `p->m` the type `p` points to), or ends at a
+# variable with a matching name. Patterns as for `isr_names`; there are no defaults.
+register_types = ["*_TypeDef"]
+register_variables = ["PORT*"]
 
 # Rules whose findings (ADR-069) are recorded in the snapshot, per build profile, in each
 # file's `findings`; they are no metrics and `lcm gate` does not check them. Two rules

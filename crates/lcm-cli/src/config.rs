@@ -146,15 +146,22 @@ pub(crate) struct Embedded {
     pub(crate) blocking_apis: Option<BTreeSet<String>>,
     /// `isr_names` (ADR-068): the patterns a function's Clang name is matched
     /// against to find interrupt handlers; none when the key is absent.
-    pub(crate) isr_names: BTreeSet<IsrName>,
+    pub(crate) isr_names: BTreeSet<NamePattern>,
+    /// `register_types` (ADR-071): the patterns a type name on an access's
+    /// walk is matched against to find register accesses.
+    pub(crate) register_types: BTreeSet<NamePattern>,
+    /// `register_variables` (ADR-071): the patterns the variable an access's
+    /// walk ends at is matched against.
+    pub(crate) register_variables: BTreeSet<NamePattern>,
 }
 
-/// An `isr_names` pattern (ADR-068): identifier characters and `*`, which
-/// matches any run of characters (also none).
+/// A name pattern of `[embedded]` (`isr_names`, ADR-068; `register_types` and
+/// `register_variables`, ADR-071): identifier characters and `*`, which
+/// matches any run of characters (also none), against the whole name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct IsrName(String);
+pub(crate) struct NamePattern(String);
 
-impl IsrName {
+impl NamePattern {
     /// `None` unless the pattern is one or more identifier characters and `*`.
     fn parse(pattern: &str) -> Option<Self> {
         (!pattern.is_empty()
@@ -366,7 +373,13 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
             .ok_or_else(|| bad("embedded", "must be a table"))?;
         unknown_keys(
             embedded,
-            &["blocking_apis", "heap_apis", "isr_names"],
+            &[
+                "blocking_apis",
+                "heap_apis",
+                "isr_names",
+                "register_types",
+                "register_variables",
+            ],
             "embedded.",
             &bad,
         )?;
@@ -386,29 +399,31 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
             }
             Ok(Some(names.into_iter().map(str::to_owned).collect()))
         };
-        let isr_names = match embedded.get("isr_names") {
-            None => BTreeSet::new(),
-            Some(value) => {
-                let patterns = strings(value)
-                    .ok_or_else(|| bad("embedded.isr_names", "must be an array of strings"))?;
-                patterns
-                    .iter()
-                    .enumerate()
-                    .map(|(index, pattern)| {
-                        IsrName::parse(pattern).ok_or_else(|| {
-                            bad(
-                                &format!("embedded.isr_names[{index}]"),
-                                "must be identifier characters and `*` ([A-Za-z0-9_*]+)",
-                            )
-                        })
+        let patterns = |key: &str| -> Result<BTreeSet<NamePattern>, Failure> {
+            let Some(value) = embedded.get(key) else {
+                return Ok(BTreeSet::new());
+            };
+            let at = format!("embedded.{key}");
+            strings(value)
+                .ok_or_else(|| bad(&at, "must be an array of strings"))?
+                .iter()
+                .enumerate()
+                .map(|(index, pattern)| {
+                    NamePattern::parse(pattern).ok_or_else(|| {
+                        bad(
+                            &format!("{at}[{index}]"),
+                            "must be identifier characters and `*` ([A-Za-z0-9_*]+)",
+                        )
                     })
-                    .collect::<Result<_, _>>()?
-            }
+                })
+                .collect()
         };
         config.embedded = Embedded {
             heap_apis: names("heap_apis")?.unwrap_or_default(),
             blocking_apis: names("blocking_apis")?,
-            isr_names,
+            isr_names: patterns("isr_names")?,
+            register_types: patterns("register_types")?,
+            register_variables: patterns("register_variables")?,
         };
     }
     if let Some(rules) = table.get("rules") {

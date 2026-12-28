@@ -69,6 +69,8 @@ fn calls() -> Vec<Call> {
                 system_include: Vec::new(),
                 root: root.clone(),
                 path: path.clone(),
+                register_types: Vec::new(),
+                register_variables: Vec::new(),
             };
             [Call::Source(path), Call::Profile(profile)]
         })

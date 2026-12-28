@@ -1,4 +1,4 @@
-use super::{Glob, IsrName};
+use super::{Glob, NamePattern};
 
 /// ADR-023 `exclude`: root-relative POSIX globs. `*`/`?` stay in one segment, a
 /// `**` segment spans any number of segments (also none), and the rest is literal.
@@ -31,10 +31,10 @@ fn globs_match_root_relative_paths() {
     }
 }
 
-/// ADR-068 `isr_names`: `*` is the only special character and matches any run
+/// ADR-068, ADR-071 name patterns: `*` is the only special character and matches any run
 /// of characters (also none); the rest must match the whole name.
 #[test]
-fn isr_names_match_whole_names() {
+fn name_patterns_match_whole_names() {
     // (pattern, matching names, non-matching names)
     let cases: [(&str, &[&str], &[&str]); 4] = [
         (
@@ -51,7 +51,7 @@ fn isr_names_match_whole_names() {
         ("*a*a*", &["aa", "banana"], &["a", "bab"]),
     ];
     for (pattern, yes, no) in cases {
-        let name = IsrName::parse(pattern).unwrap();
+        let name = NamePattern::parse(pattern).unwrap();
         for function in yes {
             assert!(name.matches(function), "{pattern} {function}");
         }

@@ -22,6 +22,10 @@ pub struct ProfileRequest {
     /// The analysis root (absolute): the files the unit reads below it, other
     /// than its main file, are its headers (ADR-024).
     pub root: PathBuf,
+    /// ADR-071: `[embedded] register_types` patterns, sorted and distinct.
+    pub register_types: Vec<String>,
+    /// ADR-071: `[embedded] register_variables` patterns, sorted and distinct.
+    pub register_variables: Vec<String>,
 }
 
 /// Engine result for a profile request: S/P exactly as for source-only
@@ -586,10 +590,28 @@ pub struct Access {
     /// `[line, column]` in the function's file where the target starts (its
     /// expansion location; from an `#include` in the body, that directive).
     pub position: [u32; 2],
-    /// The target is at a fixed address.
+    /// The target is a register: at a fixed address, or registered
+    /// (ADR-071).
     pub register: bool,
+    /// ADR-071: for the `type` and `variable` rules, the first matching
+    /// pattern in name order.
+    pub register_pattern: Option<String>,
+    /// ADR-071: why the target is a register; `None` when it is not.
+    pub register_rule: Option<RegisterRule>,
     /// The target's type is volatile-qualified.
     pub volatile: bool,
+}
+
+/// ADR-071: why an access is a register access, in order of precedence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RegisterRule {
+    /// Its walk reaches an integer constant expression (ADR-065).
+    Address,
+    /// An object on its walk has a type a `register_types` pattern names.
+    Type,
+    /// Its walk ends at a variable a `register_variables` pattern names.
+    Variable,
 }
 
 /// ADR-065: what an access does with its target.
