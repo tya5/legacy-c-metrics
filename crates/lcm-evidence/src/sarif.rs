@@ -284,13 +284,11 @@ fn message_of(
         .get("message")
         .ok_or_else(|| bad(&at, "is missing"))?;
     let arguments = array(message, "arguments", &at)?;
-    // Placeholders are replaced in a `text` too, when the message has `arguments` (§3.11.5).
+    // A `text` is a message string too (§3.11.5): its braces are read, and its
+    // placeholders are replaced when the message has `arguments`.
     if let Some(text) = string(message, "text", &at)? {
-        return if message.get("arguments").is_some() {
-            substitute(text, arguments, &at)
-        } else {
-            Ok(text.to_owned())
-        };
+        let arguments = message.get("arguments").map(|_| arguments);
+        return substitute(text, arguments, &at);
     }
     let id = string(message, "id", &at)?.ok_or_else(|| {
         bad(
@@ -310,7 +308,7 @@ fn message_of(
             format!("the message \"{id}\" is in no messageStrings of the rule or the tool"),
         )
     })?;
-    substitute(template, arguments, &at)
+    substitute(template, Some(arguments), &at)
 }
 
 /// The text of the message string `id` in `strings`.
@@ -318,19 +316,28 @@ fn text_of<'a>(id: &str, strings: Option<&'a Map<String, Value>>) -> Option<&'a 
     strings?.get(id)?.get("text")?.as_str()
 }
 
-/// `{n}` of a message string, replaced by the `n`th argument.
-fn substitute(template: &str, arguments: &[Value], at: &str) -> Result<String, SarifError> {
+/// A message string, read once from the left (§3.11.5): `{{` and `}}` are a brace,
+/// and `{n}` is replaced by the `n`th argument. With no `arguments` to take from,
+/// `{n}` stays as written. A brace that is none of these stays too.
+fn substitute(template: &str, arguments: Option<&[Value]>, at: &str) -> Result<String, SarifError> {
     let mut made = String::with_capacity(template.len());
     let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        made.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        let numbered = after
-            .find('}')
-            .filter(|&close| close > 0 && after[..close].bytes().all(|b| b.is_ascii_digit()));
-        match numbered {
-            Some(close) => {
-                let argument = after[..close]
+    while let Some(brace) = rest.find(['{', '}']) {
+        made.push_str(&rest[..brace]);
+        rest = &rest[brace..];
+        if rest.starts_with("{{") || rest.starts_with("}}") {
+            made.push_str(&rest[..1]);
+            rest = &rest[2..];
+            continue;
+        }
+        let number = rest
+            .strip_prefix('{')
+            .and_then(|after| after.split_once('}'))
+            .map(|(number, _)| number)
+            .filter(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+        match (number, arguments) {
+            (Some(number), Some(arguments)) => {
+                let argument = number
                     .parse::<usize>()
                     .ok()
                     .and_then(|number| arguments.get(number))
@@ -338,18 +345,15 @@ fn substitute(template: &str, arguments: &[Value], at: &str) -> Result<String, S
                     .ok_or_else(|| {
                         bad(
                             at,
-                            format!(
-                                "the message has a placeholder {{{}}} with no argument",
-                                &after[..close]
-                            ),
+                            format!("the message has a placeholder {{{number}}} with no argument"),
                         )
                     })?;
                 made.push_str(argument);
-                rest = &after[close + 1..];
+                rest = &rest[number.len() + 2..];
             }
-            None => {
-                made.push('{');
-                rest = after;
+            _ => {
+                made.push_str(&rest[..1]);
+                rest = &rest[1..];
             }
         }
     }
@@ -677,7 +681,7 @@ mod tests {
     }
 
     /// ADR-076: `{n}` is replaced in a `text` that comes with `arguments` as in a message
-    /// string; a `text` with no `arguments` is taken as it is.
+    /// string; with no `arguments` it stays. `{{` and `}}` are braces in both.
     #[test]
     fn placeholders_of_a_text_are_replaced_when_there_are_arguments() {
         let at = r#""locations": [{"physicalLocation": {"artifactLocation": {"uri": "/a.c"},
@@ -695,6 +699,14 @@ mod tests {
         assert_eq!(
             message(r#"{"text": "braces {0} stay"}"#).as_deref(),
             Ok("braces {0} stay")
+        );
+        assert_eq!(
+            message(r#"{"text": "{{0}} {{ }} }", "arguments": ["a"]}"#).as_deref(),
+            Ok("{0} { } }")
+        );
+        assert_eq!(
+            message(r#"{"text": "int a[] = {{ {0} }}"}"#).as_deref(),
+            Ok("int a[] = { {0} }")
         );
         let missing = message(r#"{"text": "{1}", "arguments": ["a"]}"#).expect_err("no argument");
         assert_eq!(missing.at.as_deref(), Some("runs[0].results[0].message"));
