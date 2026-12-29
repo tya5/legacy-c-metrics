@@ -274,8 +274,10 @@ enum Command {
         /// 結果はこの値に依らない
         #[arg(long, value_name = "N", default_value_t = DEFAULT_JOBS)]
         jobs: NonZeroUsize,
+        // Boxed so this variant stays near the size of the others (Windows paths are
+        // larger, where clippy's `large_enum_variant` otherwise fails).
         #[command(flatten)]
-        cache: CacheArgs,
+        cache: Box<CacheArgs>,
         /// キャッシュを読みも書きもせず、すべて解析する（値・可用性・診断はキャッシュありと同じ）
         #[arg(long, conflicts_with_all = ["cache_dir", "cache_max_size"])]
         no_cache: bool,
