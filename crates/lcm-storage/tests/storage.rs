@@ -5,10 +5,11 @@ use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, Availability, CallRecord, CallTargetKind,
     ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
     EntityKind, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot, FindingRecord,
-    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot, IncludeRecord,
-    IncludeTargetKind, IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot,
-    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard,
-    Scope, Snapshot, SourceRange, Suppression, ToolInfo, UnavailableReason,
+    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
+    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind,
+    LayoutMember, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope, Snapshot, SourceRange, Suppression,
+    ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -633,6 +634,25 @@ fn two_entities_of_a_file_with_one_id_are_refused() {
         .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
         .unwrap();
     assert_eq!(snapshots, 1);
+}
+
+/// 契約: ADR-083（Issue #86）。1つの関数に同じ翻訳単位が2度記録されたスナップショットは書けず、
+/// 誤りがどのファイルのどの関数かを示す。
+#[test]
+fn a_translation_unit_recorded_twice_names_the_function() {
+    let mut broken = snapshot();
+    broken.files[0].functions[0].translation_units = vec![FunctionTranslationUnits {
+        build_profile_id: "default".into(),
+        translation_units: vec!["a.c".into(), "a.c".into()],
+        translation_unit_values: None,
+    }];
+    let temp = TempDb::new();
+    match save_snapshot(&temp.0, &broken) {
+        Err(Error::RepeatedRecord { path, id, .. }) => {
+            assert_eq!((path.as_str(), id.as_str()), ("a.c", "f-id"));
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 fn with_diagnostic(file: FileSnapshot, code: &str) -> (FileSnapshot, Vec<Diagnostic>) {

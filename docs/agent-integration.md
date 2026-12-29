@@ -159,7 +159,7 @@ SQLiteへの保存、並列処理、逐次出力、品質ゲートはこの入�
 コンパイラの`-fstack-usage`が書く`.su`を、構成ごとに読み、関数の`STACK_ALLOCATION_ESTIMATE`（scope `EXT`、bytes）にする。`--stack-usage NAME=DIR`は繰り返せ、`--compile-commands`と併用でき（`--compile-commands`なしでは`[[profiles]]`の構成に付ける）、`lcm.toml`の`[[profiles]]`の`stack_usage`（ディレクトリの配列。設定ファイルからの相対パス）のうち、名前を挙げた構成の分を置き換える。DIRの下の`*.su`をすべて読み、読めない・形の違う行は`invalid_evidence`（§2.3）。
 
 - 行のパスが絶対パスなら`--root`からの相対に直す。相対パスなら、その構成のコンパイルコマンドの`directory`のそれぞれからたどり、`--root`の下に実在するファイルにちょうど一つ当たればそれとする（コンパイルコマンドの`file`と同じ解決。複数に当たれば、どれでもない）。関数は、そのファイルで、その構成でのClangの名前が行の名前と同じもので、複数あれば頭の範囲（頭の開始から本体の`{`まで）に行が入るもの。当たらない行（解析していない・除外したファイル、システムヘッダー、対応する関数がない、など）は捨て、入力ごとの件数を`result.evidence_inputs[].unmatched`に出す。
-- 値は、その関数のE_COMPLEXITYが利用できない構成ではE_COMPLEXITYと同じ可用性と理由。`stack_usage`がない構成、またはあってもその関数の行がなければ`not_available`/`missing_evidence`（ADR-006の必須範囲の外で、`--require-complete`の未完了に数えない）。行が`dynamic`なら`unknown`/`unbounded_dynamic_stack`（同じく必須範囲の外）、ヘッダーの関数で同じ構成の複数の行の値・種類が違えば`unknown`/`translation_unit_dependent`。ほかは`static`・`dynamic,bounded`のバイト数。
+- 値は、その関数のE_COMPLEXITYが利用できない構成ではE_COMPLEXITYと同じ可用性と理由。`stack_usage`がない構成、またはあってもその関数の行がなければ`not_available`/`missing_evidence`（ADR-006の必須範囲の外で、`--require-complete`の未完了に数えない）。行が`dynamic`なら`unknown`/`unbounded_dynamic_stack`（同じく必須範囲の外）、ヘッダーの関数で同じ構成の複数の行の値・種類が違えば`unknown`/`translation_unit_dependent`（一つの`.su`の中で違えば、一つの翻訳単位が同じ定義を複数回読んだ行なので`inclusion_dependent`）。ほかは`static`・`dynamic,bounded`のバイト数。
 - 証跡の行から作った値（バイト数、`unbounded_dynamic_stack`、`translation_unit_dependent`）は`estimated: true`と、元の入力のIDの配列`evidence_inputs`を持つ。それ以外の値にこの2つのキーはない。
 - 関数の`STACK_PATH_ESTIMATE`（scope `EXT`、bytes、ADR-078）は、自分のフレームと、呼び出し先の`STACK_PATH_ESTIMATE`の最大の和。利用できる値だけが`estimated: true`と`evidence_inputs`（たどり着く関数すべての入力の和集合）を持つ。たどり着く関数がライブラリ関数を呼べば`unknown`/`external_call_path`（必須範囲の外。ライブラリもソースごと解析し`.su`を渡せば値になる）、たどり着く関数のフレームが分からなければ`unbounded_dynamic_stack`、`missing_evidence`、`incomplete_stack_evidence`（これだけ未完了に数える）。
 - `result.evidence_inputs`は取り込んだ入力の一覧で、各要素は`id`（0始まり。構成の順、パスの順）、`kind`（`stack_usage`）、`build_profile_id`、`path`（`--root`の中ならroot相対、外なら書かれたまま）、`sha256`（`sha256:<hex>`、ファイルのバイト列）、`tool`・`tool_version`（`.su`は書かないのでnull）、`unmatched`、`standard`・`run`・`other_kinds`（`stack_usage`ではnull。§2.5.2）。`id`は構成の順、その中で種類（`stack_usage`、`sarif`、`coverage`）、パス、`run`の順に0から振る。
@@ -210,6 +210,15 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 | `int32_t`、`uint32_t`の元の型 | `long`、`unsigned long` | `int`、`unsigned int` |
 | `int_fast8_t` | `int`（4バイト） | `signed char`（1バイト） |
 | `int_fast16_t` | `int`（4バイト） | `short`（2バイト） |
+
+### 2.5.6 一つの翻訳単位が複数回読む関数定義（ADR-083）
+
+`#define`を変えて同じファイルを二度`#include`し、一つの本体から名前の違う関数を作る書き方では、本体の`{`と`}`の位置が同じ定義はすべて一つの関数になる。
+
+- Eの値がどの読み込みでも同じなら、その値。違えば`unknown`/`inclusion_dependent`で、`diagnostics`の警告`inclusion_dependent`が、読み込みごとのClangの名前と違う値を示す（位置は最初の読み込みの定義）。`status`と`--require-complete`には`translation_unit_dependent`と同じく数える。ファイルの`FUNCTION_COUNT`などの、関数がそろわないと決まらない値も同じ理由になる。
+- 複数の翻訳単位が読むヘッダーの関数で、どれかの翻訳単位が`inclusion_dependent`なら、関数の値も`inclusion_dependent`。
+- Clangの名前が違えば`effective_name`はnullで、警告`inconsistent_effective_name`が構成と名前を示す。
+- `translation_units`は翻訳単位を一度だけ持つ。`calls`・`FAN_IN`・`HEAP_API_COUNT`・`BLOCKING_CALL_COUNT`は読み込みごとの呼び出しの和で、呼び先としてはどの名前で呼ばれてもこの関数になる。
 
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 

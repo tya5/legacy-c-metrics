@@ -392,6 +392,7 @@
         "tool_not_installed",
         "not_applicable",
         "translation_unit_dependent",
+        "inclusion_dependent",
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",

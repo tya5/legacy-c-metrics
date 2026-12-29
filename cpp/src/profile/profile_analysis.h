@@ -45,6 +45,11 @@ struct AccessRecord {
   std::optional<RegisterMatch> registerMatch; // ADR-071; none: no register.
   std::optional<std::string> macro;
   int64_t count;
+  bool operator==(const AccessRecord &other) const {
+    return std::tie(position, kind, isVolatile, registerMatch, macro, count) ==
+           std::tie(other.position, other.kind, other.isVolatile,
+                    other.registerMatch, other.macro, other.count);
+  }
 };
 
 // ADR-002 per-function E counts. `total` is the sum of the four origins;
@@ -83,6 +88,8 @@ enum class EffectiveUnavailable {
   MissingHeader,
   UnsupportedCompilerFlag,
   FrontendError,
+  // ADR-083: the unit read the definition several times, with different values.
+  InclusionDependent,
 };
 
 using EffectiveValue = std::variant<EffectiveCounts, EffectiveUnavailable>;
@@ -102,6 +109,13 @@ struct MacroContribution {
   int64_t expressions;
   // ADR-043: return, break, continue and goto statements.
   int64_t continuations;
+  bool operator==(const MacroContribution &other) const {
+    return std::tie(file, definition, resolved, unresolved, statements,
+                    expressions, continuations) ==
+           std::tie(other.file, other.definition, other.resolved,
+                    other.unresolved, other.statements, other.expressions,
+                    other.continuations);
+  }
 };
 
 // Where a macro name token is written: (analyzed file as above, byte offset).
@@ -198,29 +212,30 @@ struct DirectCalls {
   int64_t count;
 };
 
-// ADR-069: where a direct call is written, in the function's file: the
-// beginning of the call's expansion (a call from a `#include` in the body is
-// at that directive), and the outermost macro written in that file that
+// ADR-069: where direct calls of one callee are written, in the function's
+// file: the beginning of the call's expansion (a call from a `#include` in the
+// body is at that directive), and the outermost macro written in that file that
 // produced it.
 struct CallSite {
   std::string name; // The callee's Clang name.
   Position position;
   std::optional<std::string> macro;
-  auto key() const { return std::tie(position, name, macro); }
-  bool operator<(const CallSite &other) const { return key() < other.key(); }
-  bool operator==(const CallSite &other) const { return key() == other.key(); }
+  // How many calls these are (one expansion may call twice), over all the
+  // times the unit read the function and in the reading with the most of them
+  // (ADR-083).
+  int64_t count = 0;
+  int64_t inclusionMax = 0;
 };
 
-// ADR-046: what one compiled function calls.
+// ADR-046: what one compiled function calls, over all the times the unit read
+// it (ADR-083).
 struct FunctionCalls {
-  // Whether the function itself has external linkage.
-  bool externalLinkage;
   // One entry per distinct callee, by record then name.
   std::vector<DirectCalls> direct;
   // Calls whose callee is no function declaration.
   int64_t indirect;
-  // ADR-069: the places of the direct calls, one per call, sorted; Clang's
-  // `__builtin_` functions are among them (unlike `direct`).
+  // ADR-069: the places of the direct calls, sorted by position, name and
+  // macro; Clang's `__builtin_` functions are among them (unlike `direct`).
   std::vector<CallSite> sites;
 };
 
@@ -245,33 +260,37 @@ struct RuleFinding {
   }
 };
 
-// E of one S function in this profile.
-struct SourceEffect {
-  EffectiveValue value;
-  // ADR-022: the Clang name of the corresponding E function; absent when no
-  // E function corresponds.
-  std::optional<std::string> name;
-  std::vector<MacroContribution> macros;
-  // ADR-051: Clang gives the definition no external linkage (meaningful with
-  // a corresponding E function).
-  bool internalLinkage = false;
-  // ADR-046: absent when no E function corresponds.
-  std::optional<FunctionCalls> calls;
-  // ADR-068: absent when no E function corresponds; whatever its E.
-  std::optional<Interrupt> interrupt;
+// What Clang says of an E definition, whatever its E.
+struct ClangDefinition {
+  std::string name; // ADR-022.
+  // ADR-051: Clang gives the definition no external linkage.
+  bool internalLinkage;
+  Interrupt interrupt; // ADR-068.
+  bool operator==(const ClangDefinition &other) const {
+    return name == other.name && internalLinkage == other.internalLinkage &&
+           interrupt == other.interrupt;
+  }
 };
 
-struct EffectiveOnlyFunction {
-  std::string name;
+// What the unit gives one function: usually from one E definition, from several
+// when it read the file that many times (ADR-083). Empty lists and no calls when
+// no E function corresponds.
+struct FunctionEffect {
+  // Of every reading: the first unavailability, else the value they agree on,
+  // else InclusionDependent.
+  EffectiveValue value;
+  // The distinct ones, in reading order.
+  std::vector<ClangDefinition> definitions;
+  // ADR-026: the distinct contributions of the readings that have an E.
+  std::vector<std::vector<MacroContribution>> macros;
+  std::optional<FunctionCalls> calls; // ADR-046.
+};
+
+struct EffectiveOnlyFunction : FunctionEffect {
   SourceRange range; // In the analyzed file, positions as in its S index.
   // Absent when either brace comes from a macro expansion; such a definition is
   // not identified across profiles.
   std::optional<WrittenBraces> braces;
-  EffectiveValue value;
-  std::vector<MacroContribution> macros;
-  bool internalLinkage = false; // ADR-051.
-  FunctionCalls calls;          // ADR-046.
-  Interrupt interrupt;          // ADR-068, whatever its E.
 };
 
 enum class ProfileDiagnosticCode {
@@ -279,6 +298,7 @@ enum class ProfileDiagnosticCode {
   UnsupportedCompilerFlag,
   FrontendError,
   UnresolvedOrigin,
+  InclusionDependent, // ADR-083.
 };
 
 struct ProfileDiagnostic {
@@ -384,7 +404,7 @@ struct FileReference {
 
 // E of the functions written in one analyzed file in this translation unit.
 struct FileEffects {
-  std::vector<SourceEffect> source; // Aligned with the file's S index.
+  std::vector<FunctionEffect> source; // Aligned with the file's S index.
   std::vector<EffectiveOnlyFunction> effectiveOnly;
   // M_UNRESOLVED_EXPANSION_COUNT: macro expansions while lexing the file
   // whose expansion range the SourceManager cannot map back to a file

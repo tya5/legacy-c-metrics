@@ -30,8 +30,8 @@ pub use coverage::{CoverageBranch, CoverageInput, CoverageRecord};
 pub use findings::{FindingFound, FindingRow};
 pub use headers::{HeaderRow, HeaderUnit};
 pub use macros::{
-    IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
-    MacroView,
+    Dependence, IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt,
+    MacroReference, MacroView,
 };
 pub use symbols::{SymbolFound, SymbolRef, SymbolView};
 pub use types::{TypeNode, TypePlace, TypeRecord, TypeStored};
@@ -87,7 +87,7 @@ const SCHEMA: &str = "
         key BLOB NOT NULL,
         name_id INTEGER NOT NULL,
         external INTEGER NOT NULL,
-        PRIMARY KEY (profile, file, own, key)
+        PRIMARY KEY (profile, file, own, key, name_id)
     ) WITHOUT ROWID;
     CREATE TABLE c_content (
         id INTEGER PRIMARY KEY,

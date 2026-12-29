@@ -428,7 +428,9 @@ pub struct ProfileDiagnostic {
 
 /// Errors withhold E for the whole translation unit (`missing_header`,
 /// `unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a
-/// warning for a point counted in `E_UNRESOLVED` (ADR-002).
+/// warning for a point counted in `E_UNRESOLVED` (ADR-002);
+/// `inclusion_dependent` a warning for a function the unit reads several times
+/// with different values (ADR-083).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileDiagnosticCode {
@@ -436,6 +438,7 @@ pub enum ProfileDiagnosticCode {
     UnsupportedCompilerFlag,
     FrontendError,
     UnresolvedOrigin,
+    InclusionDependent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -454,24 +457,32 @@ pub struct ProfileDependency {
     pub sha256: String,
 }
 
-/// E of one source function in this profile.
+/// E of one source function in this profile, from every time the unit read it
+/// (ADR-083).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceEffect {
-    /// ADR-022: the Clang name of the corresponding E function; `None` when
-    /// no E function corresponds.
-    pub name: Option<String>,
+    /// What Clang says of the corresponding E functions, each distinct one in
+    /// reading order: usually one; empty when no E function corresponds.
+    pub definitions: Vec<ClangDefinition>,
     /// ADR-046: what the corresponding E function calls; `None` when no E
     /// function corresponds.
     pub calls: Option<FunctionCalls>,
     pub effective: EffectiveMeasurement,
-    /// ADR-026: its points per macro definition, by definition.
-    pub macro_points: Vec<MacroPoints>,
-    /// ADR-051: Clang gives the definition no external linkage (`static`);
-    /// meaningful where an E function corresponds.
+    /// ADR-026: its points per macro definition, by definition: each distinct
+    /// list of the readings that have an E.
+    pub macro_points: Vec<Vec<MacroPoints>>,
+}
+
+/// What Clang says of one E definition of a function, whatever its E.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClangDefinition {
+    /// ADR-022: its name.
+    pub name: String,
+    /// ADR-051: it has no external linkage (`static`).
     pub internal_linkage: bool,
-    /// ADR-068: `None` when no E function corresponds.
-    pub interrupt: Option<Interrupt>,
+    pub interrupt: Interrupt,
 }
 
 /// ADR-068: what Clang says about a function definition being an interrupt
@@ -489,26 +500,29 @@ pub struct Interrupt {
     pub ignored_attribute: bool,
 }
 
-/// ADR-046: the evaluated calls of one compiled function.
+/// ADR-046: the evaluated calls of one compiled function, over every time the
+/// unit read it (ADR-083).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FunctionCalls {
-    /// Whether the calling function has external linkage.
-    pub external_linkage: bool,
     /// Calls that name a function, merged per callee.
     pub direct: Vec<DirectCalls>,
     /// Calls through a function pointer.
     pub indirect: i64,
     /// ADR-069: where the direct calls are written, in the function's file,
-    /// one per call, sorted; Clang's `__builtin_` functions are among them
+    /// sorted, each place once per callee and macro; Clang's `__builtin_` functions are among them
     /// (unlike `direct`).
     pub sites: Vec<CallSite>,
 }
 
-/// ADR-069: the place of a direct call.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+/// ADR-069: the place of the direct calls of one callee.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CallSite {
+    /// How many calls these are, over every time the unit read the function.
+    pub count: i64,
+    /// How many they are the time they are the most (ADR-083).
+    pub inclusion_max: u32,
     /// The outermost macro written in the file that produced the call.
     #[serde(rename = "macro")]
     pub macro_name: Option<String>,
@@ -666,12 +680,15 @@ pub enum EffectiveUnavailableReason {
     MissingHeader,
     UnsupportedCompilerFlag,
     FrontendError,
+    /// ADR-083: the unit read the function several times, with different values.
+    InclusionDependent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EffectiveOnlyFunction {
-    pub name: String,
+    /// As for [`SourceEffect::definitions`]; at least one.
+    pub definitions: Vec<ClangDefinition>,
     /// Range of the definition in its file (its macro invocation if
     /// generated).
     pub source_range: SourceRange,
@@ -681,13 +698,8 @@ pub struct EffectiveOnlyFunction {
     /// ADR-046: what it calls.
     pub calls: FunctionCalls,
     pub effective: EffectiveMeasurement,
-    /// ADR-026: its points per macro definition, by definition.
-    pub macro_points: Vec<MacroPoints>,
-    /// ADR-051: Clang gives the definition no external linkage (`static`);
-    /// meaningful where an E function corresponds.
-    pub internal_linkage: bool,
-    /// ADR-068.
-    pub interrupt: Interrupt,
+    /// ADR-026: as for [`SourceEffect::macro_points`].
+    pub macro_points: Vec<Vec<MacroPoints>>,
 }
 
 /// ADR-022: the written positions (line, byte column) of the body braces,

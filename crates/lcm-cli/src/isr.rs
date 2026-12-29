@@ -21,8 +21,9 @@ use crate::source_metrics::Reading;
 pub(crate) enum Judgement<'a> {
     /// The profile compiled no definition of it.
     None,
-    /// ADR-024: the units of the profile that read its header disagree.
-    Dependent,
+    /// ADR-024: the units of the profile that read its header disagree, or
+    /// ADR-083: the times one unit reads it do.
+    Dependent(UnavailableReason),
     /// What Clang says about the definition.
     Judged(&'a Interrupt),
 }
@@ -56,7 +57,7 @@ pub(crate) fn push_complexity(
     };
     let reading = match judgement {
         Judgement::None => e,
-        Judgement::Dependent => Reading::unknown(UnavailableReason::TranslationUnitDependent),
+        Judgement::Dependent(reason) => Reading::unknown(reason),
         Judgement::Judged(interrupt) if interrupt.ignored_attribute => {
             Reading::unknown(UnavailableReason::UnsupportedLanguageExtension)
         }
@@ -133,6 +134,7 @@ pub(crate) fn count(
                 Some(
                     reason @ (UnavailableReason::UnsupportedLanguageExtension
                     | UnavailableReason::TranslationUnitDependent
+                    | UnavailableReason::InclusionDependent
                     | UnavailableReason::UnmatchedFunction),
                 ),
             ) => return Ok(Reading::unknown(reason)),

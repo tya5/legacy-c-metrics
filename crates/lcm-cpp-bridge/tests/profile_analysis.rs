@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
-    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, FunctionCalls,
-    Interrupt, MacroPoints, ProfileDiagnosticCode, ProfileRequest, ProfileStatus, Ratio,
-    WrittenBraces,
+    ClangDefinition, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason,
+    Engine, FunctionCalls, Interrupt, MacroPoints, ProfileDiagnosticCode, ProfileRequest,
+    ProfileStatus, Ratio, WrittenBraces,
 };
 
 fn fixtures() -> PathBuf {
@@ -121,18 +121,20 @@ fn effective_only(
     macro_points: &[MacroPoints],
 ) -> EffectiveOnlyFunction {
     EffectiveOnlyFunction {
-        name: name.to_string(),
+        // ADR-068: no fixture here declares an interrupt handler.
+        definitions: vec![ClangDefinition {
+            name: name.to_string(),
+            internal_linkage: false,
+            interrupt: Interrupt {
+                attributes: Vec::new(),
+                ignored_attribute: false,
+            },
+        }],
         source_range: SourceRange { start, end },
         braces: braces.map(|[open, close]| WrittenBraces { open, close }),
         calls: no_calls(),
         effective,
-        macro_points: macro_points.to_vec(),
-        internal_linkage: false,
-        // ADR-068: no fixture here declares an interrupt handler.
-        interrupt: Interrupt {
-            attributes: Vec::new(),
-            ignored_attribute: false,
-        },
+        macro_points: vec![macro_points.to_vec()],
     }
 }
 
@@ -153,7 +155,6 @@ fn in_main_body(definition: u32, resolved: i64) -> MacroPoints {
 /// ADR-046 calls are not this test's contract; compared as none.
 fn no_calls() -> FunctionCalls {
     FunctionCalls {
-        external_linkage: false,
         direct: Vec::new(),
         indirect: 0,
         sites: Vec::new(),
@@ -611,8 +612,12 @@ fn profile_effective_complexity_golden() {
                 .find(|(i, _)| *i == index)
                 .map_or(source.name.as_deref().unwrap(), |(_, name)| name);
             assert_eq!(
-                function.name.as_deref(),
-                corresponds.then_some(expected),
+                function
+                    .definitions
+                    .iter()
+                    .map(|one| one.name.as_str())
+                    .collect::<Vec<_>>(),
+                Vec::from_iter(corresponds.then_some(expected)),
                 "{label}: function {index}"
             );
         }
@@ -622,9 +627,16 @@ fn profile_effective_complexity_golden() {
             .map(|f| EffectiveOnlyFunction {
                 calls: no_calls(),
                 effective: adr002(&f.effective),
-                macro_points: adr026(&f.macro_points),
+                macro_points: f.macro_points.iter().map(|one| adr026(one)).collect(),
                 // ADR-051: the contract of `crates/lcm-cli/tests/linkage.rs`.
-                internal_linkage: false,
+                definitions: f
+                    .definitions
+                    .iter()
+                    .map(|one| ClangDefinition {
+                        internal_linkage: false,
+                        ..one.clone()
+                    })
+                    .collect(),
                 ..f.clone()
             })
             .collect();

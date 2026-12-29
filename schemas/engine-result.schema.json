@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 49
+      "const": 50
     },
     "values": {
       "type": "array",
@@ -179,9 +179,20 @@
       ]
     },
     "CallSite": {
-      "description": "ADR-069: the place of a direct call.",
+      "description": "ADR-069: the place of the direct calls of one callee.",
       "type": "object",
       "properties": {
+        "count": {
+          "description": "How many calls these are, over every time the unit read the function.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "inclusion_max": {
+          "description": "How many they are the time they are the most (ADR-083).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
         "macro": {
           "description": "The outermost macro written in the file that produced the call.",
           "type": [
@@ -207,6 +218,8 @@
       },
       "additionalProperties": false,
       "required": [
+        "count",
+        "inclusion_max",
         "name",
         "position"
       ]
@@ -236,6 +249,29 @@
         "file",
         "effective_only",
         "index"
+      ]
+    },
+    "ClangDefinition": {
+      "description": "What Clang says of one E definition of a function, whatever its E.",
+      "type": "object",
+      "properties": {
+        "internal_linkage": {
+          "description": "ADR-051: it has no external linkage (`static`).",
+          "type": "boolean"
+        },
+        "interrupt": {
+          "$ref": "#/$defs/Interrupt"
+        },
+        "name": {
+          "description": "ADR-022: its name.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "internal_linkage",
+        "interrupt"
       ]
     },
     "DiagnosticCode": {
@@ -462,26 +498,25 @@
           "description": "ADR-046: what it calls.",
           "$ref": "#/$defs/FunctionCalls"
         },
+        "definitions": {
+          "description": "As for [`SourceEffect::definitions`]; at least one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClangDefinition"
+          }
+        },
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
-        "internal_linkage": {
-          "description": "ADR-051: Clang gives the definition no external linkage (`static`);\nmeaningful where an E function corresponds.",
-          "type": "boolean"
-        },
-        "interrupt": {
-          "description": "ADR-068.",
-          "$ref": "#/$defs/Interrupt"
-        },
         "macro_points": {
-          "description": "ADR-026: its points per macro definition, by definition.",
+          "description": "ADR-026: as for [`SourceEffect::macro_points`].",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/MacroPoints"
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/MacroPoints"
+            }
           }
-        },
-        "name": {
-          "type": "string"
         },
         "source_range": {
           "description": "Range of the definition in its file (its macro invocation if\ngenerated).",
@@ -490,13 +525,11 @@
       },
       "additionalProperties": false,
       "required": [
-        "name",
+        "definitions",
         "source_range",
         "calls",
         "effective",
-        "macro_points",
-        "internal_linkage",
-        "interrupt"
+        "macro_points"
       ]
     },
     "EffectiveUnavailableReason": {
@@ -524,6 +557,11 @@
           "description": "The E function's evaluation range is not exact (ADR-004).",
           "type": "string",
           "const": "unresolved_effective_structure"
+        },
+        {
+          "description": "ADR-083: the unit read the function several times, with different values.",
+          "type": "string",
+          "const": "inclusion_dependent"
         }
       ]
     },
@@ -842,7 +880,7 @@
       ]
     },
     "FunctionCalls": {
-      "description": "ADR-046: the evaluated calls of one compiled function.",
+      "description": "ADR-046: the evaluated calls of one compiled function, over every time the\nunit read it (ADR-083).",
       "type": "object",
       "properties": {
         "direct": {
@@ -852,17 +890,13 @@
             "$ref": "#/$defs/DirectCalls"
           }
         },
-        "external_linkage": {
-          "description": "Whether the calling function has external linkage.",
-          "type": "boolean"
-        },
         "indirect": {
           "description": "Calls through a function pointer.",
           "type": "integer",
           "format": "int64"
         },
         "sites": {
-          "description": "ADR-069: where the direct calls are written, in the function's file,\none per call, sorted; Clang's `__builtin_` functions are among them\n(unlike `direct`).",
+          "description": "ADR-069: where the direct calls are written, in the function's file,\nsorted, each place once per callee and macro; Clang's `__builtin_` functions are among them\n(unlike `direct`).",
           "type": "array",
           "items": {
             "$ref": "#/$defs/CallSite"
@@ -871,7 +905,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "external_linkage",
         "direct",
         "indirect",
         "sites"
@@ -1526,13 +1559,14 @@
       ]
     },
     "ProfileDiagnosticCode": {
-      "description": "Errors withhold E for the whole translation unit (`missing_header`,\n`unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a\nwarning for a point counted in `E_UNRESOLVED` (ADR-002).",
+      "description": "Errors withhold E for the whole translation unit (`missing_header`,\n`unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a\nwarning for a point counted in `E_UNRESOLVED` (ADR-002);\n`inclusion_dependent` a warning for a function the unit reads several times\nwith different values (ADR-083).",
       "type": "string",
       "enum": [
         "missing_header",
         "unsupported_compiler_flag",
         "frontend_error",
-        "unresolved_origin"
+        "unresolved_origin",
+        "inclusion_dependent"
       ]
     },
     "ProfileResult": {
@@ -1928,7 +1962,7 @@
       ]
     },
     "SourceEffect": {
-      "description": "E of one source function in this profile.",
+      "description": "E of one source function in this profile, from every time the unit read it\n(ADR-083).",
       "type": "object",
       "properties": {
         "calls": {
@@ -1942,44 +1976,32 @@
             }
           ]
         },
+        "definitions": {
+          "description": "What Clang says of the corresponding E functions, each distinct one in\nreading order: usually one; empty when no E function corresponds.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClangDefinition"
+          }
+        },
         "effective": {
           "$ref": "#/$defs/EffectiveMeasurement"
         },
-        "internal_linkage": {
-          "description": "ADR-051: Clang gives the definition no external linkage (`static`);\nmeaningful where an E function corresponds.",
-          "type": "boolean"
-        },
-        "interrupt": {
-          "description": "ADR-068: `None` when no E function corresponds.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Interrupt"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "macro_points": {
-          "description": "ADR-026: its points per macro definition, by definition.",
+          "description": "ADR-026: its points per macro definition, by definition: each distinct\nlist of the readings that have an E.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/MacroPoints"
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/MacroPoints"
+            }
           }
-        },
-        "name": {
-          "description": "ADR-022: the Clang name of the corresponding E function; `None` when\nno E function corresponds.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "additionalProperties": false,
       "required": [
+        "definitions",
         "effective",
-        "macro_points",
-        "internal_linkage"
+        "macro_points"
       ]
     },
     "SourceRange": {
@@ -2103,6 +2125,7 @@
         "tool_not_installed",
         "not_applicable",
         "translation_unit_dependent",
+        "inclusion_dependent",
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",

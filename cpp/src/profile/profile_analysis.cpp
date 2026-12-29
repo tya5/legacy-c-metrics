@@ -815,6 +815,135 @@ EffectiveValue effectiveValue(const FunctionEvidence &fn,
   return counts;
 }
 
+// The published E values of a function (ADR-024 compares them all), as the
+// warning of ADR-083 names them.
+constexpr std::pair<const char *, int64_t EffectiveCounts::*> kEffectiveCounts[] =
+    {{"E_COMPLEXITY", &EffectiveCounts::total},
+     {"E_SOURCE", &EffectiveCounts::source},
+     {"E_MACRO_BODY", &EffectiveCounts::macroBody},
+     {"E_BUILTIN_OR_GENERATED", &EffectiveCounts::builtinOrGenerated},
+     {"E_UNRESOLVED", &EffectiveCounts::unresolved},
+     {"E_CONDITIONAL_ACTIVE_COUNT", &EffectiveCounts::conditionalActive},
+     {"unresolved points of MACRO_TRACE_COVERAGE",
+      &EffectiveCounts::unresolvedMacro},
+     {"STATEMENT_COUNT", &EffectiveCounts::statements},
+     {"COGNITIVE_COMPLEXITY", &EffectiveCounts::cognitive},
+     {"NESTING_DEPTH", &EffectiveCounts::nesting},
+     {"STATE_MUTATION_COUNT", &EffectiveCounts::mutations},
+     {"POINTER_DEREFERENCE_COUNT", &EffectiveCounts::dereferences},
+     {"GLOBAL_ACCESS_COUNT", &EffectiveCounts::globalAccesses},
+     {"CONTINUATION_COUNT", &EffectiveCounts::continuations},
+     {"LOCAL_VARIABLE_COUNT", &EffectiveCounts::locals},
+     {"EXIT_POINT_COUNT", &EffectiveCounts::exitPoints},
+     {"BITWISE_EXPRESSION_COUNT", &EffectiveCounts::bitwise},
+     {"VOLATILE_ACCESS_COUNT", &EffectiveCounts::volatileAccesses},
+     {"REGISTER_ACCESS_COUNT", &EffectiveCounts::registerAccesses}};
+
+std::string accessesText(const std::vector<AccessRecord> &accesses) {
+  std::string text;
+  for (const auto &access : accesses) {
+    if (!text.empty())
+      text += ", ";
+    text += std::to_string(access.position[0]) + ":" +
+            std::to_string(access.position[1]);
+    switch (access.kind) {
+    case AccessKind::Read:
+      text += " read";
+      break;
+    case AccessKind::Write:
+      text += " write";
+      break;
+    case AccessKind::ReadWrite:
+      text += " read_write";
+      break;
+    }
+    if (access.isVolatile)
+      text += " volatile";
+    if (access.registerMatch)
+      text += " register";
+    if (access.macro)
+      text += " " + *access.macro;
+    text += " x" + std::to_string(access.count);
+  }
+  return "accesses [" + text + "]";
+}
+
+// ADR-083: what the unit's readings of one definition give it, in reading
+// order. `definitions` and `values` are aligned. A warning, at the first
+// reading, says what the readings give differently except the name (the
+// consumer compares the names of every unit and profile, ADR-022).
+FunctionEffect
+mergeReadings(const SourceManager &sm, SourceLocation at,
+              const std::vector<ClangDefinition> &definitions,
+              const std::vector<EffectiveValue> &values,
+              std::vector<ProfileDiagnostic> &diagnostics) {
+  FunctionEffect result{values.front(), {}, {}, std::nullopt};
+  for (const auto &definition : definitions)
+    if (!llvm::is_contained(result.definitions, definition))
+      result.definitions.push_back(definition);
+  std::vector<const EffectiveCounts *> counts;
+  for (const auto &value : values) {
+    if (const auto *known = std::get_if<EffectiveCounts>(&value)) {
+      counts.push_back(known);
+      continue;
+    }
+    // Agreement cannot be confirmed without it (ADR-024).
+    result.value = value;
+    counts.clear();
+    break;
+  }
+  std::vector<std::string> texts(values.size());
+  const auto add = [&](std::size_t reading, const std::string &text) {
+    texts[reading] += (texts[reading].empty() ? "" : ", ") + text;
+  };
+  const auto differs = [](const auto &range, auto of) {
+    return std::any_of(range.begin(), range.end(), [&](const auto &one) {
+      return !(of(one) == of(range.front()));
+    });
+  };
+  for (const auto &[name, member] : kEffectiveCounts) {
+    const auto of = [member = member](const auto *one) { return one->*member; };
+    if (!differs(counts, of))
+      continue;
+    result.value = EffectiveUnavailable::InclusionDependent;
+    for (std::size_t i = 0; i < counts.size(); ++i)
+      add(i, std::string(name) + " " + std::to_string(of(counts[i])));
+  }
+  if (differs(counts, [](const auto *one) { return one->accesses; })) {
+    result.value = EffectiveUnavailable::InclusionDependent;
+    for (std::size_t i = 0; i < counts.size(); ++i)
+      add(i, accessesText(counts[i]->accesses));
+  }
+  if (differs(definitions, [](const auto &one) { return one.internalLinkage; }))
+    for (std::size_t i = 0; i < definitions.size(); ++i)
+      add(i, definitions[i].internalLinkage ? "internal linkage"
+                                            : "external linkage");
+  if (differs(definitions, [](const auto &one) { return one.interrupt; }))
+    for (std::size_t i = 0; i < definitions.size(); ++i)
+      add(i, "interrupt attributes [" +
+                 llvm::join(definitions[i].interrupt.attributes, ", ") +
+                 "], ignored attribute " +
+                 (definitions[i].interrupt.ignoredAttribute ? "true"
+                                                            : "false"));
+  if (texts.front().empty())
+    return result;
+  std::vector<std::string> distinct;
+  for (std::size_t i = 0; i < texts.size(); ++i) {
+    auto text = definitions[i].name + ": " + texts[i];
+    if (!llvm::is_contained(distinct, text))
+      distinct.push_back(std::move(text));
+  }
+  ProfileDiagnostic diagnostic{
+      ProfileDiagnosticCode::InclusionDependent, false,
+      "this translation unit reads the function several times, with different "
+      "values: " +
+          llvm::join(distinct, "; "),
+      std::nullopt, std::nullopt};
+  locate(sm, at, diagnostic);
+  diagnostics.push_back(std::move(diagnostic));
+  return result;
+}
+
 // The location of `loc` in one of the file's inclusions, following includes
 // back to it.
 std::optional<unsigned> fileOffset(const SourceManager &sm,
@@ -1111,10 +1240,12 @@ std::vector<char> pairsExisting(const SourceIndex &index,
 // the translation unit are `inclusions` (none: the unit read the file but did
 // not enter it, so none of its functions is compiled). ADR-046: `placed`
 // receives, per definition of the AST evidence, its record in this file
-// (numbered `fileNumber`).
+// (numbered `fileNumber`); the definitions of one written body have one record
+// (ADR-083).
 FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                         llvm::ArrayRef<FileID> inclusions, unsigned fileNumber,
-                        std::vector<std::optional<CalleeRecord>> &placed) {
+                        std::vector<std::optional<CalleeRecord>> &placed,
+                        std::vector<ProfileDiagnostic> &diagnostics) {
   const auto &sm = observed.ctx.getSourceManager();
   const auto &functions = file.index().functions;
   const auto &evidence = observed.evidence;
@@ -1165,24 +1296,47 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
   if (!inclusions.empty() && !matching.astObserved)
     throw std::logic_error("definition evidence missing after a clean parse");
 
+  // What the readings of one definition (its AST evidence, in reading order)
+  // give it.
+  const auto effectOf = [&](const std::vector<std::size_t> &readings) {
+    std::vector<ClangDefinition> definitions;
+    std::vector<EffectiveValue> values;
+    std::vector<std::vector<MacroContribution>> macros;
+    for (const auto i : readings) {
+      const auto &fn = evidence.functions[i];
+      definitions.push_back(
+          {fn.definition->getNameAsString(),
+           !fn.definition->hasExternalFormalLinkage(),
+           interruptOf(sm, *fn.definition, observed.attributeWarnings)});
+      values.push_back(
+          effectiveValue(fn, accessRecords(observed, file, inclusions, fn)));
+      if (!std::holds_alternative<EffectiveCounts>(values.back()))
+        continue;
+      auto points = contributions(fn);
+      if (!llvm::is_contained(macros, points))
+        macros.push_back(std::move(points));
+    }
+    auto effect = mergeReadings(
+        sm, evidence.functions[readings.front()].definition->getLocation(),
+        definitions, values, diagnostics);
+    effect.macros = std::move(macros);
+    return effect;
+  };
   result.source.assign(functions.size(),
-                       {EffectiveUnavailable::UnmatchedFunction, std::nullopt});
+                       {EffectiveUnavailable::UnmatchedFunction, {}, {}, {}});
   llvm::DenseSet<std::size_t> paired;
+  std::map<std::size_t, std::vector<std::size_t>> readingsOf;
   for (const auto &pair : matching.pairs) {
     const auto found = candidates.find(pair.effectiveIndex);
     if (found == candidates.end())
       throw std::logic_error("paired definition without E evidence");
-    const auto &fn = evidence.functions[found->second];
-    result.source[pair.sourceIndex] = {
-        effectiveValue(fn, accessRecords(observed, file, inclusions, fn)),
-        fn.definition->getNameAsString(), contributions(fn),
-        !fn.definition->hasExternalFormalLinkage()};
-    result.source[pair.sourceIndex].interrupt =
-        interruptOf(sm, *fn.definition, observed.attributeWarnings);
+    readingsOf[pair.sourceIndex].push_back(found->second);
     placed[found->second] = CalleeRecord{
         fileNumber, false, static_cast<unsigned>(pair.sourceIndex)};
     paired.insert(found->second);
   }
+  for (const auto &[index, readings] : readingsOf)
+    result.source[index] = effectOf(readings);
   // ADR-016: an unmatched S function that does not exist in this profile is
   // not applicable. A (`{`, `}`) pair (ADR-025 R2) exists in a profile when
   // the arms it was formed from are the ones the profile selected, including
@@ -1200,34 +1354,45 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     if (inclusions.empty() || !exists[i])
       result.source[i].value = EffectiveUnavailable::NotApplicable;
   }
+  // The definitions no S function corresponds to, those with the same written
+  // braces together (ADR-083), in the order of the first.
+  std::vector<std::vector<std::size_t>> others;
+  std::map<std::pair<std::size_t, std::size_t>, std::size_t> writtenOthers;
   for (const auto i : own) {
     if (paired.contains(i))
       continue;
-    const auto &fn = *evidence.functions[i].definition;
     const auto definition = definitionOf.find(i);
     if (definition == definitionOf.end())
       throw std::logic_error("E definition without correspondence evidence");
+    const auto &braces = matching.definitions[definition->second].braces;
+    if (braces) {
+      const auto [at, first] = writtenOthers.try_emplace(
+          std::pair(braces->open, braces->close), others.size());
+      if (!first) {
+        others[at->second].push_back(i);
+        continue;
+      }
+    }
+    others.push_back({i});
+  }
+  for (const auto &readings : others) {
+    const auto &fn = *evidence.functions[readings.front()].definition;
     std::optional<WrittenBraces> written;
-    if (const auto &braces = matching.definitions[definition->second].braces) {
+    if (const auto &braces =
+            matching.definitions[definitionOf.find(readings.front())->second]
+                .braces) {
       const auto at = [&](std::size_t offset) {
         return position(file.bytes(), static_cast<unsigned>(offset));
       };
       written = WrittenBraces{at(braces->open), at(braces->close)};
     }
-    placed[i] = CalleeRecord{
-        fileNumber, true, static_cast<unsigned>(result.effectiveOnly.size())};
-    result.effectiveOnly.push_back(
-        {fn.getNameAsString(),
-         fileRange(sm, observed.ctx.getLangOpts(), file.bytes(), inclusions,
-                   fn),
-         written,
-         effectiveValue(
-             evidence.functions[i],
-             accessRecords(observed, file, inclusions, evidence.functions[i])),
-         contributions(evidence.functions[i]),
-         !fn.hasExternalFormalLinkage(),
-         {},
-         interruptOf(sm, fn, observed.attributeWarnings)});
+    for (const auto i : readings)
+      placed[i] = CalleeRecord{
+          fileNumber, true, static_cast<unsigned>(result.effectiveOnly.size())};
+    result.effectiveOnly.push_back({effectOf(readings),
+                                    fileRange(sm, observed.ctx.getLangOpts(),
+                                              file.bytes(), inclusions, fn),
+                                    written});
   }
   // ADR-051: where the definition's name is written in this file.
   std::set<VariableDefinition> variables;
@@ -1311,11 +1476,12 @@ std::optional<std::string> outermostMacro(const SourceManager &sm,
   return name.str();
 }
 
-// ADR-046: what the definition `fn` calls, each callee once. `evidenceOf`
-// finds a definition's AST evidence; `placed` its record. ADR-069: the
-// calls' places, in the file whose bytes and inclusions are given.
+// ADR-046: what one function calls, each callee once, summed over the unit's
+// readings of it (`readings`, ADR-083). `evidenceOf` finds a definition's AST
+// evidence; `placed` its record. ADR-069: the calls' places, in the file whose
+// bytes and inclusions are given.
 FunctionCalls
-callsOf(const FunctionEvidence &fn,
+callsOf(const std::vector<const FunctionEvidence *> &readings,
         const llvm::DenseMap<const FunctionDecl *, std::size_t> &evidenceOf,
         const std::vector<std::optional<CalleeRecord>> &placed,
         const SourceManager &sm, const LangOptions &lang,
@@ -1324,32 +1490,43 @@ callsOf(const FunctionEvidence &fn,
   std::map<std::tuple<bool, unsigned, bool, unsigned, std::string, bool>,
            int64_t>
       counts;
-  std::vector<CallSite> sites;
-  for (const auto &[callee, at] : fn.named) {
-    const auto offset = fileOffset(sm, inclusions, at);
-    if (!offset)
-      throw std::logic_error("a call without a position in its file");
-    sites.push_back({callee->getNameAsString(), position(bytes, *offset),
-                     outermostMacro(sm, lang, inclusions, at)});
+  // (position, name, macro) -> count over the readings, most in one.
+  using Site = std::tuple<Position, std::string, std::optional<std::string>>;
+  std::map<Site, std::pair<int64_t, int64_t>> sites;
+  FunctionCalls result{{}, 0, {}};
+  for (const auto *fn : readings) {
+    result.indirect += fn->indirectCalls;
+    std::map<Site, int64_t> own;
+    for (const auto &[callee, at] : fn->named) {
+      const auto offset = fileOffset(sm, inclusions, at);
+      if (!offset)
+        throw std::logic_error("a call without a position in its file");
+      ++own[{position(bytes, *offset), callee->getNameAsString(),
+             outermostMacro(sm, lang, inclusions, at)}];
+    }
+    for (const auto &[site, count] : own) {
+      auto &[total, most] = sites[site];
+      total += count;
+      most = std::max(most, count);
+    }
+    for (const auto *callee : fn->calls) {
+      const bool external = callee->isExternallyVisible();
+      std::optional<CalleeRecord> record;
+      if (const auto *definition = callee->getDefinition())
+        if (const auto found = evidenceOf.find(definition);
+            found != evidenceOf.end())
+          record = placed[found->second];
+      const auto name = callee->getNameAsString();
+      ++counts[record
+                   ? std::tuple(false, record->file, record->effectiveOnly,
+                                record->index, name, external)
+                   : std::tuple(true, 0u, false, 0u, name, external)];
+    }
   }
-  for (const auto *callee : fn.calls) {
-    const bool external = callee->isExternallyVisible();
-    std::optional<CalleeRecord> record;
-    if (const auto *definition = callee->getDefinition())
-      if (const auto found = evidenceOf.find(definition);
-          found != evidenceOf.end())
-        record = placed[found->second];
-    const auto name = callee->getNameAsString();
-    ++counts[record ? std::tuple(false, record->file, record->effectiveOnly,
-                                 record->index, name, external)
-                    : std::tuple(true, 0u, false, 0u, name, external)];
+  for (const auto &[site, count] : sites) {
+    const auto &[at, name, macro] = site;
+    result.sites.push_back({name, at, macro, count.first, count.second});
   }
-  FunctionCalls result{fn.definition->isExternallyVisible(),
-                       {},
-                       fn.indirectCalls,
-                       {}};
-  std::sort(sites.begin(), sites.end());
-  result.sites = std::move(sites);
   for (const auto &[key, count] : counts) {
     const auto &[byName, file, effectiveOnly, index, name, external] = key;
     std::optional<CalleeRecord> record;
@@ -1417,12 +1594,12 @@ ProfileAnalysis analyzeTranslationUnit(
   // An error withholds E for the whole translation unit: of the main file and
   // of every header it read.
   const auto withhold = [&](EffectiveUnavailable reason) {
-    result.source.assign(main.index().functions.size(), {reason, std::nullopt});
+    result.source.assign(main.index().functions.size(), {reason, {}, {}, {}});
     for (const auto &[path, header] : headers) {
       const IndexedMain indexed(header.bytes.str());
       FileEffects effects;
       effects.source.assign(indexed.index().functions.size(),
-                            {reason, std::nullopt});
+                            {reason, {}, {}, {}});
       result.headers.push_back({path, header.sha256, std::move(effects)});
     }
     return std::move(result);
@@ -1503,8 +1680,14 @@ ProfileAnalysis analyzeTranslationUnit(
                         ? EffectiveUnavailable::MissingHeader
                         : EffectiveUnavailable::FrontendError);
 
-  // The analyzed files: the main file and the headers (ADR-024).
-  const auto mainInclusions = std::vector<FileID>{sm.getMainFileID()};
+  // The analyzed files: the main file, which may include itself (ADR-083), and
+  // the headers (ADR-024).
+  auto mainInclusions = std::vector<FileID>{sm.getMainFileID()};
+  if (const auto found = inclusions.find(&entry->getFileEntry());
+      found != inclusions.end())
+    for (const auto id : found->second)
+      if (id != sm.getMainFileID())
+        mainInclusions.push_back(id);
   std::vector<const std::vector<FileID> *> analyzed{&mainInclusions};
   const std::vector<FileID> notEntered;
   for (const auto &[path, header] : headers) {
@@ -1570,7 +1753,8 @@ ProfileAnalysis analyzeTranslationUnit(
                           includedAt, attributeWarnings};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
-      fileEffects(observed, main, mainInclusions, 0, placed);
+      fileEffects(observed, main, mainInclusions, 0, placed,
+                  result.diagnostics);
   result.macros = std::move(uses[0]);
   result.includes = std::move(includes[0]);
   std::size_t next = 1;
@@ -1578,7 +1762,8 @@ ProfileAnalysis analyzeTranslationUnit(
     result.headers.push_back(
         {path, header.sha256,
          fileEffects(observed, *indexes[next], *analyzed[next],
-                     static_cast<unsigned>(next), placed)});
+                     static_cast<unsigned>(next), placed,
+                     result.diagnostics)});
     result.headers.back().effects.macros = std::move(uses[next]);
     result.headers.back().effects.includes = std::move(includes[next]);
     ++next;
@@ -1587,21 +1772,23 @@ ProfileAnalysis analyzeTranslationUnit(
   llvm::DenseMap<const FunctionDecl *, std::size_t> evidenceOf;
   for (std::size_t i = 0; i < evidence.functions.size(); ++i)
     evidenceOf.try_emplace(evidence.functions[i].definition, i);
-  for (std::size_t i = 0; i < evidence.functions.size(); ++i) {
-    const auto &record = placed[i];
-    if (!record)
-      continue;
-    auto &effects = record->file == 0
-                        ? static_cast<FileEffects &>(result)
-                        : result.headers[record->file - 1].effects;
-    auto calls =
-        callsOf(evidence.functions[i], evidenceOf, placed, sm,
-                ctx.getLangOpts(), indexes[record->file]->bytes(),
-                *analyzed[record->file]);
-    if (record->effectiveOnly)
-      effects.effectiveOnly[record->index].calls = std::move(calls);
-    else
-      effects.source[record->index].calls = std::move(calls);
+  std::map<std::tuple<unsigned, bool, unsigned>,
+           std::vector<const FunctionEvidence *>>
+      readingsOf;
+  for (std::size_t i = 0; i < evidence.functions.size(); ++i)
+    if (const auto &record = placed[i])
+      readingsOf[record->key()].push_back(&evidence.functions[i]);
+  for (const auto &[key, readings] : readingsOf) {
+    const auto &[file, effectiveOnly, index] = key;
+    auto &effects = file == 0 ? static_cast<FileEffects &>(result)
+                              : result.headers[file - 1].effects;
+    auto &function = effectiveOnly
+                         ? static_cast<FunctionEffect &>(
+                               effects.effectiveOnly[index])
+                         : effects.source[index];
+    function.calls = callsOf(readings, evidenceOf, placed, sm,
+                             ctx.getLangOpts(), indexes[file]->bytes(),
+                             *analyzed[file]);
   }
   // ADR-069: the reported warnings of the rules' set, in the analyzed file
   // of their expansion location (one elsewhere is not a finding of ours), with

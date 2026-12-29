@@ -26,7 +26,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 49;
+constexpr int64_t kResultVersion = 50;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -153,6 +153,8 @@ const char *unavailableName(lcm::EffectiveUnavailable reason) {
     return "unsupported_compiler_flag";
   case Reason::FrontendError:
     return "frontend_error";
+  case Reason::InclusionDependent:
+    return "inclusion_dependent";
   }
   throw std::logic_error("invalid E unavailability");
 }
@@ -168,6 +170,8 @@ const char *diagnosticName(lcm::ProfileDiagnosticCode code) {
     return "frontend_error";
   case Code::UnresolvedOrigin:
     return "unresolved_origin";
+  case Code::InclusionDependent:
+    return "inclusion_dependent";
   }
   throw std::logic_error("invalid profile diagnostic code");
 }
@@ -207,12 +211,13 @@ void callsObject(OStream &j, const lcm::FunctionCalls &calls) {
           j.attributeEnd();
         });
     });
-    j.attribute("external_linkage", calls.externalLinkage);
     j.attribute("indirect", calls.indirect);
     // ADR-069.
     j.attributeArray("sites", [&] {
       for (const auto &site : calls.sites)
         j.object([&] {
+          j.attribute("count", site.count);
+          j.attribute("inclusion_max", site.inclusionMax);
           j.attributeBegin("macro");
           if (site.macro)
             j.value(*site.macro);
@@ -376,19 +381,24 @@ std::optional<lcm::ProfileInput> profileInput(const llvm::json::Object &request,
       {std::move(*registerTypes), std::move(*registerVariables)}};
 }
 
-// ADR-026: a function's points per macro definition.
+// ADR-026: a function's points per macro definition, each distinct list of the
+// unit's readings of it (ADR-083).
 void macroPointsAttribute(
-    OStream &j, const std::vector<lcm::MacroContribution> &contributions) {
+    OStream &j,
+    const std::vector<std::vector<lcm::MacroContribution>> &readings) {
   j.attributeArray("macro_points", [&] {
-    for (const auto &c : contributions)
-      j.object([&] {
-        j.attribute("continuations", c.continuations);
-        j.attribute("definition", static_cast<int64_t>(c.definition));
-        j.attribute("expressions", c.expressions);
-        j.attribute("file", static_cast<int64_t>(c.file));
-        j.attribute("resolved", c.resolved);
-        j.attribute("statements", c.statements);
-        j.attribute("unresolved", c.unresolved);
+    for (const auto &contributions : readings)
+      j.array([&] {
+        for (const auto &c : contributions)
+          j.object([&] {
+            j.attribute("continuations", c.continuations);
+            j.attribute("definition", static_cast<int64_t>(c.definition));
+            j.attribute("expressions", c.expressions);
+            j.attribute("file", static_cast<int64_t>(c.file));
+            j.attribute("resolved", c.resolved);
+            j.attribute("statements", c.statements);
+            j.attribute("unresolved", c.unresolved);
+          });
       });
   });
 }
@@ -436,6 +446,28 @@ void interruptObject(OStream &j, const lcm::Interrupt &interrupt) {
   });
 }
 
+// The fields "calls" to "macro_points" of one function.
+void functionEffect(OStream &j, const lcm::FunctionEffect &function) {
+  j.attributeBegin("calls");
+  if (function.calls)
+    callsObject(j, *function.calls);
+  else
+    j.value(nullptr);
+  j.attributeEnd();
+  j.attributeArray("definitions", [&] {
+    for (const auto &definition : function.definitions)
+      j.object([&] {
+        j.attribute("internal_linkage", definition.internalLinkage);
+        j.attributeBegin("interrupt");
+        interruptObject(j, definition.interrupt);
+        j.attributeEnd();
+        j.attribute("name", definition.name);
+      });
+  });
+  effectiveAttribute(j, function.value);
+  macroPointsAttribute(j, function.macros);
+}
+
 // The E of one analyzed file's functions, as fields of its record up to
 // "macros" (effectRecordTail writes the rest). They interleave with the
 // record's own fields in key order: `before` writes the record's fields that
@@ -454,16 +486,7 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
         else
           j.value(nullptr);
         j.attributeEnd();
-        j.attributeBegin("calls");
-        callsObject(j, function.calls);
-        j.attributeEnd();
-        effectiveAttribute(j, function.value);
-        j.attribute("internal_linkage", function.internalLinkage);
-        j.attributeBegin("interrupt");
-        interruptObject(j, function.interrupt);
-        j.attributeEnd();
-        macroPointsAttribute(j, function.macros);
-        j.attribute("name", function.name);
+        functionEffect(j, function);
         rangeAttribute(j, "source_range", function.range);
       });
   });
@@ -499,29 +522,7 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
   j.attributeEnd();
   j.attributeArray("functions", [&] {
     for (const auto &function : effects.source)
-      j.object([&] {
-        j.attributeBegin("calls");
-        if (function.calls)
-          callsObject(j, *function.calls);
-        else
-          j.value(nullptr);
-        j.attributeEnd();
-        effectiveAttribute(j, function.value);
-        j.attribute("internal_linkage", function.internalLinkage);
-        j.attributeBegin("interrupt");
-        if (function.interrupt)
-          interruptObject(j, *function.interrupt);
-        else
-          j.value(nullptr);
-        j.attributeEnd();
-        macroPointsAttribute(j, function.macros);
-        j.attributeBegin("name");
-        if (function.name)
-          j.value(*function.name);
-        else
-          j.value(nullptr);
-        j.attributeEnd();
-      });
+      j.object([&] { functionEffect(j, function); });
   });
   middle();
   // ADR-035: [position, target] per processed include directive.

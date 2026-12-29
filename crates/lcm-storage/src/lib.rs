@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 mod scratch;
 
 pub use scratch::{
-    CallContent, CallTarget, Callee, CoverageBranch, CoverageInput, CoverageRecord, FindingFound,
-    FindingRow, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall, MacroDefinition,
-    MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView, ObservedFunction, SarifInput,
-    SarifResult, Scratch, StackInput, StackLine, StoredFunction, StoredRow, SymbolFound, SymbolRef,
-    SymbolView, TargetKind, TypeNode, TypePlace, TypeRecord, TypeStored,
+    CallContent, CallTarget, Callee, CoverageBranch, CoverageInput, CoverageRecord, Dependence,
+    FindingFound, FindingRow, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall,
+    MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView,
+    ObservedFunction, SarifInput, SarifResult, Scratch, StackInput, StackLine, StoredFunction,
+    StoredRow, SymbolFound, SymbolRef, SymbolView, TargetKind, TypeNode, TypePlace, TypeRecord,
+    TypeStored,
 };
 
 use lcm_core::{
@@ -52,6 +53,14 @@ pub enum Error {
     /// IDを作る側の欠陥で、入力の誤りではない。
     #[error("internal error: two entities of {path} have the ID {id}")]
     DuplicateEntity { path: String, id: String },
+    /// 1つの関数に、一意でなければならない記録が2つある（ADR-083）。記録を作る側の欠陥で、
+    /// 入力の誤りではない。
+    #[error("internal error: the function {id} of {path} has a record twice: {source}")]
+    RepeatedRecord {
+        path: String,
+        id: String,
+        source: rusqlite::Error,
+    },
     /// 保存された値がこのツールの型として読めない。
     #[error("stored value cannot be read back: {0}")]
     Corrupt(String),
@@ -214,11 +223,14 @@ impl SnapshotWriter {
                 file_id,
                 Owner::Function(function_id),
                 &function.values,
-            )?;
-            insert_calls(connection, function_id, &function.calls)?;
-            insert_translation_units(connection, function_id, &function.translation_units)?;
-            insert_accesses(connection, function_id, &function.accesses)?;
-            insert_isr_evidence(connection, function_id, &function.isr_evidence)?;
+            )
+            .and_then(|()| insert_calls(connection, function_id, &function.calls))
+            .and_then(|()| {
+                insert_translation_units(connection, function_id, &function.translation_units)
+            })
+            .and_then(|()| insert_accesses(connection, function_id, &function.accesses))
+            .and_then(|()| insert_isr_evidence(connection, function_id, &function.isr_evidence))
+            .map_err(|err| repeated(err, &file.path, &function.id))?;
         }
         for (position, definition) in file.macros.iter().enumerate() {
             let range = definition.source_range;
@@ -569,6 +581,29 @@ fn duplicate(err: rusqlite::Error, path: &str, id: &str) -> Error {
             }
         }
         _ => err.into(),
+    }
+}
+
+/// The failure to insert what belongs to one function: a violated uniqueness
+/// says which function it is.
+fn repeated(err: Error, path: &str, id: &str) -> Error {
+    match err {
+        Error::Sqlite(source)
+            if source.sqlite_error().is_some_and(|cause| {
+                matches!(
+                    cause.extended_code,
+                    rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                        | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+                )
+            }) =>
+        {
+            Error::RepeatedRecord {
+                path: path.to_owned(),
+                id: id.to_owned(),
+                source,
+            }
+        }
+        err => err,
     }
 }
 

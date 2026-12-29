@@ -434,7 +434,7 @@ fn functions_are_identified_by_their_written_braces() {
             &json!({
                 "severity": "warning",
                 "code": "inconsistent_effective_name",
-                "message": "the build profiles give this function different names (a: run_a, b: run_b)",
+                "message": "this function has different Clang names (a: run_a, b: run_b)",
                 "path": file_name,
                 "build_profile_id": null,
                 "source_range": {"start": [21, 1], "end": [23, 1]},
@@ -443,7 +443,7 @@ fn functions_are_identified_by_their_written_braces() {
             &json!({
                 "severity": "warning",
                 "code": "inconsistent_effective_name",
-                "message": "the build profiles give this function different names (a: f_a, b: f_b)",
+                "message": "this function has different Clang names (a: f_a, b: f_b)",
                 "path": file_name,
                 "build_profile_id": null,
                 "source_range": {"start": [25, 1], "end": [27, 1]},
@@ -532,7 +532,7 @@ fn profiles_give_each_function_e_and_d_per_profile() {
     ));
 
     assert_eq!(json["status"], "partial");
-    assert_eq!(json["result"]["snapshot_schema_version"], 35);
+    assert_eq!(json["result"]["snapshot_schema_version"], 36);
     let paths: Vec<_> = json["result"]["files"]
         .as_array()
         .unwrap()

@@ -62,10 +62,14 @@ void evidenceFailures() {
     require(matchFunctions(source, {source.bytes(), {candidate}}).empty(),
             "absent, mismatched or unproved evidence must not produce a pair");
 
-  const EffectiveDefinitionCandidate duplicate[] = {direct, direct};
-  require(
-      matchFunctions(source, {source.bytes(), duplicate}).empty(),
-      "a competing observation must not be filtered away to force a match");
+  // ADR-083: a unit that reads the file twice has two E definitions of the one
+  // that is written; both are its, and neither is filtered away.
+  const EffectiveDefinitionCandidate repeated[] = {direct, direct};
+  const auto pairs = matchFunctions(source, {source.bytes(), repeated});
+  require(pairs.size() == 2 && pairs[0].sourceIndex == 0 &&
+              pairs[0].effectiveIndex == 0 && pairs[1].sourceIndex == 0 &&
+              pairs[1].effectiveIndex == 1,
+          "every E definition of one written body pairs with it");
 
   auto otherBytes = source.bytes().str();
   require(matchFunctions(source, {otherBytes, {direct}}).size() == 1,

@@ -46,14 +46,35 @@ pub struct MacroView {
     pub references: Vec<MacroReference>,
 }
 
-/// What the units of one function may attribute differently to a definition
-/// (ADR-026 supplement, ADR-030, ADR-043).
+/// What a function's points to a definition may differ in (ADR-026 supplement,
+/// ADR-030, ADR-043).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MacroPart {
     Points,
     Statements,
     Expressions,
     Continuations,
+}
+
+/// Between what a function's points to a definition differ. A definition keeps
+/// the greatest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dependence {
+    /// Between the units that compile it (ADR-024).
+    TranslationUnit = 1,
+    /// Between the times one unit reads it (ADR-083).
+    Inclusion = 2,
+}
+
+impl Dependence {
+    fn from_column(code: i64) -> Result<Option<Self>, Error> {
+        match code {
+            0 => Ok(None),
+            1 => Ok(Some(Self::TranslationUnit)),
+            2 => Ok(Some(Self::Inclusion)),
+            _ => Err(Error::Corrupt(format!("the dependence code {code}"))),
+        }
+    }
 }
 
 /// A function's points to one definition.
@@ -91,10 +112,10 @@ pub struct MacroDefinition {
     pub statements: i64,
     pub expressions: i64,
     pub continuations: i64,
-    pub dependent: bool,
-    pub statements_dependent: bool,
-    pub expressions_dependent: bool,
-    pub continuations_dependent: bool,
+    pub dependent: Option<Dependence>,
+    pub statements_dependent: Option<Dependence>,
+    pub expressions_dependent: Option<Dependence>,
+    pub continuations_dependent: Option<Dependence>,
     /// The sums over the source call positions (the first value of each),
     /// the deepest, the number with a side effect, and whether two expansions
     /// at one position differ.
@@ -282,36 +303,40 @@ impl Scratch {
         Ok(())
     }
 
-    /// The units that compile one function attribute different `part`s to the
-    /// definition `definition` of `file`.
+    /// One function's points to the definition `definition` of `file` differ in
+    /// `part`, between what `dependence` says.
     pub fn macro_dependent(
         &self,
         profile: u32,
         file: u32,
         definition: u32,
         part: MacroPart,
+        dependence: Dependence,
     ) -> Result<(), Error> {
         let sql = match part {
             MacroPart::Points => {
-                "INSERT INTO m_def (profile, file, def, dependent) VALUES (?1, ?2, ?3, 1) \
-                 ON CONFLICT (profile, file, def) DO UPDATE SET dependent = 1"
+                "INSERT INTO m_def (profile, file, def, dependent) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (profile, file, def) DO UPDATE SET dependent = MAX(dependent, excluded.dependent)"
             }
             MacroPart::Statements => {
-                "INSERT INTO m_def (profile, file, def, statements_dependent) VALUES (?1, ?2, ?3, 1) \
-                 ON CONFLICT (profile, file, def) DO UPDATE SET statements_dependent = 1"
+                "INSERT INTO m_def (profile, file, def, statements_dependent) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (profile, file, def) DO UPDATE SET statements_dependent = MAX(statements_dependent, excluded.statements_dependent)"
             }
             MacroPart::Expressions => {
-                "INSERT INTO m_def (profile, file, def, expressions_dependent) VALUES (?1, ?2, ?3, 1) \
-                 ON CONFLICT (profile, file, def) DO UPDATE SET expressions_dependent = 1"
+                "INSERT INTO m_def (profile, file, def, expressions_dependent) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (profile, file, def) DO UPDATE SET expressions_dependent = MAX(expressions_dependent, excluded.expressions_dependent)"
             }
             MacroPart::Continuations => {
-                "INSERT INTO m_def (profile, file, def, continuations_dependent) VALUES (?1, ?2, ?3, 1) \
-                 ON CONFLICT (profile, file, def) DO UPDATE SET continuations_dependent = 1"
+                "INSERT INTO m_def (profile, file, def, continuations_dependent) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (profile, file, def) DO UPDATE SET continuations_dependent = MAX(continuations_dependent, excluded.continuations_dependent)"
             }
         };
-        self.connection
-            .prepare_cached(sql)?
-            .execute(params![profile, file, definition])?;
+        self.connection.prepare_cached(sql)?.execute(params![
+            profile,
+            file,
+            definition,
+            dependence as i64
+        ])?;
         Ok(())
     }
 
@@ -511,10 +536,10 @@ impl Scratch {
             definition.statements = row.get(5)?;
             definition.expressions = row.get(6)?;
             definition.continuations = row.get(7)?;
-            definition.dependent = row.get(8)?;
-            definition.statements_dependent = row.get(9)?;
-            definition.expressions_dependent = row.get(10)?;
-            definition.continuations_dependent = row.get(11)?;
+            definition.dependent = Dependence::from_column(row.get(8)?)?;
+            definition.statements_dependent = Dependence::from_column(row.get(9)?)?;
+            definition.expressions_dependent = Dependence::from_column(row.get(10)?)?;
+            definition.continuations_dependent = Dependence::from_column(row.get(11)?)?;
         }
         let mut statement = self.connection.prepare_cached(
             "SELECT def, kind, COUNT(*) FROM m_ref \

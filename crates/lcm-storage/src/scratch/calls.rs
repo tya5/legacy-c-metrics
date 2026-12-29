@@ -100,8 +100,9 @@ pub struct CallTarget {
 
 /// What the units observed of a function whose bucket decides its record.
 pub struct ObservedFunction {
+    /// One of its names has external linkage.
     pub external: bool,
-    /// Its name is the name of an `ambiguous` edge of some function.
+    /// One of its names is the name of an `ambiguous` edge of some function.
     pub ambiguous: bool,
     /// ADR-067: calls to the names of the heap list and of the blocking list.
     pub heap: i64,
@@ -135,12 +136,14 @@ impl Scratch {
 
     /// A unit observed the function `at` with the content whose SHA-256 is
     /// `hash`; `content` builds it, and is called only when no unit gave that
-    /// content before. The first unit's `name` and `external` linkage stay.
-    pub fn observe_call_function(
+    /// content before. `names` are its Clang names in the unit, each with
+    /// whether it has external linkage: usually one, several when the unit
+    /// reads it several times (ADR-083). Every name a unit gave is the
+    /// function's.
+    pub fn observe_call_function<'n>(
         &self,
         at: &FunctionAt,
-        name: &str,
-        external: bool,
+        names: impl IntoIterator<Item = (&'n str, bool)>,
         hash: &[u8; 32],
         content: impl FnOnce() -> CallContent,
     ) -> Result<(), Error> {
@@ -153,21 +156,14 @@ impl Scratch {
             Some(id) => id,
             None => self.write_content(hash, content())?,
         };
-        let exists: bool = self
-            .connection
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM c_fn \
-                 WHERE profile = ?1 AND file = ?2 AND own = ?3 AND key = ?4)",
-            )?
-            .query_row(params![at.profile, at.file, at.own, at.key], |row| {
-                row.get(0)
-            })?;
-        if !exists {
+        for (name, external) in names {
             let name_id = self.name(name)?;
             self.connection
                 .prepare_cached(
                     "INSERT INTO c_fn (profile, file, own, key, name_id, external) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                     ON CONFLICT (profile, file, own, key, name_id) \
+                     DO UPDATE SET external = 1 WHERE external < excluded.external",
                 )?
                 .execute(params![
                     at.profile, at.file, at.own, at.key, name_id, external
@@ -322,14 +318,15 @@ impl Scratch {
         Ok(self
             .connection
             .prepare_cached(
-                "SELECT f.external, \
-                        EXISTS (SELECT 1 FROM c_amb a WHERE a.profile = f.profile AND a.name_id = f.name_id), \
+                "SELECT MAX(f.external), \
+                        MAX(EXISTS (SELECT 1 FROM c_amb a WHERE a.profile = f.profile AND a.name_id = f.name_id)), \
                         COALESCE(h.heap, 0), COALESCE(h.blocking, 0), n.node \
                  FROM c_dec d \
                  JOIN c_fn f ON f.profile = d.profile AND f.file = d.file AND f.own = d.own \
                  LEFT JOIN c_apis h ON h.profile = f.profile AND h.file = f.file AND h.key = f.key \
                  LEFT JOIN c_node n ON n.profile = f.profile AND n.file = f.file AND n.key = f.key \
-                 WHERE d.profile = ?1 AND d.file = ?2 AND f.key = ?3",
+                 WHERE d.profile = ?1 AND d.file = ?2 AND f.key = ?3 \
+                 GROUP BY f.key",
             )?
             .query_row(params![profile, file, key], |row| {
                 Ok(ObservedFunction {
@@ -560,8 +557,7 @@ mod tests {
                     own,
                     key,
                 },
-                "f",
-                true,
+                [("f", true)],
                 &[hash; 32],
                 || {
                     calls.set(calls.get() + 1);

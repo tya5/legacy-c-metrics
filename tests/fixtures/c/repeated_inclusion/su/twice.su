@@ -1,0 +1,3 @@
+same.inc:1:12:first	16	static
+same.inc:1:12:second	16	static
+twice.c:8:5:run	32	static

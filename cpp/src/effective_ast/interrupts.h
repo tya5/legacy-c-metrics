@@ -25,6 +25,10 @@ struct Interrupt {
   // unknown or ignored for the target (-Wunknown-attributes,
   // -Wignored-attributes): whether it is a handler cannot be decided.
   bool ignoredAttribute;
+  bool operator==(const Interrupt &other) const {
+    return attributes == other.attributes &&
+           ignoredAttribute == other.ignoredAttribute;
+  }
 };
 
 // `attributeWarnings`: where the unit's -Wunknown-attributes and

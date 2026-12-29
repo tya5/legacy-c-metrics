@@ -14,14 +14,14 @@ use lcm_core::{
     RegisterRule, Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
 };
 use lcm_cpp_bridge::{
-    ABI_VERSION, AccessKind as EngineAccessKind, DiagnosticCode, EffectiveMeasurement,
-    EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro,
-    EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
-    ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
-    RecordLayout, RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult,
-    VariableDefinition, WrittenBraces,
+    ABI_VERSION, AccessKind as EngineAccessKind, ClangDefinition, DiagnosticCode,
+    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
+    EngineFunction, EngineMacro, EngineRecord, EngineRecordKind, Interrupt, MacroPoints,
+    Measurement, ProfileAnalysis, ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest,
+    ProfileResult, ProfileStatus, RecordLayout, RegisterRule as EngineRegisterRule, Severity,
+    SourceOnlyResult, VariableDefinition, WrittenBraces,
 };
-use lcm_storage::{Scratch, SnapshotWriter};
+use lcm_storage::{Dependence, MacroPart, Scratch, SnapshotWriter};
 
 use crate::call_graph::{CallLedger, FunctionCallValues, FunctionKey};
 use crate::compile_commands::{Entry, Input, normalize};
@@ -170,7 +170,7 @@ pub(crate) fn drop_repeated_warnings(
 #[serde(rename_all = "snake_case")]
 pub(super) enum FunctionCode {
     /// ADR-022: the profiles that compile the function give it different Clang
-    /// names.
+    /// names, or one does (its units, or one that reads it several times).
     InconsistentEffectiveName,
     /// ADR-024: the translation units of a profile that read a header give one
     /// of its values differently.
@@ -185,6 +185,8 @@ pub(super) enum ProfileCode {
     UnsupportedCompilerFlag,
     FrontendError,
     UnresolvedOrigin,
+    /// ADR-083: a unit reads a function several times, with different values.
+    InclusionDependent,
 }
 
 impl From<ProfileDiagnosticCode> for ProfileCode {
@@ -194,6 +196,7 @@ impl From<ProfileDiagnosticCode> for ProfileCode {
             ProfileDiagnosticCode::UnsupportedCompilerFlag => Self::UnsupportedCompilerFlag,
             ProfileDiagnosticCode::FrontendError => Self::FrontendError,
             ProfileDiagnosticCode::UnresolvedOrigin => Self::UnresolvedOrigin,
+            ProfileDiagnosticCode::InclusionDependent => Self::InclusionDependent,
         }
     }
 }
@@ -1150,18 +1153,20 @@ impl<'a> Analyzer<'a> {
             files.push((!self.excluder.matches(&path)).then_some(node));
             nodes.push(node);
         }
-        let renumber = |points: &mut Vec<MacroPoints>| -> Result<(), AnalyzeError> {
-            let mut renumbered = Vec::with_capacity(points.len());
-            for point in points.iter() {
-                let file = files.get(point.file as usize).ok_or_else(|| {
-                    AnalyzeError::Analysis("a macro point names no analyzed file".into())
-                })?;
-                if let Some(file) = *file {
-                    renumbered.push(MacroPoints { file, ..*point });
+        let renumber = |readings: &mut Vec<Vec<MacroPoints>>| -> Result<(), AnalyzeError> {
+            for points in readings {
+                let mut renumbered = Vec::with_capacity(points.len());
+                for point in points.iter() {
+                    let file = files.get(point.file as usize).ok_or_else(|| {
+                        AnalyzeError::Analysis("a macro point names no analyzed file".into())
+                    })?;
+                    if let Some(file) = *file {
+                        renumbered.push(MacroPoints { file, ..*point });
+                    }
                 }
+                renumbered.sort_unstable();
+                *points = renumbered;
             }
-            renumbered.sort_unstable();
-            *points = renumbered;
             Ok(())
         };
         for function in &mut result.functions {
@@ -1210,11 +1215,10 @@ impl<'a> Analyzer<'a> {
     }
 
     /// ADR-026: the points of the file's functions, from the units that
-    /// decide their E; once per function.
+    /// decide their E; once per function. ADR-083: a part one unit gives
+    /// differently from one time it reads the function to another has that
+    /// reason, also where the units differ.
     fn record_points(&mut self, runs: &[ProfileRun]) -> Result<(), AnalyzeError> {
-        let available = |effective: &EffectiveMeasurement| {
-            matches!(effective, EffectiveMeasurement::Available { .. })
-        };
         for (profile, run) in runs.iter().enumerate() {
             match &run.built {
                 Built::Missing => {}
@@ -1222,20 +1226,18 @@ impl<'a> Analyzer<'a> {
                     let points = unit
                         .functions
                         .iter()
-                        .filter(|function| available(&function.effective))
                         .map(|function| &function.macro_points)
                         .chain(
                             unit.effective_only
                                 .iter()
-                                .filter(|function| available(&function.effective))
                                 .map(|function| &function.macro_points),
                         );
-                    for points in points {
-                        self.ledger.add_points(&self.scratch, profile, points)?;
+                    for readings in points {
+                        self.add_agreed_points(profile, readings, Dependence::Inclusion)?;
                     }
                 }
                 Built::Header(header) => {
-                    let distinct = header
+                    let points = header
                         .functions
                         .iter()
                         .map(|function| &function.points)
@@ -1245,21 +1247,45 @@ impl<'a> Analyzer<'a> {
                                 .iter()
                                 .map(|function| &function.points),
                         );
-                    for distinct in distinct.filter(|distinct| !distinct.is_empty()) {
-                        let (agreed, dependent) = agreed_points(distinct);
-                        self.ledger.add_points(&self.scratch, profile, &agreed)?;
-                        for (file, definition, part) in dependent {
-                            self.ledger.dependent(
-                                &self.scratch,
-                                profile,
-                                file,
-                                definition,
-                                part,
-                            )?;
+                    for points in points {
+                        self.add_agreed_points(
+                            profile,
+                            &points.distinct,
+                            Dependence::TranslationUnit,
+                        )?;
+                        for readings in &points.within_unit {
+                            let (_, dependent) = agreed_points(readings);
+                            self.mark_dependent(profile, dependent, Dependence::Inclusion)?;
                         }
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Add what `distinct` agree on of one function's points, and mark what
+    /// they do not as dependent for `reason`.
+    fn add_agreed_points(
+        &mut self,
+        profile: usize,
+        distinct: &[Vec<MacroPoints>],
+        reason: Dependence,
+    ) -> Result<(), AnalyzeError> {
+        let (agreed, dependent) = agreed_points(distinct);
+        self.ledger.add_points(&self.scratch, profile, &agreed)?;
+        self.mark_dependent(profile, dependent, reason)
+    }
+
+    fn mark_dependent(
+        &mut self,
+        profile: usize,
+        dependent: Vec<(u32, u32, MacroPart)>,
+        reason: Dependence,
+    ) -> Result<(), AnalyzeError> {
+        for (file, definition, part) in dependent {
+            self.ledger
+                .dependent(&self.scratch, profile, file, definition, part, reason)?;
         }
         Ok(())
     }
@@ -1828,13 +1854,11 @@ fn project_source_with(
                     }
                     Built::Unit { profile, .. } => {
                         let effect = &profile.functions[index];
-                        if let Some(interrupt) = &effect.interrupt {
-                            judgement = isr::Judgement::Judged(interrupt);
-                        }
-                        if let Some(name) = effect.name.as_deref() {
-                            names.push((run.id, name));
-                        }
-                        function_linkage.push(linkage_of(effect.internal_linkage));
+                        judgement = unit_interrupt(&effect.definitions);
+                        names.extend(
+                            definition_names(&effect.definitions).map(|name| (run.id, name)),
+                        );
+                        function_linkage.push(unit_linkage(&effect.definitions));
                         translation_units.extend(unit_compiled(
                             run.id,
                             &relative,
@@ -2080,7 +2104,7 @@ fn project_source_with(
     let mut keys: Vec<FunctionKey> = (0..functions.len())
         .map(|index| FunctionKey::Source(u32::try_from(index).expect("fewer than 2^32 functions")))
         .collect();
-    for (function, key) in effective_only_functions(
+    for (function, key, names) in effective_only_functions(
         &relative,
         &runs,
         units,
@@ -2090,12 +2114,9 @@ fn project_source_with(
         &mut linkages,
     )? {
         // ADR-074: no braces are known of every record; its whole range is
-        // its head, and the profiles that compile it name it alike.
+        // its head.
         probes.push(StackProbe {
-            names: runs
-                .iter()
-                .filter_map(|run| Some((run.id.to_owned(), function.name.clone()?)))
-                .collect(),
+            names,
             head: (function.source_range.start[0], function.source_range.end[0]),
         });
         functions.push(function);
@@ -2449,7 +2470,8 @@ fn agreed_interrupt<'a, 'b>(
 ) -> isr::Judgement<'a> {
     match agreement.verdict(None) {
         Verdict::Agreed(interrupt) => isr::Judgement::Judged(interrupt),
-        Verdict::Unavailable(_) | Verdict::NotApplicable => isr::Judgement::None,
+        Verdict::NotApplicable => isr::Judgement::None,
+        Verdict::Unavailable(reason) => isr::Judgement::Dependent(unavailable(reason).1),
         Verdict::Dependent(values) => {
             diagnostics.push(dependent(at(), values, |interrupt| {
                 format!(
@@ -2458,9 +2480,28 @@ fn agreed_interrupt<'a, 'b>(
                     interrupt.ignored_attribute
                 )
             }));
-            isr::Judgement::Dependent
+            isr::Judgement::Dependent(UnavailableReason::TranslationUnitDependent)
         }
     }
+}
+
+/// ADR-068: how the file's own unit judges a function by its definitions of it.
+fn unit_interrupt(definitions: &[ClangDefinition]) -> isr::Judgement<'_> {
+    match headers::one_value(definitions, |one| &one.interrupt) {
+        Ok(Some(interrupt)) => isr::Judgement::Judged(interrupt),
+        Ok(None) => isr::Judgement::None,
+        Err(reason) => isr::Judgement::Dependent(unavailable(reason).1),
+    }
+}
+
+/// The distinct names of a unit's definitions of one function.
+fn definition_names(definitions: &[ClangDefinition]) -> impl Iterator<Item = &str> {
+    definitions.iter().enumerate().filter_map(|(at, one)| {
+        definitions[..at]
+            .iter()
+            .all(|earlier| earlier.name != one.name)
+            .then_some(one.name.as_str())
+    })
 }
 
 /// ADR-071: a registration as the engine takes it, sorted and distinct.
@@ -2868,6 +2909,10 @@ enum EffectiveOnlyRecord<'a> {
     },
 }
 
+/// An `effective_only` function, its key and its Clang names by profile (profile
+/// id, name).
+type EffectiveOnlyEntry = (FunctionSnapshot, FunctionKey, Vec<(String, String)>);
+
 /// E functions with no source function, in profile order. A definition whose
 /// body braces are written in the file is one record across the profiles
 /// (ADR-022); in a profile where the file was analyzed without it, it is not
@@ -2885,7 +2930,7 @@ fn effective_only_functions(
     diagnostics: &mut Vec<Diagnostic>,
     dependent_diagnostics: &mut Vec<Diagnostic>,
     linkages: &mut Vec<Vec<Linkage>>,
-) -> Result<Vec<(FunctionSnapshot, FunctionKey)>, AnalyzeError> {
+) -> Result<Vec<EffectiveOnlyEntry>, AnalyzeError> {
     let mut records = Vec::new();
     let mut seen = BTreeSet::new();
     let mut written = |name, source_range, braces| {
@@ -2902,7 +2947,7 @@ fn effective_only_functions(
                 for (index, function) in profile.effective_only.iter().enumerate() {
                     match function.braces {
                         Some(braces) => records.extend(written(
-                            function.name.as_str(),
+                            function.definitions[0].name.as_str(),
                             function.source_range,
                             braces,
                         )),
@@ -2940,19 +2985,21 @@ fn effective_only_functions(
                 index,
                 function,
             } => {
+                // Braces from a macro expansion: one definition (ADR-083).
+                let name = &function.definitions[0].name;
                 let id = json_id(&(
                     "effective_only",
                     profile_id,
                     relative,
                     function.source_range.start,
-                    &function.name,
+                    name,
                     index,
                 ))?;
                 linkages.push(
                     runs.iter()
                         .map(|run| {
                             if run.id == profile_id {
-                                linkage_of(function.internal_linkage)
+                                unit_linkage(&function.definitions)
                             } else {
                                 Linkage::None
                             }
@@ -2968,8 +3015,8 @@ fn effective_only_functions(
                     &mut isr_evidence,
                     &id,
                     profile_id,
-                    isr::Judgement::Judged(&function.interrupt),
-                    &[function.name.as_str()],
+                    unit_interrupt(&function.definitions),
+                    &[name.as_str()],
                     options.isr_names,
                 )?;
                 Ok((
@@ -2982,13 +3029,14 @@ fn effective_only_functions(
                         isr_evidence,
                         values,
                         id,
-                        name: Some(function.name.clone()),
+                        name: Some(name.clone()),
                         arm_names: None,
                         effective_name: None,
                         origin: FunctionOrigin::EffectiveOnly,
                         source_range: function.source_range,
                     },
                     FunctionKey::Unit(u32::try_from(index).expect("fewer than 2^32 functions")),
+                    vec![(profile_id.to_owned(), name.clone())],
                 ))
             }
             EffectiveOnlyRecord::Generated {
@@ -3066,6 +3114,11 @@ fn effective_only_functions(
                             name: name.clone(),
                         },
                     },
+                    record
+                        .names
+                        .iter()
+                        .map(|name| (profile_id.to_owned(), name.clone()))
+                        .collect(),
                 ))
             }
             EffectiveOnlyRecord::Written {
@@ -3094,9 +3147,12 @@ fn effective_only_functions(
                                 .find(|f| f.braces == Some(braces))
                             {
                                 Some(function) => {
-                                    judgement = isr::Judgement::Judged(&function.interrupt);
-                                    names.push((run.id, function.name.as_str()));
-                                    function_linkage.push(linkage_of(function.internal_linkage));
+                                    judgement = unit_interrupt(&function.definitions);
+                                    names.extend(
+                                        definition_names(&function.definitions)
+                                            .map(|name| (run.id, name)),
+                                    );
+                                    function_linkage.push(unit_linkage(&function.definitions));
                                     translation_units.extend(unit_compiled(
                                         run.id,
                                         relative,
@@ -3198,6 +3254,10 @@ fn effective_only_functions(
                         source_range,
                     },
                     FunctionKey::Written(braces),
+                    names
+                        .iter()
+                        .map(|(profile, name)| ((*profile).to_owned(), (*name).to_owned()))
+                        .collect(),
                 ))
             }
         })
@@ -3546,7 +3606,7 @@ fn json_id(value: &impl Serialize) -> Result<String, AnalyzeError> {
 
 /// ADR-022: the one Clang name of a function in the profiles that compile it
 /// (`None` when no E function corresponds in any), or `Err` when the profiles
-/// name it differently.
+/// name it differently or one gives it several names (ADR-083).
 fn effective_name<'a>(names: &[(&str, &'a str)]) -> Result<Option<&'a str>, ()> {
     match names {
         [] => Ok(None),
@@ -3555,7 +3615,8 @@ fn effective_name<'a>(names: &[(&str, &'a str)]) -> Result<Option<&'a str>, ()> 
     }
 }
 
-/// The warning for a function whose Clang name differs between profiles.
+/// The warning for a function whose Clang name differs between profiles, the
+/// units of a profile or the times one unit reads it (ADR-083).
 fn inconsistent_names(relative: &str, range: SourceRange, names: &[(&str, &str)]) -> Diagnostic {
     let names: Vec<String> = names
         .iter()
@@ -3565,7 +3626,7 @@ fn inconsistent_names(relative: &str, range: SourceRange, names: &[(&str, &str)]
         severity: DiagnosticSeverity::Warning,
         code: code_tag(&FunctionCode::InconsistentEffectiveName),
         message: format!(
-            "the build profiles give this function different names ({})",
+            "this function has different Clang names ({})",
             names.join(", ")
         ),
         path: relative.to_owned(),
@@ -3591,7 +3652,9 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
                 Some(EffectiveUnavailableReason::UnsupportedCompilerFlag)
             }
             ProfileDiagnosticCode::FrontendError => Some(EffectiveUnavailableReason::FrontendError),
-            ProfileDiagnosticCode::UnresolvedOrigin => None,
+            ProfileDiagnosticCode::UnresolvedOrigin | ProfileDiagnosticCode::InclusionDependent => {
+                None
+            }
         })
         .map(Some)
         .ok_or_else(|| AnalyzeError::Analysis("engine withheld E without an error".into()))
@@ -3698,7 +3761,8 @@ fn counted_functions(
                 Availability::Unknown,
                 Some(
                     reason @ (UnavailableReason::UnmatchedFunction
-                    | UnavailableReason::TranslationUnitDependent),
+                    | UnavailableReason::TranslationUnitDependent
+                    | UnavailableReason::InclusionDependent),
                 ),
             ) => return Ok(Counted::Unavailable(Availability::Unknown, reason)),
             (availability, reason) => {
@@ -3724,9 +3788,9 @@ enum Counted {
 enum Linkage {
     Internal,
     External,
-    /// The units of the profile that read the header give different linkages
-    /// (ADR-024).
-    Dependent,
+    /// The units of the profile that read the header (ADR-024), or the times
+    /// one unit reads it (ADR-083), give different linkages.
+    Dependent(UnavailableReason),
     /// No unit of the profile compiled it.
     None,
 }
@@ -3739,6 +3803,15 @@ fn linkage_of(internal: bool) -> Linkage {
     }
 }
 
+/// The linkage the file's own unit gave a function by its definitions of it.
+fn unit_linkage(definitions: &[ClangDefinition]) -> Linkage {
+    match headers::one_value(definitions, |one| &one.internal_linkage) {
+        Ok(Some(&internal)) => linkage_of(internal),
+        Ok(None) => Linkage::None,
+        Err(reason) => Linkage::Dependent(unavailable(reason).1),
+    }
+}
+
 /// The linkage the units of one profile gave a definition of a header
 /// (ADR-024), with the warning that names the units when they disagree.
 fn agreed_linkage<'a>(
@@ -3748,7 +3821,8 @@ fn agreed_linkage<'a>(
 ) -> Linkage {
     match agreement.verdict(None) {
         Verdict::Agreed(&internal) => linkage_of(internal),
-        Verdict::Unavailable(_) | Verdict::NotApplicable => Linkage::None,
+        Verdict::NotApplicable => Linkage::None,
+        Verdict::Unavailable(reason) => Linkage::Dependent(unavailable(reason).1),
         Verdict::Dependent(values) => {
             diagnostics.push(dependent(at(), values, |&internal| {
                 if internal {
@@ -3757,7 +3831,7 @@ fn agreed_linkage<'a>(
                     "external linkage".to_owned()
                 }
             }));
-            Linkage::Dependent
+            Linkage::Dependent(UnavailableReason::TranslationUnitDependent)
         }
     }
 }
@@ -3867,8 +3941,11 @@ fn fixed_width_ratio(
 
 /// ADR-051 `PUBLIC_API_COUNT` and `STATIC_FUNCTION_RATIO` of the file in one
 /// profile (`run_index`th). Both are available where `FUNCTION_COUNT` in E is
-/// (`counted`); they are unknown (`translation_unit_dependent`) where the units
-/// that read a header give different linkages or variable definitions.
+/// (`counted`); they are unknown where the units that read a header give
+/// different linkages or variable definitions (`translation_unit_dependent`), or
+/// the times one unit reads a function different linkages
+/// (`inclusion_dependent`): the reason of the first such function, else of the
+/// variables.
 fn linkage_readings(
     run: &ProfileRun,
     counted: &Counted,
@@ -3887,12 +3964,14 @@ fn linkage_readings(
         }
         Counted::Functions(indexes) => indexes,
     };
-    let (mut external, mut internal, mut dependent_linkage) = (0, 0, false);
+    let (mut external, mut internal, mut dependent_linkage) = (0, 0, None);
     for &index in indexes {
         match linkages[index][run_index] {
             Linkage::External => external += 1,
             Linkage::Internal => internal += 1,
-            Linkage::Dependent => dependent_linkage = true,
+            Linkage::Dependent(reason) => {
+                dependent_linkage.get_or_insert(reason);
+            }
             Linkage::None => {
                 return Err(AnalyzeError::Analysis(format!(
                     "{relative}: a function counted in E has no linkage"
@@ -3900,16 +3979,15 @@ fn linkage_readings(
             }
         }
     }
-    let dependent = || Reading::unknown(UnavailableReason::TranslationUnitDependent);
-    let ratio = if dependent_linkage {
-        dependent()
-    } else {
-        source_metrics::ratio(internal, internal + external)
+    let ratio = match dependent_linkage {
+        Some(reason) => Reading::unknown(reason),
+        None => source_metrics::ratio(internal, internal + external),
     };
     let variables = variable_definition_count(run, relative, units, diagnostics)?;
-    let public_api = match variables {
-        Some(variables) if !dependent_linkage => reading_of(Outcome::Value(external + variables)),
-        _ => dependent(),
+    let public_api = match (dependent_linkage, variables) {
+        (Some(reason), _) => Reading::unknown(reason),
+        (None, Some(variables)) => reading_of(Outcome::Value(external + variables)),
+        (None, None) => Reading::unknown(UnavailableReason::TranslationUnitDependent),
     };
     Ok((public_api, ratio))
 }
@@ -4032,7 +4110,7 @@ fn unresolved_expansion_count(
 }
 
 /// ADR-016 値: a skipped arm is `not_applicable`; an unmatched or unresolved
-/// function is `unknown`; a profile that cannot be analyzed (missing header,
+/// function, or one a unit gives different values (ADR-083), is `unknown`; a profile that cannot be analyzed (missing header,
 /// unsupported flag, frontend error) is `not_available`.
 pub(crate) fn unavailable(reason: EffectiveUnavailableReason) -> (Availability, UnavailableReason) {
     match reason {
@@ -4056,6 +4134,9 @@ pub(crate) fn unavailable(reason: EffectiveUnavailableReason) -> (Availability, 
         ),
         EffectiveUnavailableReason::FrontendError => {
             (Availability::NotAvailable, UnavailableReason::FrontendError)
+        }
+        EffectiveUnavailableReason::InclusionDependent => {
+            (Availability::Unknown, UnavailableReason::InclusionDependent)
         }
     }
 }

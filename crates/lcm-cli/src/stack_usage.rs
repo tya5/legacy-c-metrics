@@ -6,7 +6,7 @@
 //! of the functions is kept; after the last file the work tables say how many lines
 //! of each input no function took.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use lcm_core::{
@@ -321,6 +321,24 @@ impl StackEvidence {
     }
 }
 
+/// Why the lines a function took differ: one input alone, the evidence of one
+/// unit that reads the function several times (ADR-083), or the inputs of the
+/// units (ADR-074).
+fn differing(lines: &[(u32, Frame)]) -> UnavailableReason {
+    let mut by_input: BTreeMap<u32, Vec<&Frame>> = BTreeMap::new();
+    for (input, frame) in lines {
+        by_input.entry(*input).or_default().push(frame);
+    }
+    let within_one = by_input
+        .values()
+        .any(|frames| matches!(lcm_evidence::reading(frames), StackReading::Differ));
+    if within_one {
+        UnavailableReason::InclusionDependent
+    } else {
+        UnavailableReason::TranslationUnitDependent
+    }
+}
+
 /// One function's value in one profile. `unconfigured`: the profile has no
 /// `stack_usage` at all. `lines` are the lines the function took in the profile,
 /// as (input id, line).
@@ -358,7 +376,7 @@ fn value(
     let reading = match lcm_evidence::reading(&frames) {
         StackReading::Bytes(bytes) => Reading::available(bytes.into()),
         StackReading::Unbounded => Reading::unknown(UnavailableReason::UnboundedDynamicStack),
-        StackReading::Differ => Reading::unknown(UnavailableReason::TranslationUnitDependent),
+        StackReading::Differ => Reading::unknown(differing(lines)),
     };
     let mut made = make(reading)?;
     made.estimated = true;

@@ -7,7 +7,6 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <set>
 
 // Real-frontend S<->E correspondence (#21) through the public profile
 // analysis (ADR-016). Fixture contracts: tests/fixtures/c/profile/
@@ -46,23 +45,16 @@ ProfileAnalysis run(const std::filesystem::path &file, const IndexedMain &main,
       main);
 }
 
-// Paired with an E function: E counts, or E withheld as inexact.
-bool matched(const SourceEffect &effect) {
+// Paired with one E function: E counts, or E withheld as inexact.
+bool matched(const FunctionEffect &effect) {
   const auto *reason = std::get_if<EffectiveUnavailable>(&effect.value);
-  return effect.name &&
+  return effect.definitions.size() == 1 &&
          (!reason || *reason == EffectiveUnavailable::UnresolvedEffectiveStructure);
 }
 
-bool is(const SourceEffect &effect, EffectiveUnavailable reason) {
+bool is(const FunctionEffect &effect, EffectiveUnavailable reason) {
   const auto *actual = std::get_if<EffectiveUnavailable>(&effect.value);
-  return actual && *actual == reason && !effect.name;
-}
-
-std::set<std::string> effectiveOnly(const ProfileAnalysis &result) {
-  std::set<std::string> names;
-  for (const auto &function : result.effectiveOnly)
-    names.insert(function.name);
-  return names;
+  return actual && *actual == reason && effect.definitions.empty();
 }
 
 void selectedDefinitions(const std::filesystem::path &root) {

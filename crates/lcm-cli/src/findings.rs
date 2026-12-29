@@ -187,7 +187,9 @@ impl FindingLedger {
                                     library_name(&site.name)
                                 ),
                             };
-                            *found.entry(banned).or_default() += 1;
+                            // ADR-083: the most in one reading, as the most in one
+                            // unit counts across the units.
+                            *found.entry(banned).or_default() += site.inclusion_max as usize;
                         }
                     }
                     for finding in clang {

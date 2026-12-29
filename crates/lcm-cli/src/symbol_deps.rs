@@ -91,17 +91,21 @@ fn definitions(
     effective_only: &[EffectiveOnlyFunction],
     variables: Option<&Vec<VariableDefinition>>,
 ) -> Vec<(SymbolKind, String)> {
-    let functions = functions
+    // ADR-083: a function a unit reads several times defines each of its names.
+    let names: BTreeSet<&str> = functions
         .iter()
-        .filter(|function| function.calls.is_some() && !function.internal_linkage)
-        .filter_map(|function| function.name.clone());
-    let only = effective_only
-        .iter()
-        .filter(|function| !function.internal_linkage)
-        .map(|function| function.name.clone());
-    functions
-        .chain(only)
-        .map(|name| (SymbolKind::Function, name))
+        .flat_map(|function| &function.definitions)
+        .chain(
+            effective_only
+                .iter()
+                .flat_map(|function| &function.definitions),
+        )
+        .filter(|one| !one.internal_linkage)
+        .map(|one| one.name.as_str())
+        .collect();
+    names
+        .into_iter()
+        .map(|name| (SymbolKind::Function, name.to_owned()))
         .chain(
             variables
                 .into_iter()

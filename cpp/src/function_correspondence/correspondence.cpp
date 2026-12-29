@@ -2,6 +2,7 @@
 
 #include <map>
 #include <utility>
+#include <vector>
 
 namespace lcm {
 namespace {
@@ -19,18 +20,7 @@ bool ordered(const BodyBraces &braces, std::size_t size) {
   return braces.open < braces.close && braces.close < size;
 }
 
-struct CandidateSlot {
-  std::size_t index;
-  bool duplicate = false;
-};
-
-using Candidates = std::map<Key, CandidateSlot>;
-
-void add(Candidates &candidates, Key anchors, std::size_t index) {
-  auto [it, inserted] = candidates.try_emplace(anchors, CandidateSlot{index});
-  if (!inserted)
-    it->second.duplicate = true;
-}
+using Candidates = std::map<Key, std::vector<std::size_t>>;
 
 } // namespace
 
@@ -45,23 +35,24 @@ std::vector<FunctionCorrespondence> matchFunctions(const IndexedMain &source,
   Candidates written, expanded;
   const auto &definitions = source.index().functions;
   for (std::size_t i = 0; i < definitions.size(); ++i)
-    add(written, key(definitions[i].anchors), i);
+    written[key(definitions[i].anchors)].push_back(i);
   for (std::size_t i = 0; i < effective.definitions.size(); ++i) {
     const auto &candidate = effective.definitions[i];
     if (candidate.braces && ordered(*candidate.braces, effective.bytes.size()))
-      add(expanded, key(*candidate.braces), i);
+      expanded[key(*candidate.braces)].push_back(i);
   }
 
   std::vector<FunctionCorrespondence> pairs;
   for (std::size_t i = 0; i < definitions.size(); ++i) {
     const auto &definition = definitions[i];
     const auto anchors = key(definition.anchors);
-    if (written.at(anchors).duplicate)
+    if (written.at(anchors).size() > 1)
       continue;
     const auto it = expanded.find(anchors);
-    if (it == expanded.end() || it->second.duplicate)
+    if (it == expanded.end())
       continue;
-    pairs.push_back({i, it->second.index});
+    for (const auto effectiveIndex : it->second)
+      pairs.push_back({i, effectiveIndex});
   }
   return pairs;
 }

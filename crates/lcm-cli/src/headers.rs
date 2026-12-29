@@ -10,8 +10,9 @@ use std::path::Path;
 
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
-    EffectiveMeasurement, EffectiveUnavailableReason, HeaderEffects, Interrupt, MacroPoints,
-    ProfileStatus, RecordEffect, RecordLayout, TypeDeclarations, VariableDefinition, WrittenBraces,
+    ClangDefinition, EffectiveMeasurement, EffectiveUnavailableReason, HeaderEffects, Interrupt,
+    MacroPoints, ProfileStatus, RecordEffect, RecordLayout, TypeDeclarations, VariableDefinition,
+    WrittenBraces,
 };
 
 use lcm_storage::{HeaderUnit, Scratch};
@@ -141,25 +142,36 @@ impl Agreement<EffectiveMeasurement> {
     }
 }
 
-impl Agreement<bool> {
-    /// ADR-051: whether a unit that compiled a definition (it has an E, or its
-    /// structure is unresolved: the functions `FUNCTION_COUNT` counts) gave it
-    /// internal linkage.
-    fn observe_linkage(
+impl<T: PartialEq + Clone> Agreement<T> {
+    /// What a unit's definitions of one function say (`of`): nothing when the
+    /// unit compiled none, no one value when it read the function several times
+    /// and they differ (ADR-083).
+    fn observe_definitions(
         &mut self,
         ordinal: usize,
-        effective: &EffectiveMeasurement,
-        internal: bool,
+        definitions: &[ClangDefinition],
+        of: fn(&ClangDefinition) -> &T,
     ) {
-        if matches!(
-            effective,
-            EffectiveMeasurement::Available { .. }
-                | EffectiveMeasurement::Unavailable {
-                    reason: EffectiveUnavailableReason::UnresolvedEffectiveStructure
-                }
-        ) {
-            self.value(ordinal, internal);
+        match one_value(definitions, of) {
+            Ok(None) => {}
+            Ok(Some(value)) => self.value(ordinal, value.clone()),
+            Err(reason) => self.unavailable(ordinal, reason),
         }
+    }
+}
+
+/// What the definitions a unit gave one function agree on (`None`: it compiled
+/// none), or why there is no one value (ADR-083).
+pub(crate) fn one_value<T: PartialEq>(
+    definitions: &[ClangDefinition],
+    of: fn(&ClangDefinition) -> &T,
+) -> Result<Option<&T>, EffectiveUnavailableReason> {
+    let mut values = definitions.iter().map(of);
+    let first = values.next();
+    if values.all(|value| Some(value) == first) {
+        Ok(first)
+    } else {
+        Err(EffectiveUnavailableReason::InclusionDependent)
     }
 }
 
@@ -177,28 +189,36 @@ pub(crate) struct FunctionUse {
     /// ADR-027, ADR-058: the units (input ordinals, in input order) that had
     /// it in an arm they did not skip.
     pub(crate) compiled: Vec<u32>,
-    /// ADR-026: the distinct points per macro definition that the units with
-    /// an E gave it.
-    pub(crate) points: Vec<Vec<MacroPoints>>,
+    pub(crate) points: Points,
+}
+
+/// ADR-026: the points per macro definition a header function got.
+#[derive(Default)]
+pub(crate) struct Points {
+    /// The distinct lists of the units (and of each time a unit read it,
+    /// ADR-083) that have an E.
+    pub(crate) distinct: Vec<Vec<MacroPoints>>,
+    /// The lists of each unit that alone gave several.
+    pub(crate) within_unit: Vec<Vec<Vec<MacroPoints>>>,
+}
+
+impl Points {
+    fn observe(&mut self, readings: &[Vec<MacroPoints>]) {
+        for points in readings {
+            if !self.distinct.contains(points) {
+                self.distinct.push(points.clone());
+            }
+        }
+        if readings.len() > 1 && !self.within_unit.iter().any(|seen| seen == readings) {
+            self.within_unit.push(readings.to_vec());
+        }
+    }
 }
 
 /// A unit as the agreements and the unit lists name it: the position of its
 /// file in the input.
 fn unit_number(ordinal: usize) -> u32 {
     u32::try_from(ordinal).expect("fewer than 2^32 input files")
-}
-
-/// A unit's points of one function, kept when the unit gave it an E.
-fn observe_points(
-    distinct: &mut Vec<Vec<MacroPoints>>,
-    effective: &EffectiveMeasurement,
-    points: &[MacroPoints],
-) {
-    if matches!(effective, EffectiveMeasurement::Available { .. })
-        && !distinct.iter().any(|seen| seen == points)
-    {
-        distinct.push(points.to_vec());
-    }
 }
 
 /// How an `effective_only` definition of a header is identified (ADR-022,
@@ -223,7 +243,7 @@ pub(crate) struct OnlyUse {
     /// ADR-068, as for [`FunctionUse::interrupt`].
     pub(crate) interrupt: Agreement<Interrupt>,
     pub(crate) names: Vec<String>,
-    pub(crate) points: Vec<Vec<MacroPoints>>,
+    pub(crate) points: Points,
     /// ADR-058: the units (input ordinals) that compiled it.
     pub(crate) compiled: Vec<u32>,
 }
@@ -288,23 +308,19 @@ pub(crate) struct Unit<'a> {
 /// What a unit observed of one function, as the header agreement reads it.
 #[derive(Serialize, Deserialize)]
 struct FunctionView {
+    definitions: Vec<ClangDefinition>,
     effective: EffectiveMeasurement,
-    internal_linkage: bool,
-    interrupt: Option<Interrupt>,
-    name: Option<String>,
-    macro_points: Vec<MacroPoints>,
+    macro_points: Vec<Vec<MacroPoints>>,
 }
 
 /// What a unit observed of one `effective_only` definition.
 #[derive(Serialize, Deserialize)]
 struct OnlyView {
     braces: Option<WrittenBraces>,
-    name: String,
+    definitions: Vec<ClangDefinition>,
     source_range: SourceRange,
     effective: EffectiveMeasurement,
-    internal_linkage: bool,
-    interrupt: Interrupt,
-    macro_points: Vec<MacroPoints>,
+    macro_points: Vec<Vec<MacroPoints>>,
 }
 
 /// What one unit observed in one header: the parts of the engine's result
@@ -329,10 +345,8 @@ impl View {
                 .functions
                 .into_iter()
                 .map(|effect| FunctionView {
+                    definitions: effect.definitions,
                     effective: effect.effective,
-                    internal_linkage: effect.internal_linkage,
-                    interrupt: effect.interrupt,
-                    name: effect.name,
                     macro_points: effect.macro_points,
                 })
                 .collect(),
@@ -341,11 +355,9 @@ impl View {
                 .into_iter()
                 .map(|function| OnlyView {
                     braces: function.braces,
-                    name: function.name,
+                    definitions: function.definitions,
                     source_range: function.source_range,
                     effective: function.effective,
-                    internal_linkage: function.internal_linkage,
-                    interrupt: function.interrupt,
                     macro_points: function.macro_points,
                 })
                 .collect(),
@@ -572,21 +584,15 @@ fn merge(
         function.effective.observe(ordinal, &effect.effective);
         function
             .internal
-            .observe_linkage(ordinal, &effect.effective, effect.internal_linkage);
-        if let Some(interrupt) = &effect.interrupt {
-            function.interrupt.value(ordinal, interrupt.clone());
-        }
-        if let Some(name) = &effect.name {
-            remember(&mut function.names, name);
-        }
+            .observe_definitions(ordinal, &effect.definitions, |one| &one.internal_linkage);
+        function
+            .interrupt
+            .observe_definitions(ordinal, &effect.definitions, |one| &one.interrupt);
+        remember(&mut function.names, &effect.definitions);
         if !skipped(&effect.effective) {
             function.compiled.push(unit_number(ordinal));
         }
-        observe_points(
-            &mut function.points,
-            &effect.effective,
-            &effect.macro_points,
-        );
+        function.points.observe(&effect.macro_points);
     }
     for function in &view.effective_only {
         observe_only(&mut merged.effective_only, ordinal, function);
@@ -642,7 +648,7 @@ fn observe_only(records: &mut Vec<OnlyUse>, ordinal: usize, function: &OnlyView)
         Some(braces) => OnlyKey::Written(braces),
         None => OnlyKey::Generated {
             start: function.source_range.start,
-            name: function.name.clone(),
+            name: function.definitions[0].name.clone(),
         },
     };
     let record = match records.iter().position(|record| record.key == key) {
@@ -650,13 +656,13 @@ fn observe_only(records: &mut Vec<OnlyUse>, ordinal: usize, function: &OnlyView)
         None => {
             records.push(OnlyUse {
                 key,
-                name: function.name.clone(),
+                name: function.definitions[0].name.clone(),
                 source_range: function.source_range,
                 effective: Agreement::default(),
                 internal: Agreement::default(),
                 interrupt: Agreement::default(),
                 names: Vec::new(),
-                points: Vec::new(),
+                points: Points::default(),
                 compiled: Vec::new(),
             });
             records.last_mut().expect("pushed above")
@@ -665,17 +671,15 @@ fn observe_only(records: &mut Vec<OnlyUse>, ordinal: usize, function: &OnlyView)
     record.effective.observe(ordinal, &function.effective);
     record
         .internal
-        .observe_linkage(ordinal, &function.effective, function.internal_linkage);
-    record.interrupt.value(ordinal, function.interrupt.clone());
-    remember(&mut record.names, &function.name);
+        .observe_definitions(ordinal, &function.definitions, |one| &one.internal_linkage);
+    record
+        .interrupt
+        .observe_definitions(ordinal, &function.definitions, |one| &one.interrupt);
+    remember(&mut record.names, &function.definitions);
     if !skipped(&function.effective) {
         record.compiled.push(unit_number(ordinal));
     }
-    observe_points(
-        &mut record.points,
-        &function.effective,
-        &function.macro_points,
-    );
+    record.points.observe(&function.macro_points);
 }
 
 /// The profile number as the work tables key it.
@@ -693,9 +697,11 @@ pub(crate) fn skipped(effective: &EffectiveMeasurement) -> bool {
     )
 }
 
-fn remember(names: &mut Vec<String>, name: &str) {
-    if !names.iter().any(|seen| seen == name) {
-        names.push(name.to_owned());
+fn remember(names: &mut Vec<String>, definitions: &[ClangDefinition]) {
+    for definition in definitions {
+        if !names.contains(&definition.name) {
+            names.push(definition.name.clone());
+        }
     }
 }
 

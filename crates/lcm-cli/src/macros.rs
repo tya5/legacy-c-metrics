@@ -30,8 +30,8 @@ use lcm_core::{
 };
 use lcm_cpp_bridge::{EffectiveUnavailableReason, Include, IncludeTarget, MacroPoints, MacroUses};
 use lcm_storage::{
-    IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference,
-    MacroView, Scratch,
+    Dependence, IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt,
+    MacroReference, MacroView, Scratch,
 };
 use sha2::{Digest, Sha256};
 
@@ -111,6 +111,7 @@ pub(crate) fn reason_code(reason: EffectiveUnavailableReason) -> u8 {
         EffectiveUnavailableReason::MissingHeader => 3,
         EffectiveUnavailableReason::UnsupportedCompilerFlag => 4,
         EffectiveUnavailableReason::FrontendError => 5,
+        EffectiveUnavailableReason::InclusionDependent => 6,
     }
 }
 
@@ -122,6 +123,7 @@ pub(crate) fn reason_from_code(code: u8) -> Result<EffectiveUnavailableReason, A
         3 => EffectiveUnavailableReason::MissingHeader,
         4 => EffectiveUnavailableReason::UnsupportedCompilerFlag,
         5 => EffectiveUnavailableReason::FrontendError,
+        6 => EffectiveUnavailableReason::InclusionDependent,
         _ => {
             return Err(AnalyzeError::Analysis(format!(
                 "the work tables keep the unknown reason code {code}"
@@ -322,8 +324,9 @@ impl MacroLedger {
         Ok(())
     }
 
-    /// The units that compile one function attribute different `part`s to the
-    /// definition (ADR-026 supplement, ADR-030).
+    /// The units that compile one function, or the times one unit reads it
+    /// (ADR-083), attribute different `part`s to the definition (ADR-026
+    /// supplement, ADR-030).
     pub(crate) fn dependent(
         &mut self,
         scratch: &Scratch,
@@ -331,8 +334,9 @@ impl MacroLedger {
         file: u32,
         definition: u32,
         part: MacroPart,
+        reason: Dependence,
     ) -> Result<(), AnalyzeError> {
-        scratch.macro_dependent(number(profile), file, definition, part)?;
+        scratch.macro_dependent(number(profile), file, definition, part, reason)?;
         Ok(())
     }
 
@@ -765,15 +769,15 @@ fn readings(read: &ProfileUse, used: &MacroDefinition) -> [Reading; 11] {
         );
     }
     let count = |count: i64| Reading::available(count.into());
-    let dependent = || {
-        Reading::unavailable(
-            Availability::Unknown,
-            UnavailableReason::TranslationUnitDependent,
-        )
+    let dependent = |dependence: Dependence| {
+        Reading::unknown(match dependence {
+            Dependence::TranslationUnit => UnavailableReason::TranslationUnitDependent,
+            Dependence::Inclusion => UnavailableReason::InclusionDependent,
+        })
     };
     let denominator = used.resolved_points + used.unresolved_points;
-    let (coverage, control) = if used.dependent {
-        (dependent(), dependent())
+    let (coverage, control) = if let Some(dependence) = used.dependent {
+        (dependent(dependence), dependent(dependence))
     } else {
         (
             ratio(used.resolved_points, denominator),
@@ -781,7 +785,7 @@ fn readings(read: &ProfileUse, used: &MacroDefinition) -> [Reading; 11] {
         )
     };
     let [tokens, expansion_ratio, depth, side_effects] = if used.calls_dependent {
-        [dependent(), dependent(), dependent(), dependent()]
+        [(); 4].map(|()| dependent(Dependence::TranslationUnit))
     } else {
         [
             Reading::available(used.produced.into()),
@@ -790,12 +794,8 @@ fn readings(read: &ProfileUse, used: &MacroDefinition) -> [Reading; 11] {
             Reading::available(used.side_effects.into()),
         ]
     };
-    let contribution = |dependent_part: bool, count: i64| {
-        if dependent_part {
-            dependent()
-        } else {
-            Reading::available(count.into())
-        }
+    let contribution = |dependence: Option<Dependence>, count: i64| {
+        dependence.map_or_else(|| Reading::available(count.into()), dependent)
     };
     [
         count(used.references),
@@ -827,10 +827,10 @@ fn ratio(numerator: i64, denominator: i64) -> Reading {
     }
 }
 
-/// The points of one header function as the units that compile it give them
-/// (each distinct list once): those every unit agrees on (a part the units
-/// disagree on is 0), and the definitions and parts the units attribute
-/// differently (ADR-026 supplement, ADR-030).
+/// The points of one function as the units that compile it, or the times one
+/// unit reads it (ADR-083), give them (each distinct list once): those all agree
+/// on (a part they disagree on is 0), and the definitions and parts they
+/// attribute differently (ADR-026 supplement, ADR-030).
 pub(crate) fn agreed_points(
     distinct: &[Vec<MacroPoints>],
 ) -> (Vec<MacroPoints>, Vec<(u32, u32, MacroPart)>) {

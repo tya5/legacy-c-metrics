@@ -23,8 +23,9 @@ private:
 };
 
 // ADR-022: a definition is identified by its body braces as written in the
-// main file; only one definition has a body at those positions. The header
-// (the name included) may come from macro expansions.
+// file. The head (the name included) may come from macro expansions, so a unit
+// that reads the file several times has several E definitions of the one that is
+// written (ADR-083).
 struct BodyBraces {
   std::size_t open;
   std::size_t close;
@@ -49,7 +50,9 @@ struct FunctionCorrespondence {
   std::size_t effectiveIndex; // EffectiveMain::definitions
 };
 
-// Return only proved one-to-one pairs, in source-index order. Callers use
+// Return only proved pairs, in source-index order, then the effective one: an S
+// function with every E definition of its body (ADR-083), an E definition with one
+// S function at most. Callers use
 // the matched SourceFunction's conditionPath and independent measurements.
 // No pair is a lack of correspondence evidence, not proof of inactivity.
 std::vector<FunctionCorrespondence> matchFunctions(const IndexedMain &source,

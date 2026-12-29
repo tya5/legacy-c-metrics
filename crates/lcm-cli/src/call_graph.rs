@@ -23,7 +23,8 @@ use lcm_core::{
     UnavailableReason,
 };
 use lcm_cpp_bridge::{
-    CalleeRecord, FunctionCalls, ProfileResult, ProfileStatus, SourceEffect, WrittenBraces,
+    CalleeRecord, ClangDefinition, FunctionCalls, ProfileResult, ProfileStatus, SourceEffect,
+    WrittenBraces,
 };
 use lcm_storage::{
     CallContent, CallTarget, Callee as StoredCallee, FunctionAt, ObservedFunction, Scratch,
@@ -137,8 +138,9 @@ pub(crate) struct FunctionCallValues {
     pub(crate) calls: Vec<CallRecord>,
 }
 
-/// One function of a unit's result: its key, its Clang name and its calls.
-pub(crate) type UnitFunction<'a> = (FunctionKey, &'a str, &'a FunctionCalls);
+/// One function of a unit's result: its key, what Clang says of its definitions
+/// and its calls.
+pub(crate) type UnitFunction<'a> = (FunctionKey, &'a [ClangDefinition], &'a FunctionCalls);
 
 /// The functions of a unit's result that an E function corresponds to.
 pub(crate) fn unit_functions<'a>(
@@ -152,7 +154,7 @@ pub(crate) fn unit_functions<'a>(
         .filter_map(|(index, function)| {
             Some((
                 FunctionKey::Source(number(index)),
-                function.name.as_deref()?,
+                function.definitions.as_slice(),
                 function.calls.as_ref()?,
             ))
         });
@@ -162,7 +164,7 @@ pub(crate) fn unit_functions<'a>(
         .map(move |(index, function)| {
             (
                 only_key(function, index, main),
-                function.name.as_str(),
+                function.definitions.as_slice(),
                 &function.calls,
             )
         });
@@ -179,7 +181,8 @@ pub(crate) fn only_key(
         None if main => FunctionKey::Unit(number(index)),
         None => FunctionKey::Generated {
             start: function.source_range.start,
-            name: function.name.clone(),
+            // Braces from a macro expansion: one definition (ADR-083).
+            name: function.definitions[0].name.clone(),
         },
     }
 }
@@ -336,7 +339,7 @@ impl CallLedger {
             // unit only (ADR-024), so its calls do too.
             let own = at == 0;
             scratch.observe_call_file(profile_number, file, own, partial)?;
-            for (key, name, calls) in functions {
+            for (key, definitions, calls) in functions {
                 let mut direct: Vec<(Callee, i64)> = Vec::with_capacity(calls.direct.len());
                 for call in &calls.direct {
                     let to = match &call.record {
@@ -347,7 +350,7 @@ impl CallLedger {
                 }
                 let mut named: BTreeMap<&str, i64> = BTreeMap::new();
                 for site in &calls.sites {
-                    *named.entry(library_name(&site.name)).or_default() += 1;
+                    *named.entry(library_name(&site.name)).or_default() += site.count;
                 }
                 let hash = content_hash(calls.indirect, &direct, &named);
                 let encoded = key.encode();
@@ -360,8 +363,9 @@ impl CallLedger {
                         own,
                         key: &encoded,
                     },
-                    name,
-                    calls.external_linkage,
+                    definitions
+                        .iter()
+                        .map(|one| (one.name.as_str(), !one.internal_linkage)),
                     &hash,
                     || CallContent {
                         indirect: calls.indirect,
