@@ -564,6 +564,13 @@
           "format": "uint32",
           "minimum": 0
         },
+        "macro": {
+          "description": "ADR-095: 変数の名前を作るマクロ（いちばん外側の展開のもの）。構成の順で最初のもの。\nどの構成でもマクロが作らなければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "module": {
           "description": "`path`のモジュール（`--config`の`[[modules]]`）。なければnull。",
           "type": [
@@ -622,6 +629,7 @@
         "internal_linkage",
         "volatile",
         "isr_shared",
+        "macro",
         "group",
         "writer_files",
         "files",

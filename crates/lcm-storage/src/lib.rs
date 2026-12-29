@@ -34,7 +34,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 29;
+const SCHEMA_VERSION: u32 = 30;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -319,8 +319,8 @@ impl SnapshotWriter {
                 connection
                     .prepare_cached(
                         "INSERT INTO variable_profile (variable_definition_id, ordinal, \
-                         build_profile_id, internal_linkage, const, volatile, kept, copied) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                         build_profile_id, internal_linkage, const, volatile, kept, macro, copied) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     )?
                     .execute(params![
                         variable_id,
@@ -330,6 +330,7 @@ impl SnapshotWriter {
                         profile.is_const,
                         profile.is_volatile,
                         profile.kept,
+                        profile.macro_name,
                         profile.copied,
                     ])?;
             }
@@ -1695,7 +1696,7 @@ impl StoredSnapshot {
         }
         let mut select = connection.prepare_cached(
             "SELECT p.variable_definition_id, p.build_profile_id, p.internal_linkage, p.const, \
-             p.volatile, p.kept, p.copied FROM variable_profile AS p \
+             p.volatile, p.kept, p.macro, p.copied FROM variable_profile AS p \
              JOIN variable_definition AS v ON v.id = p.variable_definition_id \
              WHERE v.source_file_id = ?1 ORDER BY v.ordinal, p.ordinal",
         )?;
@@ -1708,7 +1709,8 @@ impl StoredSnapshot {
                 is_const: row.get(3)?,
                 is_volatile: row.get(4)?,
                 kept: row.get(5)?,
-                copied: row.get(6)?,
+                macro_name: row.get(6)?,
+                copied: row.get(7)?,
             });
         }
         let mut values = Vec::new();

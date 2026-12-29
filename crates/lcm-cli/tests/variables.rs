@@ -505,3 +505,53 @@ fn impact_of_a_change() {
     assert_eq!(warnings.lines().count(), 1, "{warnings}");
     assert!(warnings.contains("broken.c"), "{warnings}");
 }
+
+/// 契約: ADR-095の`macro`。名前がマクロの展開から来れば、いちばん外側の展開のマクロ名。指定子
+/// だけのマクロではnull。ヘッダーの変数は、翻訳単位のマクロ名のうちバイト順で最初のもの。
+#[test]
+fn the_macro_that_makes_a_name() {
+    let tree = Fixture::new();
+    let files = analyze(
+        &tree,
+        &tree.0.join("s.sqlite"),
+        &[
+            ("one", &["macros.c"]),
+            ("all", &["macros.c", "zeta.c", "alpha.c"]),
+        ],
+    );
+    let mut found = Vec::new();
+    for file in &files {
+        for variable in file["variables"].as_array().unwrap() {
+            let macros: Vec<&str> = variable["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|profile| match &profile["macro"] {
+                    Value::Null => "-",
+                    name => name.as_str().unwrap(),
+                })
+                .collect();
+            found.push(format!(
+                "{} {}: {}",
+                file["path"].as_str().unwrap(),
+                variable["name"].as_str().unwrap(),
+                macros.join(" "),
+            ));
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "macros.c argument: DEFINE DEFINE",
+            "macros.c declarator: NAME_OF NAME_OF",
+            "macros.c fixed: FIXED FIXED",
+            "macros.c g_nested: BOTH BOTH",
+            "macros.c g_pasted: STATE STATE",
+            "macros.c nested: BOTH BOTH",
+            "macros.c passed: DEFINE DEFINE",
+            "macros.c specifier: - -",
+            "made.h shared_name: - ALPHA",
+        ]
+    );
+}

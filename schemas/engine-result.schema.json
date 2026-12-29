@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 55
+      "const": 56
     },
     "values": {
       "type": "array",
@@ -2206,7 +2206,7 @@
       ]
     },
     "VariableDefinition": {
-      "description": "ADR-051, ADR-085: a file-scope variable definition: its name, the\n`[line, column]` where the name is written, whether its type (an array's\nelement type) is `const` and `volatile`, and whether an attribute `used`,\n`retain` or `weak` keeps it for users that do not name it.",
+      "description": "ADR-051, ADR-085: a file-scope variable definition: its name, the\n`[line, column]` where the name is written, whether its type (an array's\nelement type) is `const` and `volatile`, and whether an attribute `used`,\n`retain` or `weak` keeps it for users that do not name it. ADR-095: the\noutermost macro whose expansion the name comes from (an argument or made\nwith `##` too); null for a name no macro makes.",
       "type": "object",
       "properties": {
         "const": {
@@ -2217,6 +2217,12 @@
         },
         "kept": {
           "type": "boolean"
+        },
+        "macro": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": "string"

@@ -181,6 +181,7 @@ CREATE TABLE variable_profile (
     const INTEGER,
     volatile INTEGER,
     kept INTEGER,
+    macro TEXT,
     copied INTEGER,
     PRIMARY KEY (variable_definition_id, ordinal)
 ) WITHOUT ROWID;
