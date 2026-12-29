@@ -43,6 +43,7 @@ impl ProfileGraph {
                 Track {
                     values: false,
                     ratio: false,
+                    as_stored: false,
                 },
             ),
             modules: BTreeSet::new(),

@@ -183,9 +183,9 @@ fn symbol_dependencies_per_profile() {
     }
     let mut expected = Vec::new();
     for (metric, cells) in METRICS.into_iter().zip([
-        ["1", "not_applicable", "0", "0", "5", "5", "1", "1"],
-        ["1", "not_applicable", "0", "0", "1", "1", "1", "1"],
-        ["0", "not_applicable", "0", "0", "1", "1", "0", "0"],
+        ["1", "missing_build_profile", "0", "0", "5", "5", "1", "1"],
+        ["1", "missing_build_profile", "0", "0", "1", "1", "1", "1"],
+        ["0", "missing_build_profile", "0", "0", "1", "1", "0", "0"],
     ]) {
         let files = [
             "alt.c", "alt.c", "data.c", "data.c", "main.c", "main.c", "ops.c", "ops.c",

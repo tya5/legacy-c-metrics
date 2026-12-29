@@ -205,6 +205,8 @@ paths = ["src/boot/**"]
 
 G1の`lcm report`の入力・集合規則・`evidence`・`worst_profile`はADR-021による。各行は常にscopeとbuild profileで分かれるので、`--group-by`には集計単位（`function`/`macro`/`record`/`variable`/`file`/`directory`/`repository`。`module`はADR-040（`--config`の`[[modules]]`）。`macro`はADR-031、`record`はADR-054）だけを書く。
 
+まとめ方の決まっていない集約分類（profile statistic、distinct set、graph-derived、内部countのないratio）は、値を持つentityそのものの単位でだけ行を出し、保存した値・可用性・理由をそのまま1行にする（`stat`は`sum`）。それより粗い単位は`unsupported_aggregation`（ADR-094）。どのentityの値かはカタログの`entity_kinds`による。
+
 ## 10. 増分差分との統合
 
 差分解析はbase/headの両方を同じグループ規則・同じ集約定義で評価する。

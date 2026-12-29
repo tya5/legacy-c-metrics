@@ -288,6 +288,11 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 `D_MACRO_SHARE`・`D_CONDITION_SHARE`はE_MACRO_BODY・E_CONDITIONAL_ACTIVE_COUNT/E_COMPLEXITY、`PP_DIRECTIVE_DENSITY`はdirective/SLOC、`PP_CONDITIONAL_RATIO`は条件付き行/SLOC、`STATIC_FUNCTION_RATIO`は内部リンケージの関数の定義数/関数の定義数を保存して再計算する。
 
 各metric IDは上表のちょうど一つの集約分類に属する。
+
+`lcm report`は、まとめ方の決まっていない分類（profile statistic、distinct set、graph-derived、内部countのないratio）の指標を、
+値を持つentityそのものの単位（`entity_kinds`）でだけ、保存した値・可用性・理由のまま1行にする（`stat`は`sum`、ADR-094）。
+表の「group内で数える・group graphを再構築する」は、それより粗い単位の定義で、`lcm report`では`unsupported_aggregation`
+（`CIRCULAR_DEPENDENCY_COUNT`は`--group-by module`だけ、ADR-057）。
 `MACRO_TRACE_COVERAGE`はresolved/unresolved点数を保存して再計算する。
 
 `UNKNOWN`/`UNRESOLVED`/`NOT_APPLICABLE`はそれぞれ別状態であり、0として集約しない。

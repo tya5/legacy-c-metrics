@@ -3,6 +3,8 @@
 //! 扱う集約分類は`unique-source additive`、`function distribution`、
 //! `macro distribution`、`defined max/mean`、`extrema`、`ratio`の6つだけで、ほかは
 //! [`Error::Unsupported`]とする（ADR-021、ADR-031、ADR-040）。
+//! まとめ方のない分類も、値を持つentityそのものの単位（カタログの`entity_kinds`）では、
+//! 保存した値と可用性をそのまま1行に出す（ADR-094）。
 //!
 //! ファイルを一つずつ[`Aggregator::add_file`]へ渡して流し込む。保持するのは
 //! （グループ、scope、ビルド構成）ごとの途中の統計だけで、スナップショット全体は
@@ -99,6 +101,8 @@ pub enum Error {
 /// The entities whose values feed a metric in the groups of a file or coarser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
+    /// The file's own values only: the rows of a metric the file holds (ADR-094).
+    File,
     /// The coarsest entity of the file that has the metric: the file's own
     /// values, else its functions' values (ADR-021).
     Coarsest,
@@ -116,6 +120,9 @@ enum Source {
 /// How one metric is aggregated: which stored values feed it, and which
 /// statistics it defines.
 struct Plan {
+    /// ADR-094: the group is the entity that holds the value, so the row is the
+    /// stored value itself and nothing is aggregated.
+    as_stored: bool,
     /// The stored metric whose values are aggregated.
     source: String,
     entities: Source,
@@ -140,19 +147,6 @@ const RATIO_WITH_COUNTS: [&str; 10] = [
     "FIXED_WIDTH_TYPE_RATIO",
     "COVERAGE_LINES",
     "COVERAGE_BRANCHES",
-];
-
-/// ADR-055, ADR-060, ADR-062, ADR-063: file values a `--group-by file` row
-/// gives as they are; a coarser group needs its graph (or the sets of the
-/// units, not stored) rebuilt, which is not built yet.
-const FILE_ROWS: [&str; 7] = [
-    "EXTERNAL_SYMBOL_COUNT",
-    "DATA_COUPLING",
-    "CONTROL_COUPLING",
-    "HEADER_COUPLING",
-    "MACRO_COUPLING",
-    "PP_VARIANT_COUNT",
-    "TYPE_CYCLE_COUNT",
 ];
 
 const MACRO_ONLY: [&str; 11] = [
@@ -200,6 +194,20 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
         metric_id: metric_id.to_owned(),
         reason,
     };
+    // ADR-094: a metric with no way to combine its values has its rows at the
+    // level of the entity that holds them: each row is the stored value.
+    let as_stored = |reason: String| {
+        if !holds_values(level, spec) {
+            return Err(unsupported(reason));
+        }
+        Ok(Plan {
+            as_stored: true,
+            source: metric_id.to_owned(),
+            // Only the file level reads this: the other levels are their entity's.
+            entities: Source::File,
+            stats: vec![Stat::Sum],
+        })
+    };
     if spec.catalog_status != CatalogStatus::Implemented {
         return Err(unsupported("it is not implemented".into()));
     }
@@ -222,6 +230,7 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
     };
     match spec.aggregation_class {
         AggregationClass::UniqueSourceAdditive => Ok(Plan {
+            as_stored: false,
             source: metric_id.to_owned(),
             entities: source,
             stats: vec![Stat::Sum],
@@ -229,23 +238,27 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
         // Every statistic is over the values of the entities of the group:
         // the sum is of the per-definition values (ADR-031).
         AggregationClass::MacroDistribution => Ok(Plan {
+            as_stored: false,
             source: metric_id.to_owned(),
             entities: Source::Macros,
             stats: requested_of(&DISTRIBUTION),
         }),
         // The values of the struct/union definitions of the group (ADR-054).
         AggregationClass::TypeDistribution => Ok(Plan {
+            as_stored: false,
             source: metric_id.to_owned(),
             entities: Source::Records,
             stats: requested_of(&DISTRIBUTION),
         }),
         // The values of the variable definitions of the group (ADR-085).
         AggregationClass::VariableDistribution => Ok(Plan {
+            as_stored: false,
             source: metric_id.to_owned(),
             entities: Source::Variables,
             stats: requested_of(&DISTRIBUTION),
         }),
         AggregationClass::FunctionDistribution => Ok(Plan {
+            as_stored: false,
             source: metric_id.to_owned(),
             entities: Source::Functions,
             stats: requested_of(&DISTRIBUTION),
@@ -254,11 +267,10 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
         // mean of the ratios of its entities (aggregation.md §4.3). Only `ratio`.
         AggregationClass::Ratio => {
             if !RATIO_WITH_COUNTS.contains(&metric_id) {
-                return Err(unsupported(
-                    "its values do not keep a numerator and a denominator".into(),
-                ));
+                return as_stored("its values do not keep a numerator and a denominator".into());
             }
             Ok(Plan {
+                as_stored: false,
                 source: metric_id.to_owned(),
                 entities: source,
                 stats: vec![Stat::Ratio],
@@ -267,6 +279,7 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
         // The maximum is always there (as the sum is for an additive metric);
         // the minimum when asked for.
         AggregationClass::Extrema => Ok(Plan {
+            as_stored: false,
             source: metric_id.to_owned(),
             entities: source,
             stats: [Stat::Max]
@@ -284,24 +297,17 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
                 other => return Err(unsupported(format!("no underlying metric for {other}"))),
             };
             Ok(Plan {
+                as_stored: false,
                 source: underlying.to_owned(),
                 entities: Source::Functions,
                 stats: vec![stat],
-            })
-        }
-        AggregationClass::GraphDerived | AggregationClass::DistinctSet
-            if FILE_ROWS.contains(&metric_id) && level == GroupLevel::File =>
-        {
-            Ok(Plan {
-                source: metric_id.to_owned(),
-                entities: Source::Coarsest,
-                stats: vec![Stat::Sum],
             })
         }
         // ADR-057: the graph of the modules, one value per module and profile.
         AggregationClass::GraphDerived if metric_id == module_graph::METRIC_ID => {
             if level == GroupLevel::Module {
                 Ok(Plan {
+                    as_stored: false,
                     source: metric_id.to_owned(),
                     entities: Source::Coarsest,
                     stats: vec![Stat::Sum],
@@ -312,8 +318,26 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
                 ))
             }
         }
-        class => Err(unsupported(format!("aggregation class {class:?}"))),
+        class => as_stored(format!("aggregation class {class:?}")),
     }
+}
+
+/// Whether a group of `level` is one entity whose kind stores this metric.
+fn holds_values(level: GroupLevel, spec: &lcm_core::MetricSpec) -> bool {
+    let entity = match level {
+        GroupLevel::Function => EntityKind::Function,
+        GroupLevel::Macro => EntityKind::Macro,
+        GroupLevel::Record => EntityKind::Record,
+        GroupLevel::Variable => EntityKind::Variable,
+        GroupLevel::File => EntityKind::File,
+        GroupLevel::Module
+        | GroupLevel::Directory
+        | GroupLevel::Repository
+        | GroupLevel::TranslationUnit => return false,
+    };
+    spec.entity_kinds
+        .as_ref()
+        .is_some_and(|kinds| kinds.contains(&entity))
 }
 
 /// ADR-058: a translation-unit group holds the function values of scope E and
@@ -350,6 +374,7 @@ fn translation_unit_plan(
         class => return Err(unsupported(format!("aggregation class {class:?}"))),
     };
     Ok(Plan {
+        as_stored: false,
         source: metric_id.to_owned(),
         entities: Source::Functions,
         stats,
@@ -361,6 +386,7 @@ impl Plan {
         Track {
             values: self.stats.iter().any(|stat| stat.percentile().is_some()),
             ratio: self.stats.contains(&Stat::Ratio),
+            as_stored: self.as_stored,
         }
     }
 }
@@ -372,6 +398,8 @@ struct Track {
     values: bool,
     /// The sums of the numerators and denominators of a ratio.
     ratio: bool,
+    /// The one value of the cell itself (ADR-094).
+    as_stored: bool,
 }
 
 /// Where a value lies in its file.
@@ -447,6 +475,9 @@ struct Acc {
     not_whole: bool,
     overflow: bool,
     track: Track,
+    /// ADR-094: the stored value of an `as_stored` cell, with its availability
+    /// and reason.
+    stored: Option<(Option<Number>, Availability, Option<UnavailableReason>)>,
     /// The measured values, when a nearest-rank statistic is asked for.
     values: Vec<i64>,
     /// A ratio's sums over the measured values; whether a measured value had no counts.
@@ -470,6 +501,7 @@ impl Acc {
             not_whole: false,
             overflow: false,
             track,
+            stored: None,
             values: Vec::new(),
             numerator_sum: 0,
             denominator_sum: 0,
@@ -480,6 +512,13 @@ impl Acc {
     /// The target set: a skipped arm (`not_applicable`) and a file the profile's
     /// database does not list (`missing_build_profile`) are not part of it.
     fn add(&mut self, value: &MetricValue) {
+        if self.track.as_stored {
+            self.stored = Some((
+                value.value.clone(),
+                value.availability,
+                value.unavailable_reason,
+            ));
+        }
         if value.availability == Availability::NotApplicable
             || value.unavailable_reason == Some(UnavailableReason::MissingBuildProfile)
         {
@@ -780,6 +819,14 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
         GroupLevel::Variable => variables(&mut feeds),
         GroupLevel::File | GroupLevel::Module | GroupLevel::Directory | GroupLevel::Repository => {
             match plan.entities {
+                Source::File => feeds.extend(
+                    file.values
+                        .iter()
+                        .filter(|value| {
+                            value.metric_id == plan.source && value.entity_kind == EntityKind::File
+                        })
+                        .map(Feed::of),
+                ),
                 Source::Functions => functions(&mut feeds),
                 Source::Macros => macros(&mut feeds),
                 Source::Records => records(&mut feeds),
@@ -990,60 +1037,70 @@ fn row(
         .collect();
     stats.insert("entity_count".to_owned(), None);
 
-    let (availability, unavailable_reason) = if acc.set_is_empty() {
-        // Nothing to aggregate: null, never 0 (aggregation.md §4.2).
-        (
-            Availability::NotApplicable,
-            Some(UnavailableReason::NotApplicable),
-        )
-    } else if let Some((availability, reason)) = acc.first_gap {
-        // Never a statistic over the measured part only: the first gap decides.
-        (availability, reason)
-    } else {
-        if acc.not_whole {
-            return Err(Error::Corrupt(format!(
-                "{metric_id}: a value is not a whole number"
-            )));
-        }
-        if acc.missing_counts {
-            return Err(Error::Corrupt(format!(
-                "{metric_id}: a value has no numerator and denominator"
-            )));
-        }
-        if acc.overflow {
-            return Err(Error::Corrupt(format!("{metric_id}: the sum overflows")));
-        }
-        if acc.track.ratio && acc.denominator_sum == 0 {
-            // No denominator: null, never 0 (aggregation.md §4.3).
+    let (availability, unavailable_reason) =
+        if let Some((value, availability, reason)) = &acc.stored {
+            if acc.overflow {
+                return Err(Error::Corrupt(format!("{metric_id}: the sum overflows")));
+            }
+            if let Some(value) = value {
+                stats.insert(Stat::Sum.name().to_owned(), Some(value.clone()));
+                stats.insert("entity_count".to_owned(), Some(Number::from(1)));
+            }
+            (*availability, *reason)
+        } else if acc.set_is_empty() {
+            // Nothing to aggregate: null, never 0 (aggregation.md §4.2).
             (
                 Availability::NotApplicable,
                 Some(UnavailableReason::NotApplicable),
             )
+        } else if let Some((availability, reason)) = acc.first_gap {
+            // Never a statistic over the measured part only: the first gap decides.
+            (availability, reason)
         } else {
-            let mut sorted = acc.values.clone();
-            sorted.sort_unstable();
-            for stat in &plan.stats {
-                let value = match stat {
-                    Stat::Sum => Number::from(acc.sum),
-                    Stat::Min => Number::from(acc.min),
-                    Stat::Max => Number::from(acc.max),
-                    Stat::Mean => Number::from_f64(acc.sum as f64 / acc.measured as f64)
-                        .expect("a finite mean"),
-                    Stat::Ratio => {
-                        Number::from_f64(acc.numerator_sum as f64 / acc.denominator_sum as f64)
-                            .expect("a finite ratio")
-                    }
-                    percentile => Number::from(nearest_rank(
-                        &sorted,
-                        percentile.percentile().expect("a nearest-rank statistic"),
-                    )),
-                };
-                stats.insert(stat.name().to_owned(), Some(value));
+            if acc.not_whole {
+                return Err(Error::Corrupt(format!(
+                    "{metric_id}: a value is not a whole number"
+                )));
             }
-            stats.insert("entity_count".to_owned(), Some(Number::from(acc.measured)));
-            (Availability::Available, None)
-        }
-    };
+            if acc.missing_counts {
+                return Err(Error::Corrupt(format!(
+                    "{metric_id}: a value has no numerator and denominator"
+                )));
+            }
+            if acc.overflow {
+                return Err(Error::Corrupt(format!("{metric_id}: the sum overflows")));
+            }
+            if acc.track.ratio && acc.denominator_sum == 0 {
+                // No denominator: null, never 0 (aggregation.md §4.3).
+                (
+                    Availability::NotApplicable,
+                    Some(UnavailableReason::NotApplicable),
+                )
+            } else {
+                let mut sorted = acc.values.clone();
+                sorted.sort_unstable();
+                for stat in &plan.stats {
+                    let value = match stat {
+                        Stat::Sum => Number::from(acc.sum),
+                        Stat::Min => Number::from(acc.min),
+                        Stat::Max => Number::from(acc.max),
+                        Stat::Mean => Number::from_f64(acc.sum as f64 / acc.measured as f64)
+                            .expect("a finite mean"),
+                        Stat::Ratio => {
+                            Number::from_f64(acc.numerator_sum as f64 / acc.denominator_sum as f64)
+                                .expect("a finite ratio")
+                        }
+                        percentile => Number::from(nearest_rank(
+                            &sorted,
+                            percentile.percentile().expect("a nearest-rank statistic"),
+                        )),
+                    };
+                    stats.insert(stat.name().to_owned(), Some(value));
+                }
+                stats.insert("entity_count".to_owned(), Some(Number::from(acc.measured)));
+                (Availability::Available, None)
+            }
+        };
     Ok(ReportRow {
         group,
         metric_id: metric_id.to_owned(),

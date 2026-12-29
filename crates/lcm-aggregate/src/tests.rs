@@ -215,6 +215,8 @@ fn excluded_values_are_counted_and_unsupported_metrics_are_refused() {
         refused("STACK_ALLOCATION_MEASURED"),
         Error::Unsupported { .. }
     ));
+    // ADR-094: E_MAX has no way to combine its values; the repository is coarser
+    // than the function that holds it.
     assert!(matches!(refused("E_MAX"), Error::Unsupported { .. }));
     assert_eq!(refused("NO_SUCH"), Error::UnknownMetric("NO_SUCH".into()));
 }
@@ -670,4 +672,107 @@ fn the_worst_profile_of_a_record_is_its_own() {
             ("B", "b", 7, 7, "b"),
         ]
     );
+}
+
+fn at(level: GroupLevel, metric: &str) -> Request {
+    Request {
+        level,
+        metrics: vec![metric.into()],
+        stats: vec![Stat::Sum, Stat::Min, Stat::Max, Stat::Mean],
+        worst_profile: false,
+        modules: None,
+    }
+}
+
+/// 契約: ADR-094。まとめ方のない区分の指標は、値を持つentityの単位で、保存した値・可用性・
+/// 理由をそのまま1行（statは`sum`だけ）に出す。それより粗い単位は未対応。
+#[test]
+fn a_metric_without_a_combination_is_read_at_its_own_entity() {
+    // Three functions with E_RANGE 4, E_MAX 9 (values over two profiles, so no
+    // build profile) and one whose E_RANGE is unavailable.
+    for (metric, scope, n) in [("E_RANGE", Scope::D, 4), ("E_MAX", Scope::E, 9)] {
+        let found = value(metric, scope, EntityKind::Function, "f", n);
+        let missing = MetricValue {
+            value: None,
+            availability: Availability::Unknown,
+            unavailable_reason: Some(UnavailableReason::InclusionDependent),
+            ..found.clone()
+        };
+        let snapshot = files(metric, scope, &[("x.c", vec![found, missing])]);
+        let rows = aggregate(&snapshot, &at(GroupLevel::Function, metric)).unwrap();
+        let cells: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.stats.keys().map(String::as_str).collect::<Vec<_>>(),
+                    stat(row, "sum"),
+                    row.availability,
+                    row.unavailable_reason,
+                    row.group.build_profile_id.clone(),
+                )
+            })
+            .collect();
+        let keys = vec!["entity_count", "sum"];
+        assert_eq!(
+            cells,
+            [
+                (keys.clone(), Some(n), Availability::Available, None, None),
+                (
+                    keys,
+                    None,
+                    Availability::Unknown,
+                    Some(UnavailableReason::InclusionDependent),
+                    None
+                ),
+            ]
+        );
+        for level in [GroupLevel::File, GroupLevel::Repository] {
+            assert!(matches!(
+                aggregate(&snapshot, &at(level, metric)),
+                Err(Error::Unsupported { .. })
+            ));
+        }
+    }
+    // A distinct set of a file: the file's own count, 3; a directory is coarser.
+    let mut snapshot = snapshot([known(1), known(1)]);
+    snapshot.files = vec![snapshot_file("x.c")];
+    snapshot.files[0].values = vec![value(
+        "M_UNUSED_COUNT",
+        Scope::M,
+        EntityKind::File,
+        "x.c",
+        3,
+    )];
+    let rows = aggregate(&snapshot, &at(GroupLevel::File, "M_UNUSED_COUNT")).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(stat(&rows[0], "sum"), Some(3));
+    assert!(matches!(
+        aggregate(&snapshot, &at(GroupLevel::Directory, "M_UNUSED_COUNT")),
+        Err(Error::Unsupported { .. })
+    ));
+}
+
+/// 契約: ADR-094。実装済みのどの指標も、値を持つentityの単位では断られない。
+#[test]
+fn every_implemented_metric_is_reported_at_its_own_entity() {
+    let empty = snapshot([known(1), known(1)]);
+    for metric in &catalog().metrics {
+        if metric.catalog_status != CatalogStatus::Implemented {
+            continue;
+        }
+        for kind in metric.entity_kinds.iter().flatten() {
+            let level = match kind {
+                EntityKind::Function => GroupLevel::Function,
+                EntityKind::File => GroupLevel::File,
+                EntityKind::Macro => GroupLevel::Macro,
+                EntityKind::Record => GroupLevel::Record,
+                EntityKind::Variable => GroupLevel::Variable,
+                // No report level: artifacts are in the snapshot's own list.
+                EntityKind::Artifact => continue,
+            };
+            let request = at(level, &metric.id);
+            Aggregator::for_request(&request, &empty.profiles)
+                .unwrap_or_else(|err| panic!("{} at {level:?}: {err}", metric.id));
+        }
+    }
 }

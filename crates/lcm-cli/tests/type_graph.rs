@@ -77,8 +77,9 @@ fn cell(values: &Value, metric: &str, profile: &str, entity: &str) -> String {
 /// 同じmemberが翻訳単位で別のrecordエンティティに解決されるときだけ
 /// `translation_unit_dependent`。`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`は構成の
 /// グラフから求め、行き先を欠き得るrecordがあれば構成のすべてが
-/// `incomplete_dependency_graph`。`lcm report`は`TYPE_CYCLE_COUNT`の`--group-by file`の行
-/// だけを出し、`TYPE_FAN_OUT`・`TYPE_FAN_IN`はどのグループでも`unsupported_aggregation`。
+/// `incomplete_dependency_graph`。`lcm report`は値を持つ単位（`TYPE_CYCLE_COUNT`は`file`、
+/// `TYPE_FAN_OUT`・`TYPE_FAN_IN`は`record`）で保存した値の行を出し、それより粗い単位は
+/// `unsupported_aggregation`（ADR-094）。
 #[test]
 fn type_dependency_graph_per_profile() {
     let tree = Fixture::new();
@@ -228,7 +229,7 @@ fn type_dependency_graph_per_profile() {
         format!("a.c p | {incomplete}"),
         "a.c q | 0".to_owned(),
         format!("b.c p | {incomplete}"),
-        "b.c q | not_applicable".to_owned(),
+        "b.c q | missing_build_profile".to_owned(),
         format!("handle.h p | {incomplete}"),
         "handle.h q | 1".to_owned(),
         format!("main.c p | {incomplete}"),
@@ -245,12 +246,7 @@ fn type_dependency_graph_per_profile() {
 
     // ADR-062: a coarser group needs a group graph; the record values are
     // not aggregated in any group.
-    for (metric, group) in [
-        ("TYPE_CYCLE_COUNT", "directory"),
-        ("TYPE_FAN_OUT", "file"),
-        ("TYPE_FAN_OUT", "record"),
-        ("TYPE_FAN_IN", "record"),
-    ] {
+    for (metric, group) in [("TYPE_CYCLE_COUNT", "directory"), ("TYPE_FAN_OUT", "file")] {
         let out = lcm(&[
             "report",
             "--db",
@@ -266,5 +262,46 @@ fn type_dependency_graph_per_profile() {
             envelope["error"]["code"], "unsupported_aggregation",
             "{metric} {group}"
         );
+    }
+    // ADR-094: a record row is the record's stored value (the table above).
+    for (column, metric) in ["TYPE_FAN_OUT", "TYPE_FAN_IN"].into_iter().enumerate() {
+        let out = lcm(&[
+            "report",
+            "--db",
+            db.to_str().unwrap(),
+            "--group-by",
+            "record",
+            "--metric",
+            metric,
+        ]);
+        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let mut rows: Vec<String> = envelope["result"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                format!(
+                    "{} {} | {}",
+                    row["group"]["path"].as_str().unwrap(),
+                    row["group"]["build_profile_id"].as_str().unwrap(),
+                    match row["stats"]["sum"].as_i64() {
+                        Some(n) => n.to_string(),
+                        None => row["unavailable_reason"].as_str().unwrap().to_owned(),
+                    }
+                )
+            })
+            .collect();
+        let mut expected: Vec<String> = records
+            .iter()
+            .map(|record| {
+                let (entity, cells) = record.split_once(" | ").unwrap();
+                let parts: Vec<&str> = entity.split(' ').collect();
+                let cell = cells.split(", ").nth(column).unwrap();
+                format!("{} {} | {cell}", parts[0], parts[2])
+            })
+            .collect();
+        rows.sort();
+        expected.sort();
+        assert_eq!(rows, expected, "{metric}");
     }
 }

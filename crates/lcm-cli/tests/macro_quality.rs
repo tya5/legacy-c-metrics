@@ -223,14 +223,21 @@ fn macro_quality_per_file_and_definition() {
             "include/select.h null | null | 0",
         ]
     );
-    // Redefinitions and unused definitions are distinct sets, which G1 does
-    // not aggregate.
-    for metric in ["M_REDEFINITION_COUNT", "M_UNUSED_COUNT"] {
-        let envelope = report(metric);
-        assert_eq!(envelope["status"], "error", "{metric}");
-        assert_eq!(
-            envelope["error"]["code"], "unsupported_aggregation",
-            "{metric}"
-        );
-    }
+    // ADR-094: redefinitions and unused definitions are distinct sets: a file
+    // row is the file's stored value (the table above).
+    assert_eq!(
+        rows(&report("M_UNUSED_COUNT")),
+        [
+            "a.c \"p\" | 1 | 0",
+            "a.c \"q\" | null | 0",
+            "b.c \"p\" | 0 | 0",
+            "b.c \"q\" | 0 | 0",
+            "include/conf.h \"p\" | 0 | 0",
+            "include/conf.h \"q\" | 0 | 0",
+            "include/guard.h \"p\" | 1 | 0",
+            "include/guard.h \"q\" | 1 | 0",
+            "include/select.h \"p\" | 1 | 0",
+            "include/select.h \"q\" | 1 | 0",
+        ]
+    );
 }

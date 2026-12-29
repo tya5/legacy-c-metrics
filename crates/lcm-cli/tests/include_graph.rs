@@ -107,7 +107,7 @@ const MISSING: &str = "missing_build_profile | missing_build_profile | missing_b
 /// 外部ノードは書かれた名前、同じ位置が翻訳単位で別のファイルに解決されれば両方の辺。
 /// 値は構成ごとの和のグラフから: guard付きの循環a.h↔b.hと自分へのincludeは循環1、
 /// 選ばれないアームのincludeは辺にならず、2つの.cから届くa.hはファンイン3。
-/// 値の集計は`unsupported_aggregation`。
+/// ADR-094: `file`は保存した値の行、それより粗い単位は`unsupported_aggregation`。
 #[test]
 fn include_graph_per_profile() {
     let cache_tree = capture_fixture::Fixture::new();
@@ -185,20 +185,50 @@ fn include_graph_per_profile() {
             "include/self.h q [3,1] -> include/self.h file",
         ]
     );
-    for metric in METRICS {
-        let out = lcm(&[
-            "report",
-            "--db",
-            db.to_str().unwrap(),
-            "--group-by",
-            "file",
-            "--metric",
-            metric,
-        ]);
-        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(envelope["status"], "error", "{metric}");
+    // ADR-094: a file row is the stored value (the table above), and a
+    // directory is coarser than what holds it.
+    for (column, metric) in METRICS.into_iter().enumerate() {
+        let report = |group: &str| -> Value {
+            let out = lcm(&[
+                "report",
+                "--db",
+                db.to_str().unwrap(),
+                "--group-by",
+                group,
+                "--metric",
+                metric,
+            ]);
+            serde_json::from_slice(&out.stdout).unwrap()
+        };
+        let mut rows: Vec<String> = report("file")["result"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                format!(
+                    "{} {} | {}",
+                    row["group"]["path"].as_str().unwrap(),
+                    row["group"]["build_profile_id"].as_str().unwrap(),
+                    match row["stats"]["sum"].as_i64() {
+                        Some(n) => n.to_string(),
+                        None => row["unavailable_reason"].as_str().unwrap().to_owned(),
+                    }
+                )
+            })
+            .collect();
+        let mut expected: Vec<String> = values
+            .iter()
+            .map(|row| {
+                let cells: Vec<&str> = row.split(" | ").collect();
+                format!("{} | {}", cells[0], cells[column + 1])
+            })
+            .collect();
+        rows.sort();
+        expected.sort();
+        assert_eq!(rows, expected, "{metric}");
         assert_eq!(
-            envelope["error"]["code"], "unsupported_aggregation",
+            report("directory")["error"]["code"],
+            "unsupported_aggregation",
             "{metric}"
         );
     }
