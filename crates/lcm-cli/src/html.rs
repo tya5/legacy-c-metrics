@@ -17,6 +17,8 @@ pub(crate) struct Document {
     pub(crate) summary: Vec<(&'static str, String)>,
     /// The warnings of the CSV's stderr, with their codes: (code, message).
     pub(crate) warnings: Vec<(String, String)>,
+    /// Tables before the rows (ADR-086).
+    pub(crate) before: Vec<Section>,
     /// Tables after the rows and the warnings (the gate's rules).
     pub(crate) sections: Vec<Section>,
 }
@@ -125,6 +127,9 @@ pub(crate) fn emit(
     let mut out = BufWriter::with_capacity(crate::STDOUT_BUFFER_BYTES, stdout);
     let result = (|| {
         head(&mut out, document).map_err(Stop::Visit)?;
+        for table in &document.before {
+            section(&mut out, table).map_err(Stop::Visit)?;
+        }
         out.write_all(b"<table id=\"rows\">\n")
             .map_err(Stop::Visit)?;
         row(&mut out, "th", columns.iter().map(Column::name)).map_err(Stop::Visit)?;

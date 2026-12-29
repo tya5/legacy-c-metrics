@@ -59,6 +59,11 @@ fn impact_schema_file_matches_type() {
 }
 
 #[test]
+fn variables_schema_file_matches_type() {
+    assert_schema_file::<lcm_core::Variables>("variables.schema.json");
+}
+
+#[test]
 fn cache_schema_file_matches_type() {
     assert_schema_file::<lcm_core::CacheCommandResult>("cache.schema.json");
 }

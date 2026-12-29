@@ -39,6 +39,7 @@ mod type_graph;
 mod unit_cache;
 mod unseen;
 mod variables;
+mod variables_command;
 
 #[cfg(test)]
 mod output_tests;
@@ -178,6 +179,34 @@ enum Command {
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
         /// 出力の形式（csvは行だけをRFC 4180で出す。limitsはstderr。htmlは表・件数・limitsを1つのHTML文書に出す）
+        #[arg(long, value_enum, default_value = "json")]
+        format: csv::TableFormat,
+    },
+    /// ファイルスコープの変数を、減らすのに要る作業の種類（kind）で分け、件数・組・一覧を出す（解析は
+    /// 再実行しない）。分類は候補で、変えて安全であることの証明ではない（アセンブリ、リンカスクリプト、
+    /// 解析していない構成からの使用は見えない）
+    Variables {
+        /// `lcm analyze --db`で保存したSQLiteファイル
+        #[arg(long, value_name = "PATH")]
+        db: PathBuf,
+        /// 調べるスナップショットID（省略時はDBで最後に公開したもの）
+        #[arg(long, value_name = "ID")]
+        snapshot: Option<i64>,
+        /// 比べる前のスナップショットID。新しい変数、分類の変わった変数、なくなった変数が分かる
+        #[arg(long, value_name = "ID")]
+        base: Option<i64>,
+        /// 式・スキーマの版が違っても、警告を付けて比べる
+        #[arg(long, requires = "base")]
+        allow_incompatible: bool,
+        /// `[[modules]]`を持つlcm.toml（モジュールごとの件数を出し、行にモジュールを付ける）
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// この分類の変数の行だけを出す（繰り返せる。件数と組は全体のまま）: constant、
+        /// multiple_writer_files、undetermined、unreferenced、never_written、never_read、
+        /// single_function、file_private、single_file、single_writer_file、writer_unknown
+        #[arg(long, value_name = "KIND", value_parser = variables_command::kind)]
+        kind: Vec<lcm_core::VariableKind>,
+        /// 出力の形式（csvは変数の行だけをRFC 4180で出す。htmlは件数・組・変数の表を1つのHTML文書に出す）
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
@@ -344,6 +373,7 @@ fn main() -> ExitCode {
         Command::Gate { .. } => "gate",
         Command::Findings { .. } => "findings",
         Command::Impact { .. } => "impact",
+        Command::Variables { .. } => "variables",
     };
     match run(cli.command) {
         Ok(code) => code,
@@ -430,6 +460,48 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     &impact::html_document(&impact),
                     0,
                     |visit| impact::each_row(&impact, visit),
+                ),
+            })
+        }
+        Command::Variables {
+            db,
+            snapshot,
+            base,
+            allow_incompatible,
+            config,
+            kind,
+            format,
+        } => {
+            use variables_command as command;
+            let variables = command::prepare(
+                &db,
+                snapshot,
+                base,
+                allow_incompatible,
+                config.as_deref(),
+                &kind,
+            )?;
+            Ok(match format {
+                csv::TableFormat::Json => write_envelope(
+                    &success_envelope(
+                        "variables",
+                        &variables,
+                        &command::diagnostics(&variables),
+                        true,
+                    ),
+                    0,
+                ),
+                csv::TableFormat::Csv => write_csv(
+                    &command::columns(),
+                    &command::stderr_warnings(&variables),
+                    0,
+                    |visit| command::each_row(&variables, visit),
+                ),
+                csv::TableFormat::Html => write_html(
+                    &command::columns(),
+                    &command::html_document(&variables),
+                    0,
+                    |visit| command::each_row(&variables, visit),
                 ),
             })
         }

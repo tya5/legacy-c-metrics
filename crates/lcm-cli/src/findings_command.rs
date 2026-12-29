@@ -437,16 +437,7 @@ impl Prepared {
 
     /// The warnings: the snapshots' versions. Each is (code, message).
     pub(crate) fn warnings(&self) -> Vec<(&'static str, String)> {
-        if self.incompatibilities.is_empty() {
-            return Vec::new();
-        }
-        vec![(
-            "incompatible_base",
-            format!(
-                "the snapshots differ in {} versions; the differences are in result.incompatibilities",
-                self.incompatibilities.len()
-            ),
-        )]
+        crate::compare::version_warnings(&self.incompatibilities)
     }
 
     /// The warnings as the lines of stderr under `--format csv`, which has no
@@ -613,6 +604,7 @@ impl Prepared {
             command: "lcm findings",
             summary,
             warnings,
+            before: Vec::new(),
             sections: vec![
                 crate::html::Section {
                     id: "counts",

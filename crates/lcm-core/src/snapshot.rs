@@ -316,6 +316,13 @@ pub enum VariableUsage {
     Address,
 }
 
+impl VariableUsage {
+    /// 名前で変数に書く使い方か。
+    pub fn writes(self) -> bool {
+        matches!(self, Self::Write | Self::ReadWrite)
+    }
+}
+
 /// ADR-055: 参照先の種類。`file`は解析したファイルの定義、`external`は解析したファイルに
 /// 定義がない名前、`ambiguous`は構成に外部リンケージの定義が2つ以上ある名前。
 #[derive(

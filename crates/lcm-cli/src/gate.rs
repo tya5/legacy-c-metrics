@@ -545,6 +545,7 @@ impl Prepared {
             command: "lcm gate",
             summary,
             warnings,
+            before: Vec::new(),
             sections: vec![crate::html::Section {
                 id: "rules",
                 title: "Rules",

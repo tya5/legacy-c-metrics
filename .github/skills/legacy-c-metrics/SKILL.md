@@ -207,6 +207,44 @@ several files define the name (`ambiguous_entity` lists the candidates). Always 
 `result.limits` with the rows: it says why the list may miss something (an address taken,
 a unit analyzed only in part, a call through a pointer).
 
+`lcm variables` sorts every file-scope variable by the work it takes to have fewer of
+them. Start here when a project has too many global variables to look at one by one:
+
+```sh
+lcm variables --db lcm.sqlite --snapshot 2
+lcm variables --db lcm.sqlite --snapshot 3 --base 2 --kind single_function --format csv
+```
+
+Each variable has one `kind`, the first that applies:
+
+| `kind` | Work |
+|---|---|
+| `constant` | None: it cannot change |
+| `multiple_writer_files` | Decide which file owns it |
+| `undetermined` | Remove the `reasons` and analyze again, or check by hand |
+| `unreferenced` | Candidate to remove |
+| `never_written` | Candidate for `const` |
+| `never_read` | Candidate to remove with its writes |
+| `single_function` | Candidate to move into the function |
+| `file_private` | None: already `static` |
+| `single_file` | Candidate to move to that file as `static` |
+| `single_writer_file` | Candidate to read through a function of the writer |
+| `writer_unknown` | Find who writes it: its address is taken, or it is `volatile` and no code writes it |
+
+- Report the `counts` first, then the `groups` (variables used by the same files, to change
+  together), then single variables. There is no score, and do not make one.
+- A kind is a candidate, never proof that the change is safe: uses from assembly, linker
+  scripts and build profiles that were not analyzed are not seen. Say so, and check the
+  variable with `lcm impact --variable` and in the code before changing it.
+- `isr_shared` true means that uses from an interrupt handler's side and from other
+  functions were found; a function counted as another one may still run only in an
+  interrupt, through a call that is not seen. Null means it cannot be told: without
+  handlers, pass `[embedded] isr_names` to `lcm analyze`.
+- `external_names` counts the names whose definition was not found in some profile; those
+  uses are in no row.
+- With `--base ID`, `status` is `new`, `changed` (with `base_kind`) or `existing`, and
+  `removed` lists the variables that are gone.
+
 ## 5. Gate
 
 `lcm gate` checks a stored snapshot against the `[[gate.rules]]` (and the dated

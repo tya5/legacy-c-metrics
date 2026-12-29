@@ -9,6 +9,7 @@ mod impact;
 mod report;
 mod snapshot;
 mod summary;
+mod variables;
 
 pub use cache::{CacheCommandResult, CacheReport, MissCounts, StageReport};
 pub use catalog::{
@@ -37,3 +38,7 @@ pub use snapshot::{
     unusable_entries,
 };
 pub use summary::{AnalyzeSummary, DiagnosticCount, UnavailableCount, ValueCounts};
+pub use variables::{
+    RemovedVariable, VariableCount, VariableGroup, VariableGroupKind, VariableKind, VariableReason,
+    VariableRow, VariableStatus, Variables,
+};

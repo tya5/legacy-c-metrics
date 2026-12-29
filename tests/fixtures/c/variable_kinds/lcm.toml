@@ -1,0 +1,10 @@
+[embedded]
+isr_names = ["*_IRQHandler"]
+
+[[modules]]
+id = "main"
+paths = ["a.c"]
+
+[[modules]]
+id = "other"
+paths = ["b.c", "c.c"]

@@ -39,6 +39,7 @@ RESULT_SCHEMA = {
     "report": "report",
     "compare": "compare",
     "impact": "impact",
+    "variables": "variables",
     "gate": "gate",
     "findings": "findings",
 }

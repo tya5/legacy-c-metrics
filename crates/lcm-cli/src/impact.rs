@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::csv::{Column, keys};
 use crate::failure::Failure;
+use crate::report::Modules;
 use crate::rows::Stop;
 
 /// What `--variable` or `--function` names.
@@ -33,12 +34,7 @@ pub(crate) fn prepare(
     config: Option<&Path>,
 ) -> Result<Impact, Failure> {
     let unreadable = |err| crate::report::unreadable(db, err);
-    let modules = config
-        .map(|path| crate::config::load(Some(path), None))
-        .transpose()?
-        .flatten()
-        .map(|config| config.modules)
-        .unwrap_or_default();
+    let modules = Modules::load(config)?;
     let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
     let mut found = Found::default();
     match changed {
@@ -93,12 +89,9 @@ pub(crate) fn prepare(
         });
     }
     let mut rows: Vec<ImpactRow> = found.rows.into_values().collect();
-    if let Some(config) = config.filter(|_| !modules.is_empty()) {
-        let files = stored.files_by_path().map_err(unreadable)?;
-        let modules = crate::report::assign(&modules, &files, config)?.modules;
-        for row in &mut rows {
-            row.module = modules.get(&row.path).cloned();
-        }
+    let modules = modules.of(&stored, db)?;
+    for row in &mut rows {
+        row.module = modules.get(&row.path).cloned();
     }
     let profiles = stored.profiles().map_err(unreadable)?;
     let counts = profiles
@@ -416,10 +409,7 @@ fn may_be_ambiguous(
 
 /// Whether what uses the variable this way may change its value.
 fn writes(usage: VariableUsage) -> bool {
-    matches!(
-        usage,
-        VariableUsage::Write | VariableUsage::ReadWrite | VariableUsage::Address
-    )
+    usage.writes() || usage == VariableUsage::Address
 }
 
 /// The rows as JSON values, for CSV and HTML.
@@ -492,6 +482,7 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
             ("Tool version", env!("CARGO_PKG_VERSION").to_owned()),
         ],
         warnings: Vec::new(),
+        before: Vec::new(),
         sections: vec![
             crate::html::Section {
                 id: "counts",

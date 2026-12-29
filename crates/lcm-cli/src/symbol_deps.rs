@@ -65,7 +65,7 @@ pub(crate) struct FileSymbolValues {
 
 const METRICS: [&str; 3] = ["EXTERNAL_SYMBOL_COUNT", "DATA_COUPLING", "CONTROL_COUPLING"];
 
-const VARIABLE_METRICS: [&str; 3] = [
+pub(crate) const VARIABLE_METRICS: [&str; 3] = [
     "VARIABLE_FUNCTION_COUNT",
     "VARIABLE_FILE_COUNT",
     "VARIABLE_WRITER_FILE_COUNT",
@@ -413,12 +413,7 @@ impl SymbolLedger {
         let files: BTreeSet<u32> = uses.iter().map(|(file, ..)| *file).collect();
         let writers: BTreeSet<u32> = uses
             .iter()
-            .filter(|(.., usage)| {
-                matches!(
-                    USAGES[usize::from(*usage)],
-                    VariableUsage::Write | VariableUsage::ReadWrite
-                )
-            })
+            .filter(|(.., usage)| USAGES[usize::from(*usage)].writes())
             .map(|(file, ..)| *file)
             .collect();
         Ok([functions.len(), files.len(), writers.len()]

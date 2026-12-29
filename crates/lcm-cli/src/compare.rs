@@ -148,17 +148,7 @@ impl Prepared {
         let warnings = self
             .warnings()
             .into_iter()
-            .map(|(code, message)| {
-                json!({
-                    "build_profile_id": null,
-                    "code": code,
-                    "location": null,
-                    "message": message,
-                    "path": null,
-                    "severity": "warning",
-                    "source_range": null,
-                })
-            })
+            .map(|(code, message)| warning(code, &message))
             .collect();
         Envelope {
             command: "compare",
@@ -250,16 +240,7 @@ impl Prepared {
     /// The warnings of the comparison, for the `diagnostics` of the envelope and for
     /// stderr under `--format csv`: (code, message).
     pub(crate) fn warnings(&self) -> Vec<(&'static str, String)> {
-        if self.incompatibilities.is_empty() {
-            return Vec::new();
-        }
-        vec![(
-            "incompatible_base",
-            format!(
-                "the snapshots differ in {} versions; the differences are in result.incompatibilities",
-                self.incompatibilities.len()
-            ),
-        )]
+        version_warnings(&self.incompatibilities)
     }
 
     /// The warnings as the lines of stderr under `--format csv`, which has no
@@ -285,6 +266,7 @@ impl Prepared {
                 .into_iter()
                 .map(|(code, _)| (code.to_owned(), describe(&self.incompatibilities)))
                 .collect(),
+            before: Vec::new(),
             sections: Vec::new(),
         }
     }
@@ -322,6 +304,35 @@ impl Prepared {
         columns.extend(keys(&[&["symbol"]]));
         columns
     }
+}
+
+/// The warning of a comparison across versions: (code, message).
+pub(crate) fn version_warnings(
+    incompatibilities: &[Incompatibility],
+) -> Vec<(&'static str, String)> {
+    if incompatibilities.is_empty() {
+        return Vec::new();
+    }
+    vec![(
+        "incompatible_base",
+        format!(
+            "the snapshots differ in {} versions; the differences are in result.incompatibilities",
+            incompatibilities.len()
+        ),
+    )]
+}
+
+/// A warning about the whole result, as an entry of `diagnostics`.
+pub(crate) fn warning(code: &str, message: &str) -> Value {
+    json!({
+        "build_profile_id": null,
+        "code": code,
+        "location": null,
+        "message": message,
+        "path": null,
+        "severity": "warning",
+        "source_range": null,
+    })
 }
 
 /// The differing versions in one line for stderr: `the snapshots differ in 2 versions:

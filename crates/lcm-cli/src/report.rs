@@ -175,6 +175,43 @@ pub(crate) fn assign(
     })
 }
 
+/// The `[[modules]]` of an optional configuration file, for the commands that
+/// only name the module of a row.
+#[derive(Default)]
+pub(crate) struct Modules<'a> {
+    config: Option<&'a Path>,
+    modules: Vec<crate::config::ConfigModule>,
+}
+
+impl<'a> Modules<'a> {
+    pub(crate) fn load(config: Option<&'a Path>) -> Result<Self, Failure> {
+        let modules = match config {
+            Some(path) => crate::config::load(Some(path), None)?
+                .map(|config| config.modules)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        Ok(Self { config, modules })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.modules.is_empty()
+    }
+
+    /// The module of each file of the snapshot that is in one, by path.
+    pub(crate) fn of(
+        &self,
+        stored: &StoredSnapshot,
+        db: &Path,
+    ) -> Result<BTreeMap<String, String>, Failure> {
+        let Some(config) = self.config.filter(|_| !self.is_empty()) else {
+            return Ok(BTreeMap::new());
+        };
+        let files = stored.files_by_path().map_err(|err| unreadable(db, err))?;
+        Ok(assign(&self.modules, &files, config)?.modules)
+    }
+}
+
 impl Prepared {
     /// The warnings: `(code, message, path)`.
     fn warnings(&self) -> Vec<(&'static str, String, String)> {
@@ -219,6 +256,7 @@ impl Prepared {
                 .into_iter()
                 .map(|(code, message, _)| (code.to_owned(), message))
                 .collect(),
+            before: Vec::new(),
             sections: Vec::new(),
         }
     }

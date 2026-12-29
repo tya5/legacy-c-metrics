@@ -95,8 +95,8 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files`, `unusable_profiles` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。`unusable_profiles`は使えないエントリがある構成（ADR-091）。スナップショットは保存も出力もしない（ADR-006） |
 | `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`、`lcm compare`の`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある。`--stats ratio`も不正）。`--group-by module`に`--config`がない、またはほかの集計単位に`--config`がある（`option`は`config`、`value`は指定したパスまたは`null`。ADR-040） |
 | `unsupported_aggregation` | 10 | `option`, `value` | 扱わない要求（`--stats count_above_threshold`・`top_n`、未実装のmetric、まとめ方の決まっていないmetric（構成をまたぐ統計、distinct set、グラフから出す値、分子・分母を保存していない比率）を値を持つ単位より粗い単位で求めること。ADR-021、ADR-040、ADR-094） |
-| `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
-| `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、および`lcm gate --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`lcm findings --base`では、スキーマ版か、両方にfindingのある規則の`edition`が違う（ADR-070）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`・`rule_edition`）、`metric_id`（式の版のとき。それ以外は`null`）、`rule`（`rule_edition`のときだけ出す。`standard/rule_id`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
+| `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`・`lcm findings`・`lcm impact`・`lcm variables`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`・`lcm findings`・`lcm variables`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
+| `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、`lcm gate --base`、`lcm variables --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric、`lcm variables`では`VARIABLE_*`の3指標）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`lcm findings --base`では、スキーマ版か、両方にfindingのある規則の`edition`が違う（ADR-070）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`・`rule_edition`）、`metric_id`（式の版のとき。それ以外は`null`）、`rule`（`rule_edition`のときだけ出す。`standard/rule_id`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
 | `unknown_entity` | 10 | `entity`, `value` | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない |
@@ -341,7 +341,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 ### 2.8 CSV出力（`--format csv`、ADR-038）
 
-`lcm report`・`lcm compare`・`lcm impact`は`--format json|csv`、`lcm gate`は`--format json|sarif|csv`（既定はjson）。`lcm analyze`にCSVはない。stdoutにはRFC 4180の表だけを出す。
+`lcm report`・`lcm compare`・`lcm impact`・`lcm variables`は`--format json|csv`、`lcm gate`は`--format json|sarif|csv`（既定はjson）。`lcm analyze`にCSVはない。stdoutにはRFC 4180の表だけを出す。
 
 - 形式: 区切りはカンマ、改行はCRLF、UTF-8でBOMなし。カンマ・二重引用符・CR・LFを含むフィールドだけを二重引用符で囲み、中の二重引用符は二つ重ねる。先頭に見出しの行を1行置く。行がなくても見出しは出す。
 - 1行はJSONの`result.rows`（gateは`result.violations`）の1行に対応し、行の順・値・バイト単位の決定性・逐次の書き出しはJSONと同じ（行を作る処理はJSONと共有で、書き出しだけが違う）。
@@ -357,10 +357,10 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 ### 2.8.1 HTML出力（`--format html`、ADR-048）
 
-`lcm report`・`lcm compare`・`lcm impact`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`にHTMLはない。stdoutに、人が読む1つの自己完結したHTML5の文書を出す（UTF-8、`<meta charset="utf-8">`）。JavaScript・外部の資源・リンクは使わない。見た目は文書内の`<style>`だけ。
+`lcm report`・`lcm compare`・`lcm impact`・`lcm variables`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`にHTMLはない。stdoutに、人が読む1つの自己完結したHTML5の文書を出す（UTF-8、`<meta charset="utf-8">`）。JavaScript・外部の資源・リンクは使わない。見た目は文書内の`<style>`だけ。
 
-- 内容の順: (1) 見出し（`lcm report`など）と要約（スナップショットのID、compareとgateはbaseとhead、gateは判定日`evaluated_on`、`lcm`の版。`<dl id="summary">`）、(2) 行の表（`<table id="rows">`）、(3) 警告の診断（CSVがstderrに出すもの。コードとメッセージ。`<ul id="warnings">`。なければ出さない）、(4) gateは規則ごとの集計（`checked`・`unchecked`・`violations`・`failing`。`<table id="rules">`）。
-- 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計は表の後に置く。
+- 内容の順: (1) 見出し（`lcm report`など）と要約（スナップショットのID、compareとgateはbaseとhead、gateは判定日`evaluated_on`、`lcm`の版。`<dl id="summary">`）、(2) 行の表（`<table id="rows">`）、(3) 警告の診断（CSVがstderrに出すもの。コードとメッセージ。`<ul id="warnings">`。なければ出さない）、(4) gateは規則ごとの集計（`checked`・`unchecked`・`violations`・`failing`。`<table id="rules">`）。`lcm variables`だけは、件数と組の表を行の表の前に置く（§2.13）。
+- 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計（`lcm variables`の件数と組を除く）は表の後に置く。
 - すべての文字列は`&` `<` `>` `"` `'`をエスケープする。ソースの内容は入れない。
 - バイト単位で決定的（生成日時は入れない。日付はgateの`evaluated_on`だけ）。終了コードはJSONと同じ。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出す。書き出し・読み出しの失敗は終了40でstderrに1行、第二の封筒はない。
 
@@ -427,6 +427,39 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - たどるのは1段だけ。次の段は、行の関数を指定してもう一度調べる。
 - `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`variable`、`variable_path`（配列はJSONテキスト）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`counts`はHTMLの`<table id="counts">`だけに出す。
 
+### 2.13 `variables --db PATH [--snapshot ID] [--base ID [--allow-incompatible]] [--config PATH] [--kind KIND]... [--format json|csv|html]`（ADR-086）
+
+保存済みのスナップショット（既定はDBで最後のもの）のファイルスコープの変数を、減らすのに要る作業の種類で重なりなく分ける。解析は再実行しない。`result`は`schemas/variables.schema.json`。総合点は出さない。
+
+分類は候補であり、変えて安全であることの証明ではない。アセンブリ、リンカスクリプト、解析していない構成からの使用は見えない。
+
+- `rows`: 変数一つにつき1行。定義のファイルをコンパイルしたすべての構成の参照の和で決める。`kind`は次の表の上から見て最初に当たったもの一つ。「書く」は`write`・`read_write`の参照。
+
+| `kind` | 条件 | 要る作業 |
+|---|---|---|
+| `constant` | すべての構成で`const` | なし |
+| `multiple_writer_files` | 書くファイルが2つ以上（どの参照も同じ実体と決まるとき） | 持ち主を決める設計の見直し |
+| `undetermined` | `reasons`のどれかがある | 理由を取り除いて解析し直すか、人が確かめる |
+| `unreferenced` | 参照がない | 消す候補 |
+| `never_written` | 書く参照と`address`がなく、`volatile`でない | `const`を付ける候補 |
+| `never_read` | 参照がすべて`write`で、`volatile`でない | 書き込みごと消す候補 |
+| `single_function` | 参照がすべて同じ一つの関数にあり、初期化子からの参照がない | 関数の中へ移す候補 |
+| `file_private` | すべての構成で内部リンケージ | なし（すでにファイルに閉じている） |
+| `single_file` | 参照が一つのファイルだけ | そのファイルへ移して`static`にする候補 |
+| `single_writer_file` | 書くファイルが一つで、`address`がない | 読む側を関数経由にする候補 |
+| `writer_unknown` | 残り | 誰が書くかを人が確かめる |
+
+- `reasons`: `undetermined`では`incomplete_symbol_references`（解析が完全でない翻訳単位があり、参照か性質を見落とし得る）、`ambiguous_definition`（定義が2つ以上あって決まらない参照がある）、`kept`（属性`used`・`retain`・`weak`で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）、`translation_unit_dependent`（性質が、ヘッダーを読む翻訳単位で違う）のうち当たったものすべて。`writer_unknown`では`address`（アドレスを渡した先が書き得る）、`volatile_without_write`（名前で書く所のない`volatile`）。ほかでは空。
+- `isr_shared`: 割り込みハンドラ（ADR-068。`[embedded]`の`isr_names`は解析のときに渡す）から呼び出しをたどって着く関数と、そうでない側の関数の両方からの参照が見つかり、`const`でなければtrue。見えない呼び出し（関数ポインタなど）で割り込みからだけ呼ばれる関数を、通常の側と数えることはあり得る。ハンドラが見つからない構成だけのとき、または見落としがあり得てtrueと決まらないときはnull。
+- `group`: 参照のあるファイルの集合が同じ変数の組のID。参照がなければnull。`groups`に、組ごとのファイルの一覧、変数の数、`kind`ごとの数を、変数の多い順に持つ。
+- ほかのキー: `path`、`line`、`entity_id`、`symbol`、`module`（`--config`の`[[modules]]`。なければnull）、`internal_linkage`（構成で違えばnull）、`volatile`（どれかの構成で付けばtrue）、`writer_files`、`files`、`function_count`、`status`、`base_kind`。順は、書くファイルの数、参照のあるファイルの数、関数の数の多い順、次にパスと名前。
+- `counts`: 全体（`level`が`repository`）と、`--config`に`[[modules]]`があればモジュールごと（`module`。どのモジュールにも属さない変数は`module`がnull）の、`kind`ごとの変数の数と、そのうち`isr_shared`がtrueの数。0の`kind`は出さない。
+- `external_names`: 定義の見つからない構成が一つでもある名前の数。その構成の参照は`rows`に入らない。
+- `build_profile_ids`: 解析した構成。
+- `--kind`（繰り返せる）は`rows`だけを絞る。`counts`・`groups`・`removed`は全体のまま。
+- `--base ID`: 変数を（パス、名前）で対応させ、`status`を`new`・`changed`（`kind`が違う。`base_kind`にbaseのもの）・`existing`とし、`counts`にbaseの数（`base_variables`・`base_isr_shared`）、`removed`になくなった変数を持つ。スキーマ版か`VARIABLE_*`の3指標の式の版が違うときの扱いは`lcm compare`（§2.6）と同じ。判定で落とす機能はなく、増やさない検査は`lcm gate`で行う。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`module`、`path`、`reasons`、`status`、`symbol`、`volatile`、`writer_files`（配列はJSONテキスト）。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`、変数の`<table id="rows">`、`--base`があれば`<table id="removed">`の順。
+
 ## 3. Skill
 
 `.github/skills/legacy-c-metrics/SKILL.md`に、エージェント向けの手順（解析、差分解析、カタログ参照、partialの読み方）を記載する。
@@ -443,7 +476,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 | 事象 | 扱い |
 |---|---|
 | 未知metric ID | 終了コード10 |
-| 版の違うスナップショット同士の比較（`compare`・`gate --base`・`findings --base`） | `base_snapshot_mismatch`、終了コード32（`--allow-incompatible`で実行） |
+| 版の違うスナップショット同士の比較（`compare`・`gate --base`・`findings --base`・`variables --base`） | `base_snapshot_mismatch`、終了コード32（`--allow-incompatible`で実行） |
 | このツールと違うスキーマ版の`--db` | `storage_error`、終了コード40 |
 | エンジンの結果の版が違う | 終了コード20。部分的に採用しない |
 
