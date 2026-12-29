@@ -188,14 +188,10 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
     let mut isr_limits = BTreeSet::new();
     for profile in stored.profiles().map_err(unread)? {
         let id = profile.build_profile_id;
-        match graphs.remove(&id).and_then(|graph| graph.sides(&id)) {
-            Some((found, limits)) => {
-                isr_limits.extend(limits);
-                sides.insert(id, found);
-            }
-            None => {
-                isr_limits.insert(limit(id, IsrLimitReason::NoInterruptHandler, None));
-            }
+        let (found, limits) = graphs.remove(&id).unwrap_or_default().sides(&id);
+        isr_limits.extend(limits);
+        if let Some(found) = found {
+            sides.insert(id, found);
         }
     }
     let mut rows: Vec<VariableRow> = variables
@@ -531,24 +527,25 @@ impl CallGraph {
         reached
     }
 
-    /// The sides of `profile` and why they may miss something; `None`: it has
-    /// no interrupt handler.
-    fn sides(self, profile: &str) -> Option<(Sides, Vec<IsrLimit>)> {
-        if self.handlers.is_empty() {
-            return None;
-        }
+    /// The sides of `profile` (`None`: it has no interrupt handler) and why its
+    /// sharing may not be told.
+    fn sides(self, profile: &str) -> (Option<Sides>, Vec<IsrLimit>) {
         let interrupt = self.reached(self.handlers.clone());
-        let others = (0..self.calls.len())
-            .filter(|&one| !interrupt[one])
-            .collect();
-        let normal = self.reached(others);
-        let ids = |side: &[bool]| {
-            self.numbers
-                .iter()
-                .filter(|(_, number)| side[**number])
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
+        // The functions of the two sides, of a profile with a handler.
+        let found = (!self.handlers.is_empty()).then(|| {
+            let others = (0..interrupt.len())
+                .filter(|&one| !interrupt[one])
+                .collect();
+            let normal = self.reached(others);
+            let ids = |side: &[bool]| {
+                self.numbers
+                    .iter()
+                    .filter(|(_, number)| side[**number])
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            };
+            (ids(&interrupt), ids(&normal))
+        });
         let missed = self
             .missed
             .into_iter()
@@ -563,13 +560,17 @@ impl CallGraph {
                 symbol: thing.symbol,
                 ..limit(profile.to_owned(), reason, Some(thing.path))
             });
-        let limits: Vec<IsrLimit> = missed.chain(open).collect();
-        let sides = Sides {
+        let mut limits: Vec<IsrLimit> = missed.chain(open).collect();
+        let sides = found.map(|(interrupt, normal)| Sides {
             incomplete: !limits.is_empty(),
-            interrupt: ids(&interrupt),
-            normal: ids(&normal),
-        };
-        Some((sides, limits))
+            interrupt,
+            normal,
+        });
+        if sides.is_none() {
+            let none = IsrLimitReason::NoInterruptHandler;
+            limits.push(limit(profile.to_owned(), none, None));
+        }
+        (sides, limits)
     }
 }
 

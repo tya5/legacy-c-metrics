@@ -247,7 +247,9 @@ Each variable has one `kind`, the first that applies:
   functions were found; a function counted as another one may still run only in an
   interrupt, through a call that is not seen. Null means it cannot be told;
   `isr_limits` says why, once per build profile, not on each row:
-  `no_interrupt_handler` (pass `[embedded] isr_names` to `lcm analyze`), `indirect_call`
+  `no_interrupt_handler` (look at the other items of that profile first: with
+  `undecided_handler` or `incomplete_translation_unit` the handler may be there, undecided
+  or unread; without them, pass `[embedded] isr_names` to `lcm analyze`), `indirect_call`
   or `ambiguous_call` (the named function of the interrupt side calls something that is
   not known), `undecided_handler` (a function of the file may be a handler) and
   `incomplete_translation_unit` (fix that unit and analyze again). While a profile has

@@ -66,7 +66,8 @@ header is missing) and an entry for `gone.c` (there is no such file).
 ## `isr_limits`: why sharing may not be told
 
 One item per reason and thing and profile: none for `isr.c` with `handler.c`; `no_interrupt_handler` for a
-profile with `isr.c` alone; `indirect_call` of `DMA_IRQHandler` with `callback.c`; `ambiguous_call` of
+profile with `isr.c` alone, and beside it `undecided_handler` with `attribute.c` and
+`incomplete_translation_unit` with `gone.c` (no `handler.c`: the handler may be the one undecided or unread); `indirect_call` of `DMA_IRQHandler` with `callback.c`; `ambiguous_call` of
 `TIM_IRQHandler` with `amb_handler.c`, whose callee `amb_one.c` and `amb_two.c` both define (`background`
 calls through a pointer on the normal side, which is not listed); `undecided_handler` for `attribute.c`;
 `undecided_handler` and `incomplete_translation_unit` for `lost.c`; `incomplete_translation_unit` for `gone.c`.

@@ -455,7 +455,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 | `reason` | 意味 | 当たるもの |
 |---|---|---|
-| `no_interrupt_handler` | 割り込みハンドラが見つからない。この構成は判定に使わない | なし |
+| `no_interrupt_handler` | 割り込みハンドラが見つからない。この構成は判定に使わない。同じ構成に`undecided_handler`・`incomplete_translation_unit`があれば、ハンドラはそこにあって決まらないか読めていないことがある | なし |
 | `indirect_call` | 割り込みの側の関数に、呼び先の分からない呼び出しがある | 関数（`path`・`entity_id`・`symbol`） |
 | `ambiguous_call` | 割り込みの側の関数に、定義が2つ以上あって呼び先の決まらない呼び出しがある | 関数 |
 | `undecided_handler` | ハンドラかどうかが決まらない関数があり得る | ファイル（`path`） |
