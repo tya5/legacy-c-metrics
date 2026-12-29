@@ -2061,4 +2061,11 @@ int f(int a, int b) {
 - 診断: 使えないエントリごとに、`severity: error`、`code: source_path_invalid`、構成、データベースに書かれたパス、理由を一件出す。`--root`の中のファイルではないので、`files`には入れない。
 - 完全さ: その構成に、解析が完全でない翻訳単位が一つあるものとして扱う。`status`は`partial`・終了0、`--require-complete`では終了30。全単位を必要とする値（`FAN_IN`など）は、完全でない単位があるときの今の規則に従う（少ない数を正しい値として出さない）。
 - 使えるエントリが一つも無ければ、解析するものが無いので、今と同じく終了10で止める。
+- 補足（2026-12-29、S37の実装前の質問から）:
+  - 保存: ファイルを持たない診断として保存する（`diagnostic`の`source_file_id`をNULL可にする）。「この構成に使えないエントリがある」の記録はこの診断（`code`が`source_path_invalid`）だけとし、解析中の判断、`status`、`--require-complete`、`summary`、`report`のモジュールのグラフは、同じ一つの判定を使う。
+  - 診断の`path`はデータベースの`file`の文字列、`message`は`directory`と結合したパスと理由を示す。
+  - 理由を持つ値（`INCLUDE_FAN_IN`、`HEADER_COUPLING`など、単位の失敗の理由をそのまま出す指標）は`not_available/frontend_error`とする（ADR-089の、ディレクトリが無い単位と同じ）。
+  - `TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`と`CIRCULAR_DEPENDENCY_COUNT`は、辺を見落とし得るので`unknown/incomplete_dependency_graph`とする。
+  - `EXTERNAL_SYMBOL_COUNT`・`DATA_COUPLING`・`CONTROL_COUPLING`は、解析したファイルの参照だけで決まる定義（ADR-055）なので変えない。
+  - 設定の`exclude`に当たるエントリは、使えなくても診断を出さず、完全さにも数えない。ある構成のエントリが全部使えなくても、ほかの構成に使えるものがあれば止めず、その構成を完全でないとする。
 - この決定に含めないもの: 使えないエントリを黙って除く設定。
