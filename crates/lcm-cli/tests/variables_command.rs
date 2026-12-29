@@ -430,6 +430,21 @@ fn why_sharing_with_an_interrupt_is_not_told() {
         );
     }
 
+    // Without a handler, what may hide one is told beside it.
+    for (options, file, expected) in [
+        (
+            aarch64,
+            "attribute.c",
+            "target undecided_handler attribute.c -",
+        ),
+        (&[], "gone.c", "target incomplete_translation_unit gone.c -"),
+    ] {
+        assert_eq!(
+            limits(&[("target", options, &["isr.c", file])]),
+            ["target no_interrupt_handler - -", expected]
+        );
+    }
+
     // A function is named by its ID too.
     let tree = Fixture::new();
     let files = ["isr.c", "handler.c", "callback.c"];
