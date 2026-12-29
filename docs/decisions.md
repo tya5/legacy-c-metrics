@@ -367,7 +367,7 @@ macOS arm64
 - AIエージェント連携は、shellから呼ぶ`lcm` CLIの出力契約（[AIエージェント連携仕様](agent-integration.md)）と同梱Skillで提供する。MCP serverは実装しない。
 - 製品はLLM APIを呼ばない。AIの利用は利用者側エージェントが`lcm`の出力を読む形に限り、メトリクス算出・分類・ソース位置対応には関与しない（NFR-002）。
 - stdoutは1コマンド1つのバージョン付きJSON封筒、stderrはログとする。`status`（`complete`/`partial`/`error`）を必須とし、終了コードは連携仕様 §2.3に統一する。
-- 拡張はInput/Frontend/Metric/Evidence/Reporterのバージョン付き内部インターフェースで行い、1.0ではコンパイル時登録と宣言型derived metricに限る。任意native pluginの読み込みと任意コード評価はしない。外部plugin transport/sandboxは必要になった時点で別ADRで決める。
+- 拡張はコンパイル時に登録するbuilt-in実装に限る（2026-12-29、ADR-088で置き換え。最初の版にあったバージョン付き内部インターフェースと宣言型derived metricは作らない）。任意native pluginの読み込みと任意コード評価はしない。外部plugin transport/sandboxは必要になった時点で別ADRで決める。
 
 ### 理由
 
@@ -1967,3 +1967,34 @@ int f(int a, int b) {
 - 試験: `required`の各入力について、それだけを外した解析で、その指標の値がどれも`available`にならず、全部を渡した解析では`available`の値があることを、実装済みの全指標で確かめる。指標の一覧はカタログから取り、試験の中に写しを持たない。
 - 値の作り方、スナップショット、SQLiteは変えない。カタログのスキーマだけが変わる。
 - この決定に含めないもの: 入力を探す・作る機能、利用不可の値に「次に渡すもの」を付けること（理由から渡すものへの対応はSkillの表に書く）。
+
+## ADR-088: 解析結果の要約（`lcm analyze --summary`）と、作らない拡張の仕組み（Issue #7・#8の残り）
+
+### 決定（2026-12-29。FR-036・FR-038。ADR-007の拡張の項を置き換える）
+
+- 背景: Issue #7・#8の完了条件を今のコードと照らすと、文書にあって実装のないものが残っていた。使う人に要るものは作り、要らないものは文書から消す。
+
+**作るもの: `lcm analyze --summary`**
+
+- 理由: `lcm analyze`は全entityの値をstdoutに出す。エージェントのshellは長い出力を途中で切るので、後の命令に要る`snapshot_id`と、完全かどうかの`status`が読めなくなる。
+- `--db`と一緒にだけ使える（なければ`usage_error`。省いた詳細を後から読む所がないため）。保存するスナップショット、終了コード、`--require-complete`の動作は、付けないときと同じ。
+- `result`は次だけを持つ（`schemas/analyze-summary.schema.json`）。
+  - `snapshot_id`、`profiles`、`cache`は今と同じ形。
+  - `files`: 解析したファイルの数。
+  - `values`: 可用性（`available`・`not_applicable`・`not_available`・`unknown`）ごとの値の数。
+  - `unavailable`: （構成ID、理由）ごとの、値の数とファイルの数。`not_available`と`unknown`だけ。
+  - `diagnostics`: （構成ID、`severity`、`code`）ごとの件数。
+- 封筒の`diagnostics`は空にする（件数は上にあり、内容は保存したスナップショットにある）。`status`は今と同じ。
+- 数は保存したスナップショットから求める。
+
+**作らないもの**
+
+- `lcm analyze`の`--changed-only`・`--metric`と、`result.omitted_count`: 変わった値だけを見るのは`lcm compare`、指標を選ぶのは`lcm report --metric`・`lcm compare --metric`ですでにできる。
+- 内部インターフェースの版（`interface_version`）とcapabilityの宣言: 実装はすべて同じバイナリに入り、型で合っていることをコンパイラが確かめる。版が食い違う相手がいない。エンジンとの境界には`result_version`がある。
+- 宣言型derived metric: 要る指標はカタログに定義して実装する。利用者が式を書く要望はまだない。要望が出たら、そのとき決める。
+- `lcm-capability`・`lcm-config`・`lcm-report`のクレート: 判定・設定・出力は`lcm-cli`にあり、分ける利用者がいない。文書を今の構成に合わせる。
+- ADR-007の「任意native pluginの読み込みと任意コード評価はしない」「MCP serverは実装しない」は変わらない。
+
+**Issue #7の試験**
+
+- `argv[0]`のコンパイラを起動しないこと（ADR-005・ADR-016）は、実行されると印のファイルを作るプログラムを`argv[0]`に置いて解析し、印がないことで確かめる。

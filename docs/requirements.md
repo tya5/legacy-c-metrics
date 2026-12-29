@@ -459,7 +459,7 @@ availabilityが異なるbase/head metricは数値差分を算出せず、availab
 - stdoutにはバージョン付きJSON文書だけを出力し、ログ・進捗はstderrへ出す
 - 結果の出力開始前に判明したエラーは、stdoutへ書き込める場合、同じJSON封筒で構造化して返す。出力の書き込み障害では終了40とし、出力済みのJSON断片に第二の封筒を追記しない
 - 結果は`complete`/`partial`/`error`を必ず明示し、partialをcompleteと誤認させない
-- `--summary`、`--changed-only`、`--metric`で結果サイズを制御できる
+- `lcm analyze --summary`で、保存した結果の件数だけを受け取れる（ADR-088）。変わった値だけは`lcm compare`、指標の選択は`lcm report`・`lcm compare`の`--metric`で得る
 - unknown/not_available/nullを0へ変換しない
 
 ### FR-037 エージェントSkill
@@ -469,12 +469,10 @@ Skillに記載したコマンド例はCIで実際のCLIに対して実行し、h
 
 ### FR-038 拡張境界
 
-システムはInput、Frontend、Metric、Evidence、Reporterの内部インターフェースをバージョン付きで定義し、
-各実装は対応能力（capability）を宣言する。
+1.0の拡張は、カタログに定義してコンパイル時に登録するbuilt-in実装に限る（ADR-088）。
 
-- 1.0の拡張はコンパイル時登録のbuilt-in実装と、カタログ上の限定的な宣言型derived metricに限る
 - 任意native plugin読み込み、任意コード評価、MCP server、remote実行、LLM APIは提供しない
-- 未知metric ID、インターフェース/スキーマ版の不一致、不正な拡張出力は黙って無視せず明示エラーにする
+- 未知metric ID、スキーマ版・エンジンの結果の版の不一致は黙って無視せず明示エラーにする
 
 ### FR-039 struct/unionデータ構造メトリクス
 
