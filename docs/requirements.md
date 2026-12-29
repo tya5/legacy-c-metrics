@@ -483,8 +483,8 @@ Skillに記載したコマンド例はCIで実際のCLIに対して実行し、h
 
 - 単一の総合スコアは提供しない
 - Sでは全条件アームのmemberを、Eではprofileで有効なmemberを計測する
-- typedef aliasは同一record entityへ紐付ける
-- by-value/pointerを区別した型依存グラフを保持する
+- 定義と同じ宣言で付けたtypedefの別名を、同一record entityに記録する（ADR-082）
+- 型依存グラフから、型のファンイン・ファンアウト・循環を求める（辺の種類は区別しない。ADR-062）
 - size/alignment/member offsetはClang target layoutの証跡として出力し、商用コンパイラABIとの一致を主張しない
 - layoutを決定できない場合は推定せずavailability reasonを返す
 

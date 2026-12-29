@@ -380,9 +380,9 @@ shell CLIはCI・人間・エージェントで同じ契約を共有でき、3 O
 
 - struct/union定義を型entity（`entity_kind=record`）とし、カタログ§7.1の複数指標で計測する。単一の総合Data Structure Complexity Scoreは定義しない。
 - union固有の選択肢数は別指標にしない。`TYPE_MEMBER_COUNT`をrecord種別（struct/union）で分けて集計すれば得られるため。
-- entity IDはrecord定義の物理位置と条件分岐パスで決める（ADR-001の関数同定と同じ規則）。typedef aliasは同じrecord entityへの別名として記録し、別entityにしない。匿名入れ子aggregateは親のmemberかつ独立entityとする。
+- entity IDはrecord定義の物理位置と条件分岐パスで決める（ADR-001の関数同定と同じ規則）。typedef aliasは同じrecord entityへの別名として記録し（記録する範囲はADR-082）、別entityにしない。匿名入れ子aggregateは親のmemberかつ独立entityとする。
 - Sは全条件アームに記述されたmemberを一度ずつ数え、EはClang ASTでprofileに有効なmemberを数える。
-- 型依存グラフの辺はmemberごとに`by_value`（配列を含む）と`pointer`を区別する。`TYPE_NESTING_DEPTH`は`by_value`辺だけを辿る。
+- 型依存グラフの辺は、値で持つもの（配列を含む）とポインタで持つものの両方を引き、種類は記録しない（ADR-062）。`TYPE_NESTING_DEPTH`は値で持つmemberだけを辿る。
 - size/alignment/member offsetはprofileのClang target layoutから`clang_record_layout`証跡として出力する。商用コンパイラのABIとの一致は、別途検証しない限り主張しない。profile・header不足でlayoutを決定できない場合は`not_available`と理由を返し、推定しない。
 - 異なるprofileのlayout値を暗黙に比較・集約しない。
 - 対象外: enumの形状指標、ABIを確認できない場合のlayout推定。
@@ -1808,3 +1808,18 @@ int f(int a, int b) {
   - `--allow-incompatible`も残す。古い形を読む機能ではなく、保存済みの2つのスナップショットの間で、式や外部ツールの版が違うことを承知で比べる指定である。
 - リリースノートに、前の版のデータベースを開けないことと、解析し直す手順を書く。
 - 1.0から後の互換性（移行を持つか、どの版から読むか）は、1.0を出す前に決める。製品化マイルストーン§9・§10のスキーマ移行の試験は、1.0の後の版から掛ける。
+
+## ADR-082: 定義と同じ宣言で付けたtypedefの別名を記録する（`aliases`、Issue #10の残り）
+
+### 決定（2026-12-29。ADR-008・FR-039のtypedef alias）
+
+- 組み込みのCでは`typedef struct { … } GPIO_TypeDef;`のようにタグのない定義が多く、`name`がnullになって、どの型か出力から分からない。`record`エンティティ（ADR-054）に`aliases`を足す。
+- 範囲: 本体を持つ定義が、宣言指定子に`typedef`のある宣言に書かれているとき、その宣言の宣言子のうち、名前だけのもの（ポインタ・配列・関数の宣言子でないもの）の名前。読む順で、同じ名前は一度。例: `typedef struct { int v; } a_t, *p_t;`は`["a_t"]`。全条件アームの名前を含む（ADR-054と同じ）。
+  - 本体の中に書かれた入れ子の定義は、外側の宣言の別名を持たない。
+  - 別の宣言で付けた別名（`typedef struct foo foo_t;`、`typedef foo_t bar_t;`）は記録しない。これらの定義はタグか、同じ宣言の別名で見分けられる。どの定義を指すかは展開前には決まらない（ADR-054の`TYPE_NESTING_DEPTH`と同じ理由）。
+- 形: 名前の配列。別名がなければ空の配列。展開前に決められなければnull（推測しない）。決められないのは、宣言の終わり（`;`）や宣言子の区切りがアームによって違うとき、一つの宣言子に裸の識別子が二つ以上あって、どれが名前か分からないとき（`} PACKED a_t;`）。`__attribute__((…))`のような、識別子と括弧のグループは読み飛ばす（ADR-054の`name`と同じ規則）。
+- 求める場所: 展開前の走査（ADR-054）だけ。構成によらず一つで、`compile_commands.json`がなくても出る。
+- 出すところ: スナップショットの`records[]`と、`lcm report --group-by record`の行の`record`（JSON・HTML・CSV）。
+- `lcm compare`・`lcm gate --base`・`gate`の例外など、recordをタグの名前で対応・指定する所では、タグがnullで`aliases`に名前があれば、その最初の名前を名前として使う。`name`の値は変えない（タグと別名を混ぜない）。
+- 版: エンジンの結果、スナップショット、SQLiteのスキーマを上げる。`report`の出力のスキーマも直す。
+- この決定に含めないもの: 別の宣言で付けた別名、`enum`・関数ポインタの別名、マクロの展開で現れる定義、別名をノードや別entityにすること。
