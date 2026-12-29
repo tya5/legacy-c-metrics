@@ -13,7 +13,7 @@ An edge is (caller, callee node, count). Only evaluated calls count (the tree of
 | Caller | Edges | Why |
 |---|---|---|
 | `calls` | `helper` ×2, `twice` ×1, `leaf` ×2, `dup` ×1, `ext` (external) ×1, indirect ×3 | `helper(x) + helper(x)`; `TWICE(x)` expands to `twice(x)` (the `static` of `util.h`, node (`util.h`, `twice`)); `(*leaf)(x)` names the function `leaf`, as does `leaf(y)` in the statement expression; `dup` binds to the definition in its own unit `a.c`, though `b.c` defines it too (ADR-046 supplement from the E26 question); `ext` has none; `fp(x)`, `(*fp)(x)`, `s.cb(x)` go through pointers; `__builtin_expect` is no edge |
-| `chosen` | `leaf` ×1 | `__builtin_choose_expr` is an unsupported expression (E `unresolved_effective_structure`), but its selected child `leaf(x)` is walked; `helper(x)` is not selected, so not evaluated |
+| `chosen` | `leaf` ×1 | a cast to a variably modified type (ADR-004) leaves E `unresolved_effective_structure`, but `leaf(x)` is walked |
 | `made` | `leaf` ×1 | `MAKE(made)` defines it (an `effective_only` record per profile) |
 | `other` | `twice` ×1, `leaf` ×1, `dup` ×1, `made` ×1 | `dup` is `b.c`'s own definition; `made` is one external-linkage definition, the record of `a.c` |
 | `third` | `dup` (ambiguous) ×1 | `c.c` only declares `dup`, and the profile has two definitions (`a.c`, `b.c`) |

@@ -27,6 +27,6 @@ int calls(int (*fp)(int), int x) {
   return y;
 }
 
-int chosen(int x) { return __builtin_choose_expr(1, leaf(x), helper(x)); }
+int chosen(int x) { (void)(int (*)[x])0; return leaf(x); }
 
 int spare(int x) { return x; }

@@ -1,4 +1,5 @@
 #include "effective_ast/exits.h"
+#include "effective_ast/evaluation.h"
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
@@ -29,27 +30,6 @@ bool callNeverReturns(const CallExpr &call) {
     type = type->getPointeeType();
   const auto *function = type->getAs<FunctionType>();
   return function && function->getNoReturnAttr();
-}
-
-// The children of `stmt` that are evaluated: no operand of `sizeof`,
-// `_Alignof` or the like, no controlling expression and no unselected
-// association of `_Generic`, no unchosen operand of `__builtin_choose_expr`.
-void evaluatedChildren(const Stmt &stmt,
-                       llvm::SmallVectorImpl<const Stmt *> &out) {
-  if (llvm::isa<UnaryExprOrTypeTraitExpr>(&stmt))
-    return;
-  if (const auto *generic = llvm::dyn_cast<GenericSelectionExpr>(&stmt)) {
-    if (!generic->isResultDependent())
-      out.push_back(generic->getResultExpr());
-    return;
-  }
-  if (const auto *choose = llvm::dyn_cast<ChooseExpr>(&stmt)) {
-    if (!choose->isConditionDependent())
-      out.push_back(choose->getChosenSubExpr());
-    return;
-  }
-  for (const auto *child : stmt.children())
-    out.push_back(child);
 }
 
 // Does control reach the exit block from a block that neither returns nor
@@ -100,7 +80,7 @@ int64_t exitPoints(ASTContext &ctx, const FunctionDecl &fn) {
     else if (const auto *call = llvm::dyn_cast<CallExpr>(stmt))
       if (callNeverReturns(*call))
         ++count;
-    evaluatedChildren(*stmt, pending);
+    evaluatedChildren(fn, *stmt, pending);
   }
   const auto cfg = CFG::buildCFG(&fn, fn.getBody(), &ctx, CFG::BuildOptions());
   if (!cfg)

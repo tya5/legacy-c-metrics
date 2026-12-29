@@ -2,6 +2,7 @@
 #define LCM_EFFECTIVE_AST_EVALUATION_H
 
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <optional>
@@ -13,6 +14,7 @@
 namespace clang {
 class Expr;
 class FunctionDecl;
+class Stmt;
 class ValueDecl;
 class VarDecl;
 } // namespace clang
@@ -138,6 +140,11 @@ struct FunctionEvaluation {
 // origin, Clang/PP status, or public availability. Requires a valid definition.
 FunctionEvaluation evaluateFunction(const clang::FunctionDecl &fn,
                                     const RegisterPatterns &registers);
+
+// ADR-090: appends the statements and expressions `stmt`, a part of `fn`,
+// evaluates. The one decision of what is evaluated.
+void evaluatedChildren(const clang::FunctionDecl &fn, const clang::Stmt &stmt,
+                       llvm::SmallVectorImpl<const clang::Stmt *> &out);
 
 // ADR-068, ADR-071: does the whole of `name` match `pattern`, whose `*` matches
 // any run of characters (also none)?

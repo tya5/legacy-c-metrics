@@ -24,7 +24,7 @@ to functions of its own strongly connected component, itself included.
 | `via_pointer` | none (`fp(n)` is indirect) | itself | **0** |
 | `apply` | `via_pointer` x1 (`apply` as an argument is no call) | itself, no cycle | **0** |
 | `fp_rec` | none (`f(n - 1)` is indirect) | itself | **0** (recursion through a pointer is not counted) |
-| `chosen` | `chosen` x1 (the selected child of `__builtin_choose_expr`) | itself | its `E_COMPLEXITY` is `unresolved_effective_structure` |
+| `chosen` | `chosen` x1 | itself | its `E_COMPLEXITY` is `unresolved_effective_structure` (a cast to a variably modified type, ADR-004) |
 | `amb` of `a.c` | `loop_c` x1 | none unless `amb` is read as both definitions | see below |
 | `amb` of `b.c`, `twin` of `a.c` and `b.c` | none | itself | **0** |
 | `loop_c` | `amb` (ambiguous: two definitions, `a.c` and `b.c`) | none as written | see below |

@@ -1,3 +1,3 @@
 int os_wait(int handle);
 
-int chosen(void) { return __builtin_choose_expr(1, os_wait(0), 0); }
+int chosen(void) { int n = 1; (void)(int (*)[n])0; return os_wait(0); }

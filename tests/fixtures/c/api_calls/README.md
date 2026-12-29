@@ -30,7 +30,7 @@ Three configurations are run: (A) no `lcm.toml`; (B) `heap_apis = ["pool_get", "
 | `project_named` | `pool_get` x1 (a `function` edge) | counts by the name even though the project defines it |
 | `waits` | `os_delay` x2, `os_wait` x1, `other` x1 | |
 | `only_p` (`b.c`) | `os_delay` x1 | only in `p` |
-| `chosen` (`c.c`) | `os_wait` x1 | `__builtin_choose_expr` is an unsupported expression (E `unresolved_effective_structure`) |
+| `chosen` (`c.c`) | `os_wait` x1 | a cast to a variably modified type (ADR-004; E `unresolved_effective_structure`) |
 
 ## Values (`HEAP_API_COUNT` | `BLOCKING_CALL_COUNT`)
 

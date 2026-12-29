@@ -45,7 +45,7 @@ Profile `arm` compiles it with `--target=arm-none-eabi`, with the same `isr_name
 
 | Function | E_COMPLEXITY | `arm` |
 |---|---|---|
-| `TIM3_IRQHandler` | `unresolved_effective_structure` (`__builtin_choose_expr` is an unsupported expression) | `unresolved_effective_structure`: `name *_IRQHandler`, a handler whatever its E |
+| `TIM3_IRQHandler` | `unresolved_effective_structure` (a cast to a variably modified type, ADR-004) | `unresolved_effective_structure`: `name *_IRQHandler`, a handler whatever its E |
 | `local` | 1 | `not_applicable`: the unknown attribute `bogus` (`-Wunknown-attributes` at 5:24) is on a local declaration in the body, not on the function |
 
 `ISR_COUNT`: 1 (`TIM3_IRQHandler`).

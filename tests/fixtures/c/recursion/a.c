@@ -25,7 +25,7 @@ int fp_rec(int n) {
   return n ? f(n - 1) : 0;
 }
 
-int chosen(int n) { return __builtin_choose_expr(1, chosen(n - 1), 0); }
+int chosen(int n) { (void)(int (*)[n])0; return chosen(n - 1); }
 
 int amb(int n) { return loop_c(n); }
 

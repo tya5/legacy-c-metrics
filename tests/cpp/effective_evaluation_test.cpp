@@ -169,16 +169,13 @@ int neighbor(int n) { if (n) return 1; return 0; }
                  {Reason::VariablyModifiedCast}},
                 {"unevaluated", {{"base", 5, 5}}, {}},
                 {"safe_size", {{"base", 6, 5}}, {}},
-                {"typ", {{"base", 7, 5}}, {Reason::UnsupportedType}},
-                {"choose",
-                 {{"base", 8, 5}, {"conditional", 8, 55}},
-                 {Reason::UnsupportedExpression}},
+                {"typ", {{"base", 7, 5}}, {}},
+                {"choose", {{"base", 8, 5}, {"conditional", 8, 55}}, {}},
                 {"neighbor", {{"base", 9, 5}, {"if", 9, 23}}, {}}});
 }
 
 bool selectionAndUnevaluatedLeaves() {
-  // A GNU selection can remain unsupported for exactness while Clang's
-  // selected alternative is the only subtree eligible to contribute points.
+  // Clang's selected alternative is the only subtree that contributes points.
   return check(
       R"(int unchosen(int n) { return __builtin_choose_expr(1 ? 1 : 0, 0, n ? 2 : 3); }
 int selected(int n) { return __builtin_choose_expr(0 ? 1 : 0, n || 1, n && 0); }
@@ -188,10 +185,8 @@ int outer_addr(int n) {
   done: return 0;
 }
 )",
-      {{"unchosen", {{"base", 1, 5}}, {Reason::UnsupportedExpression}},
-       {"selected",
-        {{"base", 2, 5}, {"logical_and", 2, 73}},
-        {Reason::UnsupportedExpression}},
+      {{"unchosen", {{"base", 1, 5}}, {}},
+       {"selected", {{"base", 2, 5}, {"logical_and", 2, 73}}, {}},
        {"address", {{"base", 3, 5}}, {}},
        {"outer_addr", {{"base", 4, 5}}, {Reason::OptionalSizeofBound}}});
 }
