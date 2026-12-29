@@ -55,8 +55,14 @@ With a compilation database it also gives the E, D and M values, once per build 
 to analyze are the files of the database:
 
 ```sh
-lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json
+lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --summary
 ```
+
+`--summary` (with `--db` only) prints counts instead of every value: the numbers of files
+and values, the unavailable values per profile and reason, and the numbers of
+diagnostics. Use it when your shell cuts long output, and read the values from the
+database with `lcm report`. The stored snapshot, `status` and the exit code are the same
+without it.
 
 `--db` appends a snapshot to the SQLite file (creating it) and `result.snapshot_id` in
 the envelope is its integer ID; later commands take that ID. Without `--db` nothing is
