@@ -349,6 +349,7 @@ pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
         &["group", "macro", "name"],
         &["group", "module"],
         &["group", "path"],
+        &["group", "record", "aliases"],
         &["group", "record", "id"],
         &["group", "record", "name"],
         &["group", "scope"],

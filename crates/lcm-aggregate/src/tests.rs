@@ -621,6 +621,7 @@ fn the_worst_profile_of_a_record_is_its_own() {
         RecordSnapshot {
             id,
             name: Some(name.into()),
+            aliases: Some(Vec::new()),
             kind: RecordKind::Struct,
             source_range: SourceRange {
                 start: [ordinal, 1],

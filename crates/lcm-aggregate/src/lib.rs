@@ -22,8 +22,8 @@ use module_graph::ModuleGraph;
 
 use lcm_core::{
     AggregationClass, Availability, CatalogStatus, EntityKind, Evidence, FileSnapshot, Group,
-    GroupFunction, GroupLevel, GroupMacro, GroupRecord, MetricValue, ProfileSnapshot, ReportRow,
-    Scope, UnavailableReason, WorstProfile, catalog,
+    GroupFunction, GroupLevel, GroupMacro, GroupRecord, MetricValue, ProfileSnapshot,
+    RecordSnapshot, ReportRow, Scope, UnavailableReason, WorstProfile, catalog,
 };
 use serde_json::Number;
 
@@ -374,8 +374,8 @@ struct Feed<'a> {
     function: Option<(usize, &'a str, Option<&'a str>)>,
     /// The macro definition (ordinal in the file, id, name) of a macro value.
     definition: Option<(usize, &'a str, &'a str)>,
-    /// The struct/union definition (ordinal in the file, id, tag) of a record value.
-    record: Option<(usize, &'a str, Option<&'a str>)>,
+    /// The struct/union definition (with its ordinal in the file) of a record value.
+    record: Option<(usize, &'a RecordSnapshot)>,
 }
 
 /// An ordered group key; the derived order is the output order.
@@ -721,7 +721,7 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
                         unit: None,
                         function: None,
                         definition: None,
-                        record: Some((ordinal, record.id.as_str(), record.name.as_deref())),
+                        record: Some((ordinal, record)),
                     });
                 }
             }
@@ -852,14 +852,15 @@ fn keys(
             .unwrap_or_default(),
         GroupLevel::Record => feed
             .record
-            .map(|(ordinal, id, name)| {
+            .map(|(ordinal, record)| {
                 vec![(
                     Key::Record(path.clone(), ordinal),
                     None,
                     None,
                     Some(GroupRecord {
-                        id: id.to_owned(),
-                        name: name.map(str::to_owned),
+                        id: record.id.clone(),
+                        name: record.name.clone(),
+                        aliases: record.aliases.clone(),
                     }),
                 )]
             })

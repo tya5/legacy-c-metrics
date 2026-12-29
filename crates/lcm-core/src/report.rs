@@ -64,7 +64,7 @@ pub struct Group {
     /// マクログループの定義（スナップショットのマクロIDと名前）。ほかのグループでは出さない。
     #[serde(rename = "macro", skip_serializing_if = "Option::is_none")]
     pub macro_definition: Option<GroupMacro>,
-    /// レコードグループの定義（スナップショットのレコードIDとタグ）。ほかのグループでは出さない。
+    /// レコードグループの定義（スナップショットのレコードID、タグ、別名）。ほかのグループでは出さない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record: Option<GroupRecord>,
     pub scope: Scope,
@@ -90,6 +90,8 @@ pub struct GroupRecord {
     pub id: String,
     /// null: 匿名のrecord。
     pub name: Option<String>,
+    /// スナップショットの`aliases`（ADR-082）。null: 展開前に決められない。
+    pub aliases: Option<Vec<String>>,
 }
 
 /// 対象集合の内訳。対象集合は、`not_applicable`の値と、profileのデータベースに

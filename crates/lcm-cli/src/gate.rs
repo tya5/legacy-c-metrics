@@ -268,7 +268,7 @@ impl Prepared {
             }
             _ => ViolationStatus::New,
         });
-        // An exception names a function or macro; a violation of the file or artifact is
+        // An exception names a function, a macro or a record; a violation of the file or artifact is
         // excused only by one without `symbol`. A function whose name varies by
         // arm has no name: any of its arm names excuses it (Issue #71).
         let exception = self

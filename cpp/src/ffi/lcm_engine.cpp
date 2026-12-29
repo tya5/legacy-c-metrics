@@ -26,7 +26,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 50;
+constexpr int64_t kResultVersion = 51;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -1036,6 +1036,15 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
             else
               measurement(j, 0, "unproven_source_structure");
           };
+          j.attributeBegin("aliases");
+          if (record.aliases)
+            j.array([&] {
+              for (const auto &alias : *record.aliases)
+                j.value(alias);
+            });
+          else
+            j.value(nullptr);
+          j.attributeEnd();
           j.attributeBegin("array_dimension_max");
           shape(&lcm::RecordShape::dimensions);
           j.attributeEnd();

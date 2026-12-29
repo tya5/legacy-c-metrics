@@ -31,7 +31,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 26;
+const SCHEMA_VERSION: u32 = 27;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -267,8 +267,8 @@ impl SnapshotWriter {
             connection
                 .prepare_cached(
                     "INSERT INTO record_definition (source_file_id, ordinal, record_id, name, kind, \
-                 start_line, start_column, end_line, end_column) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 start_line, start_column, end_line, end_column, aliases) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 )?
                 .execute(params![
                     file_id,
@@ -280,6 +280,10 @@ impl SnapshotWriter {
                     range.start[1],
                     range.end[0],
                     range.end[1],
+                    record
+                        .aliases
+                        .as_ref()
+                        .map(|aliases| serde_json::to_string(aliases).expect("names serialize")),
                 ])
                 .map_err(|err| duplicate(err, &file.path, &record.id))?;
             let record_id = connection.last_insert_rowid();
@@ -1468,8 +1472,8 @@ impl StoredSnapshot {
         let mut records = Vec::new();
         let mut record_rows = HashMap::new();
         let mut select = connection.prepare_cached(
-            "SELECT id, record_id, name, kind, start_line, start_column, end_line, end_column \
-             FROM record_definition WHERE source_file_id = ?1 ORDER BY ordinal",
+            "SELECT id, record_id, name, kind, start_line, start_column, end_line, end_column, \
+             aliases FROM record_definition WHERE source_file_id = ?1 ORDER BY ordinal",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
@@ -1477,6 +1481,11 @@ impl StoredSnapshot {
             records.push(RecordSnapshot {
                 id: row.get(1)?,
                 name: row.get(2)?,
+                aliases: row
+                    .get::<_, Option<String>>(8)?
+                    .map(|text| serde_json::from_str(&text))
+                    .transpose()
+                    .map_err(|err| Error::Corrupt(format!("aliases of a record: {err}")))?,
                 kind: parse(&row.get::<_, String>(3)?)?,
                 source_range: SourceRange {
                     start: [row.get(4)?, row.get(5)?],

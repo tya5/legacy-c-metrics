@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 50
+      "const": 51
     },
     "values": {
       "type": "array",
@@ -787,6 +787,16 @@
       "description": "ADR-054: one `struct`/`union` definition with a body.",
       "type": "object",
       "properties": {
+        "aliases": {
+          "description": "ADR-082: the `typedef` names of its own declaration, in reading order;\n`None` when they cannot be told before expansion.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "array_dimension_max": {
           "$ref": "#/$defs/Measurement"
         },

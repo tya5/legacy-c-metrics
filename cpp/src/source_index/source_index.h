@@ -155,6 +155,9 @@ struct SourceRecord {
   SourceRange range;
   // None when a member's declarators cannot be told.
   std::optional<RecordShape> shape;
+  // ADR-082: the `typedef` names its own declaration gives it, in reading
+  // order; none when they cannot be told.
+  std::optional<std::vector<std::string>> aliases;
 };
 struct SourceDiagnostic {
   const char *code;

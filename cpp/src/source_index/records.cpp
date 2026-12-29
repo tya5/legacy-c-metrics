@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace lcm {
@@ -20,6 +23,8 @@ enum class ItemKind { Token, Start, Arm, End };
 struct Item {
   ItemKind kind;
   std::size_t token;
+  // An `Arm` that is read when no other arm of its group is.
+  bool isElse = false;
 };
 
 class RecordScanner {
@@ -43,7 +48,8 @@ public:
       case DirectiveKind::Elif:
       case DirectiveKind::ElifDefined:
       case DirectiveKind::Else:
-        items.push_back({ItemKind::Arm, i});
+        items.push_back(
+            {ItemKind::Arm, i, pp->kind == DirectiveKind::Else});
         break;
       case DirectiveKind::Endif:
         items.push_back({ItemKind::End, i});
@@ -85,6 +91,7 @@ public:
       if (const auto shape = membersOf(head->open + 1, *close)) {
         record.shape = {shape->members, shape->pointers, shape->dimensions};
       }
+      record.aliases = aliasesOf(k, *close);
       result.records.push_back(std::move(record));
     }
   }
@@ -257,6 +264,306 @@ private:
     if (!member.empty())
       return std::nullopt;
     return total;
+  }
+
+  // Whether a declaration has a `typedef`; `Unknown` when that depends on the
+  // arm, or when the definition is inside a parenthesis or a bracket of it.
+  enum class Typedef { No, Yes, Unknown };
+
+  static bool endsDeclaration(tok::TokenKind kind) {
+    return kind == tok::semi || kind == tok::l_brace || kind == tok::r_brace;
+  }
+  bool isTypedef(std::size_t item) const {
+    return at(item).kind == tok::raw_identifier && word(item) == "typedef";
+  }
+
+  // The `Start` of the conditional group the arm or the end at `item` is of,
+  // or the first item.
+  std::size_t groupStart(std::size_t item) const {
+    int open = 1;
+    while (item > 0) {
+      --item;
+      open += items[item].kind == ItemKind::End;
+      open -= items[item].kind == ItemKind::Start;
+      if (open == 0)
+        break;
+    }
+    return item;
+  }
+
+  // The `End` of the conditional group the arm at `item` is of, or the item
+  // count.
+  std::size_t groupEnd(std::size_t item) const {
+    int open = 1;
+    while (++item < items.size()) {
+      open += items[item].kind == ItemKind::Start;
+      open -= items[item].kind == ItemKind::End;
+      if (open == 0)
+        break;
+    }
+    return item;
+  }
+
+  // What a conditional group before a declaration's rest leaves to it.
+  struct ClosedGroup {
+    // An arm ends within a declaration that has a `typedef`.
+    bool leavesTypedef = false;
+    // An earlier declaration ends in some arm; in every one of them, one of
+    // which is always read.
+    bool someArmEnds = false;
+    bool everyArmEnds = true;
+  };
+  ClosedGroup closedGroup(std::size_t start, std::size_t end) const {
+    ClosedGroup group;
+    bool pendingTypedef = false;
+    bool armEnds = false;
+    bool hasElse = false;
+    int open = 0;
+    for (std::size_t i = start + 1; i <= end; ++i) {
+      if (isToken(i)) {
+        if (endsDeclaration(at(i).kind)) {
+          pendingTypedef = false;
+          group.someArmEnds = true;
+          armEnds |= open == 0;
+        } else {
+          pendingTypedef |= isTypedef(i);
+        }
+        continue;
+      }
+      if (items[i].kind == ItemKind::Start) {
+        ++open;
+        continue;
+      }
+      if (open == 0) {
+        group.leavesTypedef |= pendingTypedef;
+        group.everyArmEnds &= armEnds;
+        armEnds = false;
+        pendingTypedef = false;
+        hasElse |= items[i].isElse;
+      }
+      open -= items[i].kind == ItemKind::End;
+    }
+    group.everyArmEnds &= hasElse;
+    return group;
+  }
+
+  // The `typedef` among the specifiers before the keyword at `keyword`.
+  Typedef typedefBefore(std::size_t keyword) const {
+    int groups = 0;
+    bool enclosed = false;
+    bool endsInAnArm = false;
+    for (std::size_t i = keyword; i > 0;) {
+      --i;
+      switch (items[i].kind) {
+      case ItemKind::Token: {
+        const auto kind = at(i).kind;
+        if (endsDeclaration(kind))
+          return Typedef::No;
+        if (kind == tok::r_paren || kind == tok::r_square) {
+          ++groups;
+        } else if (kind == tok::l_paren || kind == tok::l_square) {
+          if (groups == 0)
+            enclosed = true;
+          else
+            --groups;
+        } else if (groups == 0 && isTypedef(i)) {
+          return enclosed || endsInAnArm ? Typedef::Unknown : Typedef::Yes;
+        }
+        break;
+      }
+      case ItemKind::Start:
+        break;
+      case ItemKind::Arm:
+        // The keyword is in a later arm: the earlier ones are not read with it.
+        i = groupStart(i);
+        break;
+      case ItemKind::End: {
+        const auto start = groupStart(i);
+        const auto group = closedGroup(start, i);
+        if (group.leavesTypedef)
+          return Typedef::Unknown;
+        if (group.everyArmEnds)
+          return Typedef::No;
+        endsInAnArm |= group.someArmEnds;
+        i = start;
+        break;
+      }
+      }
+    }
+    return Typedef::No;
+  }
+
+  // The item that closes the group opened at `open`, unless a conditional arm
+  // begins or ends within the group and not within it whole.
+  std::optional<std::size_t> closingItem(std::size_t open,
+                                         tok::TokenKind opening,
+                                         tok::TokenKind closing) const {
+    int depth = 0;
+    int conditionals = 0;
+    for (std::size_t i = open; i < items.size(); ++i) {
+      if (isToken(i)) {
+        depth += at(i).kind == opening;
+        depth -= at(i).kind == closing;
+        if (depth == 0)
+          return conditionals == 0 ? std::optional(i) : std::nullopt;
+      } else if (items[i].kind == ItemKind::Start) {
+        ++conditionals;
+      } else if (conditionals == 0) {
+        return std::nullopt;
+      } else {
+        conditionals -= items[i].kind == ItemKind::End;
+      }
+    }
+    return std::nullopt;
+  }
+
+  // One way to read a declarator (one choice of the arms within it).
+  struct Declarator {
+    // The bare identifiers, up to two; `name` is the item of the first.
+    int bare = 0;
+    std::size_t name = 0;
+    // It is a pointer, an array or a function: its name is not the record's.
+    bool derived = false;
+    bool operator<(const Declarator &other) const {
+      return std::tie(bare, name, derived) <
+             std::tie(other.bare, other.name, other.derived);
+    }
+  };
+  using Readings = std::set<Declarator>;
+
+  // What follows a definition's `}` up to the `;`.
+  struct Declarators {
+    Typedef typedefWord = Typedef::No;
+    // The items of the names of the declarators that are only a name; nothing
+    // when the declaration's end, its separators or a name cannot be told.
+    std::optional<std::set<std::size_t>> names;
+  };
+  Declarators declaratorsAfter(std::size_t close) const {
+    struct Group {
+      Readings before;
+      Readings arms;
+      bool hasElse = false;
+    };
+    Declarators result;
+    std::set<std::size_t> names;
+    // The conditional groups that open after the `}`.
+    std::vector<Group> groups;
+    Readings readings{Declarator{}};
+    const auto derive = [&] {
+      Readings derived;
+      for (auto reading : readings) {
+        reading.derived = true;
+        derived.insert(reading);
+      }
+      readings = std::move(derived);
+    };
+    for (std::size_t i = close + 1; i < items.size(); ++i) {
+      switch (items[i].kind) {
+      case ItemKind::Token: {
+        const auto kind = at(i).kind;
+        if (kind == tok::semi || kind == tok::comma) {
+          if (!groups.empty())
+            return result;
+          for (const auto &reading : readings) {
+            if (reading.derived || reading.bare == 0)
+              continue;
+            if (reading.bare > 1)
+              return result;
+            names.insert(reading.name);
+          }
+          readings = {Declarator{}};
+          if (kind == tok::semi) {
+            result.names = std::move(names);
+            return result;
+          }
+        } else if (kind == tok::star) {
+          derive();
+        } else if (kind == tok::l_paren || kind == tok::l_square) {
+          const auto end =
+              kind == tok::l_paren
+                  ? closingItem(i, tok::l_paren, tok::r_paren)
+                  : closingItem(i, tok::l_square, tok::r_square);
+          if (!end)
+            return result;
+          // `[[` opens an attribute: no array bound begins with `[`.
+          const bool attribute = kind == tok::l_square && isToken(i + 1) &&
+                                 at(i + 1).kind == tok::l_square;
+          if (!attribute)
+            derive();
+          i = *end;
+        } else if (kind != tok::raw_identifier) {
+          return result;
+        } else if (i + 1 < items.size() && isToken(i + 1) &&
+                   at(i + 1).kind == tok::l_paren) {
+          const auto end = closingItem(i + 1, tok::l_paren, tok::r_paren);
+          if (!end)
+            return result;
+          i = *end;
+        } else if (isTypedef(i)) {
+          result.typedefWord =
+              groups.empty() ? Typedef::Yes : Typedef::Unknown;
+        } else if (!isKeyword(at(i))) {
+          Readings named;
+          for (auto reading : readings) {
+            if (reading.bare == 0)
+              reading.name = i;
+            reading.bare = std::min(reading.bare + 1, 2);
+            named.insert(reading);
+          }
+          readings = std::move(named);
+        }
+        break;
+      }
+      case ItemKind::Start:
+        groups.push_back({readings, {}});
+        break;
+      case ItemKind::Arm:
+        if (groups.empty()) {
+          // The definition is in an earlier arm: the later ones are not read
+          // with it.
+          i = groupEnd(i);
+          break;
+        }
+        groups.back().arms.insert(readings.begin(), readings.end());
+        groups.back().hasElse |= items[i].isElse;
+        readings = groups.back().before;
+        break;
+      case ItemKind::End:
+        if (groups.empty())
+          break;
+        readings.insert(groups.back().arms.begin(), groups.back().arms.end());
+        if (!groups.back().hasElse)
+          readings.insert(groups.back().before.begin(),
+                          groups.back().before.end());
+        groups.pop_back();
+        break;
+      }
+    }
+    return result;
+  }
+
+  // ADR-082: the names that the declaration of the definition from the keyword
+  // at `keyword` to the `}` at `close` gives it as a `typedef`, in reading
+  // order, each once; nothing when they cannot be told before expansion.
+  std::optional<std::vector<std::string>> aliasesOf(std::size_t keyword,
+                                                    std::size_t close) const {
+    std::vector<std::string> aliases;
+    const auto declarators = declaratorsAfter(close);
+    auto given = typedefBefore(keyword);
+    if (given == Typedef::No)
+      given = declarators.typedefWord;
+    if (given == Typedef::No)
+      return aliases;
+    if (!declarators.names)
+      return std::nullopt;
+    for (const auto item : *declarators.names) {
+      auto name = at(item).spelling.str();
+      if (std::find(aliases.begin(), aliases.end(), name) == aliases.end())
+        aliases.push_back(std::move(name));
+    }
+    if (given == Typedef::Unknown && !aliases.empty())
+      return std::nullopt;
+    return aliases;
   }
 
   bool isTypeKeyword(tok::TokenKind kind) const {

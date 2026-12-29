@@ -74,7 +74,8 @@ struct Item<'a> {
     /// A base macro definition whose ID is the head's ID of another definition (an
     /// inserted line moved that one onto this position): not the same entity.
     reused_id: bool,
-    /// The function or macro name; none for the file.
+    /// The function or macro name, a record's tag or first alias; none for the file
+    /// and the artifact.
     symbol: Option<&'a str>,
     /// The names of a function whose name is null (Issue #71).
     arm_names: Option<&'a [String]>,
@@ -234,9 +235,9 @@ fn function_candidate(function: &FunctionSnapshot) -> Candidate<'_> {
 }
 
 /// A record's ID is `["path",[line,column] of the keyword]`: a position only, so another
-/// record can take it. The same entity under one ID is the same kind and tag (a null tag
-/// only equals a null tag); under another ID only a tag that is not null matches, by its
-/// kind (ADR-054 supplement, Issue #77).
+/// record can take it. The same entity under one ID is the same kind and name, the tag or
+/// else the first alias (ADR-082; no name only equals no name); under another ID only a
+/// name matches, by its kind (ADR-054 supplement, Issue #77).
 fn record_candidate(record: &RecordSnapshot) -> Candidate<'_> {
     let kind = match record.kind {
         RecordKind::Struct => "struct",
@@ -244,12 +245,12 @@ fn record_candidate(record: &RecordSnapshot) -> Candidate<'_> {
     };
     Candidate {
         id: &record.id,
-        same: match &record.name {
+        same: match record.known_as() {
             Some(name) => format!("{}\0{kind}\0+{name}", record.id),
             None => format!("{}\0{kind}\0-", record.id),
         },
         keys: record
-            .name
+            .known_as()
             .iter()
             .map(|name| format!("{kind}\0{name}"))
             .collect(),
@@ -413,7 +414,7 @@ fn items<'a>(
                     value,
                     id: id_of(value).0,
                     reused_id: id_of(value).1,
-                    symbol: record.name.as_deref(),
+                    symbol: record.known_as(),
                     arm_names: None,
                     range: Some(record.source_range),
                 }),
@@ -470,9 +471,9 @@ fn ambiguous_candidates(
     candidates
 }
 
-/// The records that only one side has, by ID, kind and tag, and not matched under another
-/// ID, with the IDs of the other side's such records of the same kind and tag (ADR-054
-/// supplement: no rename guessing; a record without a tag has no same-named other).
+/// The records that only one side has, by ID, kind and name, and not matched under another
+/// ID, with the IDs of the other side's such records of the same kind and name (ADR-054
+/// supplement: no rename guessing; a record without a name has no same-named other).
 #[derive(Default)]
 struct RecordAmbiguity {
     /// (base ID, whether the head gives that ID to another record) -> head IDs.
@@ -501,25 +502,25 @@ fn record_ambiguity(
     }
     let head_id_of = matches.head_id_of.get(&EntityKind2::Record);
     let by_head = matches.by_head.get(&EntityKind2::Record);
-    // (kind, tag) -> IDs.
+    // (kind, name) -> IDs.
     let only = |file: &FileSnapshot,
                 other: &BTreeSet<String>,
                 is_matched: &dyn Fn(&str) -> bool|
      -> BTreeMap<String, BTreeSet<String>> {
-        let mut by_tag: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for record in &file.records {
             let candidate = record_candidate(record);
             if let Some(key) = candidate.keys.first()
                 && !other.contains(&candidate.same)
                 && !is_matched(&record.id)
             {
-                by_tag
+                by_name
                     .entry(key.clone())
                     .or_default()
                     .insert(record.id.clone());
             }
         }
-        by_tag
+        by_name
     };
     let removed = only(base, &head_sames, &|id| matched(head_id_of, id));
     let added = only(head, &base_sames, &|id| matched(by_head, id));
@@ -665,7 +666,8 @@ pub struct HeadValue<'a> {
     pub value: &'a MetricValue,
     /// None when the base has no such entity or value.
     pub base: Option<&'a MetricValue>,
-    /// The function or macro name; none for the file and the artifact.
+    /// The function or macro name, a record's tag or first alias; none for the file and
+    /// the artifact.
     pub symbol: Option<&'a str>,
     /// The names of a function whose `symbol` is none (Issue #71).
     pub arm_names: Option<&'a [String]>,

@@ -3372,6 +3372,7 @@ fn record_snapshot(
     Ok(RecordSnapshot {
         id,
         name: record.name,
+        aliases: record.aliases,
         kind: match record.kind {
             EngineRecordKind::Struct => RecordKind::Struct,
             EngineRecordKind::Union => RecordKind::Union,

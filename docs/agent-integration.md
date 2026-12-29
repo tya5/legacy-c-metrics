@@ -231,6 +231,16 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - `artifacts`のない構成には成果物も値もない（`--require-complete`の未完了に数えない）。
 - `compare`と`gate`はパスと構成で対応させる。`report`は集計しない（`unsupported_aggregation`）。
 
+### 2.5.8 struct/unionの別名: `aliases`（ADR-082）
+
+`result.files[].records[]`の各定義は、`name`（タグ、なければnull）とは別に、定義と同じ`typedef`の宣言で付けた名前の配列`aliases`を持つ。`typedef struct { int v; } a_t, *p_t;`は`name`がnull、`aliases`が`["a_t"]`。
+
+- 宣言子のうち名前だけのものを、読む順で、同じ名前は一度。ポインタ・配列・関数の宣言子の名前は入らない。アームごとに名前が違えば、全アームの名前が入る。なければ空の配列。本体の中の入れ子の定義は、外側の宣言の別名を持たない。
+- 展開前に決められなければnull: 宣言の`;`や宣言子を区切る`,`が、`}`の後で始まる条件アームの中にある、`typedef`があるかがアームで違う、一つの宣言子に裸の識別子が二つ以上ある（`} PACKED a_t;`）、など。識別子と括弧のグループ（`__attribute__((…))`）は読み飛ばす。
+- 別の宣言で付けた名前（`typedef struct foo foo_t;`）は記録しない。
+- 構成によらず一つで、`--compile-commands`がなくても出る。
+- `lcm report --group-by record`の行の`group.record`にも出る。`lcm compare`・`lcm gate`は、タグがnullのrecordの名前として`aliases`の最初の名前を使う（§2.6、§2.7）。
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。
@@ -238,8 +248,8 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - `result.rows`は、値または可用性が変わったものと、片側にしかない値（`added`・`removed`）だけ。変わらない値は出さない。entityはID（関数・マクロ定義・recordのID、ファイルはルート相対パス、`artifact`は`evidence_inputs`のパス）で、値は（entityの種類、ID、metric、scope、build profile）で対応させる。ある構成が片側にしかなければ、その構成の値は`added`か`removed`になる。
 - 行の順は、パス、entityの種類（`file`、`function`、`macro`、`record`、`artifact`）、ID、metric、scope、構成の昇順で、出力はバイト単位で決定的。行はファイルごとに二つのスナップショットを読み合わせて書き出し、全体をメモリに持たない。
 - `delta_type`: `modified`（両側が利用可能で値が違う。`delta`は head−base）、`availability_changed`（可用性か理由が違う。`delta`はnull）、`added`（headだけ。`base_*`はnull）、`removed`（baseだけ。`head_*`はnull）。`base_value`・`head_value`は利用不可ならnull。可用性と理由は`base_availability`・`base_unavailable_reason`・`head_availability`・`head_unavailable_reason`、式の版は`base_formula_version`・`head_formula_version`。
-- IDが違うエンティティの対応: 関数のIDは（パス、頭の開始位置、署名、条件の経路、本体の`{`と`}`の位置）で、本体の行数が変わるだけでも変わる（ADR-025）。IDで対応しなかった関数・マクロ定義・recordは、同じファイルで次のものがbaseとheadにちょうど一つずつあれば同じエンティティとして対応させ、値を通常どおり比べる（変わらなければ行を出さない）。関数は、IDから`{`と`}`の位置を除いた部分、それで残ったものは署名（トークン列）。マクロ定義は名前。recordは種類（`struct`・`union`）とnullでない名前（タグ）。署名のない`effective_only`の関数はIDだけで対応させる。マクロ定義のIDは名前トークンの位置だけなので、IDが同じでも名前が違えば同じ定義ではない。recordのIDはキーワード（`struct`・`union`）の位置だけなので、IDが同じでも種類か名前（nullを含む）が違えば同じrecordではない。名前がnullのrecord（無名）は名前での対応をせず、IDと種類で対応しなければ`added`・`removed`になる。IDが違うまま対応させたエンティティの行は`entity_id`・`source_range`をheadのものとし、baseの`base_entity_id`・`base_source_range`を持つ。そのうち開始位置（関数は頭の開始位置、マクロ定義は名前の位置、recordはキーワードの位置）がbaseとheadで違う行だけが`moved: true`を持つ（本体を編集しただけの関数には付かない）。それ以外の行にこの三つのキーはない。名前・署名が変わったものは対応させない（改名の推測はしない）。
-- 対応しなかった関数のうち、同じファイルに同じ名前の`added`と`removed`の関数があれば（署名が違う、同じ署名が複数ある、など）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。recordは、同じファイルに同じ種類・同じ名前の`added`と`removed`のrecordがあれば（同じタグが複数ある、など）同様に付き、`candidates`は相手側の同じ種類・名前のrecordのID。名前がnullのrecordには付かない。それ以外の行にこの二つのキーはない。
+- IDが違うエンティティの対応: 関数のIDは（パス、頭の開始位置、署名、条件の経路、本体の`{`と`}`の位置）で、本体の行数が変わるだけでも変わる（ADR-025）。IDで対応しなかった関数・マクロ定義・recordは、同じファイルで次のものがbaseとheadにちょうど一つずつあれば同じエンティティとして対応させ、値を通常どおり比べる（変わらなければ行を出さない）。関数は、IDから`{`と`}`の位置を除いた部分、それで残ったものは署名（トークン列）。マクロ定義は名前。recordは種類（`struct`・`union`）とnullでない名前（タグ。タグがなければ`aliases`の最初の名前、ADR-082）。`symbol`もこの名前。署名のない`effective_only`の関数はIDだけで対応させる。マクロ定義のIDは名前トークンの位置だけなので、IDが同じでも名前が違えば同じ定義ではない。recordのIDはキーワード（`struct`・`union`）の位置だけなので、IDが同じでも種類か名前（nullを含む）が違えば同じrecordではない。名前がnullのrecord（タグも別名もない、または別名が決められない）は名前での対応をせず、IDと種類で対応しなければ`added`・`removed`になる。IDが違うまま対応させたエンティティの行は`entity_id`・`source_range`をheadのものとし、baseの`base_entity_id`・`base_source_range`を持つ。そのうち開始位置（関数は頭の開始位置、マクロ定義は名前の位置、recordはキーワードの位置）がbaseとheadで違う行だけが`moved: true`を持つ（本体を編集しただけの関数には付かない）。それ以外の行にこの三つのキーはない。名前・署名が変わったものは対応させない（改名の推測はしない）。
+- 対応しなかった関数のうち、同じファイルに同じ名前の`added`と`removed`の関数があれば（署名が違う、同じ署名が複数ある、など）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。recordは、同じファイルに同じ種類・同じ名前の`added`と`removed`のrecordがあれば（同じ名前が複数ある、など）同様に付き、`candidates`は相手側の同じ種類・名前のrecordのID。名前がnullのrecordには付かない。それ以外の行にこの二つのキーはない。
 - `source_range`はheadの範囲（`removed`ならbase）で、ファイルの値ではnull。
 - 二つのスナップショットのスキーマ版か、比べるmetric（`--metric`がなければ両方に値のあるすべてのmetric）の式の版が違えば、終了32の`base_snapshot_mismatch`。`--allow-incompatible`があれば実行し、違いを`result.incompatibilities`と、`diagnostics`の警告`incompatible_base`（`path`などの位置はnull）に残す。片側にしかないmetric（構成を与えない解析のE/Dなど）は版の違いではなく、`added`・`removed`になる。ソースのハッシュや構成の違いは比較の対象そのもので、エラーにしない。`--base`・`--head`が同じでもよい（行は空）。
 
@@ -250,7 +260,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 設定（`lcm.toml.example`）:
 
 - `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`・`record`・`artifact`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
-- `[[gate.exceptions]]`: `path`（ルート相対の完全一致。ルートの外の成果物は記録された絶対パス）、`symbol`（関数名・マクロ名。ファイルと`artifact`の違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
+- `[[gate.exceptions]]`: `path`（ルート相対の完全一致。ルートの外の成果物は記録された絶対パス）、`symbol`（関数名・マクロ名・recordの名前（タグ、なければ`aliases`の最初の名前）。ファイルと`artifact`の違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
 - 誤りはすべて`invalid_config`（`details.key`が`gate.rules[0].max`のように指す）。
 
 検査:
@@ -262,7 +272,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 `result`:
 
 - `snapshot_id`、`base_snapshot_id`（`--base`がなければnull）、`evaluated_on`、`incompatibilities`、`rules`（設定の順。`metric_id`、`entity`、`profile`、`max`と、`checked`・`unchecked`・`violations`・`failing`の件数）、`violations`。
-- `violations`の各行は`metric_id`、`scope`、`entity`、`source`、`symbol`（名前がnullの関数ではnull）、`arm_names`（名前がnullの関数のアームの名前の配列。ほかはnull）、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`（対応する値が`available`のときだけ）、`status`、`exception`、`source_range`（展開前の元ソースの範囲。ファイルと`artifact`のentityではnull）。失敗に数える違反は、`exception`がnullで`status`が`existing`でないもの。行は§2.6と同じ安定順（パス、entityの種類、ID、metric、scope、構成）で、ファイルごとに読んで書き出し、全体をメモリに持たない。出力はバイト単位で決定的（`evaluated_on`は日付による）。
+- `violations`の各行は`metric_id`、`scope`、`entity`、`source`、`symbol`（名前がnullの関数・recordではnull）、`arm_names`（名前がnullの関数のアームの名前の配列。ほかはnull）、`entity_id`、`build_profile_id`、`value`、`max`、`base_value`（対応する値が`available`のときだけ）、`status`、`exception`、`source_range`（展開前の元ソースの範囲。ファイルと`artifact`のentityではnull）。失敗に数える違反は、`exception`がnullで`status`が`existing`でないもの。行は§2.6と同じ安定順（パス、entityの種類、ID、metric、scope、構成）で、ファイルごとに読んで書き出し、全体をメモリに持たない。出力はバイト単位で決定的（`evaluated_on`は日付による）。
 
 `--format sarif`（SARIF 2.1.0。`result`の封筒ではなく、ログそのものを出す）:
 
@@ -284,7 +294,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 列の一覧（この順）:
 
-- `lcm report`: `availability`、`evidence_cycle_modules`、`evidence_denominator_sum`、`evidence_edges`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_scope`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`evidence_cycle_modules`・`evidence_edges`は`CIRCULAR_DEPENDENCY_COUNT`の値が確定した行だけ値があり（JSONテキスト）、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
+- `lcm report`: `availability`、`evidence_cycle_modules`、`evidence_denominator_sum`、`evidence_edges`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_record_aliases`（配列はJSONテキスト）、`group_record_id`、`group_record_name`、`group_scope`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`evidence_cycle_modules`・`evidence_edges`は`CIRCULAR_DEPENDENCY_COUNT`の値が確定した行だけ値があり（JSONテキスト）、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
 - `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
 - `lcm gate`: `arm_names`（配列はJSONテキスト）、`base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
 
@@ -301,7 +311,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 保存済みのスナップショット（既定はDBで最後のもの）を集計する（ADR-021、ADR-031、ADR-040）。解析は再実行しない。`result`は`schemas/report.schema.json`。`--format csv`は§2.8。
 
-- `--group-by`は`function`・`macro`・`file`・`directory`・`module`・`repository`のどれか1つ。各行は常にscopeとビルド構成で分かれる。
+- `--group-by`は`function`・`macro`・`record`・`file`・`directory`・`module`・`repository`のどれか1つ。各行は常にscopeとビルド構成で分かれる。
 - `--group-by module`: `--config PATH`の`[[modules]]`（`id`、`paths`）でファイルをモジュールに分ける。`--config`はこのときだけ必須で、ほかの集計単位には付けられない（`invalid_report_option`）。`paths`はルート相対のPOSIX形式のglob（`*`・`?`・`**`だけ。ADR-023の補足と同じ）。1つのファイルが2つ以上のモジュールに当たる、`id`が重複する、`[[modules]]`がない、`id`・`paths`・glob・未知のキーの誤りは`invalid_config`（`details.key`が`modules`、`modules[0].paths[0]`のように指す）。どのモジュールにも当たらないファイルの値はどのモジュールのグループにも入れず、警告`module_unassigned_files`（`diagnostics`に1件。`path`は最初のパス、`message`に件数。`--format csv`ではstderr）を出す。行は`group.module`（モジュールの`id`）を持ち`group.path`はnull、モジュールの`id`の順に並ぶ。値の規則（どのentityの値が入るか、欠損、`evidence`、ビルド構成の行の分け方、`--worst-profile`）は`directory`と同じ。`lcm analyze`と`lcm gate`は`[[modules]]`を受け付けて使わない。
 - `CIRCULAR_DEPENDENCY_COUNT`（ADR-057）は`--group-by module`だけで出し、ほかの集計単位は`unsupported_aggregation`。ファイルの値を集めず、保存済みの表からビルド構成ごとにモジュールのグラフを作る。モジュールM1からM2（M1≠M2）への辺は、M1のファイルが、その構成で`#include`（解析したファイル）、関数の呼び出し（呼び出し先の定義がM2のファイル）、`address`・`data`の参照（参照先がM2のファイル）のどれかを持つとき引く。`external`・`ambiguous`・`indirect`と、どのモジュールにも属さないファイルの辺は使わない。行の値（`stats.sum`、`entity_count`は1）は、そのモジュールと同じ強連結成分にあるほかのモジュールの数（循環がなければ0）。値が確定した行の`evidence.cycle_modules`は同じ強連結成分のモジュールのID（そのモジュールを含む）の昇順で、循環がなければ空。`evidence.edges`はそのモジュールから出る辺で、行き先のモジュールID（昇順）ごとに`module`と、辺の種類の配列`kinds`（`include`、`call`、`address`、`data`の順）を持つ。モジュールのファイルに、その構成で`FUNCTION_COUNT`のEが`not_available`・`unknown`で理由が`missing_build_profile`以外（例: `missing_header`）のものがあれば、見落とした辺で循環が増え得るので、その構成のすべてのモジュールの行を`unknown`・`incomplete_dependency_graph`とする（`evidence`の`unknown_count`・`not_available_count`はその構成のモジュールのファイルの件数。見つかった分を下限として出さない）。`missing_build_profile`のファイルはその構成でコンパイルされないので辺を持たず、行を`unknown`にしない。`--worst-profile`は構成をまたいで最大の値を取る。
 - `--stats`は`sum`・`min`・`max`・`mean`・`median`・`p90`・`p95`（既定は`sum,min,max,mean`）。`median`・`p90`・`p95`は、対象集合の値を昇順に並べた最近順位（nearest-rank）の値で、`pN`は順位`ceil(N/100 × n)`、`median`は順位`ceil(n/2)`。実在する値の一つで、補間しない。`--stats`が効くのは関数・マクロ定義の分布の指標だけ（加算の指標は常に`sum`）。`count_above_threshold`・`top_n`は`unsupported_aggregation`。

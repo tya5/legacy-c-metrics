@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 37
+      "const": 38
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -1265,6 +1265,16 @@
       "description": "struct/unionの定義（本体を持つもの一つ、ADR-054）。構成をまたいで同じ位置の定義は同じ\nエンティティ。",
       "type": "object",
       "properties": {
+        "aliases": {
+          "description": "ADR-082: 定義と同じ`typedef`の宣言で付けた、名前だけの宣言子の名前。読む順で、同じ名前は\n一度。なければ空の配列、展開前に決められなければnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "clang_record_layout": {
           "description": "構成ごとの配置の証跡（ADR-080）。構成の順。",
           "type": "array",
@@ -1300,6 +1310,7 @@
       "required": [
         "id",
         "name",
+        "aliases",
         "kind",
         "source_range",
         "values",

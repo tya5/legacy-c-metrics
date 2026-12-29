@@ -47,7 +47,7 @@ pub struct Violation {
     pub entity: EntityKind,
     /// entityのあるファイルのルート相対パス。
     pub source: String,
-    /// 関数名・マクロ名。ファイルではnull。
+    /// 関数名・マクロ名・レコードの名前（タグ、なければ`aliases`の最初の名前、ADR-082）。ファイルではnull。
     pub symbol: Option<String>,
     /// 名前がnullの関数（アームごとに頭部の名前が違う）のアームの名前。ほかはnull（Issue #71）。
     pub arm_names: Option<Vec<String>>,

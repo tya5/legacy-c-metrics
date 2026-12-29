@@ -327,7 +327,7 @@
           ]
         },
         "symbol": {
-          "description": "関数名・マクロ名。ファイルではnull。",
+          "description": "関数名・マクロ名・レコードの名前（タグ、なければ`aliases`の最初の名前、ADR-082）。ファイルではnull。",
           "type": [
             "string",
             "null"

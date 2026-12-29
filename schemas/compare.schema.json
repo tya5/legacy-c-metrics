@@ -63,7 +63,7 @@
           ]
         },
         "base_entity_id": {
-          "description": "IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで\nbaseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、\n次に署名。マクロ定義は名前。recordは種類（struct・union）と、nullでない名前（タグ）。`entity_id`と`source_range`はheadのもの。",
+          "description": "IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで\nbaseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、\n次に署名。マクロ定義は名前。recordは種類（struct・union）と、nullでない名前（`symbol`）。`entity_id`と`source_range`はheadのもの。",
           "type": [
             "string",
             "null"
@@ -192,7 +192,7 @@
           ]
         },
         "symbol": {
-          "description": "関数名・マクロ名・レコードのタグ。ファイルと匿名のレコードではnull。",
+          "description": "関数名・マクロ名・レコードの名前（タグ、なければ`aliases`の最初の名前、ADR-082）。ファイルと名前のない\nレコードではnull。",
           "type": [
             "string",
             "null"

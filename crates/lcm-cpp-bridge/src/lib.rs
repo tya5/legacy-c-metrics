@@ -19,7 +19,7 @@ pub use profile::*;
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 7;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 50;
+pub const RESULT_VERSION: u32 = 51;
 
 #[repr(C)]
 struct LcmStatus {
@@ -151,6 +151,9 @@ pub struct EngineMacro {
 pub struct EngineRecord {
     /// The tag; `None` when anonymous.
     pub name: Option<String>,
+    /// ADR-082: the `typedef` names of its own declaration, in reading order;
+    /// `None` when they cannot be told before expansion.
+    pub aliases: Option<Vec<String>>,
     pub kind: EngineRecordKind,
     /// The `struct`/`union` keyword's position (its ID with the file's path).
     pub position: [u32; 2],

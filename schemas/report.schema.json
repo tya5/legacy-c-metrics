@@ -179,7 +179,7 @@
           ]
         },
         "record": {
-          "description": "レコードグループの定義（スナップショットのレコードIDとタグ）。ほかのグループでは出さない。",
+          "description": "レコードグループの定義（スナップショットのレコードID、タグ、別名）。ほかのグループでは出さない。",
           "anyOf": [
             {
               "$ref": "#/$defs/GroupRecord"
@@ -264,6 +264,16 @@
     "GroupRecord": {
       "type": "object",
       "properties": {
+        "aliases": {
+          "description": "スナップショットの`aliases`（ADR-082）。null: 展開前に決められない。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "id": {
           "type": "string"
         },
@@ -277,7 +287,8 @@
       },
       "required": [
         "id",
-        "name"
+        "name",
+        "aliases"
       ]
     },
     "ModuleEdge": {

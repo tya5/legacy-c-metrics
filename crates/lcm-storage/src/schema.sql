@@ -119,12 +119,14 @@ CREATE TABLE macro_definition (
 );
 
 -- ADR-054.
+-- `aliases` is a JSON array of names, NULL when they cannot be told (ADR-082).
 CREATE TABLE record_definition (
     id INTEGER PRIMARY KEY,
     source_file_id INTEGER NOT NULL REFERENCES source_file(id),
     ordinal INTEGER NOT NULL,
     record_id TEXT NOT NULL,
     name TEXT,
+    aliases TEXT,
     kind TEXT NOT NULL,
     start_line INTEGER NOT NULL,
     start_column INTEGER NOT NULL,

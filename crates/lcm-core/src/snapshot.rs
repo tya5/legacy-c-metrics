@@ -117,7 +117,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 37;
+    pub const SCHEMA_VERSION: u32 = 38;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -536,12 +536,24 @@ pub struct RecordSnapshot {
     pub id: String,
     /// タグ。匿名ならnull。
     pub name: Option<String>,
+    /// ADR-082: 定義と同じ`typedef`の宣言で付けた、名前だけの宣言子の名前。読む順で、同じ名前は
+    /// 一度。なければ空の配列、展開前に決められなければnull。
+    pub aliases: Option<Vec<String>>,
     pub kind: RecordKind,
     /// キーワードから本体の`}`まで。
     pub source_range: SourceRange,
     pub values: Vec<MetricValue>,
     /// 構成ごとの配置の証跡（ADR-080）。構成の順。
     pub clang_record_layout: Vec<ClangRecordLayout>,
+}
+
+impl RecordSnapshot {
+    /// recordを対応させ、指定する名前: タグ、なければ最初の別名（ADR-082）。
+    pub fn known_as(&self) -> Option<&str> {
+        self.name
+            .as_deref()
+            .or_else(|| self.aliases.as_ref()?.first().map(String::as_str))
+    }
 }
 
 /// ADR-080: 一つの構成のターゲットについてClangが計算した、struct/unionの配置。証跡であって

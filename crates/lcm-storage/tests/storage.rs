@@ -402,7 +402,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 26);
+    assert_eq!(version, 27);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -486,7 +486,7 @@ fn another_schema_version_is_refused_and_left_untouched() {
             match result {
                 Err(Error::OtherSchema {
                     found,
-                    supported: 26,
+                    supported: 27,
                 }) if found == version => {}
                 other => panic!("{version}: {other:?}"),
             }
@@ -863,9 +863,10 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
         alignment_bytes: members.as_ref().map(|_| 4),
         members,
     };
-    let record = |id: &str, name: Option<&str>, kind, line| RecordSnapshot {
+    let record = |id: &str, name: Option<&str>, aliases, kind, line| RecordSnapshot {
         id: id.into(),
         name: name.map(str::to_owned),
+        aliases,
         kind,
         source_range: SourceRange {
             start: [line, 1],
@@ -910,8 +911,15 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
         ],
     };
     snapshot.files[0].records = vec![
-        record("r-1", Some("point"), RecordKind::Struct, 1),
-        record("r-2", None, RecordKind::Union, 5),
+        record("r-1", Some("point"), Some(vec![]), RecordKind::Struct, 1),
+        record(
+            "r-2",
+            None,
+            Some(vec!["a_t".into(), "b_t".into()]),
+            RecordKind::Union,
+            5,
+        ),
+        record("r-3", None, None, RecordKind::Struct, 9),
     ];
     let mut writer = open_started(Some(&temp.0), &snapshot);
     for (ordinal, file) in snapshot.files.iter().enumerate() {
@@ -924,7 +932,7 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
     let mut repeated = snapshot.clone();
     repeated.files[0]
         .records
-        .push(record("r-1", Some("again"), RecordKind::Struct, 9));
+        .push(record("r-1", Some("again"), None, RecordKind::Struct, 9));
     match save_snapshot(&temp.0, &repeated) {
         Err(Error::DuplicateEntity { id, .. }) => assert_eq!(id, "r-1"),
         other => panic!("{other:?}"),

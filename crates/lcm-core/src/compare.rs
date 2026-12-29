@@ -49,7 +49,8 @@ pub struct CompareRow {
     pub entity: EntityKind,
     /// entityのあるファイルのルート相対パス。
     pub source: String,
-    /// 関数名・マクロ名・レコードのタグ。ファイルと匿名のレコードではnull。
+    /// 関数名・マクロ名・レコードの名前（タグ、なければ`aliases`の最初の名前、ADR-082）。ファイルと名前のない
+    /// レコードではnull。
     pub symbol: Option<String>,
     /// 関数ID、マクロID、レコードID、ファイルのパス。
     pub entity_id: String,
@@ -75,7 +76,7 @@ pub struct CompareRow {
     pub moved: bool,
     /// IDが違うまま同じエンティティとして対応した行の、baseでのID（それ以外は出さない）。同じファイルで
     /// baseとheadにちょうど一つずつあるものを対応させる: 関数は、IDから本体の波括弧の位置を除いた部分、
-    /// 次に署名。マクロ定義は名前。recordは種類（struct・union）と、nullでない名前（タグ）。`entity_id`と`source_range`はheadのもの。
+    /// 次に署名。マクロ定義は名前。recordは種類（struct・union）と、nullでない名前（`symbol`）。`entity_id`と`source_range`はheadのもの。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_entity_id: Option<String>,
     /// `base_entity_id`があるとき、baseでの範囲（それ以外は出さない）。
