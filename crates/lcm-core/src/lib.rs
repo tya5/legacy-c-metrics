@@ -21,11 +21,12 @@ pub use report::{
 };
 pub use snapshot::{
     AccessKind, AccessRecord, AnalysisStatus, Availability, CallRecord, CallTargetKind,
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput,
-    EvidenceKind, FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
-    FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind,
-    IsrEvidence, IsrEvidenceKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot,
-    RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Snapshot, SourceRange,
-    Suppression, SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage, ToolInfo,
+    ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
+    EntityKind, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot, FindingRecord,
+    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
+    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind,
+    LayoutMember, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Snapshot, SourceRange, Suppression,
+    SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage, ToolInfo,
     TranslationUnitValues, UnavailableReason,
 };

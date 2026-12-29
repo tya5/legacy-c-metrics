@@ -2,6 +2,7 @@
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/RecordLayout.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Basic/SourceManager.h"
 
@@ -69,6 +70,27 @@ const RecordDecl *reachedRecord(QualType type) {
   return nullptr;
 }
 
+// ADR-080. The unit had no error, so the definition is complete and valid.
+RecordLayout layoutOf(const ASTContext &ctx, const RecordDecl *record) {
+  const auto &layout = ctx.getASTRecordLayout(record);
+  RecordLayout result{layout.getSize().getQuantity(),
+                      layout.getAlignment().getQuantity(),
+                      {}};
+  for (const auto *field : record->fields()) {
+    std::optional<std::string> name;
+    if (field->getIdentifier())
+      name = field->getName().str();
+    const auto size = field->isBitField()
+                          ? uint64_t{field->getBitWidthValue(ctx)}
+                          : ctx.getTypeSize(field->getType());
+    result.members.push_back(
+        {std::move(name),
+         static_cast<int64_t>(layout.getFieldOffset(field->getFieldIndex())),
+         static_cast<int64_t>(size), field->isBitField()});
+  }
+  return result;
+}
+
 class Shapes : public RecursiveASTVisitor<Shapes> {
 public:
   Shapes(ASTContext &ctx, std::vector<RecordEvidence> &out)
@@ -85,6 +107,7 @@ public:
         0,
         nesting(record),
         0,
+        layoutOf(ctx, record),
         {}};
     for (const auto *field : record->fields()) {
       if (!field->isUnnamedBitfield())

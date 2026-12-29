@@ -3,12 +3,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, Availability, CallRecord, CallTargetKind,
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput,
-    EvidenceKind, FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
-    FunctionOrigin, FunctionSnapshot, IncludeRecord, IncludeTargetKind, IsrEvidence,
-    IsrEvidenceKind, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope, Snapshot, SourceRange, Suppression,
-    ToolInfo, UnavailableReason,
+    ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
+    EntityKind, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot, FindingRecord,
+    FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot, IncludeRecord,
+    IncludeTargetKind, IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot,
+    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard,
+    Scope, Snapshot, SourceRange, Suppression, ToolInfo, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -398,7 +398,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 24);
+    assert_eq!(version, 25);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -430,7 +430,7 @@ fn another_schema_version_is_refused_and_left_untouched() {
             match result {
                 Err(Error::OtherSchema {
                     found,
-                    supported: 24,
+                    supported: 25,
                 }) if found == version => {}
                 other => panic!("{version}: {other:?}"),
             }
@@ -767,12 +767,27 @@ fn macro_definitions_and_their_later_values_read_back_with_the_file() {
     assert_eq!(stored.read_file(1).unwrap().macros, []);
 }
 
-/// ADR-054 版14: struct/unionの定義（匿名も）は値と一緒に書かれた順に読み戻り、同じIDの二つの定義は
+/// ADR-054、ADR-080: struct/unionの定義（匿名も）は値・構成ごとの配置（memberのない
+/// ものは空の配列、利用不可ならnull）と一緒に書かれた順に読み戻り、同じIDの二つの定義は
 /// 拒まれる。
 #[test]
 fn records_read_back_with_the_file_and_their_ids_are_unique() {
     let temp = TempDb::new();
     let mut snapshot = snapshot();
+    let layout = |profile: &str, members: Option<Vec<LayoutMember>>| ClangRecordLayout {
+        build_profile_id: profile.into(),
+        availability: match members {
+            Some(_) => Availability::Available,
+            None => Availability::Unknown,
+        },
+        unavailable_reason: match members {
+            Some(_) => None,
+            None => Some(UnavailableReason::TranslationUnitDependent),
+        },
+        size_bytes: members.as_ref().map(|_| 12),
+        alignment_bytes: members.as_ref().map(|_| 4),
+        members,
+    };
     let record = |id: &str, name: Option<&str>, kind, line| RecordSnapshot {
         id: id.into(),
         name: name.map(str::to_owned),
@@ -796,6 +811,27 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
                 None,
                 Some(UnavailableReason::UnprovenSourceStructure),
             ),
+        ],
+        clang_record_layout: vec![
+            layout(
+                "debug",
+                Some(vec![
+                    LayoutMember {
+                        bit_field: true,
+                        name: None,
+                        offset_bits: 0,
+                        size_bits: 3,
+                    },
+                    LayoutMember {
+                        bit_field: false,
+                        name: Some("x".into()),
+                        offset_bits: 32,
+                        size_bits: 64,
+                    },
+                ]),
+            ),
+            layout("empty", Some(vec![])),
+            layout("release", None),
         ],
     };
     snapshot.files[0].records = vec![

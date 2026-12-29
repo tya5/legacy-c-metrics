@@ -116,6 +116,29 @@ CREATE TABLE record_definition (
     UNIQUE (source_file_id, record_id)
 );
 
+-- ADR-080: a record's layout in a profile. The numbers are NULL, and there are no
+-- members, where it is not available.
+CREATE TABLE record_layout (
+    id INTEGER PRIMARY KEY,
+    record_definition_id INTEGER NOT NULL REFERENCES record_definition(id),
+    build_profile_id TEXT NOT NULL,
+    availability TEXT NOT NULL,
+    unavailable_reason TEXT,
+    size_bytes INTEGER,
+    alignment_bytes INTEGER,
+    UNIQUE (record_definition_id, build_profile_id)
+);
+
+CREATE TABLE record_layout_member (
+    record_layout_id INTEGER NOT NULL REFERENCES record_layout(id),
+    ordinal INTEGER NOT NULL,
+    name TEXT,
+    offset_bits INTEGER NOT NULL,
+    size_bits INTEGER NOT NULL,
+    bit_field INTEGER NOT NULL,
+    PRIMARY KEY (record_layout_id, ordinal)
+) WITHOUT ROWID;
+
 -- A value belongs to the entity one of the three references names, else to the file.
 -- `value` has no type: the NUMERIC affinity would turn 3.0 into 3. `evidence_inputs`
 -- (ADR-074) is a JSON array of evidence_input ids; NULL when there are none.

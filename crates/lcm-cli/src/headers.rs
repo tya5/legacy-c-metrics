@@ -11,7 +11,7 @@ use std::path::Path;
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveUnavailableReason, HeaderEffects, Interrupt, MacroPoints,
-    ProfileStatus, RecordEffect, TypeDeclarations, VariableDefinition, WrittenBraces,
+    ProfileStatus, RecordEffect, RecordLayout, TypeDeclarations, VariableDefinition, WrittenBraces,
 };
 
 use lcm_storage::{HeaderUnit, Scratch};
@@ -42,6 +42,22 @@ impl From<&RecordEffect> for RecordShape {
             nesting: record.nesting_depth,
             bit_fields: record.bit_field_count,
         }
+    }
+}
+
+/// What the units of one profile gave one struct/union definition. The shape
+/// and the layout are agreed on apart: units that differ only in the layout
+/// (ADR-080) leave the shape's values available.
+#[derive(Default)]
+pub(crate) struct RecordUse {
+    pub(crate) shape: Agreement<RecordShape>,
+    pub(crate) layout: Agreement<RecordLayout>,
+}
+
+impl RecordUse {
+    pub(crate) fn value(&mut self, ordinal: usize, shape: RecordShape, layout: &RecordLayout) {
+        self.shape.value(ordinal, shape);
+        self.layout.value(ordinal, layout.clone());
     }
 }
 
@@ -227,10 +243,10 @@ pub(crate) struct HeaderProfile {
     /// ADR-051: the external-linkage variable definitions the units found in
     /// the header.
     pub(crate) variables: Agreement<Vec<VariableDefinition>>,
-    /// ADR-059: the E shape of each struct/union definition the units read in
-    /// the header, by where its keyword is spelled; a definition no unit read
+    /// ADR-059, ADR-080: the E shape and the layout of each struct/union
+    /// definition the units read in the header, by where its keyword is spelled; a definition no unit read
     /// has no entry.
-    pub(crate) records: BTreeMap<[u32; 2], Agreement<RecordShape>>,
+    pub(crate) records: BTreeMap<[u32; 2], RecordUse>,
     /// ADR-064: the integer declarations written in the header, by unit.
     pub(crate) type_declarations: Agreement<TypeDeclarations>,
     /// ADR-027: the arms any unit selected (a union, not an agreement).
@@ -302,7 +318,7 @@ struct View {
     undefined_macros: Option<Vec<String>>,
     redefined: Vec<u32>,
     variable_definitions: Option<Vec<VariableDefinition>>,
-    records: Option<Vec<([u32; 2], RecordShape)>>,
+    records: Option<Vec<([u32; 2], RecordShape, RecordLayout)>>,
     type_declarations: Option<TypeDeclarations>,
 }
 
@@ -344,8 +360,8 @@ impl View {
             variable_definitions: header.variable_definitions,
             records: header.records.map(|records| {
                 records
-                    .iter()
-                    .map(|record| (record.position, record.into()))
+                    .into_iter()
+                    .map(|record| (record.position, (&record).into(), record.layout))
                     .collect()
             }),
             type_declarations: header.type_declarations,
@@ -597,12 +613,12 @@ fn merge(
     }
     match (&view.records, withheld) {
         (Some(records), _) => {
-            for (position, shape) in records {
+            for (position, shape, layout) in records {
                 merged
                     .records
                     .entry(*position)
                     .or_default()
-                    .value(ordinal, *shape);
+                    .value(ordinal, *shape, layout);
             }
         }
         (None, Some(_)) => {}

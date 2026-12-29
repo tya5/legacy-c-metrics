@@ -18,18 +18,18 @@ pub use scratch::{
 };
 
 use lcm_core::{
-    AccessRecord, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation, EvidenceInput,
-    FileProfile, FileSnapshot, FindingRecord, FindingsAvailability, FunctionSnapshot,
-    FunctionTranslationUnits, IncludeRecord, IsrEvidence, MacroSnapshot, MetricValue,
-    ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange, Suppression,
-    SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    AccessRecord, Availability, CallRecord, ClangRecordLayout, ConfigSnapshot, Diagnostic,
+    DiagnosticLocation, EvidenceInput, FileProfile, FileSnapshot, FindingRecord,
+    FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence,
+    LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
+    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 24;
+const SCHEMA_VERSION: u32 = 25;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -277,6 +277,7 @@ impl SnapshotWriter {
                 Owner::Record(record_id),
                 &record.values,
             )?;
+            insert_layouts(connection, record_id, &record.clang_record_layout)?;
         }
         insert_includes(connection, file_id, &file.includes)?;
         insert_symbol_references(connection, file_id, &file.symbol_references)?;
@@ -789,6 +790,46 @@ fn insert_calls(
                 call.target,
                 call.count,
             ])?;
+    }
+    Ok(())
+}
+
+fn insert_layouts(
+    connection: &Connection,
+    record_id: i64,
+    layouts: &[ClangRecordLayout],
+) -> Result<(), Error> {
+    for layout in layouts {
+        connection
+            .prepare_cached(
+                "INSERT INTO record_layout (record_definition_id, build_profile_id, \
+                 availability, unavailable_reason, size_bytes, alignment_bytes) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![
+                record_id,
+                layout.build_profile_id,
+                tag(&layout.availability),
+                layout.unavailable_reason.as_ref().map(tag),
+                layout.size_bytes,
+                layout.alignment_bytes,
+            ])?;
+        let layout_id = connection.last_insert_rowid();
+        for (position, member) in layout.members.iter().flatten().enumerate() {
+            connection
+                .prepare_cached(
+                    "INSERT INTO record_layout_member (record_layout_id, ordinal, name, \
+                     offset_bits, size_bits, bit_field) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute(params![
+                    layout_id,
+                    int(position)?,
+                    member.name,
+                    member.offset_bits,
+                    member.size_bits,
+                    member.bit_field,
+                ])?;
+        }
     }
     Ok(())
 }
@@ -1312,6 +1353,51 @@ impl StoredSnapshot {
                     end: [row.get(6)?, row.get(7)?],
                 },
                 values: Vec::new(),
+                clang_record_layout: Vec::new(),
+            });
+        }
+        // ADR-080: in the order they were written, the profiles'.
+        let mut select = connection.prepare_cached(
+            "SELECT l.id, l.record_definition_id, l.build_profile_id, l.availability, \
+             l.unavailable_reason, l.size_bytes, l.alignment_bytes FROM record_layout AS l \
+             JOIN record_definition AS r ON r.id = l.record_definition_id \
+             WHERE r.source_file_id = ?1 ORDER BY l.id",
+        )?;
+        let mut members = connection.prepare_cached(
+            "SELECT name, offset_bits, size_bits, bit_field FROM record_layout_member \
+             WHERE record_layout_id = ?1 ORDER BY ordinal",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let index = record_rows.get(&row.get::<_, i64>(1)?).ok_or_else(|| {
+                Error::Corrupt(format!("a layout of {path} names an unknown record"))
+            })?;
+            let availability = parse(&row.get::<_, String>(3)?)?;
+            let members = if availability == Availability::Available {
+                let found = members
+                    .query_map([row.get::<_, i64>(0)?], |row| {
+                        Ok(LayoutMember {
+                            name: row.get(0)?,
+                            offset_bits: row.get(1)?,
+                            size_bits: row.get(2)?,
+                            bit_field: row.get(3)?,
+                        })
+                    })?
+                    .collect::<Result<_, _>>()?;
+                Some(found)
+            } else {
+                None
+            };
+            records[*index].clang_record_layout.push(ClangRecordLayout {
+                build_profile_id: row.get(2)?,
+                availability,
+                unavailable_reason: row
+                    .get::<_, Option<String>>(4)?
+                    .map(|reason| parse(&reason))
+                    .transpose()?,
+                size_bytes: row.get(5)?,
+                alignment_bytes: row.get(6)?,
+                members,
             });
         }
         let mut values = Vec::new();

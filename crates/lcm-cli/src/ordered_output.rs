@@ -2,11 +2,11 @@
 //! the key order of the former `serde_json::Value` (sorted) document (ADR-015).
 
 use lcm_core::{
-    AccessRecord, CacheReport, CallRecord, ConfigSnapshot, Diagnostic, DiagnosticLocation,
-    EvidenceInput, FileProfile, FileSnapshot, FindingRecord, FindingsAvailability,
-    FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence, MacroSnapshot,
-    MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange, Suppression,
-    SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    AccessRecord, CacheReport, CallRecord, ClangRecordLayout, ConfigSnapshot, Diagnostic,
+    DiagnosticLocation, EvidenceInput, FileProfile, FileSnapshot, FindingRecord,
+    FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence,
+    LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
+    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -57,7 +57,9 @@ ordered!(FunctionSnapshot,11,x=>{"accesses":Array(&x.accesses),"arm_names":x.arm
 ordered!(FunctionTranslationUnits,3,x=>{"build_profile_id":x.build_profile_id,"translation_unit_values":x.translation_unit_values.as_deref().map(Array),"translation_units":x.translation_units});
 ordered!(TranslationUnitValues,2,x=>{"translation_unit":x.translation_unit,"values":Array(&x.values)});
 ordered!(MacroSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
-ordered!(RecordSnapshot,5,x=>{"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
+ordered!(RecordSnapshot,6,x=>{"clang_record_layout":Array(&x.clang_record_layout),"id":x.id,"kind":x.kind,"name":x.name,"source_range":Ordered(&x.source_range),"values":Array(&x.values)});
+ordered!(ClangRecordLayout,6,x=>{"alignment_bytes":x.alignment_bytes,"availability":x.availability,"build_profile_id":x.build_profile_id,"members":x.members.as_deref().map(Array),"size_bytes":x.size_bytes,"unavailable_reason":x.unavailable_reason});
+ordered!(LayoutMember,4,x=>{"bit_field":x.bit_field,"name":x.name,"offset_bits":x.offset_bits,"size_bits":x.size_bits});
 ordered!(EvidenceInput,11,x=>{"build_profile_id":x.build_profile_id,"id":x.id,"kind":x.kind,"other_kinds":x.other_kinds,"path":x.path,"run":x.run,"sha256":x.sha256,"standard":x.standard,"tool":x.tool,"tool_version":x.tool_version,"unmatched":x.unmatched});
 ordered!(ProfileSnapshot,3,x=>{"build_profile_id":x.build_profile_id,"compile_commands":x.compile_commands,"entry_count":x.entry_count});
 ordered!(SourceRange,2,x=>{"end":x.end,"start":x.start});

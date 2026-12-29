@@ -1261,7 +1261,7 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     }
     records.insert({position(file.bytes(), sm.getFileOffset(record.keyword)),
                     record.members, record.pointers, record.dimensions,
-                    record.nesting, record.bitFields,
+                    record.nesting, record.bitFields, record.layout,
                     std::vector<MemberTarget>(targets.begin(), targets.end())});
   }
   result.records.emplace(records.begin(), records.end());

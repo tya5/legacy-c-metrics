@@ -78,7 +78,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 34;
+    pub const SCHEMA_VERSION: u32 = 35;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -501,6 +501,35 @@ pub struct RecordSnapshot {
     /// キーワードから本体の`}`まで。
     pub source_range: SourceRange,
     pub values: Vec<MetricValue>,
+    /// 構成ごとの配置の証跡（ADR-080）。構成の順。
+    pub clang_record_layout: Vec<ClangRecordLayout>,
+}
+
+/// ADR-080: 一つの構成のターゲットについてClangが計算した、struct/unionの配置。証跡であって
+/// 指標ではない。商用コンパイラやGCCの配置との一致は主張しない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ClangRecordLayout {
+    pub build_profile_id: String,
+    pub availability: Availability,
+    pub unavailable_reason: Option<UnavailableReason>,
+    /// 利用不可なら、`alignment_bytes`・`members`とともにnull。
+    pub size_bytes: Option<i64>,
+    pub alignment_bytes: Option<i64>,
+    /// 宣言の順。名前のないビットフィールドを含む。
+    pub members: Option<Vec<LayoutMember>>,
+}
+
+/// ADR-080: member一つの位置。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutMember {
+    pub bit_field: bool,
+    /// 匿名の入れ子と名前のないビットフィールドはnull。
+    pub name: Option<String>,
+    /// memberを持つrecordの先頭からのビット位置。
+    pub offset_bits: i64,
+    /// ビットフィールドは宣言した幅、ほかは型の大きさ。可変長の末尾配列は0。
+    pub size_bits: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

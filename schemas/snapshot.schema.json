@@ -62,7 +62,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 34
+      "const": 35
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -261,6 +261,61 @@
           "type": "string",
           "const": "indirect"
         }
+      ]
+    },
+    "ClangRecordLayout": {
+      "description": "ADR-080: 一つの構成のターゲットについてClangが計算した、struct/unionの配置。証跡であって\n指標ではない。商用コンパイラやGCCの配置との一致は主張しない。",
+      "type": "object",
+      "properties": {
+        "alignment_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        },
+        "build_profile_id": {
+          "type": "string"
+        },
+        "members": {
+          "description": "宣言の順。名前のないビットフィールドを含む。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LayoutMember"
+          }
+        },
+        "size_bytes": {
+          "description": "利用不可なら、`alignment_bytes`・`members`とともにnull。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "availability",
+        "unavailable_reason",
+        "size_bytes",
+        "alignment_bytes",
+        "members"
       ]
     },
     "ConfigSnapshot": {
@@ -866,6 +921,39 @@
         }
       ]
     },
+    "LayoutMember": {
+      "description": "ADR-080: member一つの位置。",
+      "type": "object",
+      "properties": {
+        "bit_field": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "匿名の入れ子と名前のないビットフィールドはnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offset_bits": {
+          "description": "memberを持つrecordの先頭からのビット位置。",
+          "type": "integer",
+          "format": "int64"
+        },
+        "size_bits": {
+          "description": "ビットフィールドは宣言した幅、ほかは型の大きさ。可変長の末尾配列は0。",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bit_field",
+        "name",
+        "offset_bits",
+        "size_bits"
+      ]
+    },
     "MacroKind": {
       "type": "string",
       "enum": [
@@ -1076,6 +1164,13 @@
       "description": "struct/unionの定義（本体を持つもの一つ、ADR-054）。構成をまたいで同じ位置の定義は同じ\nエンティティ。",
       "type": "object",
       "properties": {
+        "clang_record_layout": {
+          "description": "構成ごとの配置の証跡（ADR-080）。構成の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClangRecordLayout"
+          }
+        },
         "id": {
           "description": "（ルート相対パス、`struct`/`union`キーワードの[行,列]）の圧縮JSON配列。",
           "type": "string"
@@ -1106,7 +1201,8 @@
         "name",
         "kind",
         "source_range",
-        "values"
+        "values",
+        "clang_record_layout"
       ]
     },
     "RegisterRule": {

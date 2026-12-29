@@ -4,6 +4,9 @@
 #include "clang/Basic/SourceLocation.h"
 
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <tuple>
 #include <vector>
 
 namespace clang {
@@ -21,6 +24,39 @@ namespace lcm {
 struct ReachingMember {
   clang::SourceLocation member;
   const clang::RecordDecl *target;
+};
+
+// ADR-080: where Clang places one FieldDecl, in bits from the start of its
+// record. `name` is absent for an anonymous member and an unnamed bit-field.
+struct MemberLayout {
+  std::optional<std::string> name;
+  int64_t offsetBits;
+  // A bit-field's declared width, else its type's size (0 for a flexible
+  // array member).
+  int64_t sizeBits;
+  bool bitField;
+  auto key() const { return std::tie(name, offsetBits, sizeBits, bitField); }
+  bool operator<(const MemberLayout &other) const {
+    return key() < other.key();
+  }
+  bool operator==(const MemberLayout &other) const {
+    return key() == other.key();
+  }
+};
+
+// ADR-080: a definition's layout as Clang computes it for the target, its
+// FieldDecls in declaration order, unnamed bit-fields included.
+struct RecordLayout {
+  int64_t sizeBytes;
+  int64_t alignmentBytes;
+  std::vector<MemberLayout> members;
+  auto key() const { return std::tie(sizeBytes, alignmentBytes, members); }
+  bool operator<(const RecordLayout &other) const {
+    return key() < other.key();
+  }
+  bool operator==(const RecordLayout &other) const {
+    return key() == other.key();
+  }
 };
 
 // ADR-059: one `struct`/`union` definition Clang read, with the E shape of
@@ -42,6 +78,7 @@ struct RecordEvidence {
   int64_t nesting;
   // ADR-064: the FieldDecls that are bit-fields, unnamed ones included.
   int64_t bitFields;
+  RecordLayout layout;
   // ADR-062: the members with a visible definition, in member order.
   std::vector<ReachingMember> targets;
 };

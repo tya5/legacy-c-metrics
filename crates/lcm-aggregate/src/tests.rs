@@ -626,6 +626,7 @@ fn the_worst_profile_of_a_record_is_its_own() {
                 end: [ordinal, 20],
             },
             values,
+            clang_record_layout: Vec::new(),
         }
     };
     let mut snapshot = snapshot([known(1), known(1)]);

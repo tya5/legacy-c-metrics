@@ -7,19 +7,19 @@ use sha2::{Digest, Sha256};
 
 use crate::unit_cache::{CacheSettings, UnitCache, profile as cached_profile, source_only};
 use lcm_core::{
-    AccessKind, AccessRecord, AnalysisStatus, Availability, CatalogStatus, ConfigSnapshot,
-    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput, FileProfile,
-    FileSnapshot, FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, MacroKind,
-    MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, Scope,
-    SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
+    AccessKind, AccessRecord, AnalysisStatus, Availability, CatalogStatus, ClangRecordLayout,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput,
+    FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits,
+    MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot,
+    RegisterRule, Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, DiagnosticCode, EffectiveMeasurement,
     EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineFunction, EngineMacro,
     EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
     ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
-    RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult, VariableDefinition,
-    WrittenBraces,
+    RecordLayout, RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult,
+    VariableDefinition, WrittenBraces,
 };
 use lcm_storage::{Scratch, SnapshotWriter};
 
@@ -31,7 +31,7 @@ use crate::coverage::CoverageEvidence;
 use crate::failure::Failure;
 use crate::findings::{FileFindings, FindingLedger};
 use crate::headers::{
-    self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, RecordShape, Verdict,
+    self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, RecordShape, RecordUse, Verdict,
 };
 use crate::isr;
 use crate::macros::{FileMacroValues, MacroLedger, agreed_points};
@@ -3249,8 +3249,8 @@ fn macro_snapshot(relative: &str, definition: EngineMacro) -> Result<MacroSnapsh
     })
 }
 
-/// ADR-054, ADR-059: a definition with its S values and its E values in each
-/// profile (`profiles` and `runs` by profile; `index` the definition's).
+/// ADR-054, ADR-059: a definition with its S values, and its E values and
+/// (ADR-080) its layout in each profile (`profiles` and `runs` by profile; `index` the definition's).
 fn record_snapshot(
     relative: &str,
     record: EngineRecord,
@@ -3300,17 +3300,33 @@ fn record_snapshot(
         },
         source_range: record.source_range,
         values,
+        clang_record_layout: profiles
+            .iter()
+            .zip(runs)
+            .map(|(profile, run)| run.layout(profile, index))
+            .collect(),
     })
 }
 
 /// ADR-059: what one profile gives one struct/union definition.
 enum RecordReading {
-    Shape(RecordShape),
+    Shape {
+        shape: RecordShape,
+        /// ADR-080; `None`: the units that read the header lay it out
+        /// differently.
+        layout: Option<RecordLayout>,
+    },
     /// No unit that read the file defined it: its arm is skipped.
     NotApplicable,
     /// The units that read the header give different shapes.
     Dependent,
 }
+
+/// The units that read the file give a definition differently (ADR-024).
+const UNITS_DIFFER: (Availability, UnavailableReason) = (
+    Availability::Unknown,
+    UnavailableReason::TranslationUnitDependent,
+);
 
 /// ADR-059: the E of the struct/union definitions of one file in one profile.
 struct RecordRun {
@@ -3322,39 +3338,63 @@ struct RecordRun {
 }
 
 impl RecordRun {
-    /// The four E values of definition `index`, by metric.
-    fn shape_readings(&self, index: usize) -> [(&'static str, Reading); 5] {
-        let metrics = [
-            "TYPE_MEMBER_COUNT",
-            "TYPE_POINTER_INDIRECTION_MAX",
-            "TYPE_ARRAY_DIMENSION_MAX",
-            "TYPE_NESTING_DEPTH",
-            "BIT_FIELD_COUNT",
-        ];
-        let reading = |at: usize| -> Reading {
-            if let Some((availability, reason)) = self.whole {
-                return Reading::unavailable(availability, reason);
-            }
-            match &self.readings[index] {
-                RecordReading::Shape(shape) => reading_of(Outcome::Value(
-                    [
-                        shape.members,
-                        shape.pointers,
-                        shape.dimensions,
-                        shape.nesting,
-                        shape.bit_fields,
-                    ][at],
-                )),
-                RecordReading::NotApplicable => Reading::unavailable(
-                    Availability::NotApplicable,
-                    UnavailableReason::NotApplicable,
-                ),
-                RecordReading::Dependent => {
-                    Reading::unknown(UnavailableReason::TranslationUnitDependent)
-                }
-            }
+    /// The shape of definition `index` and its layout where the units agree on
+    /// it, or why the profile has no shape.
+    fn read(
+        &self,
+        index: usize,
+    ) -> Result<(&RecordShape, Option<&RecordLayout>), (Availability, UnavailableReason)> {
+        if let Some(whole) = self.whole {
+            return Err(whole);
+        }
+        match &self.readings[index] {
+            RecordReading::Shape { shape, layout } => Ok((shape, layout.as_ref())),
+            RecordReading::NotApplicable => Err((
+                Availability::NotApplicable,
+                UnavailableReason::NotApplicable,
+            )),
+            RecordReading::Dependent => Err(UNITS_DIFFER),
+        }
+    }
+
+    /// ADR-080: the layout of definition `index` in the profile `profile`,
+    /// available as its `TYPE_MEMBER_COUNT` is where the units agree on it.
+    fn layout(&self, profile: &str, index: usize) -> ClangRecordLayout {
+        let (known, unavailable) = match self.read(index) {
+            Ok((_, Some(layout))) => (Some(layout), None),
+            Ok((_, None)) => (None, Some(UNITS_DIFFER)),
+            Err(unavailable) => (None, Some(unavailable)),
         };
-        std::array::from_fn(|at| (metrics[at], reading(at)))
+        ClangRecordLayout {
+            build_profile_id: profile.to_owned(),
+            availability: unavailable.map_or(Availability::Available, |(kind, _)| kind),
+            unavailable_reason: unavailable.map(|(_, reason)| reason),
+            size_bytes: known.map(|layout| layout.size_bytes),
+            alignment_bytes: known.map(|layout| layout.alignment_bytes),
+            members: known.map(|layout| layout.members.clone()),
+        }
+    }
+
+    /// The E values of definition `index`, by metric.
+    fn shape_readings(&self, index: usize) -> [(&'static str, Reading); 5] {
+        let read = self.read(index);
+        let reading = |of: fn(&RecordShape) -> i64| match read {
+            Ok((shape, _)) => reading_of(Outcome::Value(of(shape))),
+            Err((availability, reason)) => Reading::unavailable(availability, reason),
+        };
+        [
+            ("TYPE_MEMBER_COUNT", reading(|shape| shape.members)),
+            (
+                "TYPE_POINTER_INDIRECTION_MAX",
+                reading(|shape| shape.pointers),
+            ),
+            (
+                "TYPE_ARRAY_DIMENSION_MAX",
+                reading(|shape| shape.dimensions),
+            ),
+            ("TYPE_NESTING_DEPTH", reading(|shape| shape.nesting)),
+            ("BIT_FIELD_COUNT", reading(|shape| shape.bit_fields)),
+        ]
     }
 
     /// `RECORD_TYPE_COUNT` in E, available as `FUNCTION_COUNT` is: the
@@ -3374,14 +3414,14 @@ impl RecordRun {
         let read = self
             .readings
             .iter()
-            .filter(|reading| matches!(reading, RecordReading::Shape(_)))
+            .filter(|reading| matches!(reading, RecordReading::Shape { .. }))
             .count();
         reading_of(Outcome::Value(read as i64))
     }
 }
 
-/// The shapes of the definitions of the file, as the units of one profile give
-/// them (ADR-059).
+/// The shapes and the layouts of the definitions of the file, as the units of
+/// one profile give them (ADR-059, ADR-080).
 fn record_run(
     run: &ProfileRun,
     relative: &str,
@@ -3396,68 +3436,75 @@ fn record_run(
     // The unit's own file is read by that unit alone.
     let own_units = UnitPaths::own(relative);
     let own;
-    let (agreements, units): (&BTreeMap<[u32; 2], Agreement<RecordShape>>, &UnitPaths) =
-        match &run.built {
-            Built::Missing => {
-                return Ok(whole(
-                    Availability::NotAvailable,
-                    UnavailableReason::MissingBuildProfile,
-                ));
+    let (agreements, units): (&BTreeMap<[u32; 2], RecordUse>, &UnitPaths) = match &run.built {
+        Built::Missing => {
+            return Ok(whole(
+                Availability::NotAvailable,
+                UnavailableReason::MissingBuildProfile,
+            ));
+        }
+        Built::Unit { profile, .. } => {
+            if let Some(reason) = withheld(profile)? {
+                let (availability, reason) = unavailable(reason);
+                return Ok(whole(availability, reason));
             }
-            Built::Unit { profile, .. } => {
-                if let Some(reason) = withheld(profile)? {
-                    let (availability, reason) = unavailable(reason);
-                    return Ok(whole(availability, reason));
-                }
-                let found = profile.records.as_ref().ok_or_else(|| {
-                    AnalyzeError::Analysis(format!(
-                        "{relative}: the engine gave no records of a complete analysis"
-                    ))
-                })?;
-                let mut agreements: BTreeMap<[u32; 2], Agreement<RecordShape>> = BTreeMap::new();
-                for record in found {
-                    agreements
-                        .entry(record.position)
-                        .or_default()
-                        .value(0, record.into());
-                }
-                own = agreements;
-                (&own, &own_units)
+            let found = profile.records.as_ref().ok_or_else(|| {
+                AnalyzeError::Analysis(format!(
+                    "{relative}: the engine gave no records of a complete analysis"
+                ))
+            })?;
+            let mut agreements: BTreeMap<[u32; 2], RecordUse> = BTreeMap::new();
+            for record in found {
+                agreements.entry(record.position).or_default().value(
+                    0,
+                    record.into(),
+                    &record.layout,
+                );
             }
-            Built::Header(header) => {
-                if let Some((_, reason)) = header.withheld {
-                    let (availability, reason) = unavailable(reason);
-                    return Ok(whole(availability, reason));
-                }
-                (&header.records, units)
+            own = agreements;
+            (&own, &own_units)
+        }
+        Built::Header(header) => {
+            if let Some((_, reason)) = header.withheld {
+                let (availability, reason) = unavailable(reason);
+                return Ok(whole(availability, reason));
             }
-        };
-    let none = Agreement::default();
+            (&header.records, units)
+        }
+    };
+    let none = RecordUse::default();
     let mut readings = Vec::with_capacity(records.len());
     for record in records {
         let agreement = agreements.get(&record.position).unwrap_or(&none);
-        readings.push(match agreement.verdict(None) {
-            Verdict::Agreed(shape) => RecordReading::Shape(*shape),
-            Verdict::Unavailable(_) => {
-                return Err(AnalyzeError::Analysis(format!(
-                    "{relative}: a definition has no shape in a complete analysis"
-                )));
+        let at = || Dependent {
+            path: relative,
+            units,
+            profile_id: run.id,
+            source_range: Some(record.source_range),
+        };
+        let shape = match agreement.shape.verdict(None) {
+            Verdict::Agreed(shape) => *shape,
+            Verdict::Unavailable(_) => return Err(no_shape(relative)),
+            Verdict::NotApplicable => {
+                readings.push(RecordReading::NotApplicable);
+                continue;
             }
-            Verdict::NotApplicable => RecordReading::NotApplicable,
             Verdict::Dependent(values) => {
-                diagnostics.push(dependent(
-                    Dependent {
-                        path: relative,
-                        units,
-                        profile_id: run.id,
-                        source_range: Some(record.source_range),
-                    },
-                    values,
-                    record_text,
-                ));
-                RecordReading::Dependent
+                diagnostics.push(dependent(at(), values, record_text));
+                readings.push(RecordReading::Dependent);
+                continue;
             }
-        });
+        };
+        let layout = match agreement.layout.verdict(None) {
+            Verdict::Agreed(layout) => Some(layout.clone()),
+            // The units that gave the shape gave the layout.
+            Verdict::Unavailable(_) | Verdict::NotApplicable => return Err(no_shape(relative)),
+            Verdict::Dependent(values) => {
+                diagnostics.push(dependent(at(), values, layout_text));
+                None
+            }
+        };
+        readings.push(RecordReading::Shape { shape, layout });
     }
     Ok(RecordRun {
         whole: None,
@@ -3465,11 +3512,31 @@ fn record_run(
     })
 }
 
+fn no_shape(relative: &str) -> AnalyzeError {
+    AnalyzeError::Analysis(format!(
+        "{relative}: a definition has no shape in a complete analysis"
+    ))
+}
+
 fn record_text(shape: &RecordShape) -> String {
     format!(
         "TYPE_MEMBER_COUNT {}, TYPE_POINTER_INDIRECTION_MAX {}, TYPE_ARRAY_DIMENSION_MAX {}, \
          TYPE_NESTING_DEPTH {}, BIT_FIELD_COUNT {}",
         shape.members, shape.pointers, shape.dimensions, shape.nesting, shape.bit_fields
+    )
+}
+
+fn layout_text(layout: &RecordLayout) -> String {
+    let offsets: Vec<String> = layout
+        .members
+        .iter()
+        .map(|member| member.offset_bits.to_string())
+        .collect();
+    format!(
+        "clang_record_layout size_bytes {}, alignment_bytes {}, offset_bits [{}]",
+        layout.size_bytes,
+        layout.alignment_bytes,
+        offsets.join(", ")
     )
 }
 

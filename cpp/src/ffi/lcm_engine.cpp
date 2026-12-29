@@ -26,7 +26,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 47;
+constexpr int64_t kResultVersion = 48;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -576,6 +576,25 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
         j.object([&] {
           j.attribute("array_dimension_max", record.dimensions);
           j.attribute("bit_field_count", record.bitFields);
+          // ADR-080.
+          j.attributeObject("layout", [&] {
+            j.attribute("alignment_bytes", record.layout.alignmentBytes);
+            j.attributeArray("members", [&] {
+              for (const auto &member : record.layout.members)
+                j.object([&] {
+                  j.attribute("bit_field", member.bitField);
+                  j.attributeBegin("name");
+                  if (member.name)
+                    j.value(*member.name);
+                  else
+                    j.value(nullptr);
+                  j.attributeEnd();
+                  j.attribute("offset_bits", member.offsetBits);
+                  j.attribute("size_bits", member.sizeBits);
+                });
+            });
+            j.attribute("size_bytes", record.layout.sizeBytes);
+          });
           j.attribute("member_count", record.members);
           j.attribute("nesting_depth", record.nesting);
           j.attribute("pointer_indirection_max", record.pointers);

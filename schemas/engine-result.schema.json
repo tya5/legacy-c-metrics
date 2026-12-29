@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 47
+      "const": 48
     },
     "values": {
       "type": "array",
@@ -1092,6 +1092,38 @@
         "ignored_attribute"
       ]
     },
+    "LayoutMember": {
+      "description": "ADR-080: member一つの位置。",
+      "type": "object",
+      "properties": {
+        "bit_field": {
+          "type": "boolean"
+        },
+        "name": {
+          "description": "匿名の入れ子と名前のないビットフィールドはnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offset_bits": {
+          "description": "memberを持つrecordの先頭からのビット位置。",
+          "type": "integer",
+          "format": "int64"
+        },
+        "size_bits": {
+          "description": "ビットフィールドは宣言した幅、ほかは型の大きさ。可変長の末尾配列は0。",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bit_field",
+        "offset_bits",
+        "size_bits"
+      ]
+    },
     "MacroPoints": {
       "description": "ADR-026: a function's points attributed to one macro definition, which is\nthe `definition`th of the file `file` (as in [`MacroUses`]).",
       "type": "object",
@@ -1734,6 +1766,9 @@
           "type": "integer",
           "format": "int64"
         },
+        "layout": {
+          "$ref": "#/$defs/RecordLayout"
+        },
         "member_count": {
           "type": "integer",
           "format": "int64"
@@ -1768,11 +1803,38 @@
       "required": [
         "array_dimension_max",
         "bit_field_count",
+        "layout",
         "member_count",
         "nesting_depth",
         "pointer_indirection_max",
         "position",
         "targets"
+      ]
+    },
+    "RecordLayout": {
+      "description": "ADR-080: a definition's layout as Clang computes it for the profile's\ntarget; `members` are its `FieldDecl`s in declaration order.",
+      "type": "object",
+      "properties": {
+        "alignment_bytes": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LayoutMember"
+          }
+        },
+        "size_bytes": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "alignment_bytes",
+        "members",
+        "size_bytes"
       ]
     },
     "RegisterRule": {

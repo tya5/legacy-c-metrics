@@ -3,6 +3,7 @@
 
 #include "effective_ast/evaluation.h"
 #include "effective_ast/interrupts.h"
+#include "effective_ast/records.h"
 #include "profile/read_record.h"
 #include "source_index/source_index.h"
 
@@ -342,12 +343,13 @@ struct RecordEffect {
   int64_t dimensions;
   int64_t nesting;
   int64_t bitFields; // ADR-064.
+  RecordLayout layout; // ADR-080.
   // ADR-062: its members whose type reaches a definition, both in analyzed
   // files, sorted.
   std::vector<MemberTarget> targets;
   auto key() const {
     return std::tie(position, members, pointers, dimensions, nesting, bitFields,
-                    targets);
+                    layout, targets);
   }
   bool operator<(const RecordEffect &other) const { return key() < other.key(); }
   bool operator==(const RecordEffect &other) const {

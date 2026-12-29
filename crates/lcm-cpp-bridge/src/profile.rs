@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use lcm_core::SourceRange;
+use lcm_core::{LayoutMember, SourceRange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -233,6 +233,7 @@ pub struct RecordEffect {
     pub array_dimension_max: i64,
     /// ADR-064: the bit-field `FieldDecl`s, unnamed ones included.
     pub bit_field_count: i64,
+    pub layout: RecordLayout,
     pub member_count: i64,
     pub nesting_depth: i64,
     pub pointer_indirection_max: i64,
@@ -241,6 +242,16 @@ pub struct RecordEffect {
     /// and pointers, sorted. A member without a visible definition, or with
     /// one outside the analysed files, is left out.
     pub targets: Vec<MemberTarget>,
+}
+
+/// ADR-080: a definition's layout as Clang computes it for the profile's
+/// target; `members` are its `FieldDecl`s in declaration order.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordLayout {
+    pub alignment_bytes: i64,
+    pub members: Vec<LayoutMember>,
+    pub size_bytes: i64,
 }
 
 /// ADR-062: a member and the definition its type reaches, each as (the

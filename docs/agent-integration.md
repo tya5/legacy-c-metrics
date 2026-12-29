@@ -184,6 +184,15 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - 可用性（最初に当たったもの）: 関数はE_COMPLEXITY、ファイルは`FUNCTION_COUNT`のEが利用できなければ同じ可用性と理由。`coverage`がないか範囲に`DA`がなければ`not_available`/`missing_evidence`（`--require-complete`の未完了に数えない）。`COVERAGE_BRANCHES`は、範囲に枝がなければ、そのファイルに`BRDA`が一つもないとき`not_available`/`missing_evidence`、あるとき`not_applicable`。
 - 利用できる値は`measured: true`と`evidence_inputs`を持つ。`kind`は`coverage`、`tool`・`tool_version`・`standard`・`run`・`other_kinds`はnull。
 
+### 2.5.4 struct/unionの配置の証跡: `clang_record_layout`（ADR-080）
+
+`--compile-commands`で解析すると、`result.files[].records[]`の各定義が、構成ごとの配置の配列`clang_record_layout`（構成の順）を持つ。Clangがその構成のターゲットについて計算したもので、指標ではない。**商用コンパイラやGCCの配置と一致するとは主張しない**。
+
+- 要素は`build_profile_id`、`availability`、`unavailable_reason`、`size_bytes`、`alignment_bytes`、`members`。`packed`・`aligned`、`#pragma pack`、`-fpack-struct`などを反映する。利用不可なら`size_bytes`・`alignment_bytes`・`members`はnull（0や推定値では埋めない）。
+- `members`は宣言の順で、各要素は`name`、`offset_bits`（そのrecordの先頭から）、`size_bits`（ビットフィールドは宣言した幅、ほかは型の大きさ、可変長の末尾配列は0）、`bit_field`。`TYPE_MEMBER_COUNT`が数えない名前のないビットフィールドも含み、それと匿名の入れ子の`name`はnull。匿名の入れ子の中のmemberは、入れ子のrecordの`members`にある。
+- 可用性は同じrecord・構成の`TYPE_MEMBER_COUNT`（E）と同じ。加えて、読んだ翻訳単位によって配置だけが違えば（同じヘッダーを違う`#pragma pack`の下で読んだ場合など）`unknown`/`translation_unit_dependent`で、違いを`diagnostics`の警告に出す。`status`と`--require-complete`には数えない。
+- `analyze`のJSONと`--db`だけに出る。`compare`・`gate`・`report`・CSV・HTMLは扱わず、異なる構成の配置を比べたり集計したりしない。
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。
