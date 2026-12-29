@@ -129,21 +129,25 @@ fn a_summary_counts_the_snapshot_it_stores() {
     assert_eq!(result["profiles"], full["result"]["profiles"]);
     assert_eq!(result["cache"], Value::Null);
     assert_eq!(result["files"], 2);
-    // missing.c: the 63 values without its E (require_complete.rs derives
-    // them). update.c: the two stack estimates and two coverage values of
-    // `update` and the two coverage values of the file have no evidence, its
+    // missing_header: the 63 values require_complete.rs derives, 59 of them in
+    // missing.c and 4 in update.c, whose RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_IN,
+    // CIRCULAR_INCLUDE_COUNT and HEADER_COUPLING need the whole include graph.
+    // update.c: the two stack estimates and two coverage values of `update` and
+    // the two coverage values of the file have no evidence, its
     // BLOCKING_CALL_COUNT has no list, and FAN_IN, RECURSIVE_CALL_COUNT,
     // CALL_CHAIN_DEPTH of `update` and FAN_IN of `after` meet the partial unit.
     let row = |reason: &str, values: u64| json!({"build_profile_id": "p", "unavailable_reason": reason, "values": values, "files": 1});
     let mut call_graph = row("incomplete_call_graph", 4);
     call_graph["files"] = json!(2);
+    let mut header = row("missing_header", 63);
+    header["files"] = json!(2);
     assert_eq!(
         result["unavailable"],
         json!([
             call_graph,
             row("missing_api_list", 1),
             row("missing_evidence", 6),
-            row("missing_header", 63),
+            header,
         ])
     );
     let values = &result["values"];
