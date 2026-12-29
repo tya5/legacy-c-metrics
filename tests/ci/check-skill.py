@@ -4,14 +4,15 @@
 usage: tests/ci/check-skill.py LCM_BINARY [SKILL_MD]
 
 The `sh` code blocks of the Skill are the examples: one `lcm ...` command per line, and
-an optional trailing `# exit N` for an expected exit code other than 0.
+an optional trailing `# exit N` for an expected exit code other than 0. A `python` code
+block is a script of the Skill: it runs with the path of `lcm` as its argument.
 
 (a) Every subcommand must be listed by `lcm --help`, every option must appear in that
     subcommand's `--help`, and a value of an option that has `[possible values: ...]`
     must be one of them. A difference fails the check.
-(b) The examples run in order in a copy of tests/fixtures/skill (the fixed names
+(b) The examples and scripts run in order in a copy of tests/fixtures/skill (the fixed names
     build/compile_commands.json, lcm.sqlite, lcm.toml; build/firmware.elf is written here). Each must exit with its
-    expected code. A JSON output must be the FR-036 envelope, and the `result` must
+    expected code; a script must exit 0 and print. A JSON output must be the FR-036 envelope, and the `result` must
     match the command's schema in schemas/ (a status `error` has a null `result` and
     an `error` with code, message and details).
 
@@ -59,14 +60,33 @@ class Example:
         return f"SKILL.md:{self.line_number}: {shlex.join(self.argv)}"
 
 
+class Script:
+    def __init__(self, line_number):
+        self.line_number = line_number
+        self.lines = []
+
+    def __str__(self):
+        return f"SKILL.md:{self.line_number}: python script"
+
+
 def extract_examples(text):
-    """The commands of the ```sh blocks, in order."""
+    """The commands of the ```sh blocks and the ```python scripts, in order."""
     examples = []
     inside = False
+    script = None
     for number, line in enumerate(text.splitlines(), start=1):
         stripped = line.strip()
+        if script:
+            if stripped == "```":
+                script = None
+            else:
+                script.lines.append(line)
+            continue
         if not inside:
             inside = stripped == "```sh"
+            if stripped == "```python":
+                script = Script(number)
+                examples.append(script)
             continue
         if stripped == "```":
             inside = False
@@ -81,10 +101,10 @@ def extract_examples(text):
         if len(argv) < 2 or argv[0] != "lcm":
             raise Failure(f"SKILL.md:{number}: a sh block line must be `lcm SUBCOMMAND ...`: {line!r}")
         examples.append(Example(number, argv, expected))
-    if inside:
+    if inside or script:
         raise Failure("SKILL.md: a sh code block is not closed")
     if not examples:
-        raise Failure("SKILL.md: no sh code block")
+        raise Failure("SKILL.md: no sh or python code block")
     return examples
 
 
@@ -345,6 +365,16 @@ def prepare_project(work):
     (build / "compile_commands.json").write_text(json.dumps(entries, indent=2), encoding="utf-8")
 
 
+def run_script(script, lcm, work):
+    path = work.parent / f"script-{script.line_number}.py"
+    path.write_text("\n".join(script.lines) + "\n", encoding="utf-8")
+    code, out, err = run([sys.executable, "-I", str(path), lcm], work)
+    if code != 0 or not out.strip():
+        raise Failure(f"{script}: exit {code}\nstdout: {out[:400]}\nstderr: {err[:400]}")
+    print(out, end="")
+    print(f"ok  exit 0  {script}")
+
+
 def main(argv):
     if len(argv) not in (2, 3):
         print(__doc__, file=sys.stderr)
@@ -359,8 +389,12 @@ def main(argv):
             prepare_project(work)
             help_ = Help(lcm, work)
             for example in examples:
-                check_against_help(help_, example)
+                if isinstance(example, Example):
+                    check_against_help(help_, example)
             for example in examples:
+                if isinstance(example, Script):
+                    run_script(example, lcm, work)
+                    continue
                 code, out, err = run([lcm, *example.argv[1:]], work)
                 if code != example.expected_exit:
                     raise Failure(

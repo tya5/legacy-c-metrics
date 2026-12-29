@@ -273,3 +273,87 @@ counts the files that were not checked: do not report them as having no findings
 - Write advice as three separate parts: the candidate, the evidence (the metric values,
   where the definition is, examples of the functions that use it) and the judgment (the
   result of reading the name and the intent), and show that the judgment is the agent's.
+
+## 9. Ranking technical debt
+
+`lcm` has no debt score and no weights: what counts as debt depends on the project. Agree on
+criteria with the user, then let a script rank. Do not sort by eye.
+
+1. Ask the user what hurts, which code they change often (`git log` shows it) and which code
+   is out of scope (third-party, generated, tests).
+2. Pick the metrics of that one complaint. Make a separate list per complaint: do not add or
+   mix metrics of different complaints into one score.
+
+| Complaint | Metrics (scope) |
+|---|---|
+| Hard to read | `COGNITIVE_COMPLEXITY` (S), `NESTING_DEPTH` (S), `FUNCTION_LOC` (S): nesting-weighted control flow, deepest nesting, physical lines |
+| Logic hidden in macros | `D_COMPLEXITY` (D): `E_COMPLEXITY` minus `S_COMPLEXITY`; `E_MACRO_BODY` (E): decision points that come from macro bodies |
+| A change breaks something elsewhere | `FAN_IN` (I): direct call sites of the function; `GLOBAL_ACCESS_COUNT` (E): references to file-scope variables; `STATE_MUTATION_COUNT` (E): assignments, `++`, `--` |
+| Behaves differently per configuration | `E_RANGE` (D): `E_MAX` minus `E_MIN` across profiles; `E_CONFIG_COUNT` (D): distinct `E_COMPLEXITY` values across profiles (both need `lcm analyze --profile-stats`); `P_COMPLEXITY` (P): conditional directives and their operators |
+| Interrupt time and stack | `ISR_COMPLEXITY` (E), `REALTIME_PATH_DEPTH` (EMB): complexity and call depth of interrupt handlers; `STACK_PATH_ESTIMATE` (EXT): stack along the deepest call path (needs `stack_usage`) |
+
+`lcm catalog` has the full definition of each metric.
+
+3. Keep the criteria in a file in the project, so that the same snapshot and criteria give
+   the same order. The script below is that file: edit its first lines, save it as
+   `lcm-debt-ranking.py` and run `python3 lcm-debt-ranking.py`. It reads `lcm report`, ranks by
+   the first metric (larger first), breaks ties with the next ones, then by path. A function
+   that lacks one of the values is not ranked and is counted with the reason; never put 0.
+   E values belong to one build profile: set `PROFILE`.
+
+```python
+import collections
+import csv
+import io
+import subprocess
+import sys
+
+DB, SNAPSHOT = "lcm.sqlite", "2"
+PROFILE = "build"  # used by the metrics that have a value per build profile
+METRICS = [("COGNITIVE_COMPLEXITY", "S"), ("NESTING_DEPTH", "S"), ("FUNCTION_LOC", "S")]
+EXCLUDE = ("third_party/", "tests/")  # path prefixes the user ruled out
+TOP = 10
+
+lcm = sys.argv[1] if len(sys.argv) > 1 else "lcm"
+report = subprocess.run(
+    [lcm, "report", "--db", DB, "--snapshot", SNAPSHOT, "--group-by", "function",
+     "--metric", ",".join(name for name, _ in METRICS), "--format", "csv"],
+    stdout=subprocess.PIPE, check=True,
+).stdout.decode("utf-8")
+
+functions, values = {}, collections.defaultdict(dict)
+for row in csv.DictReader(io.StringIO(report)):
+    key = row["group_function_id"]
+    functions[key] = (row["group_path"], row["group_function_name"] or key)
+    metric = (row["metric_id"], row["group_scope"])
+    if metric in METRICS and row["group_build_profile_id"] in ("", PROFILE):
+        values[key][metric] = row
+
+ranked, missing, excluded = [], collections.Counter(), 0
+for key, (path, name) in functions.items():
+    if path.startswith(EXCLUDE):
+        excluded += 1
+        continue
+    lacking = [(m, values[key].get(m)) for m in METRICS]
+    lacking = [(m, row) for m, row in lacking if row is None or row["availability"] != "available"]
+    if lacking:
+        (metric, _), row = lacking[0]
+        missing[metric, row["unavailable_reason"] if row else "no value"] += 1
+        continue
+    # A group of one function: its sum, or its max for a metric that has no sum, is its value.
+    numbers = [int(values[key][m].get("stats_sum") or values[key][m]["stats_max"]) for m in METRICS]
+    ranked.append((numbers, path, name, key))
+ranked.sort(key=lambda r: ([-n for n in r[0]], r[1], r[3]))
+
+print(f"functions {len(functions)}, excluded {excluded}, ranked {len(ranked)}")
+for (metric, reason), count in sorted(missing.items()):
+    print(f"not ranked: {count} without {metric} ({reason})")
+print("rank", *(name for name, _ in METRICS), "path", "function", sep="\t")
+for rank, (numbers, path, name, _) in enumerate(ranked[:TOP], start=1):
+    print(rank, *numbers, path, name, sep="\t")
+```
+
+4. Read the source of the first few with the user. If they are not what hurts, change the
+   criteria and run the script again; do not move entries by hand.
+5. Present the list as the result of the project's criteria, not as an `lcm` metric: name the
+   snapshot and the criteria, and say how many functions were not ranked and why.
