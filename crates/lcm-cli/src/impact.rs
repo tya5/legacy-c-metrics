@@ -6,7 +6,7 @@ use std::path::Path;
 
 use lcm_core::{
     Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactRelation, ImpactRow,
-    SymbolTargetKind, VariableUsage,
+    SymbolTargetKind, VariableUsage, unusable_entries,
 };
 use lcm_storage::{Error, ImpactFunction, ImpactUse, StoredSnapshot};
 use serde_json::{Value, json};
@@ -79,6 +79,17 @@ pub(crate) fn prepare(
         found.limits.insert(ImpactLimit {
             path: Some(path),
             ..limit(profile, ImpactLimitReason::IncompleteTranslationUnit)
+        });
+    }
+    // ADR-091: a database entry that could not be analyzed is such a unit too.
+    let diagnostics = stored.snapshot_diagnostics().map_err(unreadable)?;
+    for (profile, entry) in unusable_entries(&diagnostics) {
+        found.limits.insert(ImpactLimit {
+            path: Some(entry.path.clone()),
+            ..limit(
+                profile.to_owned(),
+                ImpactLimitReason::IncompleteTranslationUnit,
+            )
         });
     }
     let mut rows: Vec<ImpactRow> = found.rows.into_values().collect();

@@ -30,9 +30,10 @@ pub use snapshot::{
     FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
     FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind,
     IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot, MetricValue,
-    ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Snapshot,
-    SourceRange, Suppression, SymbolReferenceRecord, SymbolTargetKind, ToolInfo,
-    TranslationUnitValues, UnavailableReason, VariableProfile, VariableReferenceRecord,
-    VariableSnapshot, VariableUsage,
+    ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard,
+    SOURCE_PATH_INVALID, Snapshot, SourceRange, Suppression, SymbolReferenceRecord,
+    SymbolTargetKind, ToolInfo, TranslationUnitValues, UnavailableReason, VariableProfile,
+    VariableReferenceRecord, VariableSnapshot, VariableUsage, profiles_with_unusable_entries,
+    unusable_entries,
 };
 pub use summary::{AnalyzeSummary, DiagnosticCount, UnavailableCount, ValueCounts};

@@ -1,5 +1,7 @@
 //! スナップショット型（`docs/basic-design.md` §6）。
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -776,8 +778,28 @@ pub enum UnavailableReason {
     IncompleteStackEvidence,
 }
 
-/// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルに属し、スナップショットと
-/// 一緒に保存される（ADR-017 版3）。
+/// ADR-091: the diagnostic of a database entry whose file cannot be analyzed.
+pub const SOURCE_PATH_INVALID: &str = "source_path_invalid";
+
+/// ADR-091: the database entries that could not be analyzed, each with its
+/// build profile. Each is a translation unit whose analysis is not complete;
+/// every judgement of that is this one.
+pub fn unusable_entries(diagnostics: &[Diagnostic]) -> impl Iterator<Item = (&str, &Diagnostic)> {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == SOURCE_PATH_INVALID)
+        .filter_map(|diagnostic| Some((diagnostic.build_profile_id.as_deref()?, diagnostic)))
+}
+
+/// The build profiles with an entry of [`unusable_entries`].
+pub fn profiles_with_unusable_entries(diagnostics: &[Diagnostic]) -> BTreeSet<&str> {
+    unusable_entries(diagnostics)
+        .map(|(profile, _)| profile)
+        .collect()
+}
+
+/// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルかスナップショット全体
+/// （ADR-091の使えないエントリ）に属し、一緒に保存される（ADR-017 版3）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub severity: DiagnosticSeverity,
@@ -785,6 +807,7 @@ pub struct Diagnostic {
     pub code: String,
     pub message: String,
     /// 解析したファイル（ルートからの相対パス）。ビルド構成の診断も同じ。
+    /// 使えないエントリ（`source_path_invalid`）ではデータベースの`file`の文字列。
     pub path: String,
     pub build_profile_id: Option<String>,
     /// 解析したファイル自身の中を指さない診断ではnull。

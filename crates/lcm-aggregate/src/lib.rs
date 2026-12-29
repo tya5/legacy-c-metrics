@@ -621,6 +621,19 @@ impl Aggregator {
         self.plan.stats.iter().map(|stat| stat.name())
     }
 
+    /// The profiles with a unit that could not be analyzed at all (ADR-091):
+    /// their module graphs may miss an edge.
+    pub fn set_incomplete_profiles(&mut self, profiles: &std::collections::BTreeSet<&str>) {
+        let Some(graph) = &mut self.graph else {
+            return;
+        };
+        for (number, profile) in self.profiles.iter().enumerate() {
+            if profiles.contains(profile.as_str()) {
+                graph.lost_unit(number);
+            }
+        }
+    }
+
     /// Adds one file's values to the running statistics.
     pub fn add_file(&mut self, file: &FileSnapshot) -> Result<(), Error> {
         if let Some(graph) = &mut self.graph {

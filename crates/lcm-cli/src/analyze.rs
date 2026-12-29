@@ -11,8 +11,8 @@ use lcm_core::{
     ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
     EntityKind, EvidenceInput, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
     FunctionTranslationUnits, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, RegisterRule, Scope, SourceRange, ToolInfo, TranslationUnitValues,
-    UnavailableReason,
+    RecordSnapshot, RegisterRule, SOURCE_PATH_INVALID, Scope, SourceRange, ToolInfo,
+    TranslationUnitValues, UnavailableReason, profiles_with_unusable_entries,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, ClangDefinition, DiagnosticCode,
@@ -235,11 +235,51 @@ pub(crate) struct Stored {
     pub(crate) cache: Option<lcm_core::CacheReport>,
 }
 
+/// Who chose the files to analyze (ADR-091).
+pub(crate) enum Selection<'a> {
+    /// FILE arguments or `--source-list`: an unusable one is an input error.
+    Named(&'a [PathBuf]),
+    /// The databases: an unusable entry fails only itself.
+    Database,
+}
+
+/// The entries of the databases that cannot be analyzed, one diagnostic each.
+/// `exclude` drops an entry before it is looked at (ADR-023).
+fn unusable_entries(
+    root: &Path,
+    lexical_root: &Path,
+    input: &Input,
+    excluder: &Excluder,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for profile in &input.profiles {
+        for entry in profile.entries() {
+            if lexical_relative(lexical_root, root, &entry.file)
+                .is_some_and(|relative| excluder.matches(&relative))
+            {
+                continue;
+            }
+            if let Err(unusable) = usable_path(root, &entry.file) {
+                diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    code: SOURCE_PATH_INVALID.to_owned(),
+                    message: format!("{}: {}", unusable.reason, unusable.message),
+                    path: entry.written.clone(),
+                    build_profile_id: Some(profile.id.clone()),
+                    source_range: None,
+                    location: None,
+                });
+            }
+        }
+    }
+    diagnostics
+}
+
 /// `files` を指定順に解析し、結果を届いた順に保存して、確定したスナップショットを返す。
 /// `input`の構成ごとに、そのデータベースにエントリのあるファイルのE/Dを出す（ADR-016）。
 pub fn run(
     root: Option<&Path>,
-    files: &[PathBuf],
+    selection: Selection,
     input: &Input,
     destination: Destination,
 ) -> Result<Stored, Failure> {
@@ -262,6 +302,10 @@ pub fn run(
     // the lexical root-relative path before the file is looked at (ADR-023): a
     // generated file that does not exist yet may still be excluded.
     let mut excluder = Excluder::new(&input.exclude);
+    let (files, chosen_by_database) = match selection {
+        Selection::Named(files) => (files, false),
+        Selection::Database => (input.files.as_slice(), true),
+    };
     let files = files
         .iter()
         .filter(|file| {
@@ -274,6 +318,25 @@ pub fn run(
     let destination = Destination {
         excluded_file_count: excluder.count(),
         ..destination
+    };
+    let (files, unusable) = if chosen_by_database {
+        let usable: Vec<_> = files
+            .iter()
+            .copied()
+            .filter(|file| usable_path(&root, file).is_ok())
+            .collect();
+        // With no usable entry there is nothing to analyze: the first one is
+        // refused like a named file.
+        if usable.is_empty() {
+            (files, Vec::new())
+        } else {
+            (
+                usable,
+                unusable_entries(&root, &lexical_root, input, &excluder),
+            )
+        }
+    } else {
+        (files, Vec::new())
     };
 
     // Every path is checked before anything is analyzed or opened (agent-integration
@@ -301,7 +364,14 @@ pub fn run(
             Ok((absolute, relative))
         })
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
-    run_jobs(jobs.into_iter(), input, Some(&root), destination, excluder)
+    run_jobs(
+        jobs.into_iter(),
+        input,
+        Some(&root),
+        destination,
+        excluder,
+        unusable,
+    )
 }
 
 /// `file` relative to the root, by its lexically normalized absolute path (no
@@ -371,6 +441,7 @@ pub(crate) fn run_jobs(
     root: Option<&Path>,
     destination: Destination,
     excluder: Excluder,
+    unusable: Vec<Diagnostic>,
 ) -> Result<Stored, Failure> {
     let scratch = Scratch::open()
         .map_err(|err| Failure::storage_at(None, "keep the analysis work tables", &err))?;
@@ -393,7 +464,8 @@ pub(crate) fn run_jobs(
         writer,
         &Pending::new(PENDING_RESULTS),
         Analyzer::new(&engine, input, root, excluder, cache.as_ref(), scratch)
-            .with_evidence(evidence),
+            .with_evidence(evidence)
+            .with_unusable(unusable)?,
     )?;
     stored.cache = cache.map(|cache| cache.report());
     Ok(stored)
@@ -409,6 +481,7 @@ pub(super) fn run_list_jobs(
         None,
         destination,
         Excluder::new(&[]),
+        Vec::new(),
     )
 }
 
@@ -467,6 +540,8 @@ pub(crate) struct Storing<'a> {
     /// version is known only from an analysis.
     started: bool,
     completeness: Completeness,
+    /// The diagnostics of no file (ADR-091), stored with the snapshot.
+    unusable: Vec<Diagnostic>,
 }
 
 impl<'a> Storing<'a> {
@@ -481,7 +556,13 @@ impl<'a> Storing<'a> {
             writer,
             started: false,
             completeness: Completeness::default(),
+            unusable: Vec::new(),
         }
+    }
+
+    pub(crate) fn observe_unusable(&mut self, unusable: &[Diagnostic]) {
+        self.completeness.observe_unusable(unusable);
+        self.unusable = unusable.to_vec();
     }
 
     pub(crate) fn store(&mut self, arrived: Arrived) -> Result<(), lcm_storage::Error> {
@@ -579,10 +660,13 @@ impl<'a> Storing<'a> {
     /// Publish the stored results, with `added_excluded` more files left out
     /// by `exclude`, unless `--require-complete` is not met. Dropping `self`
     /// instead publishes nothing.
-    pub(crate) fn publish(self, added_excluded: u64) -> Result<Stored, Failure> {
+    pub(crate) fn publish(mut self, added_excluded: u64) -> Result<Stored, Failure> {
         if self.destination.require_complete && !self.completeness.is_complete() {
             return Err(Failure::incomplete(&self.completeness));
         }
+        self.writer
+            .write_snapshot_diagnostics(&self.unusable)
+            .map_err(|err| storage_failure(self.destination, "store the snapshot", &err))?;
         let snapshot = self
             .writer
             .publish(self.destination.excluded_file_count + added_excluded)
@@ -597,6 +681,12 @@ impl<'a> Storing<'a> {
 
 /// The analysis side of the pipeline.
 pub(crate) trait Analysis {
+    /// The diagnostics of the database entries that are not among the jobs
+    /// (ADR-091).
+    fn unusable(&self) -> &[Diagnostic] {
+        &[]
+    }
+
     /// Analyze `jobs` (the files in input order) with `workers` jobs at once,
     /// and hand their results, those of files the jobs added, and the macro
     /// values to `store` (`false`: stop). The results and what the jobs add
@@ -678,6 +768,7 @@ pub(crate) fn run_jobs_with(
     analysis: impl Analysis,
 ) -> Result<Stored, Failure> {
     let mut storing = Storing::new(destination, profiles, writer);
+    storing.observe_unusable(analysis.unusable());
     let (produced, stored) = pipelined(
         pending,
         |arrived| storing.store(arrived),
@@ -957,6 +1048,8 @@ pub(crate) struct Analyzer<'a> {
     artifacts: ArtifactEvidence,
     /// The results of the units of the file whose jobs are being merged.
     assembling: Assembling<'a>,
+    /// ADR-091: the diagnostics of the database entries that are not jobs.
+    unusable: Vec<Diagnostic>,
 }
 
 /// The file's S/P and its units so far, by profile.
@@ -1031,6 +1124,7 @@ impl<'a> Analyzer<'a> {
             coverage: CoverageEvidence::default(),
             artifacts: ArtifactEvidence::default(),
             assembling: Assembling::default(),
+            unusable: Vec::new(),
         }
     }
 
@@ -1041,6 +1135,22 @@ impl<'a> Analyzer<'a> {
         self.coverage = evidence.coverage;
         self.artifacts = evidence.artifacts;
         self
+    }
+
+    /// The database entries that could not be analyzed (ADR-091): each is a
+    /// unit of its profile whose analysis is not complete.
+    fn with_unusable(mut self, unusable: Vec<Diagnostic>) -> Result<Self, AnalyzeError> {
+        let lost = profiles_with_unusable_entries(&unusable);
+        for (number, profile) in self.input.profiles.iter().enumerate() {
+            if lost.contains(profile.id.as_str()) {
+                self.ledger.lost_unit(&self.scratch, number)?;
+                self.call_graph.lost_unit(number);
+                self.type_graph.lost_unit(number);
+                self.symbol_deps.lost_unit(number);
+            }
+        }
+        self.unusable = unusable;
+        Ok(self)
     }
 
     /// Tests: `finished` runs when each job's engine call is over.
@@ -1462,6 +1572,10 @@ impl<'a> Analyzer<'a> {
 }
 
 impl Analysis for Analyzer<'_> {
+    fn unusable(&self) -> &[Diagnostic] {
+        &self.unusable
+    }
+
     fn run(
         mut self,
         jobs: impl Iterator<Item = (PathBuf, String)> + Send,
@@ -4231,7 +4345,7 @@ pub(crate) fn build_metric(
 /// user gave it, and why it cannot be analyzed.
 fn source_path_invalid(file: &Path, reason: &str, message: String) -> AnalyzeError {
     AnalyzeError::Usage {
-        code: "source_path_invalid",
+        code: SOURCE_PATH_INVALID,
         message,
         details: json!({"path": file.to_string_lossy(), "reason": reason}),
     }
@@ -4239,24 +4353,34 @@ fn source_path_invalid(file: &Path, reason: &str, message: String) -> AnalyzeErr
 
 /// ルートからの相対パス（POSIX区切り）。ルート外・存在しないファイルは使用法エラー。
 pub(crate) fn root_relative(root: &Path, file: &Path) -> Result<String, AnalyzeError> {
+    usable_path(root, file)
+        .map_err(|unusable| source_path_invalid(file, unusable.reason, unusable.message))
+}
+
+/// Why a source file cannot be analyzed under the root.
+struct Unusable {
+    reason: &'static str,
+    message: String,
+}
+
+fn usable_path(root: &Path, file: &Path) -> Result<String, Unusable> {
+    let unusable = |reason, message| Unusable { reason, message };
     let canonical = file.canonicalize().map_err(|err| {
         let reason = if err.kind() == std::io::ErrorKind::NotFound {
             "missing"
         } else {
             "io"
         };
-        source_path_invalid(file, reason, format!("{}: {err}", file.display()))
+        unusable(reason, format!("{}: {err}", file.display()))
     })?;
     if !canonical.is_file() {
-        return Err(source_path_invalid(
-            file,
+        return Err(unusable(
             "not_a_file",
             format!("{} is not a file", file.display()),
         ));
     }
     let relative = canonical.strip_prefix(root).map_err(|_| {
-        source_path_invalid(
-            file,
+        unusable(
             "outside_root",
             format!("{} is outside the root {}", file.display(), root.display()),
         )
@@ -4265,11 +4389,7 @@ pub(crate) fn root_relative(root: &Path, file: &Path) -> Result<String, AnalyzeE
         .components()
         .map(|component| {
             component.as_os_str().to_str().ok_or_else(|| {
-                source_path_invalid(
-                    file,
-                    "not_utf8",
-                    format!("{} is not valid UTF-8", file.display()),
-                )
+                unusable("not_utf8", format!("{} is not valid UTF-8", file.display()))
             })
         })
         .collect::<Result<Vec<_>, _>>()

@@ -53,15 +53,17 @@ impl Failure {
             exit: EXIT_GATE,
             code: "incomplete_result",
             message: format!(
-                "--require-complete: {} values are not_available and {} are unknown, in {} files",
+                "--require-complete: {} values are not_available and {} are unknown, in {} files; {} build profiles have an unusable database entry",
                 found.not_available,
                 found.unknown,
-                found.files.len()
+                found.files.len(),
+                found.unusable_profiles.len()
             ),
             details: json!({
                 "not_available": found.not_available,
                 "unknown": found.unknown,
                 "files": found.files,
+                "unusable_profiles": found.unusable_profiles,
             }),
         }
     }

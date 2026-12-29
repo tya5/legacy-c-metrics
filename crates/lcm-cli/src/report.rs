@@ -92,8 +92,13 @@ pub(crate) fn prepare(
         unassigned = assigned.unassigned;
         request.modules = Some(Arc::new(assigned.modules));
     }
-    let aggregators =
+    let mut aggregators =
         Aggregator::for_request(&request, &profiles).map_err(|e| aggregation_failure(e, db))?;
+    let diagnostics = stored.snapshot_diagnostics().map_err(unreadable)?;
+    let incomplete = lcm_core::profiles_with_unusable_entries(&diagnostics);
+    for aggregator in &mut aggregators {
+        aggregator.set_incomplete_profiles(&incomplete);
+    }
     let mut names: Vec<&'static str> = request.stats.iter().map(|stat| stat.name()).collect();
     names.extend(aggregators.iter().flat_map(Aggregator::stat_names));
     names.sort_unstable();

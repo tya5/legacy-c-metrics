@@ -78,7 +78,8 @@ pub struct ImpactLimit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ImpactLimitReason {
-    /// 翻訳単位`path`の解析が完全でない。
+    /// 翻訳単位`path`の解析が完全でない。使えないデータベースのエントリ（ADR-091）では、
+    /// `path`はデータベースの`file`の文字列。
     IncompleteTranslationUnit,
     /// `symbol`への参照・呼び出しに、定義が2つ以上あって参照先が決まらないものがある。
     AmbiguousName,

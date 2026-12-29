@@ -117,11 +117,14 @@ impl Serialize for StoredFiles<'_> {
     }
 }
 
-/// The diagnostics of every file, in input order.
+/// The diagnostics of no file (ADR-091), then those of every file, in input order.
 struct StoredDiagnostics<'a>(&'a StoredSnapshot);
 impl Serialize for StoredDiagnostics<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(None)?;
+        for diagnostic in self.0.snapshot_diagnostics().map_err(S::Error::custom)? {
+            seq.serialize_element(&Ordered(&diagnostic))?;
+        }
         for ordinal in 0..self.0.file_count() {
             for diagnostic in self.0.diagnostics_of(ordinal).map_err(S::Error::custom)? {
                 seq.serialize_element(&Ordered(&diagnostic))?;

@@ -28,6 +28,8 @@ type Status = (Availability, Option<UnavailableReason>);
 /// The record targets the units of each profile observed.
 pub(crate) struct TypeLedger {
     profiles: Vec<String>,
+    /// By profile number: a unit could not be analyzed at all (ADR-091).
+    lost: Vec<bool>,
 }
 
 /// The graph values of one stored file and its records.
@@ -93,7 +95,14 @@ fn unjson<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, AnalyzeErro
 
 impl TypeLedger {
     pub(crate) fn new(profiles: Vec<String>) -> Self {
-        Self { profiles }
+        let lost = vec![false; profiles.len()];
+        Self { profiles, lost }
+    }
+
+    /// A unit of profile number `profile` could not be analyzed at all
+    /// (ADR-091): an edge of the profile's graph may be missing.
+    pub(crate) fn lost_unit(&mut self, profile: usize) {
+        self.lost[profile] = true;
     }
 
     /// The member targets one unit of profile number `profile` observed.
@@ -206,7 +215,9 @@ impl TypeLedger {
         let node_count: usize = files.iter().map(|(_, records)| *records as usize).sum();
         let mut graphs = Vec::with_capacity(self.profiles.len());
         for number in 0..self.profiles.len() {
-            graphs.push(graph(scratch, number, &files, node_count, &node_of)?);
+            let mut built = graph(scratch, number, &files, node_count, &node_of)?;
+            built.incomplete |= self.lost[number];
+            graphs.push(built);
         }
         let mut node = 0;
         for (at, (file, records)) in files.iter().enumerate() {

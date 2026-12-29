@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
-    AnalyzeSummary, Availability, CacheReport, DiagnosticCount, DiagnosticSeverity, MetricValue,
-    UnavailableCount, UnavailableReason, ValueCounts,
+    AnalyzeSummary, Availability, CacheReport, Diagnostic, DiagnosticCount, DiagnosticSeverity,
+    MetricValue, UnavailableCount, UnavailableReason, ValueCounts,
 };
 use lcm_storage::{Error, StoredSnapshot};
 
@@ -55,13 +55,23 @@ impl Counts {
     }
 }
 
+type DiagnosticCounts = BTreeMap<(Option<String>, String, String), (DiagnosticSeverity, u64)>;
+
+fn count(diagnostics: &mut DiagnosticCounts, diagnostic: Diagnostic) {
+    let key = (
+        diagnostic.build_profile_id,
+        name(diagnostic.severity),
+        diagnostic.code,
+    );
+    diagnostics.entry(key).or_insert((diagnostic.severity, 0)).1 += 1;
+}
+
 pub(crate) fn read(
     stored: &StoredSnapshot,
     cache: Option<CacheReport>,
 ) -> Result<AnalyzeSummary, Error> {
     let mut counts = Counts::default();
-    let mut diagnostics: BTreeMap<(Option<String>, String, String), (DiagnosticSeverity, u64)> =
-        BTreeMap::new();
+    let mut diagnostics = DiagnosticCounts::new();
     for ordinal in 0..stored.file_count() {
         let file = stored.read_file(ordinal)?;
         // The values of the completeness judgement (ADR-006).
@@ -78,13 +88,11 @@ pub(crate) fn read(
             }
         }
         for diagnostic in stored.diagnostics_of(ordinal)? {
-            let key = (
-                diagnostic.build_profile_id,
-                name(diagnostic.severity),
-                diagnostic.code,
-            );
-            diagnostics.entry(key).or_insert((diagnostic.severity, 0)).1 += 1;
+            count(&mut diagnostics, diagnostic);
         }
+    }
+    for diagnostic in stored.snapshot_diagnostics()? {
+        count(&mut diagnostics, diagnostic);
     }
     // The linked artifacts (ADR-079) are not analyzed files.
     for artifact in stored.artifacts()? {

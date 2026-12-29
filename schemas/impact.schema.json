@@ -119,7 +119,7 @@
     "ImpactLimitReason": {
       "oneOf": [
         {
-          "description": "翻訳単位`path`の解析が完全でない。",
+          "description": "翻訳単位`path`の解析が完全でない。使えないデータベースのエントリ（ADR-091）では、\n`path`はデータベースの`file`の文字列。",
           "type": "string",
           "const": "incomplete_translation_unit"
         },

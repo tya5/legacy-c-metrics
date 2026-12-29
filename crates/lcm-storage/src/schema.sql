@@ -216,7 +216,8 @@ CREATE INDEX metric_value_owner ON metric_value (source_file_id);
 
 CREATE TABLE diagnostic (
     snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    -- NULL: the diagnostic is of no analyzed file (ADR-091, an unusable database entry).
+    source_file_id INTEGER REFERENCES source_file(id),
     severity TEXT NOT NULL,
     code TEXT NOT NULL,
     message TEXT NOT NULL,

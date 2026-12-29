@@ -681,12 +681,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             input.set_rules(config.as_ref())?;
             // ADR-016: FILE arguments select the files; without them the
             // databases do. S/P are per file, so each file appears once.
-            let files = if files.is_empty() {
-                std::mem::take(&mut input.files)
-            } else {
-                files
-            };
-            if files.is_empty() {
+            if files.is_empty() && input.files.is_empty() {
                 return Err(if specs.is_empty() {
                     Failure::input(
                         "usage_error",
@@ -711,7 +706,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 jobs: jobs.get(),
                 cache: cache_settings.as_ref(),
             };
-            let stored = analyze::run(root.as_deref(), &files, &input, destination)?;
+            let selection = if files.is_empty() {
+                analyze::Selection::Database
+            } else {
+                analyze::Selection::Named(&files)
+            };
+            let stored = analyze::run(root.as_deref(), selection, &input, destination)?;
             print_analysis(&stored, db.as_deref(), summary)
         }
         Command::Cache { action, cache } => run_cache(action, &cache),
@@ -984,7 +984,7 @@ fn analyze_source_list(
         // list has applied `exclude` already.
         Some(input) => {
             let files = jobs.into_iter().map(|job| job.path).collect::<Vec<_>>();
-            analyze::run(root, &files, input, destination)?
+            analyze::run(root, analyze::Selection::Named(&files), input, destination)?
         }
         None => {
             let jobs = jobs

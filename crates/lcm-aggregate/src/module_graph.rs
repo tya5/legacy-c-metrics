@@ -22,6 +22,9 @@ pub(crate) const METRIC_ID: &str = "CIRCULAR_DEPENDENCY_COUNT";
 
 /// The files of the modules in one profile and the edges between the modules.
 struct ProfileGraph {
+    /// A unit of the profile could not be analyzed at all (ADR-091): an edge
+    /// may be missing.
+    lost_unit: bool,
     /// The `FUNCTION_COUNT` values in E of the files of the modules: they decide
     /// whether the graph may lack an edge (ADR-057).
     files: Acc,
@@ -45,6 +48,7 @@ impl ProfileGraph {
             modules: BTreeSet::new(),
             edges: BTreeMap::new(),
             calls: BTreeSet::new(),
+            lost_unit: false,
         }
     }
 }
@@ -71,6 +75,11 @@ impl ModuleGraph {
             function_modules: HashMap::new(),
             profiles: (0..profiles).map(|_| ProfileGraph::new()).collect(),
         }
+    }
+
+    /// Profile number `profile` has a unit that could not be analyzed at all.
+    pub(crate) fn lost_unit(&mut self, profile: usize) {
+        self.profiles[profile].lost_unit = true;
     }
 
     fn number(&self, path: &str) -> Option<usize> {
@@ -172,7 +181,7 @@ impl ModuleGraph {
         let solved: Vec<Option<Vec<usize>>> = graphs
             .iter()
             .map(|graph| {
-                (graph.files.measured > 0 && graph.files.first_gap.is_none())
+                (!graph.lost_unit && graph.files.measured > 0 && graph.files.first_gap.is_none())
                     .then(|| components(self.ids.len(), &graph.edges))
             })
             .collect();
@@ -231,7 +240,7 @@ impl ModuleGraph {
                         (Availability::Available, None)
                     }
                     // Nothing to build the graph from: null, never 0 (aggregation.md §4.2).
-                    None if graph.files.set_is_empty() => (
+                    None if !graph.lost_unit && graph.files.set_is_empty() => (
                         Availability::NotApplicable,
                         Some(UnavailableReason::NotApplicable),
                     ),

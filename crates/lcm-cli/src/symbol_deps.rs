@@ -107,6 +107,12 @@ impl SymbolLedger {
         Self { profiles, partial }
     }
 
+    /// A unit of profile number `profile` could not be analyzed at all
+    /// (ADR-091): it may use any variable with external linkage.
+    pub(crate) fn lost_unit(&mut self, profile: usize) {
+        self.partial[profile] = true;
+    }
+
     /// The references one unit of profile number `profile` observed. `files`
     /// are its analyzed files as ledger numbers (its own file, then its
     /// headers; `None`: excluded, ADR-023).

@@ -272,6 +272,12 @@ impl CallLedger {
         }
     }
 
+    /// A unit of profile number `profile` that could not be analyzed at all
+    /// (ADR-091): the profile is as one with a `partial` unit.
+    pub(crate) fn lost_unit(&mut self, profile: usize) {
+        self.partial[profile] = true;
+    }
+
     /// The calls one unit of profile number `profile` observed. `files` are
     /// its analyzed files as ledger numbers (its own file, then its headers;
     /// `None`: excluded, ADR-023). An error that withheld the unit's E leaves

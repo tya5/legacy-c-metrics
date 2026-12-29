@@ -224,6 +224,6 @@ fn reasons_the_program_decides_are_outside_the_required_scope() {
     assert_eq!(json["error"]["code"], "incomplete_result");
     assert_eq!(
         json["error"]["details"],
-        json!({"not_available": 0, "unknown": 3, "files": ["a.c", "util.h"]})
+        json!({"not_available": 0, "unknown": 3, "files": ["a.c", "util.h"], "unusable_profiles": []})
     );
 }

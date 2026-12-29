@@ -16,9 +16,14 @@
 //! function pointer or a library function (`recursive_call_path`,
 //! `indirect_call_path`, `external_call_path`) and a frame without a bound
 //! (`unbounded_dynamic_stack`); the value is still output. The envelope
-//! `status` and `--require-complete` both use this.
+//! `status` and `--require-complete` both use this. A build profile with a
+//! database entry that could not be analyzed (ADR-091) is incomplete too,
+//! though no file or value shows it.
 
-use lcm_core::{AnalysisStatus, Availability, FileSnapshot, MetricValue, UnavailableReason};
+use lcm_core::{
+    AnalysisStatus, Availability, Diagnostic, FileSnapshot, MetricValue, UnavailableReason,
+    profiles_with_unusable_entries,
+};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Completeness {
@@ -30,9 +35,19 @@ pub(crate) struct Completeness {
     /// The input position of each entry of `files`, so that results arriving in
     /// any order still list their files in output order.
     ordinals: Vec<usize>,
+    /// The build profiles with an unusable database entry (ADR-091).
+    pub(crate) unusable_profiles: Vec<String>,
 }
 
 impl Completeness {
+    /// Judge the diagnostics that are of no file (ADR-091).
+    pub(crate) fn observe_unusable(&mut self, diagnostics: &[Diagnostic]) {
+        self.unusable_profiles = profiles_with_unusable_entries(diagnostics)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    }
+
     /// Judge the file that is `ordinal`th in the input. Files may arrive in any order.
     pub(crate) fn observe(&mut self, ordinal: usize, file: &FileSnapshot) {
         let before = self.not_available + self.unknown;
@@ -96,6 +111,6 @@ impl Completeness {
     }
 
     pub(crate) fn is_complete(&self) -> bool {
-        self.files.is_empty()
+        self.files.is_empty() && self.unusable_profiles.is_empty()
     }
 }

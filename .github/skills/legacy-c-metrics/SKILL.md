@@ -132,6 +132,14 @@ When a value is not available, `unavailable_reason` tells what to pass next:
 | `incomplete_call_graph`, `incomplete_symbol_references`, `incomplete_dependency_graph`, `incomplete_stack_evidence` | Resolve the reason of the translation unit or callee that is unavailable |
 | `not_applicable` | Nothing: the value does not exist for this entity |
 
+A diagnostic with the code `source_path_invalid` in an analysis that succeeded is an
+entry of a compilation database whose file cannot be analyzed: `path` is its `file`,
+and `message` starts with the reason (`missing`, `not_a_file`, `outside_root`,
+`not_utf8` or `io`). The other entries are analyzed and `status` is `partial`; the
+values that need every translation unit of the profile are unavailable, and
+`lcm impact` lists the entry in `limits` as an `incomplete_translation_unit`. Generate the
+database again, widen `--root`, or add the file to `exclude` if it is out of scope.
+
 For the other reasons (for example `recursive_call_path`, `indirect_call_path`,
 `ambiguous_call_target`, `ambiguous_definition`, `unbounded_dynamic_stack`,
 `translation_unit_dependent` or `inclusion_dependent`) no further input helps: the code decides them. Report them.

@@ -71,6 +71,10 @@ impl Profile {
         self.compile_commands = posix_separators(written);
     }
 
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.values()
+    }
+
     /// The distinct working directories of the database's entries: what a
     /// relative path in a `.su` file may be relative to (ADR-074).
     pub(crate) fn directories(&self) -> BTreeSet<PathBuf> {
@@ -92,6 +96,8 @@ impl Profile {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub(crate) file: PathBuf,
+    /// `file` as the database writes it.
+    pub(crate) written: String,
     pub(crate) directory: PathBuf,
     pub(crate) arguments: Vec<String>,
 }
@@ -643,7 +649,8 @@ fn parse_entry(text: &str) -> Result<Entry, String> {
     if !directory.is_absolute() {
         return Err("`directory` must be an absolute path".into());
     }
-    let file = normalize(&directory.join(require("file")?));
+    let written = require("file")?;
+    let file = normalize(&directory.join(written));
     string("output")?;
 
     let argv = match (get("arguments"), string("command")?) {
@@ -665,6 +672,7 @@ fn parse_entry(text: &str) -> Result<Entry, String> {
     }
     Ok(Entry {
         file,
+        written: written.to_owned(),
         directory,
         arguments: argv,
     })

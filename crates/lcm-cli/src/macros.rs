@@ -164,6 +164,15 @@ impl MacroLedger {
         Self { profiles }
     }
 
+    /// A unit of profile number `profile` that could not be analyzed at all
+    /// (ADR-091) fails the values that need every unit, as a unit whose E was
+    /// withheld for `frontend_error` does.
+    pub(crate) fn lost_unit(&self, scratch: &Scratch, profile: usize) -> Result<(), AnalyzeError> {
+        let reason = EffectiveUnavailableReason::FrontendError;
+        scratch.macro_failed(number(profile), reason_code(reason))?;
+        Ok(())
+    }
+
     /// What one unit of profile number `profile` did with the definitions of
     /// the files it read: `files` are its analyzed files as numbers (`None`:
     /// excluded, ADR-023), `uses` their definitions (all `None` when an error

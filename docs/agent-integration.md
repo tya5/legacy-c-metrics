@@ -36,7 +36,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 ```
 
 - `status`は`complete`、`partial`、`error`のいずれか。必須
-- `complete`と`partial`の判定は`--require-complete`と同じ一つの規則による（ADR-006）。`not_available`または`unknown`の値があるか、`analysis_status`がcompleteでないファイルがあれば`partial`。`not_applicable`と、次の理由の値は含めない（値は理由つきでそのまま出る）: profileのデータベースにエントリが無いファイルの`missing_build_profile`、利用者が与えていない入力の`missing_api_list`・`missing_evidence`、プログラムの作りで決まる`recursive_call_path`・`indirect_call_path`・`external_call_path`・`unbounded_dynamic_stack`。警告だけの診断は`complete`のまま`diagnostics`に残る
+- `complete`と`partial`の判定は`--require-complete`と同じ一つの規則による（ADR-006）。`not_available`または`unknown`の値があるか、`analysis_status`がcompleteでないファイルがあるか、使えないデータベースのエントリがある構成（下の`source_path_invalid`、ADR-091）があれば`partial`。`not_applicable`と、次の理由の値は含めない（値は理由つきでそのまま出る）: profileのデータベースにエントリが無いファイルの`missing_build_profile`、利用者が与えていない入力の`missing_api_list`・`missing_evidence`、プログラムの作りで決まる`recursive_call_path`・`indirect_call_path`・`external_call_path`・`unbounded_dynamic_stack`。警告だけの診断は`complete`のまま`diagnostics`に残る
 - `status=error`の場合、`result`はnull、`error`は`{"code": "...", "message": "...", "details": {}}`
 - `lcm analyze`の`result.snapshot_id`は、`--db`で保存したスナップショットの整数ID（`lcm gate --snapshot`・`--base`、`lcm compare --base`・`--head`、`lcm report --snapshot`に渡す）。`--db`がなければnull（ADR-045）。`analyze`の封筒で`snapshot_id`というキーは`result`のこの1か所だけなので、`jq`のない環境でも`grep -oE '"snapshot_id": *[0-9]+'`で読める。
 - `lcm_output_version`は封筒の版。`result`はコマンドごとのJSONスキーマ（`schemas/`）で定義する。`analyze`は封筒v1のまま`result.snapshot_schema_version`を出力する。現在の版は`schemas/snapshot.schema.json`が定め、スナップショットのスキーマを変えるたびに上げる。読み手は両方の版を確認する。旧版の出力モードは提供しない。
@@ -74,7 +74,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `usage_error` | 10 | なし | 未知のオプション・サブコマンド、必須引数の不足など、引数解析の失敗（`message`にclapの使用法を含む）と、clapの後で分かる使用法の誤り（解析する対象が何もない、`--system-include`・`--stack-usage`・`--sarif`・`--coverage`・`--artifact`や`--profile-stats`に対して構成がない、`--sarif`の値がNAME=STANDARD=DIRの形でない、など） |
 | `conflicting_options` | 10 | なし | 併用できないオプション（`--source-list`と位置引数） |
 | `invalid_root` | 10 | `path` | `--root`（または既定のカレントディレクトリ）を解決できない。カレントディレクトリが読めない場合`path`は`null` |
-| `source_path_invalid` | 10 | `path`, `reason` | 位置引数・データベースのファイルが使えない。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io` |
+| `source_path_invalid` | 10 | `path`, `reason` | 位置引数で名指ししたファイルが使えない、またはデータベースに使えるエントリが一つも無い。`reason`は`missing`・`not_a_file`・`outside_root`・`not_utf8`・`io`。データベースから選んだファイルの一部だけが使えないときは、エラーにせず`diagnostics`に出す（下記、ADR-091） |
 | `invalid_source_list` / `source_list_io` / `source_list_limit` / `duplicate_source_list_path` | 10 | `line`, `first_line` | §2.5。値は1始まりの行番号または`null` |
 | `duplicate_source_path` | 10 | `position`, `first_position` | 位置引数で同じファイル（`--root`相対に正規化した後のパス）を2回指定した。値は1始まりの引数位置。一つのスナップショットは同じパスを2回持てない（ADR-017）ので、`--db`の有無に関わらず入力エラーとする |
 | `compile_commands_io` | 10 | `path` | `--compile-commands`のファイルを読めない（存在しない、通常ファイルでない、UTF-8でない） |
@@ -92,7 +92,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`[[profiles]]`の`sarif`・`--sarif`の規格の名前の誤り（英小文字・数字・`-`・`_`で、先頭は英小文字か数字、`lcm`・`clang`は不可。ADR-076）、`[[rules.exclusions]]`の規格が`lcm`・`clang`でも、その解析のどの構成の`sarif`の規格でもない、`lcm findings`の`rules.fail_on`の規格が`lcm`・`clang`でも、読むスナップショットのどの`sarif`の入力の規格でもない、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
-| `incomplete_result` | 30 | `not_available`, `unknown`, `files` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。スナップショットは保存も出力もしない（ADR-006） |
+| `incomplete_result` | 30 | `not_available`, `unknown`, `files`, `unusable_profiles` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。`unusable_profiles`は使えないエントリがある構成（ADR-091）。スナップショットは保存も出力もしない（ADR-006） |
 | `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`、`lcm compare`の`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある。`--stats ratio`も不正）。`--group-by module`に`--config`がない、またはほかの集計単位に`--config`がある（`option`は`config`、`value`は指定したパスまたは`null`。ADR-040） |
 | `unsupported_aggregation` | 10 | `option`, `value` | 扱わない要求（`--stats count_above_threshold`・`top_n`、集約分類が未対応または未実装のmetric、値に分子・分母を保存していない比率のmetric。ADR-021、ADR-040） |
 | `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
@@ -270,6 +270,15 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - ヘッダーの参照は、読んだ翻訳単位の和。
 - 値が決まらないとき: その名前への`ambiguous`の参照があれば`ambiguous_definition`、参照し得る翻訳単位の解析が完全でなければ`incomplete_symbol_references`、内部リンケージかどうかが翻訳単位で違えば`translation_unit_dependent`（どれも`unknown`）。
 - 関数の参照のうち呼び出しでないもの（関数のアドレス）は`symbol_references`、呼び出しは関数の`calls`にある。
+
+### 2.5.11 使えないデータベースのエントリ: `source_path_invalid`（ADR-091）
+
+解析するファイルをデータベースから選んだとき、ファイルが使えないエントリはそのエントリだけの失敗にし、ほかを解析する（`status`は`partial`・終了0、`--require-complete`では終了30）。
+
+- `diagnostics`に、エントリごとに`severity`が`error`、`code`が`source_path_invalid`の診断が一件出る。`path`はデータベースの`file`の文字列、`build_profile_id`が構成、`message`は`理由: `で始まり、`directory`と結合したパスを示す。このファイルは`result.files`に入らない。
+- その構成には解析が完全でない翻訳単位があるものとする。呼び出しをまたぐ値（`FAN_IN`など）は`unknown/incomplete_call_graph`、includeをまたぐ値（`INCLUDE_FAN_IN`、`HEADER_COUPLING`など）は`not_available/frontend_error`、`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`・`CIRCULAR_DEPENDENCY_COUNT`は`unknown/incomplete_dependency_graph`、外部リンケージの変数の`VARIABLE_*`は`unknown/incomplete_symbol_references`（内部リンケージの変数は定義を読む単位だけを見る）。
+- `lcm impact`の`result.limits`には、エントリごとに`incomplete_translation_unit`が出る（`path`はデータベースの`file`の文字列）。
+- 直し方: データベースを作り直す、`--root`を広げる、または対象外のファイルなら`exclude`に入れる（`exclude`に当たるエントリは診断を出さず、完全さにも数えない）。
 
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 

@@ -34,7 +34,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 28;
+const SCHEMA_VERSION: u32 = 29;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -176,7 +176,7 @@ impl SnapshotWriter {
             ])?;
         let file_id = connection.last_insert_rowid();
         insert_values(connection, snapshot_id, file_id, Owner::File, &file.values)?;
-        insert_diagnostics(connection, snapshot_id, file_id, diagnostics)?;
+        insert_diagnostics(connection, snapshot_id, Some(file_id), diagnostics)?;
         for profile in &file.profiles {
             connection
                 .prepare_cached(
@@ -437,6 +437,11 @@ impl SnapshotWriter {
             values,
         )?;
         insert_calls(connection, function_id, calls)
+    }
+
+    /// Write the diagnostics that are of no file (ADR-091).
+    pub fn write_snapshot_diagnostics(&mut self, diagnostics: &[Diagnostic]) -> Result<(), Error> {
+        insert_diagnostics(self.connection(), self.snapshot_id, None, diagnostics)
     }
 
     /// 取り込んだ外部証跡の入力（ADR-074）。`unmatched`は全ファイルの保存後に決まる。
@@ -1104,7 +1109,7 @@ fn ids_text(ids: &[u32]) -> String {
 fn insert_diagnostics(
     connection: &Connection,
     snapshot_id: i64,
-    file_id: i64,
+    file_id: Option<i64>,
     diagnostics: &[Diagnostic],
 ) -> Result<(), Error> {
     for diagnostic in diagnostics {
@@ -1363,6 +1368,22 @@ impl StoredSnapshot {
             versions.entry(row.get(0)?).or_default().insert(row.get(1)?);
         }
         Ok(versions)
+    }
+
+    /// The diagnostics that are of no file (ADR-091), in the order they were written.
+    pub fn snapshot_diagnostics(&self) -> Result<Vec<Diagnostic>, Error> {
+        let mut select = self.connection.prepare_cached(
+            "SELECT severity, code, message, path, build_profile_id, \
+             range_start_line, range_start_column, range_end_line, range_end_column, \
+             location_path, location_line, location_column \
+             FROM diagnostic WHERE snapshot_id = ?1 AND source_file_id IS NULL ORDER BY rowid",
+        )?;
+        let mut rows = select.query(params![self.snapshot_id])?;
+        let mut diagnostics = Vec::new();
+        while let Some(row) = rows.next()? {
+            diagnostics.push(diagnostic_of(row)?);
+        }
+        Ok(diagnostics)
     }
 
     /// 入力順で`ordinal`番目のファイルの診断を、書いた順に返す。
