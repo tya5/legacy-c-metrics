@@ -384,7 +384,7 @@ max = 1
 - **`isr_shared` の false は定数にしか出ない。** 定数でない2,288個のうちtrueが47、残り2,241はnull（判断できない）。理由は `isr_limits` に構成ごとに出る。出たのは `indirect_call` だけで、割り込みの側の関数（F405で28、F745で26、H743で33）に呼び先の分からない呼び出し（関数ポインタなど）がある。「この変数は割り込みと共有していない」とは一つも言えない。
 - **`writer_unknown` の178個は、アドレスが渡っている**（うち16個は `volatile` で名前による書き込みもない）。その先の書き込みは追わない。
 - **組（`groups`）から変数名へ進める。** 作業のない `constant`・`file_private` は組に入らないので、組は470、入る変数は993。大きい順の先頭は `src/main/cms/cms_menu_vtx_smartaudio.c` の18個（`single_file` 15、`never_read` 2、`never_written` 1）で、`members` に `saCmsBand`・`saCmsChan`・`saCmsDeviceFreq` などの名前と分類が並ぶ。`lcm variables` の出力だけで、直す変数の名前まで進める。
-- **マクロが作る変数が候補に混ざる。** `src/` の `single_file` 353個のうち90個は `src/main/pg/` の `_fnv_hash`・`_Copy` などで、`PG_REGISTER` のマクロが名前を作る。一つずつ `static` にはできないが、行からはマクロ由来と分からない。
+- **マクロが作る変数が候補に混ざる。** `src/` の `single_file` 353個のうち90個は `src/main/pg/` の `_fnv_hash`・`_Copy` などで、`PG_REGISTER` のマクロが名前を作る。一つずつ `static` にはできない。`9ba388f` の行からはマクロ由来と分からなかったが、今は行の `macro` に、名前を作ったマクロが出る（[Issue #97](https://github.com/tya5/legacy-c-metrics/issues/97)）。
 - **ベンダーのコードが同じ一覧に入る。** `lib/` の139個は、`--config` のモジュールで分けて読み飛ばす。パスで絞る指定はない。
 
 ## 付録A: 順位の対象から外したファイル
