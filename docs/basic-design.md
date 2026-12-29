@@ -33,15 +33,12 @@
 ```text
 Rust (crates/lcm-*)
   lcm-cli          引数解析、設定ロード、並列解析制御、終了コード
-  lcm-config       lcm.toml、品質・計数プロファイル
   lcm-cpp-bridge   C ABI呼び出し
-  lcm-capability   能力判定と部分解析
   lcm-aggregate    グルーピング・集約
   lcm-diff         差分解析
   lcm-evidence     外部証跡アダプター（P4）
   lcm-cache        永続stage cache
   lcm-storage      SQLite
-  lcm-report       JSON/CSV/SARIF/HTML
   lcm-core         スキーマ型
        |
       C ABI
@@ -87,14 +84,13 @@ Clang固有型をこのクレートに直接持ち込まない。
 - Rust/C++境界呼び出し
 - 並列解析制御
 - 終了コード判定
+- `lcm.toml`の読み込み（解析の除外、構成、閾値と除外、モジュール規則）
+- 値の可用性と理由の組み立て、完全性の判定（`status`と`--require-complete`、ADR-006）
+- JSON・CSV・SARIF・HTMLの出力。出力は解析結果を変えず、大きなJSONは確定したスナップショットを順に読んで1つの封筒に書く（ADR-007・015）
 
 ### lcm-cpp-bridge
 
 C ABIでC++解析エンジンを呼び出す。
-
-### lcm-config
-
-`lcm.toml`、品質プロファイル、計数プロファイル、モジュール規則を読み込む。
 
 ### lcm-diff
 
@@ -116,10 +112,6 @@ macro_resolution
 evidence
 ```
 
-### lcm-report
-
-JSON、CSV、SARIF、HTMLへ変換する。
-
 ### lcm-aggregate
 
 責務:
@@ -132,37 +124,6 @@ JSON、CSV、SARIF、HTMLへ変換する。
 - pivot可能なJSON/CSV/SQLite出力
 
 集約器は個別メトリクス値を直接解釈せず、カタログの集約ポリシーを参照する。
-
-### lcm-capability
-
-責務:
-
-- 入力ファイル・profile・利用可能evidenceの能力判定
-- metric単位の依存判定
-- 解析可能範囲の計画と部分実行
-- `analysis_status`/`availability`/`unavailable_reason`の設定
-- `--require-complete`時の終了判定
-
-依存モデル:
-
-```text
-MetricSpec -> RequiredCapabilities -> AvailableInputs -> MetricAvailability
-```
-
-例:
-
-```text
-S_COMPLEXITY:
-  requires source_file + directive_aware_scanner
-E_COMPLEXITY:
-  requires build_profile + clang_frontend + required_headers + target
-STACK_ALLOCATION_MEASURED:
-  requires runtime_measurement_evidence
-```
-
-欠落したE依存があってもS/P解析は継続する。
-商用compilerを実行せず、Clang profileへ安全に変換できないcompile commandはunsupported診断にする。
-ソースからbuild defineやprofileを推測しない。
 
 ### lcm-evidence
 
@@ -483,7 +444,7 @@ metric_aggregate(
 2. **実行:** Rustはsource-onlyならファイルごと、profile解析なら翻訳単位・ビルド構成ごとに独立したジョブを管理する。C ABIは1ジョブ1呼び出し。エンジンは入力ソースへ書き込まず、ASTやトークン列を次の翻訳単位まで保持しない。
 3. **上限:** 実行中ジョブと保存待ちの結果に別々の上限を設け、保存待ち上限に達したら投入を抑える。保存側は入力順を待たず到着済み結果を処理する。次の結果を待つために完了済み結果を全件滞留させない。並列度の既定値はC++のピークメモリを含む実測で決める。
 4. **保存:** `lcm-storage`は順不同で到着する結果を安定順に読み出せるキーとともにSQLiteへ順次保存する。全ジョブの成否・可用性・`--require-complete`ゲートを確定してから、一つの`complete`または許容された`partial`スナップショットを原子的に公開する。ゲート未達時は部分スナップショットを公開・出力せず、終了30のエラー封筒を返す。解析可能な範囲を確定した`partial`とは別に、途中で中止・失敗した未確定データは公開しない。
-5. **出力:** `lcm-report`は確定結果を入力順と安定した構成・レコード順で読み出し、JSON封筒を逐次エンコードする。結果全体の配列やJSON木をメモリ上に作り直さない。stdoutの書き込みが失敗した場合は第二の封筒を出さず終了40とする。既に確定済みのスナップショットは取り消さない。`--summary`や`--metric`は読み出し側の出力量を制御し、スナップショットの保存範囲は変えない。
+5. **出力:** `lcm-cli`は確定結果を入力順と安定した構成・レコード順で読み出し、JSON封筒を逐次エンコードする。結果全体の配列やJSON木をメモリ上に作り直さない。stdoutの書き込みが失敗した場合は第二の封筒を出さず終了40とする。既に確定済みのスナップショットは取り消さない。`analyze --summary`（ADR-088）は出力量だけを制御し、スナップショットの保存範囲は変えない。
 
 ## 9. エラー処理
 

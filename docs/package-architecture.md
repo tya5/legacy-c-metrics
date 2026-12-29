@@ -15,11 +15,8 @@ legacy-c-metrics/
     lcm-cli/
     lcm-cpp-bridge/
     lcm-storage/
-    lcm-report/
     lcm-aggregate/
-    lcm-config/
     lcm-diff/
-    lcm-capability/
     lcm-evidence/
     lcm-cache/
   cpp/
@@ -64,12 +61,9 @@ members = [
   "crates/lcm-core",
   "crates/lcm-cli",
   "crates/lcm-cpp-bridge",
-  "crates/lcm-config",
   "crates/lcm-storage",
-  "crates/lcm-report",
   "crates/lcm-aggregate",
   "crates/lcm-diff",
-  "crates/lcm-capability",
   "crates/lcm-evidence",
   "crates/lcm-cache",
 ]
@@ -80,24 +74,18 @@ resolver = "2"
 
 ```text
 lcm-cli
-  -> lcm-config
   -> lcm-cpp-bridge
   -> lcm-diff
   -> lcm-aggregate
-  -> lcm-capability
   -> lcm-evidence
   -> lcm-cache
   -> lcm-storage
-  -> lcm-report
   -> lcm-core
 
 lcm-cpp-bridge -> lcm-core
 lcm-storage -> lcm-core
-lcm-report -> lcm-core
-lcm-config -> lcm-core
 lcm-diff -> lcm-core
 lcm-aggregate -> lcm-core
-lcm-capability -> lcm-core
 lcm-evidence -> lcm-core
 lcm-cache -> lcm-core
 ```
@@ -134,23 +122,6 @@ lcm-cache -> lcm-core
 - C ABIポインタの保持
 - ソース解析ライブラリへの直接依存
 - host OS固有パスやprocess APIの保持
-
-### lcm-config
-
-責務:
-
-- CLI設定
-- 品質プロファイル
-- 計数プロファイル
-- 除外パターン
-- 必須ビルド構成
-- 閾値
-
-設定ファイル形式は初期版でTOMLとし、リポジトリ固有設定を次の一つに集約する。
-
-```text
-lcm.toml
-```
 
 ### lcm-cpp-bridge
 
@@ -253,18 +224,6 @@ Clang診断は外部証跡ではなく、C++エンジンが解析中に取得し
 
 `lcm-core`のMetric Catalogに登録されたaggregation policyを利用し、独自の計数式を持たない。
 
-### lcm-report
-
-責務:
-
-- JSON
-- CSV
-- SARIF
-- HTML
-- テンプレートレンダリング
-
-レポート生成は解析結果を変更しない純粋変換とする。大規模JSONは確定済みスナップショットを順次読み出して単一の封筒へ書き出し、全結果をメモリに複製しない（ADR-007/015）。
-
 ### lcm-cli
 
 責務:
@@ -277,6 +236,9 @@ Clang診断は外部証跡ではなく、C++エンジンが解析中に取得し
 - `validate`
 - 結果の終了コード判定
 - group-by/reportクエリの受付
+- `lcm.toml`の読み込み（解析の除外、構成、閾値と除外、モジュール規則）
+- 値の可用性と理由の組み立て、完全性の判定（`status`と`--require-complete`、ADR-006）
+- JSON・CSV・SARIF・HTMLの出力。出力は解析結果を変えず、大きなJSONは確定したスナップショットを順に読んで1つの封筒に書く（ADR-007・015）
 
 推奨ライブラリ:
 
@@ -295,21 +257,6 @@ host-specific package:
 | macOS | arm64 | signed/notarized pkg or tar.gz |
 
 各packageは同じCLI機能とschemaを提供する。OS release、署名、notarizationはリリースsupport matrixで管理する。
-
-### lcm-capability
-
-責務:
-
-- MetricSpecと必要入力の依存判定
-- source-only/profile/evidenceの解析能力分類
-- partial結果の組み立て
-- availability reason付与
-- `--require-complete`の品質ゲート
-
-解析を一括成功/失敗にせず、file/profile/metric単位で状態を保持する。
-source-only解析は商用compilerやlicense serverを起動せず、組み込みのdirective-aware scannerだけで実行できる。
-
-終了コードと結果ステータスは[AIエージェント連携仕様 §2.3](agent-integration.md#23-終了コード)に従う。
 
 ## 4. C++パッケージ
 

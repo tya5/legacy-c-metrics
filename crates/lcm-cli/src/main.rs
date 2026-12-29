@@ -32,6 +32,7 @@ mod scc;
 mod source_list;
 mod source_metrics;
 mod stack_usage;
+mod summary;
 mod symbol_deps;
 mod type_graph;
 mod unit_cache;
@@ -241,6 +242,10 @@ enum Command {
         /// スナップショットを追加保存するSQLiteファイル（なければ作る）
         #[arg(long, value_name = "PATH")]
         db: Option<PathBuf>,
+        /// entityごとのレコードを省き、値と診断の件数だけを出力する（ADR-088）。保存するスナップショットと
+        /// 終了コードは付けないときと同じ
+        #[arg(long, requires = "db")]
+        summary: bool,
         /// ビルド構成を与えるcompile_commands.json（複数可）。NAMEの既定は親ディレクトリ名
         #[arg(long, value_name = "[NAME=]PATH")]
         compile_commands: Vec<String>,
@@ -475,6 +480,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             artifact,
             profile_stats,
             db,
+            summary,
             require_complete,
             jobs,
             cache,
@@ -530,6 +536,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 db.as_deref(),
                 RunOptions {
                     require_complete,
+                    summary,
                     workers: jobs.get(),
                     cache: cache_settings.as_ref(),
                 },
@@ -551,6 +558,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             require_complete,
             jobs,
             db,
+            summary,
             cache,
             no_cache,
             cache_verify,
@@ -648,7 +656,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 cache: cache_settings.as_ref(),
             };
             let stored = analyze::run(root.as_deref(), &files, &input, destination)?;
-            print_analysis(&stored, db.as_deref())
+            print_analysis(&stored, db.as_deref(), summary)
         }
         Command::Cache { action, cache } => run_cache(action, &cache),
     }
@@ -741,6 +749,7 @@ fn run_cache(action: CacheAction, args: &CacheArgs) -> Result<ExitCode, Failure>
 /// How an analysis of a source list runs.
 struct RunOptions<'a> {
     require_complete: bool,
+    summary: bool,
     workers: usize,
     cache: Option<&'a CacheSettings>,
 }
@@ -929,13 +938,27 @@ fn analyze_source_list(
             analyze::run_list_jobs(jobs.into_iter(), destination)?
         }
     };
-    print_analysis(&stored, db)
+    print_analysis(&stored, db, options.summary)
 }
 
 /// The `analyze` envelope of the published snapshot, read back file by file
 /// (ADR-015). A failure to read it back ends the output like a write failure:
 /// exit 40 and no second envelope.
-fn print_analysis(stored: &analyze::Stored, db: Option<&Path>) -> Result<ExitCode, Failure> {
+fn print_analysis(
+    stored: &analyze::Stored,
+    db: Option<&Path>,
+    summary: bool,
+) -> Result<ExitCode, Failure> {
+    if summary {
+        let result = summary::read(&stored.snapshot, stored.cache)
+            .map_err(|err| Failure::storage_at(db, "read the stored snapshot", &err))?;
+        return Ok(print_envelope(
+            "analyze",
+            &result,
+            &[] as &[lcm_core::Diagnostic],
+            stored.completeness.is_complete(),
+        ));
+    }
     let header = ordered_output::Header::read(&stored.snapshot)
         .map_err(|err| Failure::storage_at(db, "read the stored snapshot", &err))?;
     Ok(write_envelope(

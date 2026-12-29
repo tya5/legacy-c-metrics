@@ -33,6 +33,7 @@ FIXTURE = ROOT / "tests/fixtures/skill"
 SCHEMAS = ROOT / "schemas"
 RESULT_SCHEMA = {
     "analyze": "snapshot",
+    "analyze --summary": "analyze-summary",
     "catalog": "catalog",
     "report": "report",
     "compare": "compare",
@@ -297,11 +298,12 @@ def check_output(example, code, out):
         return
     if document["error"] is not None:
         raise Failure(f"{example}: error must be null unless status is error")
-    schema = json.loads((SCHEMAS / f"{RESULT_SCHEMA[command]}.schema.json").read_text(encoding="utf-8"))
+    form = "analyze --summary" if command == "analyze" and "--summary" in options else command
+    schema = json.loads((SCHEMAS / f"{RESULT_SCHEMA[form]}.schema.json").read_text(encoding="utf-8"))
     errors = []
     validate(document["result"], schema, schema, "result", errors)
     if errors:
-        raise Failure(f"{example}: result does not match schemas/{RESULT_SCHEMA[command]}.schema.json:\n  "
+        raise Failure(f"{example}: result does not match schemas/{RESULT_SCHEMA[form]}.schema.json:\n  "
                       + "\n  ".join(errors[:10]))
 
 

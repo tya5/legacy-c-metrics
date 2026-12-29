@@ -1,0 +1,179 @@
+//! `lcm analyze --summary` (ADR-088): counts instead of the entity records; the
+//! stored snapshot, the exit code and `status` are those without it.
+
+#[path = "support/capture_fixture.rs"]
+mod capture_fixture;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use capture_fixture::Fixture;
+use rusqlite::{Connection, types::Value as Sql};
+use serde_json::{Value, json};
+
+fn profiles() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("tests/fixtures/c/profiles")
+}
+
+fn lcm(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .args(["analyze", "--no-cache", "--root"])
+        .arg(profiles())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// Every row of every table, as text.
+fn contents(db: &Path) -> Vec<(String, Vec<String>)> {
+    let db = Connection::open(db).unwrap();
+    let tables: Vec<String> = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    tables
+        .into_iter()
+        .map(|table| {
+            let mut query = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+            let columns = query.column_count();
+            let mut rows: Vec<String> = query
+                .query_map([], |row| {
+                    let cells: Result<Vec<Sql>, _> = (0..columns).map(|i| row.get(i)).collect();
+                    Ok(format!("{:?}", cells?))
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            rows.sort();
+            (table, rows)
+        })
+        .collect()
+}
+
+/// The number of values anywhere in the files of a full result.
+fn values_of(files: &Value) -> u64 {
+    let entities = |file: &Value, key: &str| {
+        file[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entity| entity["values"].as_array().unwrap().len())
+            .sum::<usize>()
+    };
+    files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| {
+            (file["values"].as_array().unwrap().len()
+                + entities(file, "functions")
+                + entities(file, "macros")
+                + entities(file, "records")) as u64
+        })
+        .sum()
+}
+
+#[test]
+fn a_summary_counts_the_snapshot_it_stores() {
+    let tree = Fixture::new();
+    // update.c (one function, `update`) is analyzed; missing.c (one function,
+    // `after`) includes a header that does not exist.
+    let entries: Vec<Value> = ["update.c", "missing.c"]
+        .iter()
+        .map(|file| {
+            json!({
+                "directory": profiles().to_str().unwrap(),
+                "file": file,
+                "arguments": ["clang", "-c", file],
+            })
+        })
+        .collect();
+    let database = tree.write(
+        "p/compile_commands.json",
+        serde_json::to_string(&entries).unwrap().as_bytes(),
+    );
+    let profile = format!("p={}", database.display());
+    let full_db = tree.0.join("full.sqlite");
+    let summary_db = tree.0.join("summary.sqlite");
+    let full = lcm(&[
+        "--compile-commands",
+        &profile,
+        "--db",
+        full_db.to_str().unwrap(),
+    ]);
+    let summary = lcm(&[
+        "--compile-commands",
+        &profile,
+        "--db",
+        summary_db.to_str().unwrap(),
+        "--summary",
+    ]);
+    assert_eq!(full.status.code(), Some(0), "{full:?}");
+    assert_eq!(summary.status.code(), Some(0), "{summary:?}");
+    assert_eq!(contents(&summary_db), contents(&full_db));
+
+    let full: Value = serde_json::from_slice(&full.stdout).unwrap();
+    let summary: Value = serde_json::from_slice(&summary.stdout).unwrap();
+    assert_eq!(summary["status"], "partial");
+    assert_eq!(full["status"], "partial");
+    assert_eq!(summary["diagnostics"], json!([]));
+    let result = &summary["result"];
+    assert_eq!(result["snapshot_id"], 1);
+    assert_eq!(result["profiles"], full["result"]["profiles"]);
+    assert_eq!(result["cache"], Value::Null);
+    assert_eq!(result["files"], 2);
+    // missing.c: the 63 values without its E (require_complete.rs derives
+    // them). update.c: the two stack estimates and two coverage values of
+    // `update` and the two coverage values of the file have no evidence, its
+    // BLOCKING_CALL_COUNT has no list, and FAN_IN, RECURSIVE_CALL_COUNT,
+    // CALL_CHAIN_DEPTH of `update` and FAN_IN of `after` meet the partial unit.
+    let row = |reason: &str, values: u64| json!({"build_profile_id": "p", "unavailable_reason": reason, "values": values, "files": 1});
+    let mut call_graph = row("incomplete_call_graph", 4);
+    call_graph["files"] = json!(2);
+    assert_eq!(
+        result["unavailable"],
+        json!([
+            call_graph,
+            row("missing_api_list", 1),
+            row("missing_evidence", 6),
+            row("missing_header", 63),
+        ])
+    );
+    let values = &result["values"];
+    assert_eq!(values["not_available"], 1 + 6 + 63);
+    assert_eq!(values["unknown"], 4);
+    let total: u64 = ["available", "not_applicable", "not_available", "unknown"]
+        .iter()
+        .map(|key| values[key].as_u64().unwrap())
+        .sum();
+    assert_eq!(total, values_of(&full["result"]["files"]));
+    assert_eq!(
+        result["diagnostics"],
+        json!([{"build_profile_id": "p", "severity": "error", "code": "missing_header", "count": 1}])
+    );
+
+    // --require-complete refuses the same input, with or without the summary.
+    let refused_db = tree.0.join("refused.sqlite");
+    let refused = lcm(&[
+        "--compile-commands",
+        &profile,
+        "--db",
+        refused_db.to_str().unwrap(),
+        "--summary",
+        "--require-complete",
+    ]);
+    assert_eq!(refused.status.code(), Some(30), "{refused:?}");
+
+    // Without --db there is nowhere to read the records from.
+    let out = lcm(&["--compile-commands", &profile, "--summary"]);
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "usage_error");
+}

@@ -7,6 +7,7 @@ mod findings;
 mod gate;
 mod report;
 mod snapshot;
+mod summary;
 
 pub use cache::{CacheCommandResult, CacheReport, MissCounts, StageReport};
 pub use catalog::{
@@ -31,3 +32,4 @@ pub use snapshot::{
     SourceRange, Suppression, SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage,
     ToolInfo, TranslationUnitValues, UnavailableReason,
 };
+pub use summary::{AnalyzeSummary, DiagnosticCount, UnavailableCount, ValueCounts};

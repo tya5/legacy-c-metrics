@@ -102,16 +102,23 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `cache_error` | 40 | なし | 翻訳単位のキャッシュ（ADR-056）を開けない、読み書きできない。`--no-cache`で使わずに解析できる |
 | `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、このツールと違うスキーマ版など。ADR-017、ADR-081）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
-### 2.4 結果サイズ制御
+### 2.4 結果の要約: `analyze --summary`（ADR-088）
 
-| オプション | 効果 |
-|---|---|
-| `--summary` | entity別レコードを省き、集計とdiagnostics件数だけを返す |
-| `--changed-only` | 差分解析で`unchanged`以外の差分だけを返す |
-| `--metric ID[,ID...]` | 指定metricだけを返す。カタログにないIDは終了コード10。カタログにあるが`catalog_status=planned`のIDは`unsupported` diagnosticを返す |
+`lcm analyze`は全entityの値を出力する。長い出力を途中で切るshellでは、`--summary`で件数だけを受け取る。
 
-省略したレコードの件数は`result.omitted_count`で返す。黙って切り詰めない。
-出力制御は保存済みスナップショットの内容を変更しない。
+```sh
+lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --summary
+```
+
+- `--db`と一緒にだけ使える（なければ`usage_error`、終了10）。保存するスナップショット、終了コード、`status`、`--require-complete`の動作は、付けないときと同じ。
+- `result`（`schemas/analyze-summary.schema.json`）:
+  - `snapshot_id`、`profiles`、`cache`: 付けないときと同じ形。
+  - `files`: 解析したファイルの数。
+  - `values`: 可用性（`available`・`not_applicable`・`not_available`・`unknown`）ごとの、ファイル・関数・マクロ定義・recordの値の数。
+  - `unavailable`: `not_available`と`unknown`の値の、（`build_profile_id`、`unavailable_reason`）ごとの`values`と`files`。構成ID（構成のない値はnullで先頭）、理由の順。
+  - `diagnostics`: （`build_profile_id`、`severity`、`code`）ごとの`count`。同じ順。
+- 封筒の`diagnostics`は空（内容は保存したスナップショットにある）。
+- 変わった値だけを見るのは`lcm compare`、指標を選ぶのは`lcm report --metric`・`lcm compare --metric`。
 
 ### 2.5 `analyze --source-list PATH`（source-only）
 
@@ -366,40 +373,15 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 ## 4. 拡張境界
 
-### 4.1 内部インターフェース
-
-| インターフェース | 役割 | 実装場所 |
-|---|---|---|
-| Input | 解析・差分入力の取得と正規化 | `lcm-config`、`lcm-diff` |
-| Frontend | 解析エンジン呼び出し（C ABI） | `lcm-cpp-bridge` |
-| Metric | metric IDごとの計算またはderived定義 | C++ `metrics`、カタログ |
-| Evidence | 外部証跡の取り込み | `lcm-evidence` |
-| Reporter | 出力形式への変換 | `lcm-report` |
-
-各インターフェースは`interface_version`を持ち、実装は対応するmetric ID・入力種別などのcapabilityを宣言する。
-インターフェース型は`lcm-core`に置く。
-
-### 4.2 登録
-
-- 1.0の実装はすべてコンパイル時に静的登録する。動的ロード、外部プロセスplugin、任意コード評価はしない
-- 外部plugin transportとsandboxの方式は1.0の対象外とし、必要になった時点で別ADRで決める
-
-### 4.3 宣言型derived metric
-
-カタログは、同一entity・同一build profileの他metric値だけを入力とする算術式でmetricを定義できる。
-
-- 演算は`+`、`-`、`*`、`/`と括弧のみ
-- 入力のいずれかがavailableでない場合、結果は数値を持たず、最初の非available入力の`unavailable_reason`を引き継ぐ
-- 除数0の結果はnull
-- 異なるentityやprofileを跨ぐ式は書けない（集約は`lcm-aggregate`の責務）
-
-### 4.4 明示エラー
+- 1.0の拡張は、カタログに定義してコンパイル時に登録するbuilt-in実装に限る（ADR-088）。動的ロード、外部プロセスplugin、任意コード評価、利用者が式を書くderived metricはない。
+- 外部の入力は、`--stack-usage`・`--coverage`（§2.5.1、§2.5.3）と`--sarif`（§2.5.2）のファイルで取り込む。外部ツールは起動しない。
 
 | 事象 | 扱い |
 |---|---|
 | 未知metric ID | 終了コード10 |
-| interface_version・スキーマ版の不一致 | 終了コード10。読み替えない |
-| 拡張が契約外の出力を返した | 終了コード20。部分的に採用しない |
+| 版の違うスナップショット同士の比較（`compare`・`gate --base`・`findings --base`） | `base_snapshot_mismatch`、終了コード32（`--allow-incompatible`で実行） |
+| このツールと違うスキーマ版の`--db` | `storage_error`、終了コード40 |
+| エンジンの結果の版が違う | 終了コード20。部分的に採用しない |
 
 ## 5. 非対象
 

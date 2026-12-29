@@ -1,0 +1,309 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AnalyzeSummary",
+  "description": "`lcm analyze --summary` の封筒の `result`。数は保存したスナップショットから求める。",
+  "type": "object",
+  "properties": {
+    "cache": {
+      "description": "この実行で翻訳単位のキャッシュ（ADR-056）が再利用した・解析し直した件数。`--no-cache`ならnull。",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CacheReport"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "diagnostics": {
+      "description": "診断の件数。構成ID、`severity`、`code`の順。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DiagnosticCount"
+      }
+    },
+    "files": {
+      "description": "解析したファイルの数。",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProfileSnapshot"
+      }
+    },
+    "snapshot_id": {
+      "description": "`--db`に保存したスナップショットの整数ID（`--summary`は`--db`が必須）。",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "unavailable": {
+      "description": "`not_available`と`unknown`の値の内訳。構成ID（構成のない値はnull）、理由の順。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UnavailableCount"
+      }
+    },
+    "values": {
+      "description": "ファイル・関数・マクロ定義・recordの値の数（可用性ごと）。",
+      "$ref": "#/$defs/ValueCounts"
+    }
+  },
+  "required": [
+    "snapshot_id",
+    "profiles",
+    "cache",
+    "files",
+    "values",
+    "unavailable",
+    "diagnostics"
+  ],
+  "$defs": {
+    "CacheReport": {
+      "description": "キャッシュの使われ方（ADR-056）。stageごとの件数。",
+      "type": "object",
+      "properties": {
+        "effective": {
+          "description": "`effective`: 翻訳単位とビルド構成ごとのE/Dの結果（構成を使うエンジン呼び出し）。",
+          "$ref": "#/$defs/StageReport"
+        },
+        "source": {
+          "description": "`source`: ファイル単位のS/Pの結果（構成を使わないエンジン呼び出し）。",
+          "$ref": "#/$defs/StageReport"
+        }
+      },
+      "required": [
+        "source",
+        "effective"
+      ]
+    },
+    "DiagnosticCount": {
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "severity": {
+          "$ref": "#/$defs/DiagnosticSeverity"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "severity",
+        "code",
+        "count"
+      ]
+    },
+    "DiagnosticSeverity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning"
+      ]
+    },
+    "MissCounts": {
+      "description": "解析し直した理由（ADR-056）。`cache_corrupt`と`cache_stale`はキャッシュ運用の事情で、解析診断ではない。",
+      "type": "object",
+      "properties": {
+        "cache_corrupt": {
+          "description": "結果のファイルが壊れていた、または読めなかった。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cache_stale": {
+          "description": "別のエンジン・式・スキーマの版で作った結果しかなかった。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_found": {
+          "description": "キャッシュにその入力の結果がない。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "probe_changed": {
+          "description": "その入力の結果はあるが、どの結果の読み取りの記録も、今のファイルシステムの答えと違っていた\n（`effective`のみ。`source`は常に0）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "uncacheable": {
+          "description": "エンジンが、結果をキャッシュできない入力（`__DATE__`・`__TIME__`・`__TIMESTAMP__`）に\n依ると記録した（`effective`のみ。`source`は常に0）。結果はキャッシュに置かない。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cache_corrupt",
+        "cache_stale",
+        "not_found",
+        "probe_changed",
+        "uncacheable"
+      ]
+    },
+    "ProfileSnapshot": {
+      "description": "ビルド構成。1つの`compile_commands.json`が1つの構成になる（ADR-016）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "description": "`[A-Za-z0-9._-]+`、実行内で一意。",
+          "type": "string"
+        },
+        "compile_commands": {
+          "description": "利用者が指定したパス（POSIX区切りに正規化）。",
+          "type": "string"
+        },
+        "entry_count": {
+          "description": "データベースのエントリ数。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "compile_commands",
+        "entry_count"
+      ]
+    },
+    "StageReport": {
+      "description": "1つのstageの翻訳単位の件数。`reused + reanalyzed`がそのstageのエンジン呼び出しの数。",
+      "type": "object",
+      "properties": {
+        "misses": {
+          "description": "解析し直した理由ごとの件数。",
+          "$ref": "#/$defs/MissCounts"
+        },
+        "reanalyzed": {
+          "description": "エンジンで解析し直した件数（`misses`の合計と同じ）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reused": {
+          "description": "キャッシュの結果を使った件数。`--cache-verify`では、使うはずだった結果を解析し直して、一致を確かめた件数\n（エンジンはすべての翻訳単位に対して走るが、件数は使う場合と同じ）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "misses",
+        "reanalyzed",
+        "reused"
+      ]
+    },
+    "UnavailableCount": {
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "そのような値を持つファイルの数。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unavailable_reason": {
+          "$ref": "#/$defs/UnavailableReason"
+        },
+        "values": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "unavailable_reason",
+        "values",
+        "files"
+      ]
+    },
+    "UnavailableReason": {
+      "description": "ADR-006「可用性理由のenum」。",
+      "type": "string",
+      "enum": [
+        "missing_build_profile",
+        "missing_header",
+        "missing_sysroot",
+        "unsupported_compiler_flag",
+        "unsupported_language_extension",
+        "ambiguous_source_range",
+        "unproven_source_structure",
+        "unresolved_effective_structure",
+        "unmatched_function",
+        "frontend_error",
+        "analysis_limit_exceeded",
+        "missing_external_evidence",
+        "tool_not_installed",
+        "not_applicable",
+        "translation_unit_dependent",
+        "ambiguous_call_target",
+        "incomplete_call_graph",
+        "incomplete_dependency_graph",
+        "missing_api_list",
+        "missing_evidence",
+        "unbounded_dynamic_stack",
+        "recursive_call_path",
+        "indirect_call_path",
+        "external_call_path",
+        "incomplete_stack_evidence"
+      ]
+    },
+    "ValueCounts": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_applicable": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_available": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "available",
+        "not_applicable",
+        "not_available",
+        "unknown"
+      ]
+    }
+  }
+}

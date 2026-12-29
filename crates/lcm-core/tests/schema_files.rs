@@ -57,3 +57,8 @@ fn findings_schema_file_matches_type() {
 fn cache_schema_file_matches_type() {
     assert_schema_file::<lcm_core::CacheCommandResult>("cache.schema.json");
 }
+
+#[test]
+fn analyze_summary_schema_file_matches_type() {
+    assert_schema_file::<lcm_core::AnalyzeSummary>("analyze-summary.schema.json");
+}
