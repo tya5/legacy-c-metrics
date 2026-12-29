@@ -1895,6 +1895,13 @@ int f(int a, int b) {
 - ADR-056との関係: ここで出すのは人とエージェントが読む一覧で、解析し直す範囲を決めるためには使わない。ADR-056は変わらない。
 - 値の決め方: 参照の観測は作業用の表（ADR-072）に置き、最後の翻訳単位の後にファイル順に求める。
 - 版: エンジンの結果、スナップショットのスキーマ、SQLiteのスキーマを上げる。カタログに3指標とentity `variable`を足す。
+- 補足（2026-12-29、E41の実装前の質問から）:
+  - `address_const`の判定: 参照の式から、括弧とキャスト（暗黙・明示とも）をたどり、最後の型が`const`の付いた型へのポインタなら`address_const`とする（上の「そのまま暗黙に変換されるもの」はこれで置き換える）。`const`の配列や`&c`のように初めから指す先が`const`のもの、`memcpy(d, a, n)`の`a`、`strlen((const char *)a)`の`a`が当たる。`(int *)(const int *)a`、`(uintptr_t)a`、`a + 1`は`address`。明示のキャストも含めるのは、暗黙の変換と同じく、その型を通しては書けないことが書かれているため。
+  - `asm`の被演算子: 出力の`=`は`write`、出力の`+`は`read_write`、読む変換のない入力（`"m"(x)`など）は`read`。
+  - 関数の中の`extern`宣言の変数も参照に入れる（ADR-055と同じ）。
+  - ヘッダーの参照は、翻訳単位で集合が違っても和をそのまま保存し、モジュールのグラフにも入れる。Eが利用できない関数の参照も、ADR-046の`calls`と同じく記録する。これまでは、集合が違うヘッダーの参照を保存せず、モジュールのグラフの`data`の辺を黙って落としていた。「変わらない」は、翻訳単位で参照が違わないファイルについての約束である。`DATA_COUPLING`・`EXTERNAL_SYMBOL_COUNT`の値と可用性は、どの場合も変わらない。
+  - 定義の位置: 構成の中では、初期化子のある定義、なければ最初の仮定義。構成で違えば、最初の構成のもの。
+  - ヘッダーの変数の性質（内部リンケージ、`const`、`volatile`、`kept`）が翻訳単位で違えば、違う性質だけnullとし、警告`translation_unit_dependent`を出す。内部リンケージが違えば、3指標を`unknown/translation_unit_dependent`とする。一つの翻訳単位の中での違い（ADR-083）は、同じ扱いで理由を`inclusion_dependent`とする。
 - この決定に含めないもの: 構造体のmemberごとの参照、ポインタの指す先の推定、アセンブリ・リンカスクリプトからの参照、関数内の`static`変数、参照の位置の一覧、2段以上の影響の追跡、グラフの図。
 
 ## ADR-086: グローバル変数を、減らすのに要る作業で分ける（`lcm variables`、Issue #89の2段目）
@@ -1921,8 +1928,8 @@ int f(int a, int b) {
   | `writer_unknown` | 残り。`address`がある（アドレスを渡した先が書き得る）か、名前で書く所のない`volatile`（ハードウェアなどが書き得る） | 誰が書くかを人が確かめる |
 
   - `writer_unknown`の`reasons`は`address`・`volatile_without_write`のうち当たったもの。
-  - `undetermined`の理由: `incomplete_symbol_references`、`ambiguous_definition`（ADR-085の可用性）、`kept`（属性で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）。当たった理由をすべて`reasons`に持つ。ほかの`kind`の`reasons`は空。
-  - `multiple_writer_files`を`undetermined`より先に見るのは、見落とした参照が増えても、書くファイルが2つ以上であることは変わらないため。ただし`ambiguous_definition`と`copied`の変数は、書く相手が同じ実体と決まらないので`undetermined`とする。
+  - `undetermined`の理由: `incomplete_symbol_references`、`ambiguous_definition`（ADR-085の可用性）、`kept`（属性で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）、`translation_unit_dependent`・`inclusion_dependent`（変数の性質のどれかがnull。ADR-085の補足）。当たった理由をすべて`reasons`に持つ。ほかの`kind`の`reasons`は空。
+  - `multiple_writer_files`を`undetermined`より先に見るのは、見落とした参照が増えても、書くファイルが2つ以上であることは変わらないため。ただし`ambiguous_definition`・`copied`の変数と、内部リンケージがnullの変数は、書く相手が同じ実体と決まらないので`undetermined`とする。
   - 分類は候補であり、変えて安全であることの証明ではない。アセンブリ・リンカスクリプト・解析していない構成からの使用は見えない。出力の説明と文書にそう書く。
 - 割り込みとの共有`isr_shared`（分類とは別の列）: 割り込みハンドラ（ADR-068）から`function`の辺でたどり着く関数（ハンドラ自身を含む）を「割り込みの側」、それ以外の関数と、そこからたどり着く関数を「通常の側」とする（両方に入る関数もある）。両方の側から参照され、`const`でなければtrue。
   - 割り込みハンドラが一つも見つからない構成だけなら、判定できないのでnull。割り込みの側の関数に`indirect`・`ambiguous`の辺があり、trueと決まらないときもnull。それ以外はfalse。
