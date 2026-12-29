@@ -34,7 +34,8 @@ interrupt handlers `*_IRQHandler`.
 
 25 variables. `missing` is a name without a definition (`external_names` 1).
 
-The groups: `["a.c"]` 11 variables, `["a.c","b.c"]` 7, `["a.c","b.c","copied.h"]` 1; the 6 without a use are in none.
+The groups (ADR-095): `["a.c"]` 9 variables, `["a.c","b.c"]` 7, `["a.c","b.c","copied.h"]` 1. The 6 without a
+use are in none, nor are `limit` (`constant`) and `private_state` (`file_private`), which need no change.
 An ID is `printf '%s' '["a.c"]' | shasum -a 256 | cut -c1-12`.
 
 ## Profiles that do not agree
@@ -61,6 +62,14 @@ The interrupt side is `UART_IRQHandler`, `count_hit`, `common_use`; the normal s
 What is false becomes null, and what is true stays, with `callback.c` (a handler calls through a pointer),
 `attribute.c` for AArch64 (Clang ignores the attribute, so the function may be a handler), `lost.c` (its
 header is missing) and an entry for `gone.c` (there is no such file).
+
+## `isr_limits`: why sharing may not be told
+
+One item per reason and thing and profile: none for `isr.c` with `handler.c`; `no_interrupt_handler` for a
+profile with `isr.c` alone; `indirect_call` of `DMA_IRQHandler` with `callback.c`; `ambiguous_call` of
+`TIM_IRQHandler` with `amb_handler.c`, whose callee `amb_one.c` and `amb_two.c` both define (`background`
+calls through a pointer on the normal side, which is not listed); `undecided_handler` for `attribute.c`;
+`undecided_handler` and `incomplete_translation_unit` for `lost.c`; `incomplete_translation_unit` for `gone.c`.
 
 ## `--base`: `change.c` with and without `-DOLD`
 

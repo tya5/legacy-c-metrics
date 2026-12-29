@@ -360,7 +360,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 `lcm report`・`lcm compare`・`lcm impact`・`lcm variables`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`にHTMLはない。stdoutに、人が読む1つの自己完結したHTML5の文書を出す（UTF-8、`<meta charset="utf-8">`）。JavaScript・外部の資源・リンクは使わない。見た目は文書内の`<style>`だけ。
 
 - 内容の順: (1) 見出し（`lcm report`など）と要約（スナップショットのID、compareとgateはbaseとhead、gateは判定日`evaluated_on`、`lcm`の版。`<dl id="summary">`）、(2) 行の表（`<table id="rows">`）、(3) 警告の診断（CSVがstderrに出すもの。コードとメッセージ。`<ul id="warnings">`。なければ出さない）、(4) gateは規則ごとの集計（`checked`・`unchecked`・`violations`・`failing`。`<table id="rules">`）。`lcm variables`だけは、件数と組の表を行の表の前に置く（§2.13）。
-- 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計（`lcm variables`の件数と組を除く）は表の後に置く。
+- 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。ただし文字列の配列のセルはJSONテキストではなく、要素を1行ずつ（`<br>`で区切って）並べる（空の配列は空のセル。ADR-095）。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計（`lcm variables`の件数と組を除く）は表の後に置く。
 - すべての文字列は`&` `<` `>` `"` `'`をエスケープする。ソースの内容は入れない。
 - バイト単位で決定的（生成日時は入れない。日付はgateの`evaluated_on`だけ）。終了コードはJSONと同じ。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出す。書き出し・読み出しの失敗は終了40でstderrに1行、第二の封筒はない。
 
@@ -451,14 +451,25 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 - `reasons`: `undetermined`では`incomplete_symbol_references`（解析が完全でない翻訳単位があり、参照か性質を見落とし得る）、`ambiguous_definition`（定義が2つ以上あって決まらない参照がある）、`kept`（属性`used`・`retain`・`weak`で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）、`translation_unit_dependent`（性質が、ヘッダーを読む翻訳単位で違う）のうち当たったものすべて。`writer_unknown`では`address`（アドレスを渡した先が書き得る）、`volatile_without_write`（名前で書く所のない`volatile`）。ほかでは空。
 - `isr_shared`: 割り込みハンドラ（ADR-068。`[embedded]`の`isr_names`は解析のときに渡す）から呼び出しをたどって着く関数と、そうでない側の関数の両方からの参照が見つかり、`const`でなければtrue。見えない呼び出し（関数ポインタなど）で割り込みからだけ呼ばれる関数を、通常の側と数えることはあり得る。ハンドラが見つからない構成だけのとき、または見落としがあり得てtrueと決まらないときはnull。
-- `group`: 参照のあるファイルの集合が同じ変数の組のID。参照がなければnull。`groups`に、組ごとのファイルの一覧、変数の数、`kind`ごとの数を、変数の多い順に持つ。
+- `isr_limits`: `isr_shared`がnullになり得る理由を、構成ごとに1回だけ持つ（行ごとには出さない。一つの構成の理由はほとんどの行に同じように効く）。1件は`build_profile_id`、`reason`、`path`、`entity_id`、`symbol`（当たらないキーはnull）。順は構成、理由、パス、関数。一つもない構成は、見落としの原因が見つかっていない。
+
+| `reason` | 意味 | 当たるもの |
+|---|---|---|
+| `no_interrupt_handler` | 割り込みハンドラが見つからない。この構成は判定に使わない | なし |
+| `indirect_call` | 割り込みの側の関数に、呼び先の分からない呼び出しがある | 関数（`path`・`entity_id`・`symbol`） |
+| `ambiguous_call` | 割り込みの側の関数に、定義が2つ以上あって呼び先の決まらない呼び出しがある | 関数 |
+| `undecided_handler` | ハンドラかどうかが決まらない関数があり得る | ファイル（`path`） |
+| `incomplete_translation_unit` | 解析が完全でない翻訳単位がある | ファイル（使えないエントリではデータベースの`file`の文字列） |
+
+  行ごとの事情（`ambiguous_definition`・`copied`の変数など）でnullになるものは、ここではなく行の`kind`と`reasons`で分かる。
+- `group`: 参照のあるファイルの集合が同じ変数の組のID。参照がないか、`kind`が`constant`・`file_private`なら（直す作業がないので）null。`groups`に、組ごとのファイルの一覧（`files`）、変数の数（`variables`）、`kind`ごとの数（`kinds`）、変数の一覧（`members`。`path`・`symbol`・`kind`をパスと名前の順）を、変数の多い順に持つ。組から変数名へは`members`で進む。
 - ほかのキー: `path`、`line`、`entity_id`、`symbol`、`module`（`--config`の`[[modules]]`。なければnull）、`internal_linkage`（構成で違えばnull）、`volatile`（どれかの構成で付けばtrue）、`writer_files`、`files`、`function_count`、`status`、`base_kind`。順は、書くファイルの数、参照のあるファイルの数、関数の数の多い順、次にパスと名前。
 - `counts`: 全体（`level`が`repository`）と、`--config`に`[[modules]]`があればモジュールごと（`module`。どのモジュールにも属さない変数は`module`がnull）の、`kind`ごとの変数の数と、そのうち`isr_shared`がtrueの数。0の`kind`は出さない。
 - `external_names`: 定義の見つからない構成が一つでもある名前の数。その構成の参照は`rows`に入らない。
 - `build_profile_ids`: 解析した構成。
 - `--kind`（繰り返せる）は`rows`だけを絞る。`counts`・`groups`・`removed`は全体のまま。
 - `--base ID`: 変数を（パス、名前）で対応させ、`status`を`new`・`changed`（`kind`が違う。`base_kind`にbaseのもの）・`existing`とし、`counts`にbaseの数（`base_variables`・`base_isr_shared`）、`removed`になくなった変数を持つ。スキーマ版か`VARIABLE_*`の3指標の式の版が違うときの扱いは`lcm compare`（§2.6）と同じ。判定で落とす機能はなく、増やさない検査は`lcm gate`で行う。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`module`、`path`、`reasons`、`status`、`symbol`、`volatile`、`writer_files`（配列はJSONテキスト）。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`、変数の`<table id="rows">`、`--base`があれば`<table id="removed">`の順。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`module`、`path`、`reasons`、`status`、`symbol`、`volatile`、`writer_files`（配列はJSONテキスト）。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`（`kinds`と`members`は1件1行）、見出し`Variables`の付いた変数の`<table id="rows">`、`--base`があれば`<table id="removed">`、`<table id="isr_limits">`の順。
 
 ## 3. Skill
 

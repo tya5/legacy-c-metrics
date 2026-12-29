@@ -477,6 +477,7 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
     };
     crate::html::Document {
         command: "lcm impact",
+        rows_title: None,
         summary: vec![
             ("Snapshot", impact.snapshot_id.to_string()),
             ("Tool version", env!("CARGO_PKG_VERSION").to_owned()),
@@ -492,12 +493,12 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
                     .counts
                     .iter()
                     .map(|one| {
-                        vec![
+                        crate::html::texts([
                             one.build_profile_id.clone(),
                             one.functions.to_string(),
                             one.files.to_string(),
                             one.modules.to_string(),
-                        ]
+                        ])
                     })
                     .collect(),
             },
@@ -516,14 +517,14 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
                     .limits
                     .iter()
                     .map(|one| {
-                        vec![
+                        crate::html::texts([
                             one.build_profile_id.clone(),
                             tag(one.reason),
                             cell(&one.path),
                             cell(&one.entity_id),
                             cell(&one.symbol),
                             cell(&one.variable),
-                        ]
+                        ])
                     })
                     .collect(),
             },

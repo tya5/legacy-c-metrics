@@ -24,13 +24,46 @@ pub struct Variables {
     /// 分類ごとの数。全体、次にモジュールごと（`--config`に`[[modules]]`があるとき）。どちらの
     /// スナップショットでも0のものは出さない。
     pub counts: Vec<VariableCount>,
-    /// 参照のあるファイルの集合が同じ変数の組。変数の数の多い順、次にファイル。
+    /// 参照のあるファイルの集合が同じ変数の組。直す作業のない`constant`と`file_private`の変数は
+    /// 入れない。変数の数の多い順、次にファイル。
     pub groups: Vec<VariableGroup>,
     /// 定義の見つからない構成が一つでもある（`external`の参照がある）変数の名前の数。その構成の
     /// 参照は、ほかの構成に定義があっても`rows`に入っていない。
     pub external_names: u64,
     /// `--base`にあって、なくなった変数。パスと名前の順。`--base`がなければnull。
     pub removed: Option<Vec<RemovedVariable>>,
+    /// 行の`isr_shared`がnullになり得る理由。構成ごとに1回だけ出す（その構成のほとんどの行に
+    /// 同じように効くため）。構成ID、理由、パス、関数の順。
+    pub isr_limits: Vec<IsrLimit>,
+}
+
+/// 一つの構成で`isr_shared`を決められない理由と、当たるもの一つ。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct IsrLimit {
+    pub build_profile_id: String,
+    pub reason: IsrLimitReason,
+    /// 当たるもののあるファイル。`no_interrupt_handler`ではnull。
+    pub path: Option<String>,
+    /// `indirect_call`・`ambiguous_call`の関数のID。ほかの理由ではnull。
+    pub entity_id: Option<String>,
+    /// `indirect_call`・`ambiguous_call`の関数の名前。ほかの理由と、名前が決まらない関数ではnull。
+    pub symbol: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IsrLimitReason {
+    /// この構成には割り込みハンドラが見つからない。判定にこの構成は使わない。
+    NoInterruptHandler,
+    /// 割り込みの側の関数`symbol`に、呼び先の分からない呼び出し（関数ポインタ）がある。
+    IndirectCall,
+    /// 割り込みの側の関数`symbol`に、定義が2つ以上あって呼び先の決まらない呼び出しがある。
+    AmbiguousCall,
+    /// ファイル`path`に、ハンドラかどうかが決まらない関数があり得る。
+    UndecidedHandler,
+    /// 翻訳単位`path`の解析が完全でない。使えないデータベースのエントリ（ADR-091）では、
+    /// `path`はデータベースの`file`の文字列。
+    IncompleteTranslationUnit,
 }
 
 /// 変数一つ。参照は、定義のファイルをコンパイルしたすべての構成の和。
@@ -54,7 +87,7 @@ pub struct VariableRow {
     /// `const`でなく、割り込みハンドラからたどり着く関数と、そうでない側の関数の両方からの参照が
     /// 見つかったか。決まらなければnull。見えない呼び出しがあり得るので、共有の証明ではない。
     pub isr_shared: Option<bool>,
-    /// 組のID（`groups`）。参照がなければnull。
+    /// 組のID（`groups`）。参照がないか、`constant`・`file_private`ならnull。
     pub group: Option<String>,
     /// 名前で書く参照のあるファイル。
     pub writer_files: Vec<String>,
@@ -154,6 +187,15 @@ pub struct VariableGroup {
     pub variables: u64,
     /// 分類ごとの数。0のものは出さない。
     pub kinds: Vec<VariableGroupKind>,
+    /// 組の変数。パスと名前の順。
+    pub members: Vec<VariableGroupMember>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct VariableGroupMember {
+    pub path: String,
+    pub symbol: String,
+    pub kind: VariableKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]

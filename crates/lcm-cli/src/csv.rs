@@ -100,6 +100,15 @@ pub(crate) fn per_stat(prefix: &str, stat: &str, parts: &[&str]) -> Vec<Column> 
 /// The field of a row: nothing for null or a missing key; a number as the JSON
 /// text; a string as it is; `true` or `false`; an array (or object) as its JSON text.
 pub(crate) fn field(row: &Value, column: &Column) -> String {
+    match lookup(row, column) {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// The value of a row the column is of, where the row has it.
+pub(crate) fn lookup<'a>(row: &'a Value, column: &Column) -> Option<&'a Value> {
     let mut value = row;
     for step in &column.path {
         let next = match step {
@@ -109,16 +118,9 @@ pub(crate) fn field(row: &Value, column: &Column) -> String {
                 .as_array()
                 .and_then(|items| items.iter().find(|item| item[*key] == *equals)),
         };
-        match next {
-            Some(next) => value = next,
-            None => return String::new(),
-        }
+        value = next?;
     }
-    match value {
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
+    Some(value)
 }
 
 /// One record: the fields joined by commas, quoted where RFC 4180 needs it, and

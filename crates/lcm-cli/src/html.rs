@@ -6,13 +6,17 @@
 use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
 
-use crate::csv::{Column, Producer, conclude, field};
+use serde_json::Value;
+
+use crate::csv::{Column, Producer, conclude, field, lookup};
 use crate::rows::Stop;
 
 /// What surrounds the table of one command.
 pub(crate) struct Document {
     /// The command as the user typed it, for the heading: `lcm report`.
     pub(crate) command: &'static str,
+    /// The heading over the table of the rows, where other tables come before it.
+    pub(crate) rows_title: Option<&'static str>,
     /// The summary: (label, value), in order.
     pub(crate) summary: Vec<(&'static str, String)>,
     /// The warnings of the CSV's stderr, with their codes: (code, message).
@@ -28,7 +32,48 @@ pub(crate) struct Section {
     pub(crate) id: &'static str,
     pub(crate) title: &'static str,
     pub(crate) header: Vec<&'static str>,
-    pub(crate) rows: Vec<Vec<String>>,
+    pub(crate) rows: Vec<Vec<Cell>>,
+}
+
+/// The content of a cell.
+pub(crate) enum Cell {
+    Text(String),
+    /// The elements of a list, one on a line (ADR-095).
+    Lines(Vec<String>),
+}
+
+/// The cells of a row without a list.
+pub(crate) fn texts(cells: impl IntoIterator<Item = String>) -> Vec<Cell> {
+    cells.into_iter().map(Cell::Text).collect()
+}
+
+impl Cell {
+    /// The cell of a column of a row: an array of strings by its elements, any
+    /// other value as the CSV's cell.
+    fn of(row: &Value, column: &Column) -> Self {
+        let lines = lookup(row, column)
+            .and_then(Value::as_array)
+            .and_then(|list| {
+                list.iter()
+                    .map(|one| one.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            });
+        match lines {
+            Some(lines) => Self::Lines(lines),
+            None => Self::Text(field(row, column)),
+        }
+    }
+
+    /// The cell as HTML.
+    fn html(&self) -> String {
+        match self {
+            Self::Text(text) => escape(text),
+            Self::Lines(lines) => {
+                let lines: Vec<String> = lines.iter().map(|line| escape(line)).collect();
+                lines.join("<br>")
+            }
+        }
+    }
 }
 
 /// The text as HTML: `&`, `<`, `>`, `"` and `'` become entities.
@@ -66,14 +111,18 @@ fn head(out: &mut impl Write, document: &Document) -> io::Result<()> {
     writeln!(out, "</dl>")
 }
 
-fn row(
-    out: &mut impl Write,
-    tag: &str,
-    cells: impl IntoIterator<Item = impl AsRef<str>>,
-) -> io::Result<()> {
+fn header<'a>(out: &mut impl Write, names: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
+    out.write_all(b"<tr>")?;
+    for name in names {
+        write!(out, "<th>{}</th>", escape(name))?;
+    }
+    out.write_all(b"</tr>\n")
+}
+
+fn row(out: &mut impl Write, cells: &[Cell]) -> io::Result<()> {
     out.write_all(b"<tr>")?;
     for cell in cells {
-        write!(out, "<{tag}>{}</{tag}>", escape(cell.as_ref()))?;
+        write!(out, "<td>{}</td>", cell.html())?;
     }
     out.write_all(b"</tr>\n")
 }
@@ -85,9 +134,9 @@ fn section(out: &mut impl Write, section: &Section) -> io::Result<()> {
         escape(section.title),
         section.id
     )?;
-    row(out, "th", &section.header)?;
+    header(out, section.header.iter().copied())?;
     for cells in &section.rows {
-        row(out, "td", cells)?;
+        row(out, cells)?;
     }
     writeln!(out, "</table>")
 }
@@ -130,12 +179,15 @@ pub(crate) fn emit(
         for table in &document.before {
             section(&mut out, table).map_err(Stop::Visit)?;
         }
+        if let Some(title) = document.rows_title {
+            writeln!(out, "<h2>{}</h2>", escape(title)).map_err(Stop::Visit)?;
+        }
         out.write_all(b"<table id=\"rows\">\n")
             .map_err(Stop::Visit)?;
-        row(&mut out, "th", columns.iter().map(Column::name)).map_err(Stop::Visit)?;
+        header(&mut out, columns.iter().map(Column::name)).map_err(Stop::Visit)?;
         produce(&mut |values| {
-            let cells: Vec<String> = columns.iter().map(|c| field(values, c)).collect();
-            row(&mut out, "td", &cells)
+            let cells: Vec<Cell> = columns.iter().map(|c| Cell::of(values, c)).collect();
+            row(&mut out, &cells)
         })?;
         tail(&mut out, document).map_err(Stop::Visit)?;
         out.flush().map_err(Stop::Visit)
@@ -145,7 +197,10 @@ pub(crate) fn emit(
 
 #[cfg(test)]
 mod tests {
-    use super::escape;
+    use serde_json::json;
+
+    use super::{Cell, escape};
+    use crate::csv::keys;
 
     /// ADR-048: every string is escaped, all five characters.
     #[test]
@@ -155,5 +210,22 @@ mod tests {
             "&lt;script&gt;alert(&#39;x&#39; &amp; &quot;y&quot;)&lt;/script&gt;"
         );
         assert_eq!(escape("plain 日本語"), "plain 日本語");
+    }
+
+    /// ADR-095: a list of strings is one element on a line, each escaped; any
+    /// other value is the CSV's cell.
+    #[test]
+    fn a_list_of_strings_is_one_element_on_a_line() {
+        let row = json!({
+            "two": ["<a>", "b&c"], "none": [], "objects": [{"a": 1}], "text": "[x]", "null": null
+        });
+        let cells: Vec<String> = keys(&[&["two"], &["none"], &["objects"], &["text"], &["null"]])
+            .iter()
+            .map(|column| Cell::of(&row, column).html())
+            .collect();
+        assert_eq!(
+            cells,
+            ["&lt;a&gt;<br>b&amp;c", "", "[{&quot;a&quot;:1}]", "[x]", ""]
+        );
     }
 }

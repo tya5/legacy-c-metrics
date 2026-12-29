@@ -578,7 +578,7 @@ impl Prepared {
             .counts()
             .into_iter()
             .map(|count| {
-                vec![
+                crate::html::texts([
                     count.build_profile_id,
                     count.standard.as_str().to_owned(),
                     count.rule_id,
@@ -586,22 +586,23 @@ impl Prepared {
                     count.findings.to_string(),
                     count.suppressed.to_string(),
                     count.failing.to_string(),
-                ]
+                ])
             })
             .collect();
         let unexamined = self
             .unexamined()
             .into_iter()
             .map(|entry| {
-                vec![
+                crate::html::texts([
                     entry.build_profile_id.clone(),
                     name(serde_json::to_value(entry.reason).expect("a reason serializes")),
                     entry.files.to_string(),
-                ]
+                ])
             })
             .collect();
         crate::html::Document {
             command: "lcm findings",
+            rows_title: None,
             summary,
             warnings,
             before: Vec::new(),

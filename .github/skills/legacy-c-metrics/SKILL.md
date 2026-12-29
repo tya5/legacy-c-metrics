@@ -232,15 +232,23 @@ Each variable has one `kind`, the first that applies:
 | `writer_unknown` | Find who writes it: its address is taken, or it is `volatile` and no code writes it |
 
 - Report the `counts` first, then the `groups` (variables used by the same files, to change
-  together), then single variables. `lcm` gives no score. When the user wants an order,
+  together), then single variables. A group has its variables in `members` (`path`,
+  `symbol`, `kind`): go from the first group to those names, and look one up with
+  `lcm impact --variable PATH:NAME`. `constant` and `file_private` variables need no change
+  and are in no group (`group` is null). `lcm` gives no score. When the user wants an order,
   agree on the criteria first and let a script apply them to the CSV (section 9).
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
   scripts and build profiles that were not analyzed are not seen. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.
 - `isr_shared` true means that uses from an interrupt handler's side and from other
   functions were found; a function counted as another one may still run only in an
-  interrupt, through a call that is not seen. Null means it cannot be told: without
-  handlers, pass `[embedded] isr_names` to `lcm analyze`.
+  interrupt, through a call that is not seen. Null means it cannot be told;
+  `isr_limits` says why, once per build profile, not on each row:
+  `no_interrupt_handler` (pass `[embedded] isr_names` to `lcm analyze`), `indirect_call`
+  or `ambiguous_call` (the named function of the interrupt side calls something that is
+  not known), `undecided_handler` (a function of the file may be a handler) and
+  `incomplete_translation_unit` (fix that unit and analyze again). While a profile has
+  such a limit, do not tell the user that a variable is not shared.
 - `external_names` counts the names whose definition was not found in some profile; those
   uses are in no row.
 - With `--base ID`, `status` is `new`, `changed` (with `base_kind`) or `existing`, and

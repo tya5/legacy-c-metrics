@@ -6,20 +6,20 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use lcm_core::{
-    CallTargetKind, FileSnapshot, GroupLevel, MetricValue, RemovedVariable, SymbolTargetKind,
-    UnavailableReason, VariableCount, VariableGroup, VariableGroupKind, VariableKind,
-    VariableReason, VariableRow, VariableSnapshot, VariableStatus, VariableUsage, Variables,
-    profiles_with_unusable_entries,
+    CallTargetKind, FileSnapshot, FunctionSnapshot, GroupLevel, IsrLimit, IsrLimitReason,
+    MetricValue, RemovedVariable, SymbolTargetKind, UnavailableReason, VariableCount,
+    VariableGroup, VariableGroupKind, VariableGroupMember, VariableKind, VariableReason,
+    VariableRow, VariableSnapshot, VariableStatus, VariableUsage, Variables, unusable_entries,
 };
 use lcm_storage::StoredSnapshot;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::compare::unreadable;
 use crate::csv::{Column, keys};
 use crate::failure::Failure;
-use crate::html::Section;
+use crate::html::{Cell, Section, texts};
 use crate::report::Modules;
 use crate::rows::Stop;
 use crate::symbol_deps::VARIABLE_METRICS;
@@ -76,9 +76,13 @@ pub(crate) fn prepare(
             &incompatibilities,
         ));
     }
-    let (mut rows, external_names) = classify(&head, db, &modules)?;
+    let Classified {
+        mut rows,
+        external_names,
+        isr_limits,
+    } = classify(&head, db, &modules)?;
     let mut base_rows = match &base {
-        Some(base) => Some(classify(base, db, &modules)?.0),
+        Some(base) => Some(classify(base, db, &modules)?.rows),
         None => None,
     };
     let counts = counts(&rows, base_rows.as_deref(), !modules.is_empty());
@@ -112,6 +116,7 @@ pub(crate) fn prepare(
         groups,
         external_names,
         removed,
+        isr_limits,
     })
 }
 
@@ -126,13 +131,16 @@ struct Uses {
     usages: BTreeSet<VariableUsage>,
 }
 
-/// The variables of a snapshot, by path and name, and how many names have a use
-/// that no definition of its profile was found for.
-fn classify(
-    stored: &StoredSnapshot,
-    db: &Path,
-    modules: &Modules,
-) -> Result<(Vec<VariableRow>, u64), Failure> {
+/// What one snapshot says of its variables.
+struct Classified {
+    /// By path and name.
+    rows: Vec<VariableRow>,
+    /// How many names have a use that no definition of its profile was found for.
+    external_names: u64,
+    isr_limits: Vec<IsrLimit>,
+}
+
+fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Classified, Failure> {
     let unread = |err| unreadable(db, err);
     let modules = modules.of(stored, db)?;
     let mut graphs: BTreeMap<String, CallGraph> = BTreeMap::new();
@@ -141,7 +149,7 @@ fn classify(
     let mut variables = Vec::new();
     for (path, ordinal) in stored.files_by_path().map_err(unread)? {
         let file = stored.read_file(ordinal).map_err(unread)?;
-        observe_calls(&mut graphs, &file);
+        observe_calls(&mut graphs, &path, &file);
         for one in file.variable_references {
             let target = match (one.target_kind, one.target) {
                 (SymbolTargetKind::File, Some(target)) => target,
@@ -167,18 +175,29 @@ fn classify(
         }
         variables.extend(file.variables.into_iter().map(|one| (path.clone(), one)));
     }
-    for (profile, _) in stored.partial_units().map_err(unread)? {
-        graphs.entry(profile).or_default().incomplete = true;
+    for (profile, path) in stored.partial_units().map_err(unread)? {
+        graphs.entry(profile).or_default().incomplete(path);
     }
     // ADR-091: a database entry that could not be analyzed is such a unit too.
     let diagnostics = stored.snapshot_diagnostics().map_err(unread)?;
-    for profile in profiles_with_unusable_entries(&diagnostics) {
-        graphs.entry(profile.to_owned()).or_default().incomplete = true;
+    for (profile, entry) in unusable_entries(&diagnostics) {
+        let graph = graphs.entry(profile.to_owned()).or_default();
+        graph.incomplete(entry.path.clone());
     }
-    let sides: BTreeMap<String, Sides> = graphs
-        .into_iter()
-        .filter_map(|(profile, graph)| Some((profile, graph.sides()?)))
-        .collect();
+    let mut sides: BTreeMap<String, Sides> = BTreeMap::new();
+    let mut isr_limits = BTreeSet::new();
+    for profile in stored.profiles().map_err(unread)? {
+        let id = profile.build_profile_id;
+        match graphs.remove(&id).and_then(|graph| graph.sides(&id)) {
+            Some((found, limits)) => {
+                isr_limits.extend(limits);
+                sides.insert(id, found);
+            }
+            None => {
+                isr_limits.insert(limit(id, IsrLimitReason::NoInterruptHandler, None));
+            }
+        }
+    }
     let mut rows: Vec<VariableRow> = variables
         .into_iter()
         .map(|(path, variable)| {
@@ -197,7 +216,10 @@ fn classify(
                 internal_linkage: facts.internal_linkage,
                 volatile: facts.volatile,
                 isr_shared: isr_shared(&variable, &facts, &uses, &sides),
-                group: (!uses.files.is_empty()).then(|| group_id(&uses.files)),
+                // A group is what is changed together; these need no change.
+                group: (!uses.files.is_empty()
+                    && !matches!(kind, VariableKind::Constant | VariableKind::FilePrivate))
+                .then(|| group_id(&uses.files)),
                 function_count: functions.len() as u64,
                 writer_files: uses.writer_files.into_iter().collect(),
                 files: uses.files.into_iter().collect(),
@@ -209,7 +231,11 @@ fn classify(
         })
         .collect();
     rows.sort_by(|a, b| (&a.path, &a.symbol).cmp(&(&b.path, &b.symbol)));
-    Ok((rows, external.len() as u64))
+    Ok(Classified {
+        rows,
+        external_names: external.len() as u64,
+        isr_limits: isr_limits.into_iter().collect(),
+    })
 }
 
 /// The ID of a group: 12 digits of the SHA-256 of the paths as compact JSON.
@@ -376,10 +402,30 @@ struct CallGraph {
     numbers: HashMap<String, usize>,
     calls: Vec<Vec<usize>>,
     handlers: Vec<usize>,
-    /// The functions with a call whose target is not known.
-    open: BTreeSet<usize>,
-    /// A function may be a handler, or a call or a use may be missed.
-    incomplete: bool,
+    /// The functions with a call whose target is not known: by function and
+    /// reason, where it is.
+    open: BTreeMap<(usize, IsrLimitReason), Thing>,
+    /// Why a function may be a handler, or a call or a use may be missed: the
+    /// reason and the file.
+    missed: BTreeSet<(IsrLimitReason, String)>,
+}
+
+/// A function as an item of `isr_limits`.
+struct Thing {
+    path: String,
+    entity_id: String,
+    symbol: Option<String>,
+}
+
+/// An item of `isr_limits` that is about a file or about nothing.
+fn limit(build_profile_id: String, reason: IsrLimitReason, path: Option<String>) -> IsrLimit {
+    IsrLimit {
+        build_profile_id,
+        reason,
+        path,
+        entity_id: None,
+        symbol: None,
+    }
 }
 
 /// The functions an interrupt handler reaches (it included), and the others with
@@ -392,14 +438,19 @@ struct Sides {
 }
 
 /// Record what `file` says of the calls of every profile.
-fn observe_calls(graphs: &mut BTreeMap<String, CallGraph>, file: &FileSnapshot) {
+fn observe_calls(graphs: &mut BTreeMap<String, CallGraph>, path: &str, file: &FileSnapshot) {
     for value in &file.values {
         // ADR-068: unknown when a function of the file may be a handler.
         if value.metric_id == "ISR_COUNT"
             && missing(value).is_some()
             && let Some(profile) = &value.build_profile_id
         {
-            graphs.entry(profile.clone()).or_default().incomplete = true;
+            let missed = (IsrLimitReason::UndecidedHandler, path.to_owned());
+            graphs
+                .entry(profile.clone())
+                .or_default()
+                .missed
+                .insert(missed);
         }
     }
     for function in &file.functions {
@@ -416,8 +467,11 @@ fn observe_calls(graphs: &mut BTreeMap<String, CallGraph>, file: &FileSnapshot) 
                     let to = graph.number(target);
                     graph.calls[from].push(to);
                 }
-                (CallTargetKind::Ambiguous | CallTargetKind::Indirect, _) => {
-                    graph.open.insert(from);
+                (CallTargetKind::Ambiguous, _) => {
+                    graph.open(from, IsrLimitReason::AmbiguousCall, path, function);
+                }
+                (CallTargetKind::Indirect, _) => {
+                    graph.open(from, IsrLimitReason::IndirectCall, path, function);
                 }
                 _ => {}
             }
@@ -443,6 +497,25 @@ impl CallGraph {
         number
     }
 
+    fn open(
+        &mut self,
+        from: usize,
+        reason: IsrLimitReason,
+        path: &str,
+        function: &FunctionSnapshot,
+    ) {
+        self.open.entry((from, reason)).or_insert_with(|| Thing {
+            path: path.to_owned(),
+            entity_id: function.id.clone(),
+            symbol: function.name.clone(),
+        });
+    }
+
+    fn incomplete(&mut self, path: String) {
+        self.missed
+            .insert((IsrLimitReason::IncompleteTranslationUnit, path));
+    }
+
     /// Which functions `from` reach, themselves included.
     fn reached(&self, mut from: Vec<usize>) -> Vec<bool> {
         let mut reached = vec![false; self.calls.len()];
@@ -454,8 +527,9 @@ impl CallGraph {
         reached
     }
 
-    /// `None`: the profile has no interrupt handler.
-    fn sides(self) -> Option<Sides> {
+    /// The sides of `profile` and why they may miss something; `None`: it has
+    /// no interrupt handler.
+    fn sides(self, profile: &str) -> Option<(Sides, Vec<IsrLimit>)> {
         if self.handlers.is_empty() {
             return None;
         }
@@ -471,11 +545,27 @@ impl CallGraph {
                 .map(|(id, _)| id.clone())
                 .collect()
         };
-        Some(Sides {
-            incomplete: self.incomplete || self.open.iter().any(|&one| interrupt[one]),
+        let missed = self
+            .missed
+            .into_iter()
+            .map(|(reason, path)| limit(profile.to_owned(), reason, Some(path)));
+        // Only a call of the interrupt side may hide a part of it.
+        let open = self
+            .open
+            .into_iter()
+            .filter(|((from, _), _)| interrupt[*from])
+            .map(|((_, reason), thing)| IsrLimit {
+                entity_id: Some(thing.entity_id),
+                symbol: thing.symbol,
+                ..limit(profile.to_owned(), reason, Some(thing.path))
+            });
+        let limits: Vec<IsrLimit> = missed.chain(open).collect();
+        let sides = Sides {
+            incomplete: !limits.is_empty(),
             interrupt: ids(&interrupt),
             normal: ids(&normal),
-        })
+        };
+        Some((sides, limits))
     }
 }
 
@@ -598,27 +688,40 @@ fn compare(rows: &mut [VariableRow], base: &mut Vec<VariableRow>) -> Vec<Removed
         .collect()
 }
 
-/// The groups of the variables with the same files, the largest first.
+/// The groups of the variables with the same files, the largest first; `rows`
+/// are by path and name.
 fn groups(rows: &[VariableRow]) -> Vec<VariableGroup> {
-    let mut found: BTreeMap<&[String], (&String, BTreeMap<VariableKind, u64>)> = BTreeMap::new();
+    let mut found: BTreeMap<&[String], (&String, Vec<&VariableRow>)> = BTreeMap::new();
     for row in rows {
         if let Some(id) = &row.group {
-            let (_, kinds) = found
-                .entry(&row.files)
-                .or_insert_with(|| (id, BTreeMap::new()));
-            *kinds.entry(row.kind).or_default() += 1;
+            let (_, members) = found.entry(&row.files).or_insert_with(|| (id, Vec::new()));
+            members.push(row);
         }
     }
     let mut groups: Vec<VariableGroup> = found
         .into_iter()
-        .map(|(files, (id, kinds))| VariableGroup {
-            id: id.clone(),
-            files: files.to_vec(),
-            variables: kinds.values().sum(),
-            kinds: kinds
-                .into_iter()
-                .map(|(kind, variables)| VariableGroupKind { kind, variables })
-                .collect(),
+        .map(|(files, (id, members))| {
+            let mut kinds: BTreeMap<VariableKind, u64> = BTreeMap::new();
+            for row in &members {
+                *kinds.entry(row.kind).or_default() += 1;
+            }
+            VariableGroup {
+                id: id.clone(),
+                files: files.to_vec(),
+                variables: members.len() as u64,
+                kinds: kinds
+                    .into_iter()
+                    .map(|(kind, variables)| VariableGroupKind { kind, variables })
+                    .collect(),
+                members: members
+                    .into_iter()
+                    .map(|row| VariableGroupMember {
+                        path: row.path.clone(),
+                        symbol: row.symbol.clone(),
+                        kind: row.kind,
+                    })
+                    .collect(),
+            }
         })
         .collect();
     groups.sort_by_key(|group| Reverse(group.variables));
@@ -720,7 +823,7 @@ pub(crate) fn html_document(variables: &Variables) -> crate::html::Document {
             .counts
             .iter()
             .map(|one| {
-                vec![
+                texts([
                     text(&one.level),
                     one.module.clone().unwrap_or_default(),
                     text(&one.kind),
@@ -728,28 +831,32 @@ pub(crate) fn html_document(variables: &Variables) -> crate::html::Document {
                     one.isr_shared.to_string(),
                     number(one.base_variables),
                     number(one.base_isr_shared),
-                ]
+                ])
             })
             .collect(),
     };
     let groups = Section {
         id: "groups",
         title: "Groups",
-        header: vec!["id", "files", "variables", "kinds"],
+        header: vec!["id", "files", "variables", "kinds", "members"],
         rows: variables
             .groups
             .iter()
             .map(|group| {
-                let kinds: BTreeMap<String, u64> = group
+                let kinds = group
                     .kinds
                     .iter()
-                    .map(|one| (text(&one.kind), one.variables))
-                    .collect();
+                    .map(|one| format!("{}: {}", text(&one.kind), one.variables));
+                let members = group
+                    .members
+                    .iter()
+                    .map(|one| format!("{}: {} ({})", one.path, one.symbol, text(&one.kind)));
                 vec![
-                    group.id.clone(),
-                    json!(group.files).to_string(),
-                    group.variables.to_string(),
-                    json!(kinds).to_string(),
+                    Cell::Text(group.id.clone()),
+                    Cell::Lines(group.files.clone()),
+                    Cell::Text(group.variables.to_string()),
+                    Cell::Lines(kinds.collect()),
+                    Cell::Lines(members.collect()),
                 ]
             })
             .collect(),
@@ -761,21 +868,40 @@ pub(crate) fn html_document(variables: &Variables) -> crate::html::Document {
         rows: removed
             .iter()
             .map(|one| {
-                vec![
+                texts([
                     one.path.clone(),
                     one.entity_id.clone(),
                     one.symbol.clone(),
                     one.module.clone().unwrap_or_default(),
                     text(&one.kind),
-                ]
+                ])
             })
             .collect(),
     });
+    let limits = Section {
+        id: "isr_limits",
+        title: "ISR limits",
+        header: vec!["build_profile_id", "reason", "path", "entity_id", "symbol"],
+        rows: variables
+            .isr_limits
+            .iter()
+            .map(|one| {
+                texts([
+                    one.build_profile_id.clone(),
+                    text(&one.reason),
+                    one.path.clone().unwrap_or_default(),
+                    one.entity_id.clone().unwrap_or_default(),
+                    one.symbol.clone().unwrap_or_default(),
+                ])
+            })
+            .collect(),
+    };
     crate::html::Document {
         command: "lcm variables",
+        rows_title: Some("Variables"),
         summary,
         warnings: html_warnings(variables),
         before: vec![counts, groups],
-        sections: removed.into_iter().collect(),
+        sections: removed.into_iter().chain([limits]).collect(),
     }
 }

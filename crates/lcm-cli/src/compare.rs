@@ -256,6 +256,7 @@ impl Prepared {
     pub(crate) fn html_document(&self) -> crate::html::Document {
         crate::html::Document {
             command: "lcm compare",
+            rows_title: None,
             summary: vec![
                 ("Base snapshot", self.base.snapshot_id().to_string()),
                 ("Head snapshot", self.head.snapshot_id().to_string()),

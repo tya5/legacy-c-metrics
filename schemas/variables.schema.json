@@ -33,7 +33,7 @@
       "minimum": 0
     },
     "groups": {
-      "description": "参照のあるファイルの集合が同じ変数の組。変数の数の多い順、次にファイル。",
+      "description": "参照のあるファイルの集合が同じ変数の組。直す作業のない`constant`と`file_private`の変数は\n入れない。変数の数の多い順、次にファイル。",
       "type": "array",
       "items": {
         "$ref": "#/$defs/VariableGroup"
@@ -44,6 +44,13 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/Incompatibility"
+      }
+    },
+    "isr_limits": {
+      "description": "行の`isr_shared`がnullになり得る理由。構成ごとに1回だけ出す（その構成のほとんどの行に\n同じように効くため）。構成ID、理由、パス、関数の順。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IsrLimit"
       }
     },
     "removed": {
@@ -78,7 +85,8 @@
     "counts",
     "groups",
     "external_names",
-    "removed"
+    "removed",
+    "isr_limits"
   ],
   "$defs": {
     "GroupLevel": {
@@ -156,6 +164,75 @@
           "description": "ADR-070: 両方のスナップショットにfindingのある規則の`edition`が違う。",
           "type": "string",
           "const": "rule_edition"
+        }
+      ]
+    },
+    "IsrLimit": {
+      "description": "一つの構成で`isr_shared`を決められない理由と、当たるもの一つ。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "entity_id": {
+          "description": "`indirect_call`・`ambiguous_call`の関数のID。ほかの理由ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "当たるもののあるファイル。`no_interrupt_handler`ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/IsrLimitReason"
+        },
+        "symbol": {
+          "description": "`indirect_call`・`ambiguous_call`の関数の名前。ほかの理由と、名前が決まらない関数ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "reason",
+        "path",
+        "entity_id",
+        "symbol"
+      ]
+    },
+    "IsrLimitReason": {
+      "oneOf": [
+        {
+          "description": "この構成には割り込みハンドラが見つからない。判定にこの構成は使わない。",
+          "type": "string",
+          "const": "no_interrupt_handler"
+        },
+        {
+          "description": "割り込みの側の関数`symbol`に、呼び先の分からない呼び出し（関数ポインタ）がある。",
+          "type": "string",
+          "const": "indirect_call"
+        },
+        {
+          "description": "割り込みの側の関数`symbol`に、定義が2つ以上あって呼び先の決まらない呼び出しがある。",
+          "type": "string",
+          "const": "ambiguous_call"
+        },
+        {
+          "description": "ファイル`path`に、ハンドラかどうかが決まらない関数があり得る。",
+          "type": "string",
+          "const": "undecided_handler"
+        },
+        {
+          "description": "翻訳単位`path`の解析が完全でない。使えないデータベースのエントリ（ADR-091）では、\n`path`はデータベースの`file`の文字列。",
+          "type": "string",
+          "const": "incomplete_translation_unit"
         }
       ]
     },
@@ -269,6 +346,13 @@
             "$ref": "#/$defs/VariableGroupKind"
           }
         },
+        "members": {
+          "description": "組の変数。パスと名前の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableGroupMember"
+          }
+        },
         "variables": {
           "type": "integer",
           "format": "uint64",
@@ -279,7 +363,8 @@
         "id",
         "files",
         "variables",
-        "kinds"
+        "kinds",
+        "members"
       ]
     },
     "VariableGroupKind": {
@@ -297,6 +382,25 @@
       "required": [
         "kind",
         "variables"
+      ]
+    },
+    "VariableGroupMember": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/VariableKind"
+        },
+        "path": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "symbol",
+        "kind"
       ]
     },
     "VariableKind": {
@@ -432,7 +536,7 @@
           "minimum": 0
         },
         "group": {
-          "description": "組のID（`groups`）。参照がなければnull。",
+          "description": "組のID（`groups`）。参照がないか、`constant`・`file_private`ならnull。",
           "type": [
             "string",
             "null"

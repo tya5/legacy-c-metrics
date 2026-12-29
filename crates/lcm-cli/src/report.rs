@@ -239,6 +239,7 @@ impl Prepared {
     pub(crate) fn html_document(&self) -> crate::html::Document {
         crate::html::Document {
             command: "lcm report",
+            rows_title: None,
             summary: vec![
                 ("Snapshot", self.stored.snapshot_id().to_string()),
                 (

@@ -176,8 +176,8 @@ fn each_variable_is_of_one_kind() {
     );
 }
 
-/// 契約: ADR-086の件数と組。件数の合計は変数の数と一致し、参照のない変数は組に入らない。
-/// `--kind`は行だけを絞る。
+/// 契約: ADR-086の件数と組、ADR-095の組の中身。件数の合計は変数の数と一致し、参照のない変数と
+/// 作業のない`constant`・`file_private`は組に入らない。`--kind`は行だけを絞る。
 #[test]
 fn counts_and_groups_are_of_every_variable() {
     let tree = Fixture::new();
@@ -228,7 +228,7 @@ fn counts_and_groups_are_of_every_variable() {
     assert_eq!(
         items(&json["groups"], &["id", "files", "variables"]),
         [
-            "198d3af3644c a.c 11",
+            "198d3af3644c a.c 9",
             "bc3fac7c2d3b a.c,b.c 7",
             "c13165157d84 a.c,b.c,copied.h 1",
         ]
@@ -241,6 +241,44 @@ fn counts_and_groups_are_of_every_variable() {
             "single_writer_file 1",
             "writer_unknown 3",
         ]
+    );
+
+    let member = ["path", "symbol", "kind"];
+    assert_eq!(
+        items(&json["groups"][0]["members"], &member),
+        [
+            "a.c dup undetermined",
+            "a.c from_init single_file",
+            "a.c local_address single_file",
+            "a.c local_use single_file",
+            "a.c log_only never_read",
+            "a.c once single_function",
+            "a.c once_static single_function",
+            "a.c out single_function",
+            "a.c read_once never_written",
+        ]
+    );
+    assert_eq!(
+        items(&json["groups"][1]["members"], &member),
+        [
+            "a.c kept_two multiple_writer_files",
+            "a.c owned single_writer_file",
+            "a.c passed writer_unknown",
+            "a.c port writer_unknown",
+            "a.c reg writer_unknown",
+            "a.c table never_written",
+            "a.c two_writers multiple_writer_files",
+        ]
+    );
+    assert_eq!(
+        items(&json["groups"][2]["members"], &member),
+        ["copied.h copied undetermined"]
+    );
+    // The rows of the variables that need no change are in no group.
+    let rows = variables(&db, &["--kind", "constant", "--kind", "file_private"]);
+    assert_eq!(
+        items(&rows["rows"], &["symbol", "group"]),
+        ["private_state -", "limit -", "spare -"]
     );
 
     let out = run(&db, &["--kind", "small"]);
@@ -336,6 +374,73 @@ fn a_variable_shared_with_an_interrupt() {
     }
 }
 
+/// 契約: ADR-095の`isr_limits`。`isr_shared`をnullにし得る理由と当たるものを、構成ごとに1回
+/// 出す。呼び先の分からない呼び出しは、割り込みの側の関数のものだけ。
+#[test]
+fn why_sharing_with_an_interrupt_is_not_told() {
+    let limits = |profiles: &[Profile]| {
+        let tree = Fixture::new();
+        let db = analyze(&tree, profiles);
+        let json = variables(&db, &[]);
+        let keys = ["build_profile_id", "reason", "path", "symbol"];
+        items(&json["isr_limits"], &keys)
+    };
+    let host: Profile = ("host", &[], &["isr.c"]);
+    let target: Profile = ("target", &[], &["isr.c", "handler.c"]);
+    assert_eq!(limits(&[target]), [""; 0]);
+    assert_eq!(limits(&[host]), ["host no_interrupt_handler - -"]);
+    assert_eq!(limits(&[host, target]), ["host no_interrupt_handler - -"]);
+    let aarch64: &[&str] = &["--target=aarch64-none-elf"];
+    for (options, files, expected) in [
+        (
+            &[][..],
+            &["callback.c"][..],
+            &["target indirect_call callback.c DMA_IRQHandler"][..],
+        ),
+        // `background` calls through a pointer on the normal side only.
+        (
+            &[],
+            &["amb_handler.c", "amb_one.c", "amb_two.c"],
+            &["target ambiguous_call amb_handler.c TIM_IRQHandler"],
+        ),
+        (
+            aarch64,
+            &["attribute.c"],
+            &["target undecided_handler attribute.c -"],
+        ),
+        (
+            &[],
+            &["lost.c"],
+            &[
+                "target undecided_handler lost.c -",
+                "target incomplete_translation_unit lost.c -",
+            ],
+        ),
+        (
+            &[],
+            &["gone.c"],
+            &["target incomplete_translation_unit gone.c -"],
+        ),
+    ] {
+        let files = [&["isr.c", "handler.c"][..], files].concat();
+        assert_eq!(
+            limits(&[("target", options, &files)]),
+            expected,
+            "{files:?}"
+        );
+    }
+
+    // A function is named by its ID too.
+    let tree = Fixture::new();
+    let files = ["isr.c", "handler.c", "callback.c"];
+    let db = analyze(&tree, &[("target", &[], &files)]);
+    let limit = &variables(&db, &[])["isr_limits"][0];
+    assert!(
+        limit["entity_id"].as_str().unwrap().contains("callback.c"),
+        "{limit}"
+    );
+}
+
 /// 契約: ADR-086の`--base`。（パス、名前）で対応させ、分類の違いと増減を示す。式の版が違えば
 /// `lcm compare`と同じ扱い。
 #[test]
@@ -395,7 +500,7 @@ fn the_difference_from_a_base() {
     );
 }
 
-/// 契約: ADR-086の出力。CSVは変数の行だけ、HTMLは件数・組・変数の順の表。
+/// 契約: ADR-086の出力。CSVは変数の行だけ、HTMLは件数・組・変数・`isr_limits`の順の表。
 #[test]
 fn the_rows_as_tables() {
     let tree = Fixture::new();
@@ -422,11 +527,36 @@ fn the_rows_as_tables() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let page = String::from_utf8(out.stdout).unwrap();
     let mut rest = page.as_str();
-    for (id, rows) in [("counts", 3), ("groups", 1), ("rows", 3), ("removed", 1)] {
+    for (id, rows) in [
+        ("counts", 3),
+        ("groups", 1),
+        ("rows", 3),
+        ("removed", 1),
+        ("isr_limits", 1),
+    ] {
         let start = rest.find(&format!("<table id=\"{id}\">")).expect(id);
         rest = &rest[start..];
         let end = rest.find("</table>").unwrap();
         // The header is a row too.
         assert_eq!(rest[..end].matches("<tr>").count(), rows + 1, "{id}");
     }
+    assert!(page.contains("<h2>Variables</h2>\n<table id=\"rows\">"));
+    assert!(page.contains(
+        "<tr><td>204d5d1f11a5</td><td>change.c</td><td>1</td><td>single_file: 1</td>\
+         <td>change.c: state (single_file)</td></tr>"
+    ));
+
+    // ADR-095: the elements of a list are one on a line, in every table.
+    let tree = Fixture::new();
+    let db = analyze(&tree, &[KINDS]);
+    let out = run(&db, &["--format", "html"]);
+    let page = String::from_utf8(out.stdout).unwrap();
+    assert!(page.contains(
+        "<tr><td>bc3fac7c2d3b</td><td>a.c<br>b.c</td><td>7</td>\
+         <td>multiple_writer_files: 2<br>never_written: 1<br>single_writer_file: 1<br>\
+         writer_unknown: 3</td><td>a.c: kept_two (multiple_writer_files)<br>"
+    ));
+    // `files` and `writer_files` of a row.
+    assert!(page.contains("<td>a.c<br>b.c<br>copied.h</td>"));
+    assert!(!page.contains("[&quot;a.c&quot;,&quot;b.c&quot;]</td><td>3"));
 }

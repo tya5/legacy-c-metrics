@@ -7,6 +7,12 @@ pub(super) struct Table {
     pub(super) rows: Vec<Vec<String>>,
 }
 
+/// The text of a cell: the elements of a list are on lines of their own.
+fn cell(text: &str) -> String {
+    let lines: Vec<String> = text.split("<br>").map(unescape).collect();
+    lines.join("\n")
+}
+
 fn unescape(text: &str) -> String {
     assert!(
         !text.contains('<') && !text.contains('"') && !text.contains('\''),
@@ -49,7 +55,7 @@ pub(super) fn parse(document: &str, name: &str) -> Option<Table> {
             let tag = if rest.starts_with("<th>") { "th" } else { "td" };
             let inner = rest.strip_prefix(&format!("<{tag}>")).expect("a cell");
             let end = inner.find(&format!("</{tag}>")).expect("a cell is closed");
-            cells.push(unescape(&inner[..end]));
+            cells.push(cell(&inner[..end]));
             rest = &inner[end + tag.len() + 3..];
         }
         records.push(cells);

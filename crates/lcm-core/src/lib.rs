@@ -39,6 +39,6 @@ pub use snapshot::{
 };
 pub use summary::{AnalyzeSummary, DiagnosticCount, UnavailableCount, ValueCounts};
 pub use variables::{
-    RemovedVariable, VariableCount, VariableGroup, VariableGroupKind, VariableKind, VariableReason,
-    VariableRow, VariableStatus, Variables,
+    IsrLimit, IsrLimitReason, RemovedVariable, VariableCount, VariableGroup, VariableGroupKind,
+    VariableGroupMember, VariableKind, VariableReason, VariableRow, VariableStatus, Variables,
 };

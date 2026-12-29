@@ -525,7 +525,7 @@ impl Prepared {
             .rules
             .iter()
             .map(|rule| {
-                vec![
+                crate::html::texts([
                     rule.metric_id.clone(),
                     serde_json::to_value(rule.entity)
                         .expect("an entity serializes")
@@ -538,11 +538,12 @@ impl Prepared {
                     rule.unchecked.to_string(),
                     rule.violations.to_string(),
                     rule.failing.to_string(),
-                ]
+                ])
             })
             .collect();
         crate::html::Document {
             command: "lcm gate",
+            rows_title: None,
             summary,
             warnings,
             before: Vec::new(),
