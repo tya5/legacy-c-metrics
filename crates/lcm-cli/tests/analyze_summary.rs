@@ -31,7 +31,8 @@ fn lcm(args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// Every row of every table, as text.
+/// Every row of every table, as text, but for the time each analysis ran
+/// (`snapshot.created_at_utc`), which two analyses do not share.
 fn contents(db: &Path) -> Vec<(String, Vec<String>)> {
     let db = Connection::open(db).unwrap();
     let tables: Vec<String> = db
@@ -45,10 +46,17 @@ fn contents(db: &Path) -> Vec<(String, Vec<String>)> {
         .into_iter()
         .map(|table| {
             let mut query = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-            let columns = query.column_count();
+            let columns: Vec<usize> = query
+                .column_names()
+                .iter()
+                .enumerate()
+                .filter(|(_, column)| (table.as_str(), **column) != ("snapshot", "created_at_utc"))
+                .map(|(at, _)| at)
+                .collect();
             let mut rows: Vec<String> = query
                 .query_map([], |row| {
-                    let cells: Result<Vec<Sql>, _> = (0..columns).map(|i| row.get(i)).collect();
+                    let cells: Result<Vec<Sql>, _> =
+                        columns.iter().map(|at| row.get(*at)).collect();
                     Ok(format!("{:?}", cells?))
                 })
                 .unwrap()
