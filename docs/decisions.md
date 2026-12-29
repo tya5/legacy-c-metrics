@@ -1933,7 +1933,7 @@ int f(int a, int b) {
   | `writer_unknown` | 残り。`address`がある（アドレスを渡した先が書き得る）か、名前で書く所のない`volatile`（ハードウェアなどが書き得る） | 誰が書くかを人が確かめる |
 
   - `writer_unknown`の`reasons`は`address`・`volatile_without_write`のうち当たったもの。
-  - `undetermined`の理由: `incomplete_symbol_references`、`ambiguous_definition`（ADR-085の可用性）、`kept`（属性で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）、`translation_unit_dependent`・`inclusion_dependent`（変数の性質のどれかがnull。ADR-085の補足）。当たった理由をすべて`reasons`に持つ。ほかの`kind`の`reasons`は空。
+  - `undetermined`の理由: `incomplete_symbol_references`、`ambiguous_definition`（ADR-085の可用性）、`kept`（属性で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）、`translation_unit_dependent`（変数の性質のどれかがnull。ADR-085の補足）。当たった理由をすべて`reasons`に持つ。ほかの`kind`の`reasons`は空。
   - `multiple_writer_files`を`undetermined`より先に見るのは、見落とした参照が増えても、書くファイルが2つ以上であることは変わらないため。ただし`ambiguous_definition`・`copied`の変数と、内部リンケージがnullの変数は、書く相手が同じ実体と決まらないので`undetermined`とする。
   - 分類は候補であり、変えて安全であることの証明ではない。アセンブリ・リンカスクリプト・解析していない構成からの使用は見えない。出力の説明と文書にそう書く。
 - 割り込みとの共有`isr_shared`（分類とは別の列）: 割り込みハンドラ（ADR-068）から`function`の辺でたどり着く関数（ハンドラ自身を含む）を「割り込みの側」、それ以外の関数と、そこからたどり着く関数を「通常の側」とする（両方に入る関数もある）。両方の側から参照され、`const`でなければtrue。
@@ -1946,6 +1946,16 @@ int f(int a, int b) {
 - 判定で落とす機能は持たない。増やさない検査は`lcm gate`とADR-085の指標で行う。
 - `--format html`: ADR-048の形で、件数の表、組の表、変数の表の順に置く（人に見せて説明する順）。CSVは変数の行だけ。
 - 版: スナップショットもSQLiteも変えない。`schemas/variables.schema.json`を足す。
+- 補足（2026-12-29、E43の実装前の質問から）:
+  - 変数がコンパイルされる構成のどれかで、定義のあるファイルの解析が失敗し、性質も参照も分からなければ`undetermined`（理由は`incomplete_symbol_references`）とする。その構成でも`const`とは言えないので`constant`にもしない。`multiple_writer_files`は規則どおり先に見る。
+  - `isr_shared`: 構成ごとに決め、どれかの構成でtrueなら行もtrue、trueがなくnullがあればnull、それ以外はfalseとする。ハンドラが一つも見つからない構成は、ほかの構成にハンドラがあれば見ない。`const`の変数はハンドラの有無によらずfalse。次の構成では、trueと決まらなければnullとする: ハンドラかどうかが決まらない関数（`unsupported_language_extension`・`translation_unit_dependent`）がある、解析が完全でない翻訳単位がある。初期化子からの参照は、プログラムの開始前に済むので、どちらの側にも数えない。
+  - trueは、両方の側からの参照が見つかったことを示す。通常の側とした関数が、見えない呼び出し（関数ポインタなど）で割り込みからだけ呼ばれることはあり得る。文書にそう書く。
+  - 参照のない変数の`group`はnullとし、`result.groups`にも入れない（一緒に直す単位ではないため）。
+  - `inclusion_dependent`は、ADR-085の補足のとおり変数では起きないので、理由から除く。
+  - 構成で性質が違う変数: `volatile`はどれかの構成で付けばtrue。`file_private`はすべての構成で内部リンケージのときだけ。行の`internal_linkage`は構成で違えばnullとするが、これだけでは`undetermined`にしない（`undetermined`にするのは、一つの構成の中で決まらないとき）。
+  - 定義のファイルをコンパイルしない構成からの参照は、その構成では別の実体を指し得るので、行の値に入れない。その参照を黙って落とさないよう、`external_names`には、定義の見つからない構成が一つでもある`external`の名前を、名前ごとに1と数える（ほかの構成に同じ名前の定義があっても数える）。
+  - `--kind`は変数の行だけを絞り、`counts`・`groups`・`removed`は全体のままとする。
+  - `--base`は`lcm compare`と同じ`--allow-incompatible`と`result.incompatibilities`を持つ。式の版は`VARIABLE_*`の3指標だけを比べる。baseのモジュールも、今の`--config`で割り当てる。
 - この決定に含めないもの: 総合点・優先順位の点数、直した後のコードの生成、似た変数のあいまいな集約、構造体のmemberごとの分類。
 
 ## ADR-087: 指標ごとに要る入力をカタログに持つ（`inputs`、Issue #88）
