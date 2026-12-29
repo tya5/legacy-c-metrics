@@ -29,6 +29,7 @@
         "unique_source_additive",
         "function_distribution",
         "type_distribution",
+        "variable_distribution",
         "macro_distribution",
         "defined_max_mean",
         "profile_statistic",
@@ -123,6 +124,11 @@
           "description": "ADR-054: struct/unionの定義。",
           "type": "string",
           "const": "record"
+        },
+        {
+          "description": "ADR-085: ファイルスコープの変数の定義。",
+          "type": "string",
+          "const": "variable"
         },
         {
           "description": "ADR-079: リンク後のELFファイル。",

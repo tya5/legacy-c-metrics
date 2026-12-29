@@ -127,11 +127,11 @@
           "$ref": "#/$defs/DeltaType"
         },
         "entity": {
-          "description": "値のentityの種類（`file`、`function`、`macro`、`record`）。",
+          "description": "値のentityの種類（`file`、`function`、`macro`、`record`、`variable`、`artifact`）。",
           "$ref": "#/$defs/EntityKind"
         },
         "entity_id": {
-          "description": "関数ID、マクロID、レコードID、ファイルのパス。",
+          "description": "関数ID、マクロID、レコードID、変数ID、ファイルのパス。",
           "type": "string"
         },
         "head_availability": {
@@ -181,7 +181,7 @@
           "type": "string"
         },
         "source_range": {
-          "description": "headの範囲。`removed`ならbaseの範囲。ファイルではnull。",
+          "description": "headの範囲。`removed`ならbaseの範囲。変数では名前の位置（`start`と`end`が同じ）、ファイルではnull。",
           "anyOf": [
             {
               "$ref": "#/$defs/SourceRange"
@@ -192,7 +192,7 @@
           ]
         },
         "symbol": {
-          "description": "関数名・マクロ名・レコードの名前（タグ、なければ`aliases`の最初の名前、ADR-082）。ファイルと名前のない\nレコードではnull。",
+          "description": "関数名・マクロ名・変数名・レコードの名前（タグ、なければ`aliases`の最初の名前、ADR-082）。ファイルと名前のない\nレコードではnull。",
           "type": [
             "string",
             "null"
@@ -248,6 +248,11 @@
           "description": "ADR-054: struct/unionの定義。",
           "type": "string",
           "const": "record"
+        },
+        {
+          "description": "ADR-085: ファイルスコープの変数の定義。",
+          "type": "string",
+          "const": "variable"
         },
         {
           "description": "ADR-079: リンク後のELFファイル。",
@@ -376,6 +381,8 @@
         "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
+        "ambiguous_definition",
+        "incomplete_symbol_references",
         "incomplete_dependency_graph",
         "missing_api_list",
         "missing_evidence",

@@ -22,8 +22,9 @@ use module_graph::ModuleGraph;
 
 use lcm_core::{
     AggregationClass, Availability, CatalogStatus, EntityKind, Evidence, FileSnapshot, Group,
-    GroupFunction, GroupLevel, GroupMacro, GroupRecord, MetricValue, ProfileSnapshot,
-    RecordSnapshot, ReportRow, Scope, UnavailableReason, WorstProfile, catalog,
+    GroupFunction, GroupLevel, GroupMacro, GroupRecord, GroupVariable, MetricValue,
+    ProfileSnapshot, RecordSnapshot, ReportRow, Scope, UnavailableReason, VariableSnapshot,
+    WorstProfile, catalog,
 };
 use serde_json::Number;
 
@@ -108,6 +109,8 @@ enum Source {
     Macros,
     /// Struct/union definition values (ADR-054).
     Records,
+    /// Variable definition values (ADR-085).
+    Variables,
 }
 
 /// How one metric is aggregated: which stored values feed it, and which
@@ -234,6 +237,12 @@ fn plan(metric_id: &str, requested: &[Stat], level: GroupLevel) -> Result<Plan, 
         AggregationClass::TypeDistribution => Ok(Plan {
             source: metric_id.to_owned(),
             entities: Source::Records,
+            stats: requested_of(&DISTRIBUTION),
+        }),
+        // The values of the variable definitions of the group (ADR-085).
+        AggregationClass::VariableDistribution => Ok(Plan {
+            source: metric_id.to_owned(),
+            entities: Source::Variables,
             stats: requested_of(&DISTRIBUTION),
         }),
         AggregationClass::FunctionDistribution => Ok(Plan {
@@ -376,6 +385,31 @@ struct Feed<'a> {
     definition: Option<(usize, &'a str, &'a str)>,
     /// The struct/union definition (with its ordinal in the file) of a record value.
     record: Option<(usize, &'a RecordSnapshot)>,
+    /// The variable definition (with its ordinal in the file) of a variable value.
+    variable: Option<(usize, &'a VariableSnapshot)>,
+}
+
+impl<'a> Feed<'a> {
+    /// A value of the file itself.
+    fn of(value: &'a MetricValue) -> Self {
+        Self {
+            value,
+            unit: None,
+            function: None,
+            definition: None,
+            record: None,
+            variable: None,
+        }
+    }
+}
+
+/// The entity a group stands for, at the levels of one entity per group.
+#[derive(Clone, Default)]
+struct Entity {
+    function: Option<GroupFunction>,
+    definition: Option<GroupMacro>,
+    record: Option<GroupRecord>,
+    variable: Option<GroupVariable>,
 }
 
 /// An ordered group key; the derived order is the output order.
@@ -389,6 +423,7 @@ enum Key {
     Function(String, usize),
     Macro(String, usize),
     Record(String, usize),
+    Variable(String, usize),
     /// By the unit's main file (ADR-058).
     TranslationUnit(String),
 }
@@ -397,9 +432,7 @@ enum Key {
 /// ADR-021 rules need and nothing else. Values are added in snapshot order, so
 /// `first_gap` is the first unavailable value of the target set.
 struct Acc {
-    function: Option<GroupFunction>,
-    definition: Option<GroupMacro>,
-    record: Option<GroupRecord>,
+    entity: Entity,
     measured: u64,
     unknown: u64,
     not_available: u64,
@@ -423,16 +456,9 @@ struct Acc {
 }
 
 impl Acc {
-    fn new(
-        function: Option<GroupFunction>,
-        definition: Option<GroupMacro>,
-        record: Option<GroupRecord>,
-        track: Track,
-    ) -> Self {
+    fn new(entity: Entity, track: Track) -> Self {
         Self {
-            function,
-            definition,
-            record,
+            entity,
             measured: 0,
             unknown: 0,
             not_available: 0,
@@ -519,7 +545,11 @@ impl Acc {
 pub fn rows_finish_per_file(level: GroupLevel) -> bool {
     matches!(
         level,
-        GroupLevel::Function | GroupLevel::Macro | GroupLevel::Record | GroupLevel::File
+        GroupLevel::Function
+            | GroupLevel::Macro
+            | GroupLevel::Record
+            | GroupLevel::Variable
+            | GroupLevel::File
     )
 }
 
@@ -615,12 +645,10 @@ impl Aggregator {
             };
             self.scopes.insert(scope as usize, scope);
             let track = self.plan.track();
-            for (key, function, definition, record) in
-                keys(self.level, file, &feed, self.modules.as_deref())
-            {
+            for (key, entity) in keys(self.level, file, &feed, self.modules.as_deref()) {
                 self.cells
                     .entry((key, scope as usize, profile))
-                    .or_insert_with(|| Acc::new(function, definition, record, track))
+                    .or_insert_with(|| Acc::new(entity, track))
                     .add(feed.value);
             }
         }
@@ -683,11 +711,8 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
             for value in &function.values {
                 if value.metric_id == plan.source && value.entity_kind == EntityKind::Function {
                     feeds.push(Feed {
-                        value,
-                        unit: None,
                         function: Some((ordinal, function.id.as_str(), function.name.as_deref())),
-                        definition: None,
-                        record: None,
+                        ..Feed::of(value)
                     });
                 }
             }
@@ -698,15 +723,12 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
             for value in &definition.values {
                 if value.metric_id == plan.source && value.entity_kind == EntityKind::Macro {
                     feeds.push(Feed {
-                        value,
-                        unit: None,
-                        function: None,
                         definition: Some((
                             ordinal,
                             definition.id.as_str(),
                             definition.name.as_str(),
                         )),
-                        record: None,
+                        ..Feed::of(value)
                     });
                 }
             }
@@ -717,11 +739,20 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
             for value in &record.values {
                 if value.metric_id == plan.source && value.entity_kind == EntityKind::Record {
                     feeds.push(Feed {
-                        value,
-                        unit: None,
-                        function: None,
-                        definition: None,
                         record: Some((ordinal, record)),
+                        ..Feed::of(value)
+                    });
+                }
+            }
+        }
+    };
+    let variables = |feeds: &mut Vec<Feed<'a>>| {
+        for (ordinal, variable) in file.variables.iter().enumerate() {
+            for value in &variable.values {
+                if value.metric_id == plan.source && value.entity_kind == EntityKind::Variable {
+                    feeds.push(Feed {
+                        variable: Some((ordinal, variable)),
+                        ..Feed::of(value)
                     });
                 }
             }
@@ -733,22 +764,18 @@ fn feeds<'a>(file: &'a FileSnapshot, level: GroupLevel, plan: &Plan) -> Vec<Feed
         GroupLevel::Function => functions(&mut feeds),
         GroupLevel::Macro => macros(&mut feeds),
         GroupLevel::Record => records(&mut feeds),
+        GroupLevel::Variable => variables(&mut feeds),
         GroupLevel::File | GroupLevel::Module | GroupLevel::Directory | GroupLevel::Repository => {
             match plan.entities {
                 Source::Functions => functions(&mut feeds),
                 Source::Macros => macros(&mut feeds),
                 Source::Records => records(&mut feeds),
+                Source::Variables => variables(&mut feeds),
                 // The file's own values, else its functions' (ADR-021): never both.
                 Source::Coarsest => {
                     for value in &file.values {
                         if value.metric_id == plan.source {
-                            feeds.push(Feed {
-                                value,
-                                unit: None,
-                                function: None,
-                                definition: None,
-                                record: None,
-                            });
+                            feeds.push(Feed::of(value));
                         }
                     }
                     if feeds.is_empty() {
@@ -793,100 +820,111 @@ fn translation_unit_feeds<'a>(file: &'a FileSnapshot, plan: &Plan, feeds: &mut V
                     })
                     .unwrap_or(value);
                 feeds.push(Feed {
-                    value: seen,
                     unit: Some(unit),
-                    function: None,
-                    definition: None,
-                    record: None,
+                    ..Feed::of(seen)
                 });
             }
         }
     }
 }
 
-/// A group of a level, with the function or macro definition it stands for.
-type KeyedGroup = (
-    Key,
-    Option<GroupFunction>,
-    Option<GroupMacro>,
-    Option<GroupRecord>,
-);
-
-/// The groups a value belongs to at a level. A value belongs to no group of a
-/// finer level than its own entity (a file's value is in no function group).
+/// The groups a value belongs to at a level, each with the entity it stands
+/// for. A value belongs to no group of a finer level than its own entity (a
+/// file's value is in no function group).
 fn keys(
     level: GroupLevel,
     file: &FileSnapshot,
     feed: &Feed,
     modules: Option<&BTreeMap<String, String>>,
-) -> Vec<KeyedGroup> {
+) -> Vec<(Key, Entity)> {
     let path = &file.path;
+    let whole = |key: Key| (key, Entity::default());
     match level {
         GroupLevel::Function => feed
             .function
             .map(|(ordinal, id, name)| {
-                vec![(
-                    Key::Function(path.clone(), ordinal),
-                    Some(GroupFunction {
-                        id: id.to_owned(),
-                        name: name.map(str::to_owned),
-                    }),
-                    None,
-                    None,
-                )]
+                let function = Some(GroupFunction {
+                    id: id.to_owned(),
+                    name: name.map(str::to_owned),
+                });
+                let entity = Entity {
+                    function,
+                    ..Entity::default()
+                };
+                (Key::Function(path.clone(), ordinal), entity)
             })
-            .unwrap_or_default(),
+            .into_iter()
+            .collect(),
         GroupLevel::Macro => feed
             .definition
             .map(|(ordinal, id, name)| {
-                vec![(
-                    Key::Macro(path.clone(), ordinal),
-                    None,
-                    Some(GroupMacro {
-                        id: id.to_owned(),
-                        name: name.to_owned(),
-                    }),
-                    None,
-                )]
+                let definition = Some(GroupMacro {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                });
+                let entity = Entity {
+                    definition,
+                    ..Entity::default()
+                };
+                (Key::Macro(path.clone(), ordinal), entity)
             })
-            .unwrap_or_default(),
+            .into_iter()
+            .collect(),
         GroupLevel::Record => feed
             .record
             .map(|(ordinal, record)| {
-                vec![(
-                    Key::Record(path.clone(), ordinal),
-                    None,
-                    None,
-                    Some(GroupRecord {
-                        id: record.id.clone(),
-                        name: record.name.clone(),
-                        aliases: record.aliases.clone(),
-                    }),
-                )]
+                let record = Some(GroupRecord {
+                    id: record.id.clone(),
+                    name: record.name.clone(),
+                    aliases: record.aliases.clone(),
+                });
+                let entity = Entity {
+                    record,
+                    ..Entity::default()
+                };
+                (Key::Record(path.clone(), ordinal), entity)
             })
-            .unwrap_or_default(),
-        GroupLevel::File => vec![(Key::File(path.clone()), None, None, None)],
+            .into_iter()
+            .collect(),
+        GroupLevel::Variable => feed
+            .variable
+            .map(|(ordinal, variable)| {
+                let variable = Some(GroupVariable {
+                    id: variable.id.clone(),
+                    name: variable.name.clone(),
+                });
+                let entity = Entity {
+                    variable,
+                    ..Entity::default()
+                };
+                (Key::Variable(path.clone(), ordinal), entity)
+            })
+            .into_iter()
+            .collect(),
+        GroupLevel::File => vec![whole(Key::File(path.clone()))],
         // A file of no module is in no group (ADR-040).
         GroupLevel::Module => modules
             .and_then(|modules| modules.get(path))
-            .map(|module| vec![(Key::Module(module.clone()), None, None, None)])
-            .unwrap_or_default(),
+            .map(|module| whole(Key::Module(module.clone())))
+            .into_iter()
+            .collect(),
         GroupLevel::Directory => {
             // Every directory above the file, the root last ("." ).
             let mut directories = Vec::new();
             let mut rest = path.as_str();
             while let Some((parent, _)) = rest.rsplit_once('/') {
-                directories.push((Key::Directory(parent.to_owned()), None, None, None));
+                directories.push(whole(Key::Directory(parent.to_owned())));
                 rest = parent;
             }
-            directories.push((Key::Directory(".".to_owned()), None, None, None));
+            directories.push(whole(Key::Directory(".".to_owned())));
             directories
         }
-        GroupLevel::Repository => vec![(Key::Repository, None, None, None)],
+        GroupLevel::Repository => vec![whole(Key::Repository)],
         GroupLevel::TranslationUnit => feed
             .unit
-            .map(|unit| vec![(Key::TranslationUnit(unit.to_owned()), None, None, None)])
-            .unwrap_or_default(),
+            .map(|unit| whole(Key::TranslationUnit(unit.to_owned())))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -908,15 +946,17 @@ fn row(
             | Key::Function(path, _)
             | Key::Macro(path, _)
             | Key::Record(path, _)
+            | Key::Variable(path, _)
             | Key::TranslationUnit(path) => Some(path.clone()),
         },
         module: match key {
             Key::Module(module) => Some(module.clone()),
             _ => None,
         },
-        function: acc.function.clone(),
-        macro_definition: acc.definition.clone(),
-        record: acc.record.clone(),
+        function: acc.entity.function.clone(),
+        macro_definition: acc.entity.definition.clone(),
+        record: acc.entity.record.clone(),
+        variable: acc.entity.variable.clone(),
         scope,
         build_profile_id,
     };
@@ -1013,6 +1053,7 @@ fn attach_worst_profiles(rows: &mut [ReportRow], metric_id: &str, plan: &Plan) {
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
         usize,
     );
     let mut groups: BTreeMap<GroupId, Vec<usize>> = BTreeMap::new();
@@ -1024,6 +1065,7 @@ fn attach_worst_profiles(rows: &mut [ReportRow], metric_id: &str, plan: &Plan) {
                 row.group.function.as_ref().map(|f| f.id.clone()),
                 row.group.macro_definition.as_ref().map(|m| m.id.clone()),
                 row.group.record.as_ref().map(|r| r.id.clone()),
+                row.group.variable.as_ref().map(|v| v.id.clone()),
                 row.group.scope as usize,
             );
             groups.entry(id).or_default().push(index);

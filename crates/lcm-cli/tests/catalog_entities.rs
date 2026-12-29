@@ -49,8 +49,8 @@ fn sources(root: &Path, dir: &Path, found: &mut Vec<String>) {
     }
 }
 
-/// Every value of every file, function, macro definition, record and artifact of an
-/// analysis.
+/// Every value of every file, function, macro definition, record, variable and artifact
+/// of an analysis.
 fn values_of(snapshot: &Value) -> Vec<&Value> {
     let mut found = Vec::new();
     for file in snapshot["result"]["files"].as_array().unwrap() {
@@ -58,7 +58,8 @@ fn values_of(snapshot: &Value) -> Vec<&Value> {
             .into_iter()
             .chain(file["functions"].as_array().unwrap())
             .chain(file["macros"].as_array().unwrap())
-            .chain(file["records"].as_array().unwrap());
+            .chain(file["records"].as_array().unwrap())
+            .chain(file["variables"].as_array().unwrap());
         for entity in entities {
             found.extend(entity["values"].as_array().unwrap());
         }
@@ -335,7 +336,8 @@ fn compile_commands_input_matches_the_values() {
         );
         missing.insert(text(value, "metric_id"));
     }
-    // A value of a linked ELF file (ADR-079) is of no source file, so of no database.
+    // A value of a linked ELF file (ADR-079) is of no source file, so of no database;
+    // a file no database lists has no known variable (ADR-085).
     let per_profile: BTreeSet<&str> = implemented()
         .filter(|metric| {
             measured_with_a_profile(metric)
@@ -344,7 +346,7 @@ fn compile_commands_input_matches_the_values() {
                     .entity_kinds
                     .iter()
                     .flatten()
-                    .any(|kind| *kind == EntityKind::Artifact)
+                    .any(|kind| matches!(kind, EntityKind::Artifact | EntityKind::Variable))
         })
         .map(|metric| metric.id.as_str())
         .collect();

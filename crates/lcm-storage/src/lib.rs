@@ -7,15 +7,18 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+mod impact;
 mod scratch;
+
+pub use impact::{ImpactFunction, ImpactUse, ImpactVariable};
 
 pub use scratch::{
     CallContent, CallTarget, Callee, CoverageBranch, CoverageInput, CoverageRecord, Dependence,
-    FindingFound, FindingRow, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall,
+    FUNCTION, FindingFound, FindingRow, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall,
     MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView,
     ObservedFunction, SarifInput, SarifResult, Scratch, StackInput, StackLine, StoredFunction,
-    StoredRow, SymbolFound, SymbolRef, SymbolView, TargetKind, TypeNode, TypePlace, TypeRecord,
-    TypeStored,
+    StoredRow, SymbolFound, SymbolRef, SymbolRefs, SymbolView, TargetKind, TypeNode, TypePlace,
+    TypeRecord, TypeStored, VARIABLE, VariableTarget,
 };
 
 use lcm_core::{
@@ -24,14 +27,14 @@ use lcm_core::{
     FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
     IsrEvidence, LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
     RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
-    TranslationUnitValues,
+    TranslationUnitValues, VariableProfile, VariableReferenceRecord, VariableSnapshot,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 27;
+const SCHEMA_VERSION: u32 = 28;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -296,8 +299,51 @@ impl SnapshotWriter {
             )?;
             insert_layouts(connection, record_id, &record.clang_record_layout)?;
         }
+        for (position, variable) in file.variables.iter().enumerate() {
+            connection
+                .prepare_cached(
+                    "INSERT INTO variable_definition (source_file_id, ordinal, variable_id, name, \
+                     line, column) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute(params![
+                    file_id,
+                    int(position)?,
+                    variable.id,
+                    variable.name,
+                    variable.position[0],
+                    variable.position[1],
+                ])
+                .map_err(|err| duplicate(err, &file.path, &variable.id))?;
+            let variable_id = connection.last_insert_rowid();
+            for (ordinal, profile) in variable.profiles.iter().enumerate() {
+                connection
+                    .prepare_cached(
+                        "INSERT INTO variable_profile (variable_definition_id, ordinal, \
+                         build_profile_id, internal_linkage, const, volatile, kept, copied) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    )?
+                    .execute(params![
+                        variable_id,
+                        int(ordinal)?,
+                        profile.build_profile_id,
+                        profile.internal_linkage,
+                        profile.is_const,
+                        profile.is_volatile,
+                        profile.kept,
+                        profile.copied,
+                    ])?;
+            }
+            insert_values(
+                connection,
+                snapshot_id,
+                file_id,
+                Owner::Variable(variable_id),
+                &variable.values,
+            )?;
+        }
         insert_includes(connection, file_id, &file.includes)?;
         insert_symbol_references(connection, file_id, &file.symbol_references)?;
+        insert_variable_references(connection, file_id, &file.variable_references)?;
         insert_findings(
             connection,
             file_id,
@@ -477,20 +523,50 @@ impl SnapshotWriter {
         insert_includes(connection, file_id, includes)
     }
 
-    /// 入力順で`ordinal`番目のファイルに、値とシンボル参照を足す。参照先は構成のすべての
-    /// 翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-055）。
+    /// 入力順で`ordinal`番目のファイルに、値と、関数と変数の参照を足す。参照先は構成の
+    /// すべての翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-055、ADR-085）。
     pub fn write_symbol_references(
         &mut self,
         ordinal: usize,
         values: &[MetricValue],
         references: &[SymbolReferenceRecord],
+        variables: &[VariableReferenceRecord],
     ) -> Result<(), Error> {
         let connection = self.connection();
         let file_id: i64 = connection
             .prepare_cached("SELECT id FROM source_file WHERE snapshot_id = ?1 AND ordinal = ?2")?
             .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
         insert_values(connection, self.snapshot_id, file_id, Owner::File, values)?;
-        insert_symbol_references(connection, file_id, references)
+        insert_symbol_references(connection, file_id, references)?;
+        insert_variable_references(connection, file_id, variables)
+    }
+
+    /// 入力順で`ordinal`番目のファイルの`variable`番目の変数の定義に、値を足す。参照は全翻訳
+    /// 単位の解析後に決まるので、ファイルより後に書く（ADR-085）。
+    pub fn write_variable_values(
+        &mut self,
+        ordinal: usize,
+        variable: usize,
+        values: &[MetricValue],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let (file_id, variable_id): (i64, i64) = connection
+            .prepare_cached(
+                "SELECT f.id, v.id FROM variable_definition AS v \
+                 JOIN source_file AS f ON f.id = v.source_file_id \
+                 WHERE f.snapshot_id = ?1 AND f.ordinal = ?2 AND v.ordinal = ?3",
+            )?
+            .query_row(
+                params![self.snapshot_id, int(ordinal)?, int(variable)?],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        insert_values(
+            connection,
+            self.snapshot_id,
+            file_id,
+            Owner::Variable(variable_id),
+            values,
+        )
     }
 
     /// 入力順で`ordinal`番目のファイルに、規則の検出と構成ごとの調べたかを足す。ヘッダーの
@@ -686,17 +762,52 @@ fn insert_symbol_references(
         connection
             .prepare_cached(
                 "INSERT INTO symbol_reference (source_file_id, build_profile_id, name, \
-                 symbol_kind, usage, target_kind, target) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 target_kind, target) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?
             .execute(params![
                 file_id,
                 reference.build_profile_id,
                 reference.name,
-                tag(&reference.symbol_kind),
-                tag(&reference.usage),
                 tag(&reference.target_kind),
                 reference.target,
             ])?;
+    }
+    Ok(())
+}
+
+fn insert_variable_references(
+    connection: &Connection,
+    file_id: i64,
+    references: &[VariableReferenceRecord],
+) -> Result<(), Error> {
+    let mut function = connection.prepare_cached(
+        "SELECT id FROM function_record WHERE source_file_id = ?1 AND function_id = ?2",
+    )?;
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO variable_reference (source_file_id, function_record_id, build_profile_id, \
+         name, target_kind, target, usage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    // The references of a function are next to each other.
+    let mut found: Option<(&str, i64)> = None;
+    for reference in references {
+        let function_id = match (&reference.function_id, found) {
+            (None, _) => None,
+            (Some(id), Some((last, row))) if id == last => Some(row),
+            (Some(id), _) => {
+                let row = function.query_row(params![file_id, id], |row| row.get(0))?;
+                found = Some((id, row));
+                Some(row)
+            }
+        };
+        insert.execute(params![
+            file_id,
+            function_id,
+            reference.build_profile_id,
+            reference.name,
+            tag(&reference.target_kind),
+            reference.target,
+            tag(&reference.usage),
+        ])?;
     }
     Ok(())
 }
@@ -923,6 +1034,7 @@ enum Owner {
     Function(i64),
     Macro(i64),
     Record(i64),
+    Variable(i64),
     /// ADR-079: a value of no source file.
     Artifact(i64),
 }
@@ -938,20 +1050,23 @@ fn insert_values(
         return Ok(());
     }
     let file_id = file_id.into();
-    let (function_id, macro_id, record_id, artifact_id) = match owner {
-        Owner::File => (None, None, None, None),
-        Owner::Function(id) => (Some(id), None, None, None),
-        Owner::Macro(id) => (None, Some(id), None, None),
-        Owner::Record(id) => (None, None, Some(id), None),
-        Owner::Artifact(id) => (None, None, None, Some(id)),
+    let none = (None, None, None, None, None);
+    let (function_id, macro_id, record_id, variable_id, artifact_id) = match owner {
+        Owner::File => none,
+        Owner::Function(id) => (Some(id), None, None, None, None),
+        Owner::Macro(id) => (None, Some(id), None, None, None),
+        Owner::Record(id) => (None, None, Some(id), None, None),
+        Owner::Variable(id) => (None, None, None, Some(id), None),
+        Owner::Artifact(id) => (None, None, None, None, Some(id)),
     };
     let mut insert = connection.prepare_cached(
         "INSERT INTO metric_value (snapshot_id, source_file_id, function_record_id, \
          macro_definition_id, record_definition_id, entity_kind, entity_id, build_profile_id, \
          metric_id, scope, value, numerator, denominator, formula_version, availability, \
-         unavailable_reason, estimated, evidence_inputs, measured, artifact_id) \
+         unavailable_reason, estimated, evidence_inputs, measured, artifact_id, \
+         variable_definition_id) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-         ?19, ?20)",
+         ?19, ?20, ?21)",
     )?;
     for value in values {
         insert.execute(params![
@@ -975,6 +1090,7 @@ fn insert_values(
             (!value.evidence_inputs.is_empty()).then(|| ids_text(&value.evidence_inputs)),
             value.measured,
             artifact_id,
+            variable_id,
         ])?;
     }
     Ok(())
@@ -1539,12 +1655,48 @@ impl StoredSnapshot {
                 members,
             });
         }
+        let mut variables = Vec::new();
+        let mut variable_rows = HashMap::new();
+        let mut select = connection.prepare_cached(
+            "SELECT id, variable_id, name, line, column FROM variable_definition \
+             WHERE source_file_id = ?1 ORDER BY ordinal",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            variable_rows.insert(row.get::<_, i64>(0)?, variables.len());
+            variables.push(VariableSnapshot {
+                id: row.get(1)?,
+                name: row.get(2)?,
+                position: [row.get(3)?, row.get(4)?],
+                profiles: Vec::new(),
+                values: Vec::new(),
+            });
+        }
+        let mut select = connection.prepare_cached(
+            "SELECT p.variable_definition_id, p.build_profile_id, p.internal_linkage, p.const, \
+             p.volatile, p.kept, p.copied FROM variable_profile AS p \
+             JOIN variable_definition AS v ON v.id = p.variable_definition_id \
+             WHERE v.source_file_id = ?1 ORDER BY v.ordinal, p.ordinal",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let index = variable_rows[&row.get::<_, i64>(0)?];
+            variables[index].profiles.push(VariableProfile {
+                build_profile_id: row.get(1)?,
+                internal_linkage: row.get(2)?,
+                is_const: row.get(3)?,
+                is_volatile: row.get(4)?,
+                kept: row.get(5)?,
+                copied: row.get(6)?,
+            });
+        }
         let mut values = Vec::new();
         let mut select = connection.prepare_cached(
             "SELECT function_record_id, entity_kind, entity_id, build_profile_id, metric_id, \
              scope, value, numerator, denominator, formula_version, availability, \
              unavailable_reason, macro_definition_id, record_definition_id, estimated, \
-             evidence_inputs, measured FROM metric_value WHERE source_file_id = ?1 \
+             evidence_inputs, measured, variable_definition_id \
+             FROM metric_value WHERE source_file_id = ?1 \
              ORDER BY rowid",
         )?;
         let mut rows = select.query([file_id])?;
@@ -1554,25 +1706,32 @@ impl StoredSnapshot {
                 row.get::<_, Option<i64>>(0)?,
                 row.get::<_, Option<i64>>(12)?,
                 row.get::<_, Option<i64>>(13)?,
+                row.get::<_, Option<i64>>(17)?,
             ) {
-                (None, None, None) => values.push(value),
-                (Some(function), None, None) => {
+                (None, None, None, None) => values.push(value),
+                (Some(function), None, None, None) => {
                     let index = function_rows.get(&function).ok_or_else(|| {
                         Error::Corrupt(format!("a value of {path} names an unknown function"))
                     })?;
                     functions[*index].values.push(value);
                 }
-                (None, Some(definition), None) => {
+                (None, Some(definition), None, None) => {
                     let index = macro_rows.get(&definition).ok_or_else(|| {
                         Error::Corrupt(format!("a value of {path} names an unknown macro"))
                     })?;
                     macros[*index].values.push(value);
                 }
-                (None, None, Some(definition)) => {
+                (None, None, Some(definition), None) => {
                     let index = record_rows.get(&definition).ok_or_else(|| {
                         Error::Corrupt(format!("a value of {path} names an unknown record"))
                     })?;
                     records[*index].values.push(value);
+                }
+                (None, None, None, Some(definition)) => {
+                    let index = variable_rows.get(&definition).ok_or_else(|| {
+                        Error::Corrupt(format!("a value of {path} names an unknown variable"))
+                    })?;
+                    variables[*index].values.push(value);
                 }
                 _ => {
                     return Err(Error::Corrupt(format!(
@@ -1597,19 +1756,36 @@ impl StoredSnapshot {
         }
         let mut symbol_references = Vec::new();
         let mut select = connection.prepare_cached(
-            "SELECT build_profile_id, name, symbol_kind, usage, target_kind, target \
+            "SELECT build_profile_id, name, target_kind, target \
              FROM symbol_reference WHERE source_file_id = ?1 \
-             ORDER BY build_profile_id, name, symbol_kind, usage, target_kind, target",
+             ORDER BY build_profile_id, name, target_kind, target",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
             symbol_references.push(SymbolReferenceRecord {
                 build_profile_id: row.get(0)?,
                 name: row.get(1)?,
-                symbol_kind: parse(&row.get::<_, String>(2)?)?,
-                usage: parse(&row.get::<_, String>(3)?)?,
-                target_kind: parse(&row.get::<_, String>(4)?)?,
-                target: row.get(5)?,
+                target_kind: parse(&row.get::<_, String>(2)?)?,
+                target: row.get(3)?,
+            });
+        }
+        let mut variable_references = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT v.build_profile_id, r.function_id, v.name, v.target_kind, v.target, v.usage \
+             FROM variable_reference AS v \
+             LEFT JOIN function_record AS r ON r.id = v.function_record_id \
+             WHERE v.source_file_id = ?1 \
+             ORDER BY v.build_profile_id, r.function_id, v.name, v.target_kind, v.target, v.usage",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            variable_references.push(VariableReferenceRecord {
+                build_profile_id: row.get(0)?,
+                function_id: row.get(1)?,
+                name: row.get(2)?,
+                target_kind: parse(&row.get::<_, String>(3)?)?,
+                target: row.get(4)?,
+                usage: parse(&row.get::<_, String>(5)?)?,
             });
         }
         let mut findings = Vec::new();
@@ -1676,7 +1852,9 @@ impl StoredSnapshot {
             macros,
             records,
             includes,
+            variables,
             symbol_references,
+            variable_references,
             findings,
             findings_availability,
         })

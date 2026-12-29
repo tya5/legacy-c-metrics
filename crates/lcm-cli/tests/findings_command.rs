@@ -150,7 +150,9 @@ fn file(
         macros: Vec::new(),
         records: Vec::new(),
         includes: Vec::new(),
+        variables: Vec::new(),
         symbol_references: Vec::new(),
+        variable_references: Vec::new(),
         findings,
         findings_availability,
     }

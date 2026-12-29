@@ -1,44 +1,29 @@
-//! ADR-055: each file's references to file-scope functions and variables, per
-//! profile, and `EXTERNAL_SYMBOL_COUNT`, `DATA_COUPLING` and
-//! `CONTROL_COUPLING` computed from them. A reference without a definition in
-//! its unit is bound by name to the profile's definitions, known only once
-//! every unit has been analyzed, so the values and the stored `address`/`data`
-//! references are written then.
+//! ADR-055, ADR-085: each file's references to functions and file-scope
+//! variables, per profile, and what is computed from them:
+//! `EXTERNAL_SYMBOL_COUNT`, `DATA_COUPLING` and `CONTROL_COUPLING` of a file,
+//! `VARIABLE_*` of a variable. A reference without a definition in its unit is
+//! bound by name to the profile's definitions, known only once every unit has
+//! been analyzed, so the values and the stored references are written then.
 
 use std::collections::BTreeSet;
 
 use lcm_core::{
-    Availability, EntityKind, MetricValue, Scope, SymbolKind, SymbolReferenceRecord,
-    SymbolTargetKind, SymbolUsage, UnavailableReason,
+    Availability, EntityKind, MetricValue, Scope, SymbolReferenceRecord, SymbolTargetKind,
+    UnavailableReason, VariableReferenceRecord, VariableSnapshot, VariableUsage,
 };
 use lcm_cpp_bridge::{
-    EffectiveOnlyFunction, ProfileResult, SourceEffect, SymbolReference, SymbolUse,
-    VariableDefinition,
+    EffectiveOnlyFunction, ProfileResult, ProfileStatus, SourceEffect, SymbolUse,
+    VariableDefinition, VariableReference,
 };
-use lcm_storage::{Scratch, SymbolFound, SymbolRef, SymbolView};
+use lcm_storage::{
+    FUNCTION, Scratch, SymbolFound, SymbolRef, SymbolRefs, SymbolView, VARIABLE, VariableTarget,
+};
 use sha2::{Digest, Sha256};
 
-use crate::analyze::{AnalyzeError, build_metric, function_counts};
+use crate::analyze::{AnalyzeError, build_metric, function_counts, json_id};
+use crate::call_graph::{FunctionKey, only_key};
 use crate::source_metrics::Reading;
-
-/// Where a unit says a reference's definition is.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum UnitTarget {
-    /// An analyzed file of the unit, by ledger number.
-    File(u32),
-    /// Not in the unit's analyzed files: the profile decides by name.
-    Name,
-}
-
-/// One reference as a unit reports it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct UnitReference {
-    name: String,
-    symbol: SymbolKind,
-    usage: SymbolUse,
-    external: bool,
-    target: UnitTarget,
-}
+use crate::variables::VariableState;
 
 /// Where a reference's definition is in the profile.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,45 +37,45 @@ enum Target {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Resolved {
     name: String,
-    symbol: SymbolKind,
-    usage: SymbolUse,
+    /// `None`: of a variable.
+    usage: Option<SymbolUse>,
     external: bool,
     target: Target,
-}
-
-/// The references of one unit's view of one file, and the definitions it
-/// compiled, as the work tables keep them (ADR-072).
-struct View {
-    /// `None` when an error withheld the unit's E.
-    references: Option<Vec<UnitReference>>,
-    /// The names of the file's definitions with external linkage that the
-    /// unit compiled: functions with an E function, variables (a tentative
-    /// definition included).
-    definitions: Vec<(SymbolKind, String)>,
 }
 
 /// The decisions about the references the units of each profile observed in
 /// the analyzed files; the observations are in the work tables.
 pub(crate) struct SymbolLedger {
     profiles: Vec<String>,
+    /// By profile: a unit of the profile is `partial`.
+    partial: Vec<bool>,
 }
 
-/// The values and the `address`/`data` references of one stored file.
+/// The values and the references of one stored file.
 pub(crate) struct FileSymbolValues {
     pub(crate) ordinal: usize,
     pub(crate) path: String,
     pub(crate) values: Vec<MetricValue>,
     pub(crate) references: Vec<SymbolReferenceRecord>,
+    pub(crate) variable_references: Vec<VariableReferenceRecord>,
+    /// The values of the variables defined in the file, by position in it.
+    pub(crate) variables: Vec<(usize, Vec<MetricValue>)>,
 }
 
 const METRICS: [&str; 3] = ["EXTERNAL_SYMBOL_COUNT", "DATA_COUPLING", "CONTROL_COUPLING"];
+
+const VARIABLE_METRICS: [&str; 3] = [
+    "VARIABLE_FUNCTION_COUNT",
+    "VARIABLE_FILE_COUNT",
+    "VARIABLE_WRITER_FILE_COUNT",
+];
 
 /// The external-linkage definitions of one analyzed file in a unit's result.
 fn definitions(
     functions: &[SourceEffect],
     effective_only: &[EffectiveOnlyFunction],
     variables: Option<&Vec<VariableDefinition>>,
-) -> Vec<(SymbolKind, String)> {
+) -> Vec<(u8, String)> {
     // ADR-083: a function a unit reads several times defines each of its names.
     let names: BTreeSet<&str> = functions
         .iter()
@@ -105,19 +90,21 @@ fn definitions(
         .collect();
     names
         .into_iter()
-        .map(|name| (SymbolKind::Function, name.to_owned()))
+        .map(|name| (FUNCTION, name.to_owned()))
         .chain(
             variables
                 .into_iter()
                 .flatten()
-                .map(|variable| (SymbolKind::Variable, variable.name.clone())),
+                .filter(|variable| !variable.internal_linkage)
+                .map(|variable| (VARIABLE, variable.name.clone())),
         )
         .collect()
 }
 
 impl SymbolLedger {
     pub(crate) fn new(profiles: Vec<String>) -> Self {
-        Self { profiles }
+        let partial = vec![false; profiles.len()];
+        Self { profiles, partial }
     }
 
     /// The references one unit of profile number `profile` observed. `files`
@@ -130,11 +117,13 @@ impl SymbolLedger {
         files: &[Option<u32>],
         result: &ProfileResult,
     ) -> Result<(), AnalyzeError> {
+        self.partial[profile] |= result.status == ProfileStatus::Partial;
         let unit_files = std::iter::once((
             &result.functions,
             &result.effective_only,
             result.variable_definitions.as_ref(),
             result.symbol_references.as_ref(),
+            result.initializer_references.as_ref(),
         ))
         .chain(result.headers.iter().map(|header| {
             (
@@ -142,33 +131,90 @@ impl SymbolLedger {
                 &header.effective_only,
                 header.variable_definitions.as_ref(),
                 header.symbol_references.as_ref(),
+                header.initializer_references.as_ref(),
             )
         }));
         let profile = u32::try_from(profile).expect("fewer than 2^32 profiles");
         let mut count = 0;
-        for (at, (functions, effective_only, variables, references)) in unit_files.enumerate() {
+        // The file a unit names, by ledger number; none in an excluded file,
+        // which is not an analyzed one.
+        let target = |definition: Option<u32>| definition.and_then(|at| files[at as usize]);
+        for (at, (functions, effective_only, variables, references, initializers)) in
+            unit_files.enumerate()
+        {
             count += 1;
             // The references of an excluded file are not recorded.
             let Some(Some(file)) = files.get(at).copied() else {
                 continue;
             };
-            let references = references.map(|references| {
-                references
-                    .iter()
-                    .map(|reference| unit_reference(reference, files))
-                    .collect::<Vec<_>>()
-            });
-            let view = View {
+            let references = references
+                .zip(initializers)
+                .map(|(references, initializers)| {
+                    let uses = |key: Vec<u8>, variables: &[VariableReference]| {
+                        variables
+                            .iter()
+                            .map(|one| {
+                                let used = SymbolRef {
+                                    name: one.name.clone(),
+                                    usage: usage_code(one.usage),
+                                    external: one.external_linkage,
+                                    target: target(one.definition),
+                                };
+                                (key.clone(), used)
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let mut variables = uses(Vec::new(), initializers);
+                    for (index, function) in functions.iter().enumerate() {
+                        let index = u32::try_from(index).expect("fewer than 2^32 functions");
+                        let key = FunctionKey::Source(index).encode();
+                        variables.extend(uses(key, &function.variable_references));
+                    }
+                    for (index, function) in effective_only.iter().enumerate() {
+                        let key = only_key(function, index, at == 0).encode();
+                        variables.extend(uses(key, &function.variable_references));
+                    }
+                    SymbolRefs {
+                        functions: references
+                            .iter()
+                            .map(|one| SymbolRef {
+                                name: one.name.clone(),
+                                usage: use_code(one.usage),
+                                external: one.external_linkage,
+                                target: target(one.definition),
+                            })
+                            .collect(),
+                        variables,
+                    }
+                });
+            let view = SymbolView {
                 references,
                 definitions: definitions(functions, effective_only, variables),
             };
             let hash = view_hash(&view);
-            scratch.symbol_observe(profile, file, at == 0, &hash, || stored_view(view))?;
+            scratch.symbol_observe(profile, file, at == 0, &hash, || view)?;
         }
         if count != files.len() {
             return Err(AnalyzeError::Analysis(
                 "the unit's files and its results differ in number".into(),
             ));
+        }
+        Ok(())
+    }
+
+    /// The file numbered `file` is stored with `variables`, whose states by
+    /// profile are `states`.
+    pub(crate) fn stored(
+        &self,
+        scratch: &Scratch,
+        file: u32,
+        variables: &[VariableSnapshot],
+        states: &[Vec<VariableState>],
+    ) -> Result<(), AnalyzeError> {
+        for (position, (variable, states)) in variables.iter().zip(states).enumerate() {
+            let states = serde_json::to_vec(states)
+                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            scratch.store_variable(file, position, &variable.name, &states)?;
         }
         Ok(())
     }
@@ -189,48 +235,56 @@ impl SymbolLedger {
             let counted = function_counts(scratch, file)?;
             let mut values = Vec::new();
             let mut references = Vec::new();
+            let mut variable_references = Vec::new();
             for (number, profile) in self.profiles.iter().enumerate() {
+                let profile_number = u32::try_from(number).expect("fewer than 2^32 profiles");
+                // The references of each view that decides the file; none where
+                // an error withheld the unit's E.
+                let sets = scratch
+                    .symbol_decided(profile_number, file)?
+                    .into_iter()
+                    .map(|view| {
+                        Ok(scratch
+                            .symbol_found(profile_number, view)?
+                            .map(|found| found.into_iter().map(resolve).collect()))
+                    })
+                    .collect::<Result<Vec<Option<BTreeSet<Resolved>>>, AnalyzeError>>()?;
+                // ADR-085: what any unit found is recorded, whatever the
+                // availability of the counts.
+                let found: BTreeSet<&Resolved> = sets.iter().flatten().flatten().collect();
+                for reference in found {
+                    references.extend(record(reference, profile, &path_of)?);
+                }
+                uses(
+                    scratch,
+                    (profile_number, profile),
+                    (file, &path),
+                    &path_of,
+                    &mut variable_references,
+                )?;
                 let Some(counted) = counted[number] else {
                     continue;
                 };
-                let profile_number = u32::try_from(number).expect("fewer than 2^32 profiles");
                 let readings = match counted {
                     (Availability::Available, _) => {
-                        let mut sets = scratch
-                            .symbol_decided(profile_number, file)?
-                            .into_iter()
-                            .map(|view| {
-                                let found = scratch
-                                    .symbol_found(profile_number, view)?
-                                    .ok_or_else(|| {
-                                        AnalyzeError::Analysis(format!(
-                                            "{path}: a counted file has no references in the work tables"
-                                        ))
-                                    })?;
-                                Ok::<_, AnalyzeError>(
-                                    found.into_iter().map(resolve).collect::<BTreeSet<_>>(),
-                                )
-                            });
-                        let first = sets.next().ok_or_else(|| {
+                        let sets = sets.into_iter().collect::<Option<Vec<_>>>().ok_or_else(
+                            || {
+                                AnalyzeError::Analysis(format!(
+                                    "{path}: a counted file has no references in the work tables"
+                                ))
+                            },
+                        )?;
+                        let (first, others) = sets.split_first().ok_or_else(|| {
                             AnalyzeError::Analysis(format!(
                                 "{path}: FUNCTION_COUNT is known without a unit"
                             ))
-                        })??;
-                        let mut dependent = false;
-                        for set in sets {
-                            dependent |= set? != first;
-                        }
-                        if dependent {
+                        })?;
+                        if others.iter().any(|set| set != first) {
                             let unknown =
                                 || Reading::unknown(UnavailableReason::TranslationUnitDependent);
                             [unknown(), unknown(), unknown()]
                         } else {
-                            for reference in &first {
-                                if let Some(record) = record(reference, profile, &path_of)? {
-                                    references.push(record);
-                                }
-                            }
-                            counts(&first, file)
+                            counts(first, file)
                         }
                     }
                     (availability, reason) => {
@@ -250,29 +304,14 @@ impl SymbolLedger {
                     )?);
                 }
             }
-            references.sort_by(|a, b| {
-                (
-                    &a.build_profile_id,
-                    &a.name,
-                    a.symbol_kind,
-                    a.usage,
-                    a.target_kind,
-                    &a.target,
-                )
-                    .cmp(&(
-                        &b.build_profile_id,
-                        &b.name,
-                        b.symbol_kind,
-                        b.usage,
-                        b.target_kind,
-                        &b.target,
-                    ))
-            });
+            let variables = self.variable_values(scratch, file, &path)?;
             if !emit(FileSymbolValues {
                 ordinal,
                 path,
                 values,
                 references,
+                variable_references,
+                variables,
             }) {
                 return Ok(false);
             }
@@ -281,123 +320,172 @@ impl SymbolLedger {
     }
 }
 
-/// The codes the work tables keep of a symbol kind and a use.
-fn symbol_code(symbol: SymbolKind) -> u8 {
-    match symbol {
-        SymbolKind::Function => 0,
-        SymbolKind::Variable => 1,
+impl SymbolLedger {
+    /// ADR-085: the values of the variables defined in the stored file `file`.
+    fn variable_values(
+        &self,
+        scratch: &Scratch,
+        file: u32,
+        path: &str,
+    ) -> Result<Vec<(usize, Vec<MetricValue>)>, AnalyzeError> {
+        let mut variables = Vec::new();
+        for variable in scratch.stored_variables(file)? {
+            let states: Vec<VariableState> = serde_json::from_slice(&variable.state)
+                .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
+            let id = json_id(&(path, &variable.name))?;
+            let mut values = Vec::new();
+            for (number, (profile, state)) in self.profiles.iter().zip(states).enumerate() {
+                let readings =
+                    self.variable_readings(scratch, number, file, &variable.name, state)?;
+                for (metric, reading) in VARIABLE_METRICS.into_iter().zip(readings) {
+                    values.push(build_metric(
+                        metric,
+                        Scope::I,
+                        EntityKind::Variable,
+                        &id,
+                        Some(profile),
+                        reading,
+                    )?);
+                }
+            }
+            variables.push((variable.position, values));
+        }
+        Ok(variables)
+    }
+
+    /// The values of the variable `name` of the file `file` in profile number
+    /// `number`, as [`VARIABLE_METRICS`].
+    fn variable_readings(
+        &self,
+        scratch: &Scratch,
+        number: usize,
+        file: u32,
+        name: &str,
+        state: VariableState,
+    ) -> Result<[Reading; 3], AnalyzeError> {
+        let profile = u32::try_from(number).expect("fewer than 2^32 profiles");
+        let unknown = |reason| {
+            let unknown = || Reading::unknown(reason);
+            Ok([unknown(), unknown(), unknown()])
+        };
+        let internal = match state {
+            VariableState::Undefined(availability, reason) => {
+                let unavailable = || Reading::unavailable(availability, reason);
+                return Ok([unavailable(), unavailable(), unavailable()]);
+            }
+            VariableState::Defined { internal: None } => {
+                return unknown(UnavailableReason::TranslationUnitDependent);
+            }
+            VariableState::Defined {
+                internal: Some(internal),
+            } => internal,
+        };
+        // An `ambiguous` use is of a name with external linkage.
+        if !internal && scratch.variable_ambiguous(profile, name)? {
+            return unknown(UnavailableReason::AmbiguousDefinition);
+        }
+        // Only a unit that reads the definition can use an internal one.
+        let incomplete = if internal {
+            scratch.file_read_partially(profile, file)?
+        } else {
+            self.partial[number]
+        };
+        if incomplete {
+            return unknown(UnavailableReason::IncompleteSymbolReferences);
+        }
+        let uses = scratch.uses_of_variable(profile, file, name)?;
+        let functions: BTreeSet<_> = uses
+            .iter()
+            .filter(|(_, key, _)| !key.is_empty())
+            .map(|(file, key, _)| (file, key))
+            .collect();
+        let files: BTreeSet<u32> = uses.iter().map(|(file, ..)| *file).collect();
+        let writers: BTreeSet<u32> = uses
+            .iter()
+            .filter(|(.., usage)| {
+                matches!(
+                    USAGES[usize::from(*usage)],
+                    VariableUsage::Write | VariableUsage::ReadWrite
+                )
+            })
+            .map(|(file, ..)| *file)
+            .collect();
+        Ok([functions.len(), files.len(), writers.len()]
+            .map(|count| Reading::available((count as i64).into())))
     }
 }
 
-fn symbol_from_code(code: u8) -> SymbolKind {
-    match code {
-        0 => SymbolKind::Function,
-        _ => SymbolKind::Variable,
-    }
-}
-
-fn usage_code(usage: SymbolUse) -> u8 {
+/// The codes the work tables keep of a use of a function.
+fn use_code(usage: SymbolUse) -> u8 {
     match usage {
         SymbolUse::Call => 0,
         SymbolUse::Address => 1,
-        SymbolUse::Data => 2,
     }
 }
 
-fn usage_from_code(code: u8) -> SymbolUse {
-    match code {
-        0 => SymbolUse::Call,
-        1 => SymbolUse::Address,
-        _ => SymbolUse::Data,
-    }
-}
+const USAGES: [VariableUsage; 5] = [
+    VariableUsage::Read,
+    VariableUsage::Write,
+    VariableUsage::ReadWrite,
+    VariableUsage::AddressConst,
+    VariableUsage::Address,
+];
 
-/// A view in the form the work tables keep.
-fn stored_view(view: View) -> SymbolView {
-    SymbolView {
-        references: view.references.map(|references| {
-            references
-                .into_iter()
-                .map(|reference| SymbolRef {
-                    name: reference.name,
-                    symbol: symbol_code(reference.symbol),
-                    usage: usage_code(reference.usage),
-                    external: reference.external,
-                    target: match reference.target {
-                        UnitTarget::File(file) => Some(file),
-                        UnitTarget::Name => None,
-                    },
-                })
-                .collect()
-        }),
-        definitions: view
-            .definitions
-            .into_iter()
-            .map(|(symbol, name)| (symbol_code(symbol), name))
-            .collect(),
+/// The code the work tables keep of a use of a variable: its place in
+/// [`USAGES`].
+fn usage_code(usage: VariableUsage) -> u8 {
+    match usage {
+        VariableUsage::Read => 0,
+        VariableUsage::Write => 1,
+        VariableUsage::ReadWrite => 2,
+        VariableUsage::AddressConst => 3,
+        VariableUsage::Address => 4,
     }
 }
 
 /// The SHA-256 that tells two views apart.
-fn view_hash(view: &View) -> [u8; 32] {
+fn view_hash(view: &SymbolView) -> [u8; 32] {
     let mut hash = Sha256::new();
-    let text = |hash: &mut Sha256, text: &str| {
-        hash.update((text.len() as u64).to_le_bytes());
-        hash.update(text.as_bytes());
+    let bytes = |hash: &mut Sha256, bytes: &[u8]| {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    let reference = |hash: &mut Sha256, one: &SymbolRef| {
+        bytes(hash, one.name.as_bytes());
+        hash.update([
+            one.usage,
+            u8::from(one.external),
+            u8::from(one.target.is_some()),
+        ]);
+        hash.update(one.target.unwrap_or(0).to_le_bytes());
     };
     match &view.references {
         None => hash.update([0]),
         Some(references) => {
             hash.update([1]);
-            hash.update((references.len() as u64).to_le_bytes());
-            for reference in references {
-                text(&mut hash, &reference.name);
-                hash.update([
-                    symbol_code(reference.symbol),
-                    usage_code(reference.usage),
-                    u8::from(reference.external),
-                ]);
-                match reference.target {
-                    UnitTarget::File(file) => {
-                        hash.update([0]);
-                        hash.update(file.to_le_bytes());
-                    }
-                    UnitTarget::Name => hash.update([1]),
-                }
+            hash.update((references.functions.len() as u64).to_le_bytes());
+            for one in &references.functions {
+                reference(&mut hash, one);
+            }
+            hash.update((references.variables.len() as u64).to_le_bytes());
+            for (key, one) in &references.variables {
+                bytes(&mut hash, key);
+                reference(&mut hash, one);
             }
         }
     }
     hash.update((view.definitions.len() as u64).to_le_bytes());
     for (symbol, name) in &view.definitions {
-        hash.update([symbol_code(*symbol)]);
-        text(&mut hash, name);
+        hash.update([*symbol]);
+        bytes(&mut hash, name.as_bytes());
     }
     hash.finalize().into()
-}
-
-fn unit_reference(reference: &SymbolReference, files: &[Option<u32>]) -> UnitReference {
-    let target = match reference.definition {
-        // A definition in an excluded file is not an analyzed one.
-        Some(at) => files[at as usize].map_or(UnitTarget::Name, UnitTarget::File),
-        None => UnitTarget::Name,
-    };
-    UnitReference {
-        name: reference.name.clone(),
-        symbol: match reference.symbol {
-            lcm_cpp_bridge::SymbolKind::Function => SymbolKind::Function,
-            lcm_cpp_bridge::SymbolKind::Variable => SymbolKind::Variable,
-        },
-        usage: reference.usage,
-        external: reference.external_linkage,
-        target,
-    }
 }
 
 /// ADR-055 (ADR-046 supplement): the unit's own definition, else the profile's
 /// external-linkage definitions of the same kind and name (`defined` of them).
 fn resolve(found: SymbolFound) -> Resolved {
-    let reference = found.reference;
-    let target = match (reference.target, reference.external) {
+    let target = match (found.target, found.external) {
         (Some(file), _) => Target::File(file),
         (None, true) => match (found.defined, found.first) {
             (1, Some(file)) => Target::File(file),
@@ -407,10 +495,12 @@ fn resolve(found: SymbolFound) -> Resolved {
         (None, false) => Target::External,
     };
     Resolved {
-        name: reference.name,
-        symbol: symbol_from_code(reference.symbol),
-        usage: usage_from_code(reference.usage),
-        external: reference.external,
+        name: found.name,
+        usage: found.usage.map(|code| match code {
+            0 => SymbolUse::Call,
+            _ => SymbolUse::Address,
+        }),
+        external: found.external,
         target,
     }
 }
@@ -423,7 +513,7 @@ fn counts(references: &BTreeSet<Resolved>, file: u32) -> [Reading; 3] {
         .filter(|reference| reference.external && reference.target != Target::File(file))
         .map(|reference| reference.name.as_str())
         .collect();
-    let coupled = |usage: SymbolUse| -> BTreeSet<u32> {
+    let coupled = |usage: Option<SymbolUse>| -> BTreeSet<u32> {
         references
             .iter()
             .filter(|reference| reference.usage == usage)
@@ -435,23 +525,21 @@ fn counts(references: &BTreeSet<Resolved>, file: u32) -> [Reading; 3] {
     };
     [
         Reading::available((external.len() as i64).into()),
-        Reading::available((coupled(SymbolUse::Data).len() as i64).into()),
-        Reading::available((coupled(SymbolUse::Address).len() as i64).into()),
+        Reading::available((coupled(None).len() as i64).into()),
+        Reading::available((coupled(Some(SymbolUse::Address)).len() as i64).into()),
     ]
 }
 
-/// The stored form of an `address` or `data` reference; a `call` is an
-/// ADR-046 edge and is not stored again.
+/// The stored form of a function's use as a value; a `call` is an ADR-046
+/// edge, and the uses of variables are stored apart (ADR-085).
 fn record(
     reference: &Resolved,
     profile: &str,
     path_of: &dyn Fn(u32) -> Result<String, AnalyzeError>,
 ) -> Result<Option<SymbolReferenceRecord>, AnalyzeError> {
-    let usage = match reference.usage {
-        SymbolUse::Call => return Ok(None),
-        SymbolUse::Address => SymbolUsage::Address,
-        SymbolUse::Data => SymbolUsage::Data,
-    };
+    if reference.usage != Some(SymbolUse::Address) {
+        return Ok(None);
+    }
     let (target_kind, target) = match reference.target {
         Target::File(file) => (SymbolTargetKind::File, Some(path_of(file)?)),
         Target::External => (SymbolTargetKind::External, None),
@@ -460,9 +548,52 @@ fn record(
     Ok(Some(SymbolReferenceRecord {
         build_profile_id: profile.to_owned(),
         name: reference.name.clone(),
-        symbol_kind: reference.symbol,
-        usage,
         target_kind,
         target,
     }))
+}
+
+/// ADR-085: add to `records` the uses of variables written in a file (its
+/// number and path) in a profile (its number and ID).
+fn uses(
+    scratch: &Scratch,
+    (number, profile): (u32, &str),
+    (file, path): (u32, &str),
+    path_of: &dyn Fn(u32) -> Result<String, AnalyzeError>,
+    records: &mut Vec<VariableReferenceRecord>,
+) -> Result<(), AnalyzeError> {
+    // The uses of one function are next to each other.
+    let mut last: Option<(Vec<u8>, Option<String>)> = None;
+    for one in scratch.variable_uses(number, file)? {
+        if last.as_ref().is_none_or(|(key, _)| *key != one.key) {
+            let id = if one.key.is_empty() {
+                None
+            } else {
+                let id = scratch
+                    .stored_built_id(number as usize, file, &one.key)?
+                    .ok_or_else(|| {
+                        AnalyzeError::Analysis(format!(
+                            "{path}: a function that uses {} was not stored",
+                            one.name
+                        ))
+                    })?;
+                Some(id)
+            };
+            last = Some((one.key, id));
+        }
+        let (target_kind, target) = match one.target {
+            VariableTarget::File(file) => (SymbolTargetKind::File, Some(path_of(file)?)),
+            VariableTarget::External => (SymbolTargetKind::External, None),
+            VariableTarget::Ambiguous => (SymbolTargetKind::Ambiguous, None),
+        };
+        records.push(VariableReferenceRecord {
+            build_profile_id: profile.to_owned(),
+            function_id: last.as_ref().and_then(|(_, id)| id.clone()),
+            name: one.name,
+            target_kind,
+            target,
+            usage: USAGES[usize::from(one.usage)],
+        });
+    }
+    Ok(())
 }

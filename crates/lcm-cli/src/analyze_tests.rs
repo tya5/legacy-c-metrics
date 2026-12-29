@@ -29,7 +29,7 @@ fn source_projection_of_bom_crlf_arms() {
     let tree = Fixture::new();
     let file = tree.write(DISPLAY, bytes);
     let engine = Engine::load().unwrap();
-    let (file, diagnostics, _, _) = project_source_with(
+    let (file, diagnostics, ..) = project_source_with(
         DISPLAY.into(),
         engine.analyze_source_only(&file).unwrap(),
         Vec::new(),
@@ -181,7 +181,9 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             macros: vec![],
             records: vec![],
             includes: vec![],
+            variables: Vec::new(),
             symbol_references: Vec::new(),
+            variable_references: Vec::new(),
             findings: Vec::new(),
             findings_availability: Vec::new(),
         },

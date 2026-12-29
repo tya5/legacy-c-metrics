@@ -54,6 +54,8 @@ pub enum AggregationClass {
     UniqueSourceAdditive,
     FunctionDistribution,
     TypeDistribution,
+    // ADR-085: 対象の変数の定義の値からsum/min/max/mean。
+    VariableDistribution,
     // ADR-031: 対象のマクロ定義の値からsum/min/max/mean。
     MacroDistribution,
     DefinedMaxMean,

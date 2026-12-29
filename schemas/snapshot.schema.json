@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 39
+      "const": 40
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -448,6 +448,11 @@
           "const": "record"
         },
         {
+          "description": "ADR-085: ファイルスコープの変数の定義。",
+          "type": "string",
+          "const": "variable"
+        },
+        {
           "description": "ADR-079: リンク後のELFファイル。",
           "type": "string",
           "const": "artifact"
@@ -670,7 +675,7 @@
           }
         },
         "symbol_references": {
-          "description": "ADR-055: 構成ごとの、ファイルに書かれたコードの`address`・`data`の参照。構成ID・\n名前・種類・使い方・参照先の順。`call`はADR-046の辺から得られるので持たない。",
+          "description": "ADR-055: 構成ごとの、ファイルに書かれたコードが関数を直接呼び出し以外で使う参照\n（`address`）。構成ID・名前・参照先の順。直接の呼び出しはADR-046の辺にある。",
           "type": "array",
           "items": {
             "$ref": "#/$defs/SymbolReferenceRecord"
@@ -680,6 +685,20 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/MetricValue"
+          }
+        },
+        "variable_references": {
+          "description": "ADR-085: 構成ごとの、ファイルに書かれたコードがファイルスコープの変数を使う参照。\n構成ID・関数ID（初期化子が先）・名前・参照先・使い方の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableReferenceRecord"
+          }
+        },
+        "variables": {
+          "description": "ADR-085: ファイルに書かれたファイルスコープの変数の定義。位置・名前の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableSnapshot"
           }
         }
       },
@@ -693,7 +712,9 @@
         "macros",
         "records",
         "includes",
+        "variables",
         "symbol_references",
+        "variable_references",
         "findings",
         "findings_availability"
       ]
@@ -1461,27 +1482,16 @@
         "exclusion"
       ]
     },
-    "SymbolKind": {
-      "description": "ADR-055: 参照するシンボルの種類。",
-      "type": "string",
-      "enum": [
-        "function",
-        "variable"
-      ]
-    },
     "SymbolReferenceRecord": {
-      "description": "ADR-055: ファイルのシンボル参照一つ（構成、名前、種類、使い方、参照先ごとに1つ）。",
+      "description": "ADR-055: ファイルのコードが関数を直接呼び出し以外で使う参照一つ（構成、名前、参照先\nごとに1つ）。",
       "type": "object",
       "properties": {
         "build_profile_id": {
           "type": "string"
         },
         "name": {
-          "description": "参照するファイルスコープの関数・変数のClangの名前。",
+          "description": "参照する関数のClangの名前。",
           "type": "string"
-        },
-        "symbol_kind": {
-          "$ref": "#/$defs/SymbolKind"
         },
         "target": {
           "description": "`file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。",
@@ -1492,16 +1502,11 @@
         },
         "target_kind": {
           "$ref": "#/$defs/SymbolTargetKind"
-        },
-        "usage": {
-          "$ref": "#/$defs/SymbolUsage"
         }
       },
       "required": [
         "build_profile_id",
         "name",
-        "symbol_kind",
-        "usage",
         "target_kind",
         "target"
       ]
@@ -1513,14 +1518,6 @@
         "file",
         "external",
         "ambiguous"
-      ]
-    },
-    "SymbolUsage": {
-      "description": "ADR-055: 参照の使い方。`address`は関数を直接呼び出し以外で使うこと、`data`は変数の\n読み書き・アドレス取得。",
-      "type": "string",
-      "enum": [
-        "address",
-        "data"
       ]
     },
     "ToolInfo": {
@@ -1586,6 +1583,8 @@
         "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
+        "ambiguous_definition",
+        "incomplete_symbol_references",
         "incomplete_dependency_graph",
         "missing_api_list",
         "missing_evidence",
@@ -1594,6 +1593,153 @@
         "indirect_call_path",
         "external_call_path",
         "incomplete_stack_evidence"
+      ]
+    },
+    "VariableProfile": {
+      "description": "ADR-085: 一つの構成での、変数の定義の性質。ヘッダーの変数で、読む翻訳単位によって違う\nものはnull（警告`translation_unit_dependent`が付く）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "const": {
+          "description": "型（配列は要素の型）に`const`が付いているか。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "copied": {
+          "description": "内部リンケージの定義がヘッダーにあり、2つ以上の翻訳単位が読む（翻訳単位ごとに別の\n実体になる）。`internal_linkage`がnullならnull。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "internal_linkage": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "kept": {
+          "description": "属性`used`・`retain`・`weak`のどれかがある。名前の参照がなくても使われ得る。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "volatile": {
+          "description": "型（配列は要素の型）に`volatile`が付いているか。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "internal_linkage",
+        "const",
+        "volatile",
+        "kept",
+        "copied"
+      ]
+    },
+    "VariableReferenceRecord": {
+      "description": "ADR-085: ファイルスコープの変数への参照一つ（構成、参照する関数、名前、参照先、使い方\nごとに1つ）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "function_id": {
+          "description": "参照を書いた関数のID。ファイルスコープの変数の初期化子ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "参照する変数の名前。",
+          "type": "string"
+        },
+        "target": {
+          "description": "`file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_kind": {
+          "$ref": "#/$defs/SymbolTargetKind"
+        },
+        "usage": {
+          "$ref": "#/$defs/VariableUsage"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "function_id",
+        "name",
+        "target_kind",
+        "target",
+        "usage"
+      ]
+    },
+    "VariableSnapshot": {
+      "description": "ファイルスコープの変数の定義（仮定義を含む。ADR-085）。同じファイルの同じ名前の定義は、\n構成をまたいで同じエンティティ。",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "（ルート相対パス、名前）の圧縮JSON配列。",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "description": "名前の[行,列]。初期化子のある定義、なければ最初の仮定義のもの。構成で違えば、定義が\nある最初の構成のもの。",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "profiles": {
+          "description": "定義がある構成ごとの性質。構成の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableProfile"
+          }
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricValue"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "position",
+        "profiles",
+        "values"
+      ]
+    },
+    "VariableUsage": {
+      "description": "ADR-085: 変数の使い方。`address_const`は、`const`の付いた型へのポインタとしてアドレスを\n取ること、`address`は、それ以外の形でアドレスを取ること。",
+      "type": "string",
+      "enum": [
+        "read",
+        "write",
+        "read_write",
+        "address_const",
+        "address"
       ]
     }
   }

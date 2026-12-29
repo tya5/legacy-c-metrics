@@ -54,6 +54,11 @@ fn findings_schema_file_matches_type() {
 }
 
 #[test]
+fn impact_schema_file_matches_type() {
+    assert_schema_file::<lcm_core::Impact>("impact.schema.json");
+}
+
+#[test]
 fn cache_schema_file_matches_type() {
     assert_schema_file::<lcm_core::CacheCommandResult>("cache.schema.json");
 }

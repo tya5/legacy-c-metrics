@@ -99,6 +99,8 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、および`lcm gate --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`lcm findings --base`では、スキーマ版か、両方にfindingのある規則の`edition`が違う（ADR-070）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`・`rule_edition`）、`metric_id`（式の版のとき。それ以外は`null`）、`rule`（`rule_edition`のときだけ出す。`standard/rule_id`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
+| `unknown_entity` | 10 | `entity`, `value` | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない |
+| `ambiguous_entity` | 10 | `entity`, `value`, `candidates` | `lcm impact`の`--variable`・`--function`の名前が2つ以上のファイルにある。`candidates`は指定できる`FILE:NAME`の一覧 |
 | `cache_error` | 40 | なし | 翻訳単位のキャッシュ（ADR-056）を開けない、読み書きできない。`--no-cache`で使わずに解析できる |
 | `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、このツールと違うスキーマ版など。ADR-017、ADR-081）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
@@ -258,12 +260,23 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - `compile_commands.json`のエントリの`directory`が無いのは入力の誤りで、`internal_error`ではない。その単位だけが`frontend_error`になり、`message`がディレクトリを示す。
 - その単位が読んだヘッダーが分からない誤り（エンジンの呼び出し全体の失敗、結果として読めない出力）と、単位の結果を集めた後の誤りは、解析全体を止める（終了20または40）。前者の`message`はファイルと構成を示す。
 
+### 2.5.10 ファイルスコープの変数: `variables`と`variable_references`（ADR-085）
+
+`--compile-commands`のある解析は、ファイルスコープの変数の定義と、変数を名前で参照する場所を構成ごとに記録する。
+
+- `result.files[].variables`: そのファイルにある定義（仮定義と`static`を含む。関数の中の`static`は入らない）。`id`、`name`、定義の`position`、`profiles`（構成ごとの`internal_linkage`・`const`・`volatile`・`kept`・`copied`）、`values`（`VARIABLE_FUNCTION_COUNT`・`VARIABLE_FILE_COUNT`・`VARIABLE_WRITER_FILE_COUNT`）。`kept`は`used`・`retain`・`weak`の属性があること、`copied`はヘッダーの`static`の変数を2つ以上の翻訳単位が読み、それぞれ別の実体になること。翻訳単位で違う性質はnullで、警告`translation_unit_dependent`が出る。
+- `result.files[].variable_references`: そのファイルに書かれたコードの参照。`function_id`（ファイルスコープの初期化子ならnull）、変数の`name`、`target_kind`（`file`・`external`・`ambiguous`）、`target`（定義のあるファイル。`file`だけ）、`usage`の異なる組を1件とする。数は持たない。
+- `usage`: `read`（値を読む）、`write`（単純代入の左辺）、`read_write`（複合代入、`++`・`--`）、`address_const`（アドレスが`const`の付いた型へのポインタになる）、`address`（ほかの形でアドレスを取る）。`a[i] = 1`、`s.x = 1`、`*(a + 1) = 1`は変数の`write`。アドレスを取った先の読み書きは追わない。ポインタの変数`p`の`p->x = 1`は`p`の`read`。
+- ヘッダーの参照は、読んだ翻訳単位の和。
+- 値が決まらないとき: その名前への`ambiguous`の参照があれば`ambiguous_definition`、参照し得る翻訳単位の解析が完全でなければ`incomplete_symbol_references`、内部リンケージかどうかが翻訳単位で違えば`translation_unit_dependent`（どれも`unknown`）。
+- 関数の参照のうち呼び出しでないもの（関数のアドレス）は`symbol_references`、呼び出しは関数の`calls`にある。
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。
 
-- `result.rows`は、値または可用性が変わったものと、片側にしかない値（`added`・`removed`）だけ。変わらない値は出さない。entityはID（関数・マクロ定義・recordのID、ファイルはルート相対パス、`artifact`は`evidence_inputs`のパス）で、値は（entityの種類、ID、metric、scope、build profile）で対応させる。ある構成が片側にしかなければ、その構成の値は`added`か`removed`になる。
-- 行の順は、パス、entityの種類（`file`、`function`、`macro`、`record`、`artifact`）、ID、metric、scope、構成の昇順で、出力はバイト単位で決定的。行はファイルごとに二つのスナップショットを読み合わせて書き出し、全体をメモリに持たない。
+- `result.rows`は、値または可用性が変わったものと、片側にしかない値（`added`・`removed`）だけ。変わらない値は出さない。entityはID（関数・マクロ定義・record・変数のID、ファイルはルート相対パス、`artifact`は`evidence_inputs`のパス）で、値は（entityの種類、ID、metric、scope、build profile）で対応させる。ある構成が片側にしかなければ、その構成の値は`added`か`removed`になる。
+- 行の順は、パス、entityの種類（`file`、`function`、`macro`、`record`、`variable`、`artifact`）、ID、metric、scope、構成の昇順で、出力はバイト単位で決定的。行はファイルごとに二つのスナップショットを読み合わせて書き出し、全体をメモリに持たない。
 - `delta_type`: `modified`（両側が利用可能で値が違う。`delta`は head−base）、`availability_changed`（可用性か理由が違う。`delta`はnull）、`added`（headだけ。`base_*`はnull）、`removed`（baseだけ。`head_*`はnull）。`base_value`・`head_value`は利用不可ならnull。可用性と理由は`base_availability`・`base_unavailable_reason`・`head_availability`・`head_unavailable_reason`、式の版は`base_formula_version`・`head_formula_version`。
 - IDが違うエンティティの対応: 関数のIDは（パス、頭の開始位置、署名、条件の経路、本体の`{`と`}`の位置）で、本体の行数が変わるだけでも変わる（ADR-025）。IDで対応しなかった関数・マクロ定義・recordは、同じファイルで次のものがbaseとheadにちょうど一つずつあれば同じエンティティとして対応させ、値を通常どおり比べる（変わらなければ行を出さない）。関数は、IDから`{`と`}`の位置を除いた部分、それで残ったものは署名（トークン列）。マクロ定義は名前。recordは種類（`struct`・`union`）とnullでない名前（タグ。タグがなければ`aliases`の最初の名前、ADR-082）。`symbol`もこの名前。署名のない`effective_only`の関数はIDだけで対応させる。マクロ定義のIDは名前トークンの位置だけなので、IDが同じでも名前が違えば同じ定義ではない。recordのIDはキーワード（`struct`・`union`）の位置だけなので、IDが同じでも種類か名前（nullを含む）が違えば同じrecordではない。名前がnullのrecord（タグも別名もない、または別名が決められない）は名前での対応をせず、IDと種類で対応しなければ`added`・`removed`になる。IDが違うまま対応させたエンティティの行は`entity_id`・`source_range`をheadのものとし、baseの`base_entity_id`・`base_source_range`を持つ。そのうち開始位置（関数は頭の開始位置、マクロ定義は名前の位置、recordはキーワードの位置）がbaseとheadで違う行だけが`moved: true`を持つ（本体を編集しただけの関数には付かない）。それ以外の行にこの三つのキーはない。名前・署名が変わったものは対応させない（改名の推測はしない）。
 - 対応しなかった関数のうち、同じファイルに同じ名前の`added`と`removed`の関数があれば（署名が違う、同じ署名が複数ある、など）、その行に`ambiguous: true`と、相手側の同名の関数IDの一覧`candidates`が付く。recordは、同じファイルに同じ種類・同じ名前の`added`と`removed`のrecordがあれば（同じ名前が複数ある、など）同様に付き、`candidates`は相手側の同じ種類・名前のrecordのID。名前がnullのrecordには付かない。それ以外の行にこの二つのキーはない。
@@ -276,8 +289,8 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 設定（`lcm.toml.example`）:
 
-- `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`・`record`・`artifact`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
-- `[[gate.exceptions]]`: `path`（ルート相対の完全一致。ルートの外の成果物は記録された絶対パス）、`symbol`（関数名・マクロ名・recordの名前（タグ、なければ`aliases`の最初の名前）。ファイルと`artifact`の違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
+- `[[gate.rules]]`: `metric`（カタログのimplementedで数値のmetric）、`entity`（`function`・`file`・`macro`・`record`・`variable`・`artifact`。そのmetricの`entity_kinds`にあるもの）、`max`（数。値 > `max`が違反）、`profile`（省略可。省略すれば全構成と、構成のない値）。同じ（metric、entity）に当たる値を二つの規則が検査する設定（`profile`の省略を含む）は誤り。規則が一つもなければ誤り。
+- `[[gate.exceptions]]`: `path`（ルート相対の完全一致。ルートの外の成果物は記録された絶対パス）、`symbol`（関数名・マクロ名・変数名・recordの名前（タグ、なければ`aliases`の最初の名前）。ファイルと`artifact`の違反に書かない）、`metric`、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ（path、symbol、metric）を二度書くのは誤り。
 - 誤りはすべて`invalid_config`（`details.key`が`gate.rules[0].max`のように指す）。
 
 検査:
@@ -301,7 +314,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 ### 2.8 CSV出力（`--format csv`、ADR-038）
 
-`lcm report`・`lcm compare`は`--format json|csv`、`lcm gate`は`--format json|sarif|csv`（既定はjson）。`lcm analyze`にCSVはない。stdoutにはRFC 4180の表だけを出す。
+`lcm report`・`lcm compare`・`lcm impact`は`--format json|csv`、`lcm gate`は`--format json|sarif|csv`（既定はjson）。`lcm analyze`にCSVはない。stdoutにはRFC 4180の表だけを出す。
 
 - 形式: 区切りはカンマ、改行はCRLF、UTF-8でBOMなし。カンマ・二重引用符・CR・LFを含むフィールドだけを二重引用符で囲み、中の二重引用符は二つ重ねる。先頭に見出しの行を1行置く。行がなくても見出しは出す。
 - 1行はJSONの`result.rows`（gateは`result.violations`）の1行に対応し、行の順・値・バイト単位の決定性・逐次の書き出しはJSONと同じ（行を作る処理はJSONと共有で、書き出しだけが違う）。
@@ -311,13 +324,13 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 列の一覧（この順）:
 
-- `lcm report`: `availability`、`evidence_cycle_modules`、`evidence_denominator_sum`、`evidence_edges`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_record_aliases`（配列はJSONテキスト）、`group_record_id`、`group_record_name`、`group_scope`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`evidence_cycle_modules`・`evidence_edges`は`CIRCULAR_DEPENDENCY_COUNT`の値が確定した行だけ値があり（JSONテキスト）、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
+- `lcm report`: `availability`、`evidence_cycle_modules`、`evidence_denominator_sum`、`evidence_edges`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_record_aliases`（配列はJSONテキスト）、`group_record_id`、`group_record_name`、`group_scope`、`group_variable_id`、`group_variable_name`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`evidence_cycle_modules`・`evidence_edges`は`CIRCULAR_DEPENDENCY_COUNT`の値が確定した行だけ値があり（JSONテキスト）、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
 - `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
 - `lcm gate`: `arm_names`（配列はJSONテキスト）、`base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
 
 ### 2.8.1 HTML出力（`--format html`、ADR-048）
 
-`lcm report`・`lcm compare`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`にHTMLはない。stdoutに、人が読む1つの自己完結したHTML5の文書を出す（UTF-8、`<meta charset="utf-8">`）。JavaScript・外部の資源・リンクは使わない。見た目は文書内の`<style>`だけ。
+`lcm report`・`lcm compare`・`lcm impact`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`にHTMLはない。stdoutに、人が読む1つの自己完結したHTML5の文書を出す（UTF-8、`<meta charset="utf-8">`）。JavaScript・外部の資源・リンクは使わない。見た目は文書内の`<style>`だけ。
 
 - 内容の順: (1) 見出し（`lcm report`など）と要約（スナップショットのID、compareとgateはbaseとhead、gateは判定日`evaluated_on`、`lcm`の版。`<dl id="summary">`）、(2) 行の表（`<table id="rows">`）、(3) 警告の診断（CSVがstderrに出すもの。コードとメッセージ。`<ul id="warnings">`。なければ出さない）、(4) gateは規則ごとの集計（`checked`・`unchecked`・`violations`・`failing`。`<table id="rules">`）。
 - 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計は表の後に置く。
@@ -328,7 +341,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 保存済みのスナップショット（既定はDBで最後のもの）を集計する（ADR-021、ADR-031、ADR-040）。解析は再実行しない。`result`は`schemas/report.schema.json`。`--format csv`は§2.8。
 
-- `--group-by`は`function`・`macro`・`record`・`file`・`directory`・`module`・`repository`のどれか1つ。各行は常にscopeとビルド構成で分かれる。
+- `--group-by`は`function`・`macro`・`record`・`variable`・`file`・`directory`・`module`・`repository`のどれか1つ。各行は常にscopeとビルド構成で分かれる。
 - `--group-by module`: `--config PATH`の`[[modules]]`（`id`、`paths`）でファイルをモジュールに分ける。`--config`はこのときだけ必須で、ほかの集計単位には付けられない（`invalid_report_option`）。`paths`はルート相対のPOSIX形式のglob（`*`・`?`・`**`だけ。ADR-023の補足と同じ）。1つのファイルが2つ以上のモジュールに当たる、`id`が重複する、`[[modules]]`がない、`id`・`paths`・glob・未知のキーの誤りは`invalid_config`（`details.key`が`modules`、`modules[0].paths[0]`のように指す）。どのモジュールにも当たらないファイルの値はどのモジュールのグループにも入れず、警告`module_unassigned_files`（`diagnostics`に1件。`path`は最初のパス、`message`に件数。`--format csv`ではstderr）を出す。行は`group.module`（モジュールの`id`）を持ち`group.path`はnull、モジュールの`id`の順に並ぶ。値の規則（どのentityの値が入るか、欠損、`evidence`、ビルド構成の行の分け方、`--worst-profile`）は`directory`と同じ。`lcm analyze`と`lcm gate`は`[[modules]]`を受け付けて使わない。
 - `CIRCULAR_DEPENDENCY_COUNT`（ADR-057）は`--group-by module`だけで出し、ほかの集計単位は`unsupported_aggregation`。ファイルの値を集めず、保存済みの表からビルド構成ごとにモジュールのグラフを作る。モジュールM1からM2（M1≠M2）への辺は、M1のファイルが、その構成で`#include`（解析したファイル）、関数の呼び出し（呼び出し先の定義がM2のファイル）、`address`・`data`の参照（参照先がM2のファイル）のどれかを持つとき引く。`external`・`ambiguous`・`indirect`と、どのモジュールにも属さないファイルの辺は使わない。行の値（`stats.sum`、`entity_count`は1）は、そのモジュールと同じ強連結成分にあるほかのモジュールの数（循環がなければ0）。値が確定した行の`evidence.cycle_modules`は同じ強連結成分のモジュールのID（そのモジュールを含む）の昇順で、循環がなければ空。`evidence.edges`はそのモジュールから出る辺で、行き先のモジュールID（昇順）ごとに`module`と、辺の種類の配列`kinds`（`include`、`call`、`address`、`data`の順）を持つ。モジュールのファイルに、その構成で`FUNCTION_COUNT`のEが`not_available`・`unknown`で理由が`missing_build_profile`以外（例: `missing_header`）のものがあれば、見落とした辺で循環が増え得るので、その構成のすべてのモジュールの行を`unknown`・`incomplete_dependency_graph`とする（`evidence`の`unknown_count`・`not_available_count`はその構成のモジュールのファイルの件数。見つかった分を下限として出さない）。`missing_build_profile`のファイルはその構成でコンパイルされないので辺を持たず、行を`unknown`にしない。`--worst-profile`は構成をまたいで最大の値を取る。
 - `--stats`は`sum`・`min`・`max`・`mean`・`median`・`p90`・`p95`（既定は`sum,min,max,mean`）。`median`・`p90`・`p95`は、対象集合の値を昇順に並べた最近順位（nearest-rank）の値で、`pN`は順位`ceil(N/100 × n)`、`median`は順位`ceil(n/2)`。実在する値の一つで、補間しない。`--stats`が効くのは関数・マクロ定義の分布の指標だけ（加算の指標は常に`sum`）。`count_above_threshold`・`top_n`は`unsupported_aggregation`。
@@ -372,6 +385,19 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `--base ID`: （パス、構成ID、規則、関数の名前（名前がnullの関数は`arm_names`、関数の外はnull）、`macro`、`message`）ごとにheadとbaseの件数を比べ、headが多ければそのキーのheadのfindingはすべて`new`、そうでなければ`existing`（ADR-070）。スキーマ版か、両方にある規則の`edition`が違えば`base_snapshot_mismatch`（`--allow-incompatible`で警告`incompatible_base`にする。§2.6と同じ）。
 - `--format sarif`: 規則ごとに`rules`（`id`は`standard/rule_id`）、findingごとに`result`（`region.startLine`だけ、列なし）。失敗に数えるものの`level`は`error`、ほかは`severity`のまま。除外済みは`suppressions`（`kind: "external"`）、`--base`のときだけ`baselineState`（`new`・`unchanged`）。ほかは§2.7のSARIFと同じ。
 - `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`arm_names`、`build_profile_id`、`column`、`entity_id`、`evidence_input`、`failing`、`line`、`macro`、`message`、`path`、`rule_edition`、`rule_rule_id`、`rule_standard`、`severity`、`status`、`suppression_exclusion`、`suppression_reason`、`symbol`。`counts`・`unexamined`はCSVに出さず、HTMLでは行の表の後に`<table id="counts">`・`<table id="unexamined">`で出す。
+
+### 2.12 `impact --db PATH [--snapshot ID] (--variable [FILE:]NAME | --function [FILE:]NAME) [--config PATH] [--format json|csv|html]`（ADR-085）
+
+保存済みのスナップショット（既定はDBで最後のもの）から、変数か関数一つの変更の影響範囲を、根拠とともに一覧にする。解析は再実行しない。`result`は`schemas/impact.schema.json`。
+
+- `--variable`: その変数を参照する関数・初期化子。解析したファイルに定義のない変数も、`FILE:`なしの名前で引ける。
+- `--function`: その関数を直接呼ぶ関数（`relation`が`caller`）と、その関数が`write`・`read_write`・`address`で使う変数を、`write`以外で使うほかの関数・初期化子（`relation`が`variable`）。名前は、アームごとの名前（`arm_names`）とClangの名前（`effective_name`）にも当たる。
+- `FILE`はルート相対のパス。名前が2つ以上のファイルにあれば`ambiguous_entity`、どこにもなければ`unknown_entity`（どちらも終了10）。
+- `rows`の各行: `relation`、`build_profile_id`、`path`、`entity_id`・`symbol`（初期化子ならnull）、`module`（`--config`の`[[modules]]`。なければnull）、`variable`・`variable_path`（定義のあるファイル。解析したファイルになければnull）、`usages`（この行の関数・初期化子の使い方）、`changed_usages`（指定した関数の使い方）。`caller`の行の後ろの4つと、`--variable`の行の`changed_usages`はnull。順は構成ID、`relation`、変数、パス、関数。
+- `counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数。
+- `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う）。
+- たどるのは1段だけ。次の段は、行の関数を指定してもう一度調べる。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`variable`、`variable_path`（配列はJSONテキスト）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`counts`はHTMLの`<table id="counts">`だけに出す。
 
 ## 3. Skill
 

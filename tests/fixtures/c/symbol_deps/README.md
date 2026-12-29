@@ -34,15 +34,9 @@ definition of a `data` / `address` reference (`ambiguous` and `external` count i
 | `main.c` | 5, 1, 1 | 5, 1, 1 | external names `counter`, `ext_flag`, `helper`, `limit`, `twice` (`apply` is its own, `square`/`clamp` are `static`); data → `data.c`; address → `ops.c` (`helper` is `ambiguous` in `p`; `ops.c` in `q`, already counted) |
 | `util.h` | `translation_unit_dependent` ×3 | same | the two units bind `local_max` to different files |
 
-## Stored references (`address` and `data`; `call` is in ADR-046's edges)
+## Stored references to functions by address (`call` is in ADR-046's edges, `data` in ADR-085's)
 
-- `alt.c` `p`: `limit` data → `data.c`.
-- `data.c` both: `counter` data → `data.c`; `hidden` data → `data.c`.
-- `main.c` both: `counter` data → `data.c`; `ext_flag` data external; `helper` address
-  ambiguous (`p`) / → `ops.c` (`q`); `limit` data → `data.c`; `square` address → `main.c`;
-  `twice` address → `ops.c`.
-- `ops.c` both: `counter` data → `data.c`.
-- `util.h`: none (its values are unknown).
+- `main.c`: `helper` ambiguous (`p`) / → `ops.c` (`q`); `square` → `main.c`; `twice` → `ops.c`.
 
 ## `lcm report`
 

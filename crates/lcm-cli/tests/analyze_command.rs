@@ -93,7 +93,7 @@ fn analyze_prints_envelope_with_snapshot() {
     assert!(json["error"].is_null());
 
     let snapshot = &json["result"];
-    assert_eq!(snapshot["snapshot_schema_version"], 39);
+    assert_eq!(snapshot["snapshot_schema_version"], 40);
     assert_eq!(snapshot["profiles"], json!([]));
     assert_eq!(
         snapshot["tool"],
@@ -393,6 +393,13 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
     ];
     // ADR-079: per linked ELF file and profile.
     let artifact = ["TEXT_SIZE", "DATA_SIZE", "BSS_SIZE", "BINARY_SIZE"];
+    // ADR-085: per file-scope variable and profile.
+    let variable = [
+        "VARIABLE_FUNCTION_COUNT",
+        "VARIABLE_FILE_COUNT",
+        "VARIABLE_WRITER_FILE_COUNT",
+    ];
+    assert!(variable.iter().all(|id| implemented.contains(*id)));
     assert!(artifact.iter().all(|id| implemented.contains(*id)));
     assert!(effective.iter().all(|id| implemented.contains(*id)));
     assert!(file_effective.iter().all(|id| implemented.contains(*id)));
@@ -408,6 +415,7 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 && !record_effective.contains(&id.as_str())
                 && !statistics.contains(&id.as_str())
                 && !artifact.contains(&id.as_str())
+                && !variable.contains(&id.as_str())
         })
         .cloned()
         .collect();
@@ -576,6 +584,26 @@ fn emitted_metrics_equal_the_implemented_catalog_set() {
                 assert_eq!(value["build_profile_id"], Value::Null, "{id}");
             }
         }
+    }
+    let variables_root = root.join("variables");
+    let uses_entry = json!([{
+        "directory": variables_root.canonicalize().unwrap().to_str().unwrap(),
+        "file": "uses.c",
+        "arguments": ["clang", "-c", "uses.c"],
+    }]);
+    let uses_database = tree.write("u/compile_commands.json", uses_entry.to_string().as_bytes());
+    let profiled_variables = analyze_ok(&[
+        "--root",
+        variables_root.to_str().unwrap(),
+        "--compile-commands",
+        uses_database.to_str().unwrap(),
+    ]);
+    for value in profiled_variables["result"]["files"][0]["variables"][0]["values"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(value["build_profile_id"], "u");
+        all.insert(value["metric_id"].as_str().unwrap().to_owned());
     }
     let without_statistics: BTreeSet<String> = implemented
         .iter()

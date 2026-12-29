@@ -275,6 +275,24 @@ struct ClangDefinition {
   }
 };
 
+// ADR-085: one distinct way some code uses a file-scope variable: its name,
+// whether it has external linkage, the analyzed file of this unit (0: the main
+// file, i + 1: headers[i]) that holds its definition (a tentative one
+// included; none: the profile decides by name), and the use.
+struct VariableReferenceRecord {
+  std::string name;
+  bool externalLinkage;
+  std::optional<unsigned> definition;
+  VariableUse use;
+  auto key() const { return std::tie(name, externalLinkage, definition, use); }
+  bool operator<(const VariableReferenceRecord &other) const {
+    return key() < other.key();
+  }
+  bool operator==(const VariableReferenceRecord &other) const {
+    return key() == other.key();
+  }
+};
+
 // What the unit gives one function: usually from one E definition, from several
 // when it read the file that many times (ADR-083). Empty lists and no calls when
 // no E function corresponds.
@@ -287,6 +305,8 @@ struct FunctionEffect {
   // ADR-026: the distinct contributions of the readings that have an E.
   std::vector<std::vector<MacroContribution>> macros;
   std::optional<FunctionCalls> calls; // ADR-046.
+  // ADR-085: of every reading, whatever its E, sorted and distinct.
+  std::vector<VariableReferenceRecord> variables;
 };
 
 struct EffectiveOnlyFunction : FunctionEffect {
@@ -318,16 +338,19 @@ struct ProfileDependency {
   std::string sha256; // Lowercase hex.
 };
 
-// ADR-051: a file-scope variable definition with external linkage, by its
-// name and where the name is written in the file.
+// ADR-051, ADR-085: a file-scope variable definition, by its name and where
+// the name is written in the file; a unit has one of a name.
 struct VariableDefinition {
   std::string name;
   Position position;
+  bool internalLinkage;
+  // Of the variable's type, an array's by its elements.
+  bool isConst;
+  bool isVolatile;
+  // It has the attribute `used`, `retain` or `weak`.
+  bool kept;
   bool operator<(const VariableDefinition &other) const {
     return std::tie(position, name) < std::tie(other.position, other.name);
-  }
-  bool operator==(const VariableDefinition &other) const {
-    return position == other.position && name == other.name;
   }
 };
 
@@ -382,21 +405,19 @@ struct RecordEffect {
 };
 
 // ADR-055: one distinct reference of the code written in an analyzed file
-// (its functions' bodies and its file-scope initializers) to a file-scope
-// function or variable: its name, whether it is a variable, how it is used,
-// whether it has external linkage, and the analyzed file of this unit (0: the
-// main file, i + 1: headers[i]) that holds its definition (a variable's
-// tentative definition included); none: the profile decides by name.
-enum class FileReferenceUse { Call, Address, Data };
+// (its functions' bodies and its file-scope initializers) to a function: its
+// name, how it is used, whether it has external linkage, and the analyzed file
+// of this unit (0: the main file, i + 1: headers[i]) that holds its
+// definition; none: the profile decides by name.
+enum class FileReferenceUse { Call, Address };
 
 struct FileReference {
   std::string name;
-  bool variable;
   FileReferenceUse use;
   bool externalLinkage;
   std::optional<unsigned> definition;
   auto key() const {
-    return std::tie(name, variable, use, externalLinkage, definition);
+    return std::tie(name, use, externalLinkage, definition);
   }
   bool operator<(const FileReference &other) const {
     return key() < other.key();
@@ -426,12 +447,15 @@ struct FileEffects {
   // ADR-035: the include directives written in the file that the unit
   // processed, sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<Include>> includes;
-  // ADR-051: the file-scope variable definitions with external linkage
-  // written in the file, sorted and distinct. Absent when an error withheld E.
+  // ADR-051, ADR-085: the file-scope variable definitions written in the
+  // file, sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<VariableDefinition>> variables;
-  // ADR-055: the file's references, sorted and distinct. Absent when an error
-  // withheld E.
+  // ADR-055: the file's references to functions, sorted and distinct. Absent
+  // when an error withheld E.
   std::optional<std::vector<FileReference>> references;
+  // ADR-085: those of the file-scope variables' initializers written in the
+  // file, sorted and distinct. Absent when an error withheld E.
+  std::optional<std::vector<VariableReferenceRecord>> initializers;
   // ADR-059: the definitions Clang read whose keyword is spelled in the file,
   // sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<RecordEffect>> records;

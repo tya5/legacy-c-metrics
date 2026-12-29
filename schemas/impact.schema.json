@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Impact",
+  "description": "変数か関数一つの変更の影響範囲。封筒の`result`。",
+  "type": "object",
+  "properties": {
+    "counts": {
+      "description": "構成ごとの、行に現れるものの数。スナップショットの構成すべて。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ImpactCounts"
+      }
+    },
+    "limits": {
+      "description": "構成ごとの、行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が\n見つかっていない。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ImpactLimit"
+      }
+    },
+    "rows": {
+      "description": "構成ID・`relation`・変数・パス・関数の順。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ImpactRow"
+      }
+    },
+    "snapshot_id": {
+      "description": "調べたスナップショットのID。",
+      "type": "integer",
+      "format": "int64"
+    }
+  },
+  "required": [
+    "snapshot_id",
+    "rows",
+    "counts",
+    "limits"
+  ],
+  "$defs": {
+    "ImpactCounts": {
+      "description": "一つの構成の行に現れる、異なる関数・ファイル・モジュールの数。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "files": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "functions": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "modules": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "functions",
+        "files",
+        "modules"
+      ]
+    },
+    "ImpactLimit": {
+      "description": "見落としがあり得る理由と、それに当たるもの一つ。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "entity_id": {
+          "description": "`address_taken`の関数のID。初期化子とほかの理由ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "当たるもののあるファイル。`ambiguous_name`ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/ImpactLimitReason"
+        },
+        "symbol": {
+          "description": "`address_taken`の関数の名前、`ambiguous_name`の名前、`called_through_pointer`の関数の\n名前。ほかの理由ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variable": {
+          "description": "`address_taken`・`copied_variable`の変数。ほかの理由ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "reason",
+        "path",
+        "entity_id",
+        "symbol",
+        "variable"
+      ]
+    },
+    "ImpactLimitReason": {
+      "oneOf": [
+        {
+          "description": "翻訳単位`path`の解析が完全でない。",
+          "type": "string",
+          "const": "incomplete_translation_unit"
+        },
+        {
+          "description": "`symbol`への参照・呼び出しに、定義が2つ以上あって参照先が決まらないものがある。",
+          "type": "string",
+          "const": "ambiguous_name"
+        },
+        {
+          "description": "関数・初期化子が`variable`のアドレスを取る。その先の読み書きは追わない。",
+          "type": "string",
+          "const": "address_taken"
+        },
+        {
+          "description": "`path`の`variable`は、読む翻訳単位ごとに別の実体になる（読む翻訳単位でリンケージが違い、\nそうなり得るものを含む）。",
+          "type": "string",
+          "const": "copied_variable"
+        },
+        {
+          "description": "`path`のコードが関数`symbol`を値として使う。関数ポインタで呼ばれ得る。",
+          "type": "string",
+          "const": "called_through_pointer"
+        }
+      ]
+    },
+    "ImpactRelation": {
+      "description": "行のつながり。`caller`は指定した関数を直接呼ぶ関数、`variable`は変数を通したつながり。",
+      "type": "string",
+      "enum": [
+        "caller",
+        "variable"
+      ]
+    },
+    "ImpactRow": {
+      "description": "影響を受け得る関数（または変数の初期化子）一つ。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "changed_usages": {
+          "description": "`--function`で指定した関数が変数を使う使い方の一覧。`--variable`と`caller`ではnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableUsage"
+          }
+        },
+        "entity_id": {
+          "description": "関数のID。ファイルスコープの変数の初期化子ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "description": "`path`のモジュール（`--config`の`[[modules]]`）。なければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "関数・初期化子のあるファイル（ルート相対パス）。",
+          "type": "string"
+        },
+        "relation": {
+          "$ref": "#/$defs/ImpactRelation"
+        },
+        "symbol": {
+          "description": "関数の名前。初期化子と、名前が決まらない関数（アームごとに名前が違う）ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usages": {
+          "description": "この関数・初期化子が変数を使う使い方の一覧。`caller`ではnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableUsage"
+          }
+        },
+        "variable": {
+          "description": "つながりの根拠の変数。`caller`ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variable_path": {
+          "description": "変数の定義のあるファイル。解析したファイルに定義がなければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "relation",
+        "path",
+        "entity_id",
+        "symbol",
+        "module",
+        "variable",
+        "variable_path",
+        "usages",
+        "changed_usages"
+      ]
+    },
+    "VariableUsage": {
+      "description": "ADR-085: 変数の使い方。`address_const`は、`const`の付いた型へのポインタとしてアドレスを\n取ること、`address`は、それ以外の形でアドレスを取ること。",
+      "type": "string",
+      "enum": [
+        "read",
+        "write",
+        "read_write",
+        "address_const",
+        "address"
+      ]
+    }
+  }
+}

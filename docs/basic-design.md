@@ -355,7 +355,7 @@ E起源内訳（E_SOURCE等）は独立したmetric IDとして保持する（�
 MetricValue {
   metric_id
   scope
-  entity_kind        # function / file / macro / record / translation_unit / repository
+  entity_kind        # function / file / macro / record / variable / translation_unit / repository
   entity_id
   build_profile_id   # E/Dおよびprofile依存M/P値では必須、S値ではnull
   value              # availability=available の場合のみ

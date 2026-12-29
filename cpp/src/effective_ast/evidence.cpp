@@ -143,8 +143,7 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
       const auto at = sm.getExpansionLoc(var->getLocation());
       if (var->isImplicit() || at.isInvalid() || !analyzed(sm.getFileID(at)))
         continue;
-      if (var->hasExternalFormalLinkage() &&
-          variableDefinition(*var, ctx) == var)
+      if (variableDefinition(*var, ctx) == var)
         result.variables.push_back(var);
       if (var->hasInit())
         result.initializers.push_back({var, initializerReferences(*var)});

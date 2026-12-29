@@ -35,14 +35,24 @@ enum class EvaluationUncertainty {
   UnsupportedDeclaration,
 };
 
-// ADR-055: how code uses a file-scope function or variable it names other
-// than as the callee of a direct call: a function as a value (`address`), a
-// variable read, written or with its address taken (`data`).
-enum class SymbolUse { Address, Data };
+// ADR-085: how code uses a file-scope variable it names: reads its value,
+// writes it, both, or takes its address (that of an array when it becomes a
+// pointer), as a pointer to a const-qualified type or as any other value.
+enum class VariableUse { Read, Write, ReadWrite, AddressConst, Address };
 
-struct SymbolReference {
-  const clang::ValueDecl *symbol;
-  SymbolUse use;
+struct VariableReference {
+  const clang::VarDecl *variable;
+  VariableUse use;
+};
+
+// The file-scope functions and variables (local `static` excluded) some code
+// names, in walk order.
+struct SymbolReferences {
+  // ADR-055: the functions named other than as the callee of a direct call,
+  // Clang's `__builtin_` functions left out.
+  std::vector<const clang::FunctionDecl *> addresses;
+  // ADR-085.
+  std::vector<VariableReference> variables;
 };
 
 // ADR-065: what an access does with the object of its target: reads its
@@ -125,11 +135,9 @@ struct FunctionEvaluation {
   // with where it begins (macro ancestry kept).
   std::vector<DirectCall> named;
   int64_t indirectCalls = 0;
-  // ADR-055: the other references to file-scope functions and variables
-  // (local `static` excluded), in walk order, Clang's `__builtin_` functions
-  // left out; also those in the initializers of local `static` variables,
+  // ADR-055: also those in the initializers of local `static` variables,
   // which the evaluated tree does not walk.
-  std::vector<SymbolReference> references;
+  SymbolReferences references;
   // ADR-065: the volatile and register accesses of the evaluated tree, in
   // walk order.
   std::vector<Access> accesses;
@@ -152,7 +160,7 @@ bool matchesPattern(std::string_view pattern, std::string_view name);
 
 // ADR-055: the references of a file-scope variable's initializer, walked as
 // an evaluated expression (unevaluated operands left out).
-std::vector<SymbolReference> initializerReferences(const clang::VarDecl &var);
+SymbolReferences initializerReferences(const clang::VarDecl &var);
 
 } // namespace lcm
 #endif

@@ -266,6 +266,8 @@
         "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
+        "ambiguous_definition",
+        "incomplete_symbol_references",
         "incomplete_dependency_graph",
         "missing_api_list",
         "missing_evidence",

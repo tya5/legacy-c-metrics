@@ -350,6 +350,16 @@ impl Scratch {
             .unwrap_or(false))
     }
 
+    /// Whether any unit of the profile that has or reads the file is partial.
+    pub fn file_read_partially(&self, profile: u32, file: u32) -> Result<bool, Error> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT COALESCE(MAX(partial), 0) FROM c_bucket WHERE profile = ?1 AND file = ?2",
+            )?
+            .query_row(params![profile, file], |row| row.get(0))?)
+    }
+
     /// The calls into the function `key` of the file `file` in the profile.
     pub fn call_fan_in(&self, profile: u32, file: u32, key: &[u8]) -> Result<i64, Error> {
         Ok(self

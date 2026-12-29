@@ -12,12 +12,11 @@ use std::sync::Arc;
 
 use lcm_core::{
     Availability, CallTargetKind, DependencyKind, Evidence, FileSnapshot, Group, GroupLevel,
-    IncludeTargetKind, ModuleEdge, ReportRow, Scope, SymbolTargetKind, SymbolUsage,
-    UnavailableReason,
+    IncludeTargetKind, ModuleEdge, ReportRow, Scope, SymbolTargetKind, UnavailableReason,
 };
 use serde_json::Number;
 
-use super::{Acc, Error, Track};
+use super::{Acc, Entity, Error, Track};
 
 pub(crate) const METRIC_ID: &str = "CIRCULAR_DEPENDENCY_COUNT";
 
@@ -37,9 +36,7 @@ impl ProfileGraph {
     fn new() -> Self {
         Self {
             files: Acc::new(
-                None,
-                None,
-                None,
+                Entity::default(),
                 Track {
                     values: false,
                     ratio: false,
@@ -125,15 +122,17 @@ impl ModuleGraph {
                 self.edge(graph, from, &include.target, DependencyKind::Include);
             }
         }
-        for reference in &file.symbol_references {
-            if let (SymbolTargetKind::File, Some(target)) =
-                (reference.target_kind, &reference.target)
-            {
-                let kind = match reference.usage {
-                    SymbolUsage::Address => DependencyKind::Address,
-                    SymbolUsage::Data => DependencyKind::Data,
-                };
-                let graph = profile(&reference.build_profile_id)?;
+        let functions = file.symbol_references.iter().map(|one| {
+            let kind = DependencyKind::Address;
+            (&one.build_profile_id, one.target_kind, &one.target, kind)
+        });
+        let variables = file.variable_references.iter().map(|one| {
+            let kind = DependencyKind::Data;
+            (&one.build_profile_id, one.target_kind, &one.target, kind)
+        });
+        for (id, target_kind, target, kind) in functions.chain(variables) {
+            if let (SymbolTargetKind::File, Some(target)) = (target_kind, target) {
+                let graph = profile(id)?;
                 self.edge(graph, from, target, kind);
             }
         }
@@ -190,6 +189,7 @@ impl ModuleGraph {
                     function: None,
                     macro_definition: None,
                     record: None,
+                    variable: None,
                     scope: Scope::I,
                     build_profile_id: Some(profile_ids[profile].clone()),
                 };

@@ -5,6 +5,7 @@ mod catalog;
 mod compare;
 mod findings;
 mod gate;
+mod impact;
 mod report;
 mod snapshot;
 mod summary;
@@ -17,9 +18,10 @@ pub use catalog::{
 pub use compare::{Compare, CompareRow, DeltaType, Incompatibility, IncompatibilityKind};
 pub use findings::{FindingCount, FindingRow, FindingStatus, Findings, Unexamined};
 pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
+pub use impact::{Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactRelation, ImpactRow};
 pub use report::{
     DependencyKind, Evidence, Group, GroupFunction, GroupLevel, GroupMacro, GroupRecord,
-    ModuleEdge, Report, ReportRow, WorstProfile,
+    GroupVariable, ModuleEdge, Report, ReportRow, WorstProfile,
 };
 pub use snapshot::{
     AccessKind, AccessRecord, AnalysisStatus, ArtifactSection, ArtifactSectionClass,
@@ -29,7 +31,8 @@ pub use snapshot::{
     FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind,
     IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot, MetricValue,
     ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Snapshot,
-    SourceRange, Suppression, SymbolKind, SymbolReferenceRecord, SymbolTargetKind, SymbolUsage,
-    ToolInfo, TranslationUnitValues, UnavailableReason,
+    SourceRange, Suppression, SymbolReferenceRecord, SymbolTargetKind, ToolInfo,
+    TranslationUnitValues, UnavailableReason, VariableProfile, VariableReferenceRecord,
+    VariableSnapshot, VariableUsage,
 };
 pub use summary::{AnalyzeSummary, DiagnosticCount, UnavailableCount, ValueCounts};

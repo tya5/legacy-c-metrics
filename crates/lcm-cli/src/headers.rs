@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::analyze::AnalyzeError;
 use crate::macros::{reason_code, reason_from_code};
+use crate::variables::VariableUse;
 
 /// ADR-059: the E values of a record: `TYPE_MEMBER_COUNT`,
 /// `TYPE_POINTER_INDIRECTION_MAX`, `TYPE_ARRAY_DIMENSION_MAX`,
@@ -107,6 +108,11 @@ impl<T: PartialEq> Agreement<T> {
             Some((_, units)) => units.push(unit),
             None => self.values.push((value, vec![unit])),
         }
+    }
+
+    /// How many units gave a value.
+    pub(crate) fn given(&self) -> usize {
+        self.values.iter().map(|(_, units)| units.len()).sum()
     }
 
     /// Unavailability comes first, since agreement cannot be confirmed without
@@ -261,8 +267,11 @@ pub(crate) struct HeaderProfile {
     pub(crate) effective_only: Vec<OnlyUse>,
     pub(crate) unresolved_expansions: Agreement<i64>,
     /// ADR-051: the external-linkage variable definitions the units found in
-    /// the header.
-    pub(crate) variables: Agreement<Vec<VariableDefinition>>,
+    /// the header, by name and position.
+    pub(crate) variables: Agreement<Vec<(String, [u32; 2])>>,
+    /// ADR-085: every variable definition the units found in the header, by
+    /// name.
+    pub(crate) variable_uses: BTreeMap<String, VariableUse>,
     /// ADR-059, ADR-080: the E shape and the layout of each struct/union
     /// definition the units read in the header, by where its keyword is spelled; a definition no unit read
     /// has no entry.
@@ -511,6 +520,7 @@ fn replay(
             effective_only: Vec::new(),
             unresolved_expansions: Agreement::default(),
             variables: Agreement::default(),
+            variable_uses: BTreeMap::new(),
             records: BTreeMap::new(),
             type_declarations: Agreement::default(),
             selected_arms: BTreeSet::new(),
@@ -581,7 +591,19 @@ fn merge(
         ))
     };
     match (&view.variable_definitions, withheld) {
-        (Some(variables), _) => merged.variables.value(ordinal, variables.clone()),
+        (Some(variables), _) => {
+            merged.variables.value(
+                ordinal,
+                variables
+                    .iter()
+                    .filter(|one| !one.internal_linkage)
+                    .map(|one| (one.name.clone(), one.position))
+                    .collect(),
+            );
+            for one in variables {
+                VariableUse::observe(&mut merged.variable_uses, ordinal, one);
+            }
+        }
         (None, Some(reason)) => merged.variables.unavailable(ordinal, reason),
         (None, None) => return Err(unobserved("variables")),
     }

@@ -703,8 +703,8 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     let out = report_csv(&db, &args);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
-    // 26 fields per row, in the order of the header.
-    let line = |fields: [&str; 26]| fields.join(",");
+    // 28 fields per row, in the order of the header.
+    let line = |fields: [&str; 28]| fields.join(",");
     let directory = |path: &str, count: &str, max: &str, sum: &str| {
         line([
             "available",
@@ -728,6 +728,8 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "",
             "S",
+            "",
+            "",
             "S_COMPLEXITY",
             count,
             max,
@@ -740,7 +742,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
          evidence_excluded_count,evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
          evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
          group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
-         group_record_aliases,group_record_id,group_record_name,group_scope,metric_id,stats_entity_count,stats_max,stats_sum,unavailable_reason"
+         group_record_aliases,group_record_id,group_record_name,group_scope,group_variable_id,group_variable_name,metric_id,stats_entity_count,stats_max,stats_sum,unavailable_reason"
             .to_owned(),
         directory(".", "4", "9", "16"),
         directory("a", "1", "2", "2"),
@@ -793,7 +795,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         .stdout,
     );
     assert_eq!(
-        functions.header[22..],
+        functions.header[24..],
         ["stats_entity_count", "stats_min", "unavailable_reason"]
     );
     assert_eq!(functions.rows.len(), 4);
@@ -856,7 +858,7 @@ fn csv_worst_profile_has_four_columns_per_requested_statistic() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let table = csv_table::parse(&out.stdout);
     assert_eq!(
-        table.header[25..],
+        table.header[27..],
         [
             "unavailable_reason",
             "worst_profile_max_value",
@@ -1188,9 +1190,9 @@ fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
         evidence_excluded_count,evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
         evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
         group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
-        group_record_aliases,group_record_id,group_record_name,group_scope,metric_id,stats_entity_count,stats_median,stats_sum,unavailable_reason";
-    // 26 fields per row, in the order of the header.
-    let line = |fields: [&str; 26]| fields.join(",");
+        group_record_aliases,group_record_id,group_record_name,group_scope,group_variable_id,group_variable_name,metric_id,stats_entity_count,stats_median,stats_sum,unavailable_reason";
+    // 28 fields per row, in the order of the header.
+    let line = |fields: [&str; 28]| fields.join(",");
     let expected = [
         header.to_owned(),
         line([
@@ -1215,6 +1217,8 @@ fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
             "",
             "",
             "S",
+            "",
+            "",
             "S_COMPLEXITY",
             "1",
             "2",
@@ -1243,6 +1247,8 @@ fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
             "",
             "",
             "S",
+            "",
+            "",
             "S_COMPLEXITY",
             "3",
             "2",

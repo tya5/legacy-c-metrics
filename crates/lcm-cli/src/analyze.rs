@@ -19,8 +19,7 @@ use lcm_cpp_bridge::{
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineMacro,
     EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
     ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
-    RecordLayout, RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult,
-    VariableDefinition, WrittenBraces,
+    RecordLayout, RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult, WrittenBraces,
 };
 use lcm_storage::{Dependence, MacroPart, Scratch, SnapshotWriter};
 
@@ -45,6 +44,7 @@ use crate::source_metrics::{self, Reading};
 use crate::stack_usage::{StackEvidence, StackProbe};
 use crate::symbol_deps::{FileSymbolValues, SymbolLedger};
 use crate::type_graph::{FileTypeValues, TypeLedger};
+use crate::variables::{self, VariableState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeError {
@@ -439,8 +439,8 @@ pub(crate) enum Arrived {
     /// once every unit has been analyzed (ADR-046).
     Calls(FunctionCallValues),
     /// A stored file's `EXTERNAL_SYMBOL_COUNT`, `DATA_COUPLING`,
-    /// `CONTROL_COUPLING` and `address`/`data` references, known once every
-    /// unit has been analyzed (ADR-055).
+    /// `CONTROL_COUPLING` and references, and the values of the variables
+    /// defined in it, known once every unit has been analyzed (ADR-055, ADR-085).
     Symbols(FileSymbolValues),
     /// A stored file's `TYPE_CYCLE_COUNT` and its records' `TYPE_FAN_OUT`
     /// and `TYPE_FAN_IN`, known once every file is stored (ADR-062).
@@ -522,9 +522,19 @@ impl<'a> Storing<'a> {
                     file.ordinal,
                     &file.values,
                     &file.references,
+                    &file.variable_references,
                 )?;
-                self.completeness
-                    .observe_values(file.ordinal, &file.path, &file.values);
+                for (variable, values) in &file.variables {
+                    self.writer
+                        .write_variable_values(file.ordinal, *variable, values)?;
+                }
+                self.completeness.observe_values(
+                    file.ordinal,
+                    &file.path,
+                    file.values
+                        .iter()
+                        .chain(file.variables.iter().flat_map(|(_, values)| values)),
+                );
                 return Ok(());
             }
             Arrived::Findings(file) => {
@@ -697,7 +707,7 @@ pub(crate) fn storage_failure(
 }
 
 /// How one profile built one file (ADR-016, ADR-024).
-enum Built<'a> {
+pub(crate) enum Built<'a> {
     /// The file is not an analyzed translation unit of the profile, and none
     /// read it.
     Missing,
@@ -711,9 +721,9 @@ enum Built<'a> {
 }
 
 /// One profile's outcome for one file.
-struct ProfileRun<'a> {
-    id: &'a str,
-    built: Built<'a>,
+pub(crate) struct ProfileRun<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) built: Built<'a>,
 }
 
 /// An input file whose result waits until every job has been analyzed: a
@@ -738,7 +748,7 @@ struct Arrival {
 /// ADR-024: the paths of the units that read a header, by input ordinal; how
 /// the header's warnings and values name its units.
 #[derive(Default)]
-struct UnitPaths(BTreeMap<u32, String>);
+pub(crate) struct UnitPaths(BTreeMap<u32, String>);
 
 impl UnitPaths {
     /// A unit's own file as the unit with ordinal 0.
@@ -1334,7 +1344,7 @@ impl<'a> Analyzer<'a> {
         self.record_points(&runs)?;
         let clang_version = source.clang_version.clone();
         let units = UnitPaths::of(&self.scratch, &runs)?;
-        let (mut file, diagnostics, keys, probes) = project_source_with(
+        let (mut file, diagnostics, keys, probes, variable_states) = project_source_with(
             relative,
             source,
             runs,
@@ -1376,6 +1386,8 @@ impl<'a> Analyzer<'a> {
             .stored(&self.scratch, number, &clang_version, &imported)?;
         self.call_graph
             .stored(&self.scratch, number, &file.functions, &keys)?;
+        self.symbol_deps
+            .stored(&self.scratch, number, &file.variables, &variable_states)?;
         let ids: Vec<String> = file
             .macros
             .iter()
@@ -1677,13 +1689,15 @@ impl<'a> Analyzer<'a> {
     }
 }
 
-/// A projected file: its snapshot, its diagnostics, and for each function how
-/// the units identify it and what the `.su` lines are matched to it with.
+/// A projected file: its snapshot, its diagnostics, for each function how
+/// the units identify it and what the `.su` lines are matched to it with, and
+/// for each variable its state in every profile.
 type ProjectedFile = (
     FileSnapshot,
     Vec<Diagnostic>,
     Vec<FunctionKey>,
     Vec<StackProbe>,
+    Vec<Vec<VariableState>>,
 );
 
 /// A file's result without build profiles (source-only analysis).
@@ -1695,7 +1709,7 @@ pub(crate) fn analyze_source(
 ) -> Result<FileResult, AnalyzeError> {
     let source = source_only(engine, cache, absolute, &relative)?;
     let clang_version = source.clang_version.clone();
-    let (file, diagnostics, _, _) = project_source_with(
+    let (file, diagnostics, ..) = project_source_with(
         relative,
         source,
         Vec::new(),
@@ -2241,6 +2255,10 @@ fn project_source_with(
         AnalysisStatus::Complete
     };
     let profile_ids: Vec<&str> = runs.iter().map(|run| run.id).collect();
+    let (variables, variable_states) =
+        variables::variables(&relative, &runs, units, &mut dependent_diagnostics)?
+            .into_iter()
+            .unzip();
     let mut file_profiles = Vec::with_capacity(runs.len());
     for run in runs {
         file_profiles.push(match run.built {
@@ -2348,13 +2366,15 @@ fn project_source_with(
         functions,
         macros,
         records,
+        variables,
         // The edges are known once every unit has been analyzed (ADR-035).
         includes: Vec::new(),
         symbol_references: Vec::new(),
+        variable_references: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),
     };
-    Ok((snapshot, diagnostics, keys, probes))
+    Ok((snapshot, diagnostics, keys, probes, variable_states))
 }
 
 /// The envelope's snake_case spelling of a diagnostic code.
@@ -2426,13 +2446,13 @@ enum Effect {
 }
 
 /// Where a value whose units disagree is written (ADR-024).
-struct Dependent<'a> {
-    path: &'a str,
+pub(crate) struct Dependent<'a> {
+    pub(crate) path: &'a str,
     /// The root-relative paths of the input files, by input ordinal.
-    units: &'a UnitPaths,
-    profile_id: &'a str,
+    pub(crate) units: &'a UnitPaths,
+    pub(crate) profile_id: &'a str,
     /// The function's range; `None` for a value of the file.
-    source_range: Option<SourceRange>,
+    pub(crate) source_range: Option<SourceRange>,
 }
 
 /// The profile's E from what its units gave (ADR-024), with the warning that
@@ -2617,7 +2637,11 @@ fn effective_text(value: &EffectiveMeasurement) -> String {
 
 /// The warning for a value that the units of one profile give differently,
 /// naming the units of each value.
-fn dependent<T>(at: Dependent, values: &[(T, Vec<u32>)], text: fn(&T) -> String) -> Diagnostic {
+pub(crate) fn dependent<T>(
+    at: Dependent,
+    values: &[(T, Vec<u32>)],
+    text: fn(&T) -> String,
+) -> Diagnostic {
     let values: Vec<String> = values
         .iter()
         .map(|(value, given)| {
@@ -3614,7 +3638,7 @@ fn layout_text(layout: &RecordLayout) -> String {
     )
 }
 
-fn json_id(value: &impl Serialize) -> Result<String, AnalyzeError> {
+pub(crate) fn json_id(value: &impl Serialize) -> Result<String, AnalyzeError> {
     serde_json::to_string(value).map_err(|err| AnalyzeError::Analysis(err.to_string()))
 }
 
@@ -3661,7 +3685,7 @@ fn internal_error(what: &str) -> String {
 
 /// Why an error withheld E for the whole translation unit in this profile, or
 /// `None` when E was computed: the first error diagnostic.
-fn withheld(profile: &ProfileResult) -> Option<EffectiveUnavailableReason> {
+pub(crate) fn withheld(profile: &ProfileResult) -> Option<EffectiveUnavailableReason> {
     profile
         .diagnostics
         .iter()
@@ -3736,7 +3760,7 @@ pub(crate) fn function_counts(
 /// Why the profile has no E of the file's functions: `missing_build_profile`
 /// where no unit of the profile is or reads the file, or the reason of an error
 /// that withheld it.
-fn profile_unavailable(run: &ProfileRun) -> Option<(Availability, UnavailableReason)> {
+pub(crate) fn profile_unavailable(run: &ProfileRun) -> Option<(Availability, UnavailableReason)> {
     let withheld = match &run.built {
         Built::Missing => {
             return Some((
@@ -3874,7 +3898,8 @@ fn variable_definition_count(
         Built::Missing => Err(withheld()),
         Built::Unit { profile, .. } => {
             let variables = profile.variable_definitions.as_ref().expect(RECEIVED);
-            Ok(Some(variables.len() as i64))
+            let external = variables.iter().filter(|one| !one.internal_linkage);
+            Ok(Some(external.count() as i64))
         }
         Built::Header(header) => match header.variables.verdict(header.withheld) {
             Verdict::Agreed(variables) => Ok(Some(variables.len() as i64)),
@@ -3896,11 +3921,8 @@ fn variable_definition_count(
     }
 }
 
-fn variables_text(variables: &[VariableDefinition]) -> String {
-    let names: Vec<&str> = variables
-        .iter()
-        .map(|variable| variable.name.as_str())
-        .collect();
+fn variables_text(variables: &[(String, [u32; 2])]) -> String {
+    let names: Vec<&str> = variables.iter().map(|(name, _)| name.as_str()).collect();
     format!(
         "{} external-linkage variable definitions ({})",
         names.len(),

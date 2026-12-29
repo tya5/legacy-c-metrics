@@ -159,6 +159,32 @@ CREATE TABLE record_layout_member (
     PRIMARY KEY (record_layout_id, ordinal)
 ) WITHOUT ROWID;
 
+-- ADR-085: a file-scope variable's definition, and what each profile that has it says;
+-- NULL where the units that read the header differ.
+CREATE TABLE variable_definition (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    ordinal INTEGER NOT NULL,
+    variable_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    column INTEGER NOT NULL,
+    UNIQUE (source_file_id, ordinal),
+    UNIQUE (source_file_id, name)
+);
+CREATE INDEX variable_definition_name ON variable_definition (name);
+CREATE TABLE variable_profile (
+    variable_definition_id INTEGER NOT NULL REFERENCES variable_definition(id),
+    ordinal INTEGER NOT NULL,
+    build_profile_id TEXT NOT NULL,
+    internal_linkage INTEGER,
+    const INTEGER,
+    volatile INTEGER,
+    kept INTEGER,
+    copied INTEGER,
+    PRIMARY KEY (variable_definition_id, ordinal)
+) WITHOUT ROWID;
+
 -- A value belongs to the entity one of the references names, else to the file; a value
 -- of an artifact (ADR-079) is of no source file.
 -- `value` has no type: the NUMERIC affinity would turn 3.0 into 3. `evidence_inputs`
@@ -169,6 +195,7 @@ CREATE TABLE metric_value (
     function_record_id INTEGER REFERENCES function_record(id),
     macro_definition_id INTEGER REFERENCES macro_definition(id),
     record_definition_id INTEGER REFERENCES record_definition(id),
+    variable_definition_id INTEGER REFERENCES variable_definition(id),
     artifact_id INTEGER REFERENCES artifact(id),
     entity_kind TEXT NOT NULL,
     entity_id TEXT NOT NULL,
@@ -228,18 +255,30 @@ CREATE TABLE function_call (
     UNIQUE (function_record_id, build_profile_id, target_kind, target)
 );
 
--- ADR-055.
+-- ADR-055: the functions used other than as the callee of a direct call.
 CREATE TABLE symbol_reference (
     id INTEGER PRIMARY KEY,
     source_file_id INTEGER NOT NULL REFERENCES source_file(id),
     build_profile_id TEXT NOT NULL,
     name TEXT NOT NULL,
-    symbol_kind TEXT NOT NULL,
-    usage TEXT NOT NULL,
     target_kind TEXT NOT NULL,
     target TEXT,
-    UNIQUE (source_file_id, build_profile_id, name, symbol_kind, usage, target_kind, target)
+    UNIQUE (source_file_id, build_profile_id, name, target_kind, target)
 );
+
+-- ADR-085: the uses of file-scope variables; of an initializer where there is no function.
+CREATE TABLE variable_reference (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    function_record_id INTEGER REFERENCES function_record(id),
+    build_profile_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    target TEXT,
+    usage TEXT NOT NULL
+);
+CREATE INDEX variable_reference_owner ON variable_reference (source_file_id);
+CREATE INDEX variable_reference_name ON variable_reference (name);
 
 -- ADR-058: the units that compiled a function, and the values of those that differ.
 CREATE TABLE function_translation_unit (

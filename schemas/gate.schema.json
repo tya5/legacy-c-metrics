@@ -89,6 +89,11 @@
           "const": "record"
         },
         {
+          "description": "ADR-085: ファイルスコープの変数の定義。",
+          "type": "string",
+          "const": "variable"
+        },
+        {
           "description": "ADR-079: リンク後のELFファイル。",
           "type": "string",
           "const": "artifact"

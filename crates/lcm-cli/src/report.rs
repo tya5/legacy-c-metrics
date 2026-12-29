@@ -72,22 +72,22 @@ pub(crate) fn prepare(
         worst_profile,
         modules: None,
     };
-    let unreadable = |err: lcm_storage::Error| match err {
-        lcm_storage::Error::SnapshotNotFound(requested) => Failure::input(
-            "snapshot_not_found",
-            err.to_string(),
-            json!({"snapshot": requested}),
-        ),
-        other => Failure::storage(
-            format!("cannot read the snapshot from {}: {other}", db.display()),
-            json!({"path": db.to_string_lossy()}),
-        ),
-    };
+    let unreadable = |err| unreadable(db, err);
     let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
     let profiles = stored.profiles().map_err(unreadable)?;
     let files = stored.files_by_path().map_err(unreadable)?;
     let mut unassigned = None;
     if let (Some(modules), Some(config)) = (modules, config) {
+        if modules.is_empty() {
+            return Err(Failure::invalid_config(
+                config,
+                Some("modules"),
+                format!(
+                    "{}: modules: --group-by module needs at least one [[modules]]",
+                    config.display()
+                ),
+            ));
+        }
         let assigned = assign(&modules, &files, config)?;
         unassigned = assigned.unassigned;
         request.modules = Some(Arc::new(assigned.modules));
@@ -109,29 +109,34 @@ pub(crate) fn prepare(
     })
 }
 
+/// Why a snapshot of `db` could not be read.
+pub(crate) fn unreadable(db: &Path, err: lcm_storage::Error) -> Failure {
+    match err {
+        lcm_storage::Error::SnapshotNotFound(requested) => Failure::input(
+            "snapshot_not_found",
+            err.to_string(),
+            json!({"snapshot": requested}),
+        ),
+        other => Failure::storage(
+            format!("cannot read the snapshot from {}: {other}", db.display()),
+            json!({"path": db.to_string_lossy()}),
+        ),
+    }
+}
+
 /// The module of each file and the files that belong to none (ADR-040).
-struct Assigned {
-    modules: BTreeMap<String, String>,
+pub(crate) struct Assigned {
+    pub(crate) modules: BTreeMap<String, String>,
     unassigned: Option<(usize, String)>,
 }
 
 /// Assign every file of the snapshot to the one module whose globs match it. A
 /// file that matches two modules is an `invalid_config`: no overlap is allowed.
-fn assign(
+pub(crate) fn assign(
     modules: &[crate::config::ConfigModule],
     files: &[(String, usize)],
     config: &Path,
 ) -> Result<Assigned, Failure> {
-    if modules.is_empty() {
-        return Err(Failure::invalid_config(
-            config,
-            Some("modules"),
-            format!(
-                "{}: modules: --group-by module needs at least one [[modules]]",
-                config.display()
-            ),
-        ));
-    }
     let mut assigned = BTreeMap::new();
     let mut count = 0;
     let mut first = None;
@@ -353,6 +358,8 @@ pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
         &["group", "record", "id"],
         &["group", "record", "name"],
         &["group", "scope"],
+        &["group", "variable", "id"],
+        &["group", "variable", "name"],
         &["metric_id"],
     ]);
     let mut stats: Vec<&str> = requested.to_vec();
@@ -423,6 +430,7 @@ fn level(group_by: &str) -> Result<GroupLevel, Failure> {
         "function" => Ok(GroupLevel::Function),
         "macro" => Ok(GroupLevel::Macro),
         "record" => Ok(GroupLevel::Record),
+        "variable" => Ok(GroupLevel::Variable),
         "file" => Ok(GroupLevel::File),
         "directory" => Ok(GroupLevel::Directory),
         "repository" => Ok(GroupLevel::Repository),

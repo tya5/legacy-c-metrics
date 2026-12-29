@@ -55,7 +55,7 @@ D_COMPLEXITYは`LCM-BC-v1`、P_COMPLEXITYは`LCM-PC-v1`、COGNITIVE_COMPLEXITY�
 MAINTAINABILITY_INDEXは`MAINTAINABILITY_INDEX_V1`）、それ以外は`<metric ID>/v1`とする。定義を変更したら版を上げる。
 不確実性・未解決数は定義ではなく値レコードに持つ。
 
-`entity_kinds`は、そのmetricが値を持つentityの種類（`file`、`function`、`macro`、`record`、`artifact`をこの順に）。§3-§9の表では「entity」列に`/`でつなぐ。`implemented`のmetricだけが持ち、`planned`のmetricは決まっていないので`—`とする（JSONでは持たない）。値がentityではなくモジュールのグループに付く`CIRCULAR_DEPENDENCY_COUNT`（ADR-057）は、スナップショットに値を持たないので空の配列（JSONは`[]`）で、表では`なし`と書く。スナップショットの値の`entity_kind`は、そのmetricの`entity_kinds`に含まれるものだけである（テストで確かめる）。
+`entity_kinds`は、そのmetricが値を持つentityの種類（`file`、`function`、`macro`、`record`、`variable`、`artifact`をこの順に）。§3-§9の表では「entity」列に`/`でつなぐ。`implemented`のmetricだけが持ち、`planned`のmetricは決まっていないので`—`とする（JSONでは持たない）。値がentityではなくモジュールのグループに付く`CIRCULAR_DEPENDENCY_COUNT`（ADR-057）は、スナップショットに値を持たないので空の配列（JSONは`[]`）で、表では`なし`と書く。スナップショットの値の`entity_kind`は、そのmetricの`entity_kinds`に含まれるものだけである（テストで確かめる）。
 `catalog_status`は`implemented`または`planned`。スナップショットへは`implemented`のmetricだけを出力する（FR-011）。
 解析値ごとの`availability`/`unavailable_reason`はカタログではなく値レコードに持つ（ADR-006）。
 `S_COMPLEXITY`（`LCM-BC-v1`）は範囲を確定した各関数に1件出力する。E/D（E_COMPLEXITY、起源内訳、E_CONDITIONAL_ACTIVE_COUNT、D_COMPLEXITY）は`--compile-commands`で与えたビルド構成ごとに、`build_profile_id`つきで関数単位に出力する（ADR-016）。
@@ -183,6 +183,9 @@ P_COMPLEXITY、PP_BRANCH_COUNT、PP_ELIF_COUNT、PP_DEPTHはファイルと関�
 | HEADER_COUPLING | ヘッダー結合数 | I | count | file | compile_commands | P2 | 構成ごとに、その構成の翻訳単位のうち、プリプロセスでこのファイルを読んだもの（このファイルが主ファイルである翻訳単位を除く）の数。主ファイルとしてだけ使われるファイルは0（ADR-060） |
 | DATA_COUPLING | データ結合数 | I | count | file | compile_commands | P2 | 構成ごとに、ファイルに書かれたコードのdataの参照（変数の読み書き・アドレス取得）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055） |
 | CONTROL_COUPLING | 制御結合数 | I | count | file | compile_commands | P2 | 構成ごとに、ファイルに書かれたコードのaddressの参照（関数を直接呼び出し以外で使う）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055） |
+| VARIABLE_FUNCTION_COUNT | 変数を参照する関数数 | I | count | variable | compile_commands | P2 | 構成ごとに、ファイルスコープの変数を名前で参照する異なる関数の数（変数の初期化子は数えない）（ADR-085） |
+| VARIABLE_FILE_COUNT | 変数を参照するファイル数 | I | count | variable | compile_commands | P2 | 構成ごとに、ファイルスコープの変数への参照が書かれている異なるファイルの数（変数の初期化子を含む）（ADR-085） |
+| VARIABLE_WRITER_FILE_COUNT | 変数に書くファイル数 | I | count | variable | compile_commands | P2 | 構成ごとに、ファイルスコープの変数へのwriteかread_writeの参照が書かれている異なるファイルの数（アドレスを通した書き込みは含まない）（ADR-085） |
 | MACRO_COUPLING | マクロ結合数 | I | count | file | compile_commands | P2 | 構成ごとに、このファイルに書かれた位置（呼び出しの名前トークンの位置。#if/#elifの式の中を含む）で展開されたマクロのうち、定義が別の解析したファイルにあるものの、定義のファイルの異なる数（-D・組み込み・--rootの外のマクロは数えない）（ADR-060） |
 | CIRCULAR_INCLUDE_COUNT | include循環数 | I | count | file | compile_commands | P2 | 構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0 |
 | CIRCULAR_DEPENDENCY_COUNT | モジュール循環数 | I | count | なし | compile_commands, modules | P2 | 構成ごとのモジュールの依存グラフ（モジュールのファイルが、`#include`・関数の呼び出し・関数のaddress参照・変数のdata参照で別のモジュールのファイルを指す辺）で、そのモジュールと同じ強連結成分にあるほかのモジュールの数（循環がなければ0）。値はファイルではなくモジュールのグループに付き、`lcm report --group-by module`だけが出す（ADR-057） |
@@ -264,6 +267,7 @@ MISRA、CERT、AUTOSAR等はライブラリ本体ではなく診断プラグイ�
 | unique-source additive | LOC, BLOC, CLOC, SLOC, STATEMENT_COUNT, FUNCTION_COUNT, PUBLIC_API_COUNT, RECORD_TYPE_COUNT, S_BRANCH_COUNT, S_LOOP_COUNT, S_CONDITION_COUNT, S_TOTAL, P_COMPLEXITY, PP_BRANCH_COUNT, PP_ELIF_COUNT, PP_ACTIVE_BRANCH_COUNT, M_REFERENCE_COUNT, M_CONTROL_CONTRIBUTION, M_EXPRESSION_CONTRIBUTION, M_STATEMENT_CONTRIBUTION, M_CONTINUATION_CONTRIBUTION, M_UNRESOLVED_EXPANSION_COUNT, M_SIDE_EFFECT_COUNT, M_MULTIPLE_EVALUATION_COUNT, ISR_COUNT, VOLATILE_ACCESS_COUNT, REGISTER_ACCESS_COUNT, BIT_FIELD_COUNT, BITWISE_EXPRESSION_COUNT, HEAP_API_COUNT, BLOCKING_CALL_COUNT | ソース所有者単位でsum。重複するtranslation-unit viewは含めない |
 | function distribution | S_COMPLEXITY, E_COMPLEXITY, E_SOURCE, E_MACRO_BODY, E_BUILTIN_OR_GENERATED, E_UNRESOLVED, E_CONDITIONAL_ACTIVE_COUNT, D_COMPLEXITY, NESTING_DEPTH, COGNITIVE_COMPLEXITY, PARAMETER_COUNT, LOCAL_VARIABLE_COUNT, GLOBAL_ACCESS_COUNT, STATE_MUTATION_COUNT, RETURN_COUNT, CONTINUATION_COUNT, EXIT_POINT_COUNT, POINTER_DEREFERENCE_COUNT, FAN_IN, FAN_OUT, RECURSIVE_CALL_COUNT, HALSTEAD_VOLUME, MAINTAINABILITY_INDEX, ISR_COMPLEXITY, FUNCTION_LOC | 対象関数の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
 | type distribution | TYPE_MEMBER_COUNT | 対象recordの値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
+| variable distribution | VARIABLE_FUNCTION_COUNT, VARIABLE_FILE_COUNT, VARIABLE_WRITER_FILE_COUNT | 対象の変数の定義の値からsum/min/max/mean/median/p90/p95を計算（median/p90/p95は最近順位、ADR-040。top-Nは作らない） |
 | macro distribution | M_PARAMETER_COUNT, M_EXPANSION_TOKENS | 対象マクロ定義の値からsum/min/max/mean/median/p90/p95を計算（ADR-031、ADR-040。和は総量ではなく定義ごとの値の和。top-Nは作らない） |
 | defined max/mean | S_MAX, S_AVERAGE, MAX_FUNCTION_LOC, AVG_FUNCTION_LOC | MAXは underlying function max、AVERAGEはunderlying function countとsumから再計算 |
 | profile statistic | E_MAX, E_MIN, E_AVERAGE, E_RANGE, E_CONFIG_COUNT, D_POSITIVE_COUNT, D_NEGATIVE_COUNT | 同じsource/entityのprofile値集合から計算。group化後もprofile dimensionを先に保持し、明示指定時のみprofile横断統計 |

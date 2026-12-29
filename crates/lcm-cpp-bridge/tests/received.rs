@@ -43,7 +43,8 @@ fn result() -> Value {
          int shared = TWO;\n\
          MAKE(made)\n\
          int calls(void) { return made() + a() + shared; }\n\
-         int bad(void) { int n; return n; }\n",
+         int bad(void) { int n; return n; }\n\
+         int *at = &shared;\n",
     )
     .unwrap();
     let text = Engine::load()
@@ -86,6 +87,7 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
         .position(|function| function.name.as_deref() == Some("calls"))
         .unwrap();
     let call = format!("/profile/functions/{calls}/calls/direct/0/record");
+    let used = format!("/profile/functions/{calls}/variable_references");
 
     type Break = Box<dyn Fn(&mut Value)>;
     let null = |item: &str| -> Break {
@@ -114,6 +116,11 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
         (
             "variable_definitions gives",
             twice("/profile/variable_definitions"),
+        ),
+        ("variable_references gives", twice(&used)),
+        (
+            "initializer_references gives",
+            twice("/profile/initializer_references"),
         ),
         ("findings gives", twice("/profile/findings")),
         ("b.h: records gives", twice("/profile/headers/1/records")),
@@ -147,6 +154,10 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             to("/profile/symbol_references/0/definition", json!(3)),
         ),
         (
+            "a variable reference names no analyzed file",
+            to(&format!("{used}/0/definition"), json!(3)),
+        ),
+        (
             "a macro reference names no analyzed file",
             to("/profile/macros/references/0/1", json!(3)),
         ),
@@ -169,8 +180,28 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             null(&format!("functions/{calls}/calls")),
         ),
         (
+            "uses variables only if compiled",
+            Box::new(move |result| {
+                set(
+                    result,
+                    &format!("/profile/functions/{calls}/definitions"),
+                    json!([]),
+                );
+                set(
+                    result,
+                    &format!("/profile/functions/{calls}/calls"),
+                    Value::Null,
+                );
+            }),
+        ),
+        (
             "does not fit its definitions",
             Box::new(move |result| {
+                set(
+                    result,
+                    &format!("/profile/functions/{calls}/variable_references"),
+                    json!([]),
+                );
                 set(
                     result,
                     &format!("/profile/functions/{calls}/definitions"),

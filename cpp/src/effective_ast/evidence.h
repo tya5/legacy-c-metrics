@@ -88,7 +88,7 @@ struct FunctionEvidence {
   int64_t indirectCalls;
   std::map<MacroKey, MacroPoints> macros;
   // ADR-055 (see FunctionEvaluation).
-  std::vector<SymbolReference> references;
+  SymbolReferences references;
   // ADR-065 (see FunctionEvaluation).
   std::vector<Access> accesses;
 };
@@ -97,7 +97,7 @@ struct FunctionEvidence {
 // name is written in an analyzed file.
 struct InitializerEvidence {
   const clang::VarDecl *variable;
-  std::vector<SymbolReference> references;
+  SymbolReferences references;
 };
 
 struct AstEvidence {
@@ -105,7 +105,7 @@ struct AstEvidence {
   std::vector<FunctionEvidence> functions;
   // Outer expansion locations of points whose spelling origin is unresolved.
   std::vector<clang::SourceLocation> unresolved;
-  // ADR-051: the file-scope variable definitions with external linkage whose
+  // ADR-051, ADR-085: the file-scope variable definitions whose
   // name is written in an analyzed file, one per variable (a tentative
   // definition stands for its variable only where no definition follows), in
   // TU order.

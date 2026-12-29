@@ -236,7 +236,8 @@ fn analyze(without: Option<AnalysisInput>) -> Values {
             .into_iter()
             .chain(file["functions"].as_array().unwrap())
             .chain(file["macros"].as_array().unwrap())
-            .chain(file["records"].as_array().unwrap());
+            .chain(file["records"].as_array().unwrap())
+            .chain(file["variables"].as_array().unwrap());
         for entity in entities {
             for value in entity["values"].as_array().unwrap() {
                 record(&mut values, path, value);

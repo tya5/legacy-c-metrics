@@ -33,7 +33,9 @@ pub use macros::{
     Dependence, IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt,
     MacroReference, MacroView,
 };
-pub use symbols::{SymbolFound, SymbolRef, SymbolView};
+pub use symbols::{
+    FUNCTION, SymbolFound, SymbolRef, SymbolRefs, SymbolView, VARIABLE, VariableTarget,
+};
 pub use types::{TypeNode, TypePlace, TypeRecord, TypeStored};
 
 pub use sarif::{SarifInput, SarifResult};
@@ -373,12 +375,21 @@ const SCHEMA: &str = "
     CREATE TABLE s_ref (
         view INTEGER NOT NULL,
         name_id INTEGER NOT NULL,
-        symbol INTEGER NOT NULL,
         usage INTEGER NOT NULL,
         external INTEGER NOT NULL,
         target_kind INTEGER NOT NULL,
         target_file INTEGER NOT NULL,
-        PRIMARY KEY (view, name_id, symbol, usage, external, target_kind, target_file)
+        PRIMARY KEY (view, name_id, usage, external, target_kind, target_file)
+    ) WITHOUT ROWID;
+    CREATE TABLE s_var (
+        view INTEGER NOT NULL,
+        key BLOB NOT NULL,
+        name_id INTEGER NOT NULL,
+        usage INTEGER NOT NULL,
+        external INTEGER NOT NULL,
+        target_kind INTEGER NOT NULL,
+        target_file INTEGER NOT NULL,
+        PRIMARY KEY (view, key, name_id, usage, external, target_kind, target_file)
     ) WITHOUT ROWID;
     CREATE TABLE s_def (
         view INTEGER NOT NULL,
@@ -404,6 +415,29 @@ const SCHEMA: &str = "
         name_id INTEGER NOT NULL,
         file INTEGER NOT NULL,
         PRIMARY KEY (profile, symbol, name_id, file)
+    ) WITHOUT ROWID;
+    CREATE VIEW s_dec AS
+        SELECT profile, file, view FROM s_own
+        UNION ALL
+        SELECT r.profile, r.file, r.view FROM s_read r WHERE NOT EXISTS
+            (SELECT 1 FROM s_own o WHERE o.profile = r.profile AND o.file = r.file);
+    CREATE TABLE s_use (
+        profile INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        key BLOB NOT NULL,
+        name_id INTEGER NOT NULL,
+        usage INTEGER NOT NULL,
+        target_kind INTEGER NOT NULL,
+        target_file INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, key, name_id, usage, target_kind, target_file)
+    ) WITHOUT ROWID;
+    CREATE INDEX s_used ON s_use (profile, name_id, target_kind, target_file);
+    CREATE TABLE s_stored (
+        file INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        name_id INTEGER NOT NULL,
+        state BLOB NOT NULL,
+        PRIMARY KEY (file, position)
     ) WITHOUT ROWID;
 
     CREATE TABLE f_state (

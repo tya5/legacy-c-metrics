@@ -129,12 +129,12 @@ When a value is not available, `unavailable_reason` tells what to pass next:
 | `missing_evidence` | The evidence of the metric: `--stack-usage` for stack, `--coverage` for coverage (for branches, a tracefile with `BRDA` lines) |
 | `missing_api_list` | `[embedded] blocking_apis` in `lcm.toml` (an empty array counts 0) |
 | `external_call_path` | The sources of the called library with their `.su` files; without them there is nothing to pass |
-| `incomplete_call_graph`, `incomplete_dependency_graph`, `incomplete_stack_evidence` | Resolve the reason of the translation unit or callee that is unavailable |
+| `incomplete_call_graph`, `incomplete_symbol_references`, `incomplete_dependency_graph`, `incomplete_stack_evidence` | Resolve the reason of the translation unit or callee that is unavailable |
 | `not_applicable` | Nothing: the value does not exist for this entity |
 
 For the other reasons (for example `recursive_call_path`, `indirect_call_path`,
-`ambiguous_call_target`, `unbounded_dynamic_stack`, `translation_unit_dependent` or
-`inclusion_dependent`) no further input helps: the code decides them. Report them.
+`ambiguous_call_target`, `ambiguous_definition`, `unbounded_dynamic_stack`,
+`translation_unit_dependent` or `inclusion_dependent`) no further input helps: the code decides them. Report them.
 
 ## 4. Read
 
@@ -146,7 +146,7 @@ lcm catalog
 ```
 
 `lcm report` aggregates a stored snapshot (it does not analyze again). `--group-by` is one
-of `function`, `macro`, `record`, `file`, `directory`, `module`, `repository` or
+of `function`, `macro`, `record`, `variable`, `file`, `directory`, `module`, `repository` or
 `translation-unit` (one group per translation unit and build profile: the E and D values
 of the functions it compiled, a header's function as that unit sees it; only with a
 snapshot analyzed with `--compile-commands`); `--metric` names the metric IDs:
@@ -175,6 +175,20 @@ two snapshots of the same database:
 ```sh
 lcm compare --db lcm.sqlite --base 1 --head 2
 ```
+
+`lcm impact` lists what a change of one function or one file-scope variable may reach: the
+functions that call the function, and the other functions that read the variables it
+writes, each with the variable that connects them. It goes one step; run it again on a
+function of the result for the next one:
+
+```sh
+lcm impact --db lcm.sqlite --snapshot 2 --function clamp
+```
+
+`--variable NAME` lists the functions that use a variable and how. Write `FILE:NAME` when
+several files define the name (`ambiguous_entity` lists the candidates). Always report
+`result.limits` with the rows: it says why the list may miss something (an address taken,
+a unit analyzed only in part, a call through a pointer).
 
 ## 5. Gate
 

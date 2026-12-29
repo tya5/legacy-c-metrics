@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 52
+      "const": 53
     },
     "values": {
       "type": "array",
@@ -521,6 +521,13 @@
         "source_range": {
           "description": "Range of the definition in its file (its macro invocation if\ngenerated).",
           "$ref": "#/$defs/SourceRange"
+        },
+        "variable_references": {
+          "description": "ADR-085: as for [`SourceEffect::variable_references`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableReference"
+          }
         }
       },
       "additionalProperties": false,
@@ -529,7 +536,8 @@
         "source_range",
         "calls",
         "effective",
-        "macro_points"
+        "macro_points",
+        "variable_references"
       ]
     },
     "EffectiveUnavailableReason": {
@@ -962,6 +970,16 @@
             "$ref": "#/$defs/Include"
           }
         },
+        "initializer_references": {
+          "description": "ADR-085: how the initializers of the file-scope variables written in\nthe file use file-scope variables, sorted and distinct; `None` when an\nerror withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableReference"
+          }
+        },
         "macros": {
           "description": "ADR-026: the header's macro definitions (its S index's, in order) as\nthis unit used them; `None` when an error withheld E.",
           "anyOf": [
@@ -1004,7 +1022,7 @@
           "type": "string"
         },
         "symbol_references": {
-          "description": "ADR-055: the file's references to file-scope functions and variables,\nsorted and distinct; `None` when an error withheld E.",
+          "description": "ADR-055: the file's references to functions, sorted and distinct;\n`None` when an error withheld E.",
           "type": [
             "array",
             "null"
@@ -1043,7 +1061,7 @@
           "format": "int64"
         },
         "variable_definitions": {
-          "description": "ADR-051: the file-scope variable definitions with external linkage\nwritten in the file, sorted and distinct; `None` when an error\nwithheld E.",
+          "description": "ADR-051, ADR-085: the file-scope variable definitions written in the\nfile, sorted by position, then name; each name once. `None` when an\nerror withheld E.",
           "type": [
             "array",
             "null"
@@ -1642,6 +1660,16 @@
             "$ref": "#/$defs/Include"
           }
         },
+        "initializer_references": {
+          "description": "ADR-085: how the initializers of the file-scope variables written in\nthe file use file-scope variables, sorted and distinct; `None` when an\nerror withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableReference"
+          }
+        },
         "macros": {
           "description": "ADR-026: the main file's macro definitions (the result's `macros`) as\nthis unit used them; `None` when an error withheld E.",
           "anyOf": [
@@ -1684,7 +1712,7 @@
           "$ref": "#/$defs/ProfileStatus"
         },
         "symbol_references": {
-          "description": "ADR-055: the file's references to file-scope functions and variables,\nsorted and distinct; `None` when an error withheld E.",
+          "description": "ADR-055: the file's references to functions, sorted and distinct;\n`None` when an error withheld E.",
           "type": [
             "array",
             "null"
@@ -1723,7 +1751,7 @@
           "format": "int64"
         },
         "variable_definitions": {
-          "description": "ADR-051: the file-scope variable definitions with external linkage\nwritten in the file, sorted and distinct; `None` when an error\nwithheld E.",
+          "description": "ADR-051, ADR-085: the file-scope variable definitions written in the\nfile, sorted by position, then name; each name once. `None` when an\nerror withheld E.",
           "type": [
             "array",
             "null"
@@ -2011,13 +2039,21 @@
               "$ref": "#/$defs/MacroPoints"
             }
           }
+        },
+        "variable_references": {
+          "description": "ADR-085: how the corresponding E functions use file-scope variables,\nsorted and distinct; empty when no E function corresponds.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableReference"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "definitions",
         "effective",
-        "macro_points"
+        "macro_points",
+        "variable_references"
       ]
     },
     "SourceRange": {
@@ -2051,20 +2087,12 @@
         "end"
       ]
     },
-    "SymbolKind": {
-      "description": "ADR-055: what a reference names.",
-      "type": "string",
-      "enum": [
-        "function",
-        "variable"
-      ]
-    },
     "SymbolReference": {
-      "description": "ADR-055: one distinct reference of the code written in a file (its\nfunctions' bodies, its file-scope initializers) to a file-scope function or\nvariable.",
+      "description": "ADR-055: one distinct reference of the code written in a file (its\nfunctions' bodies, its file-scope initializers) to a function.",
       "type": "object",
       "properties": {
         "definition": {
-          "description": "The analysed file of this unit (0: the main file, `i + 1`:\n`headers[i]`) that holds the symbol's definition (a variable's\ntentative definition included); `None`: the profile decides by name.",
+          "description": "The analysed file of this unit (0: the main file, `i + 1`:\n`headers[i]`) that holds the function's definition; `None`: the profile\ndecides by name.",
           "type": [
             "integer",
             "null"
@@ -2076,11 +2104,8 @@
           "type": "boolean"
         },
         "name": {
-          "description": "The symbol's Clang name.",
+          "description": "The function's Clang name.",
           "type": "string"
-        },
-        "symbol": {
-          "$ref": "#/$defs/SymbolKind"
         },
         "use": {
           "$ref": "#/$defs/SymbolUse"
@@ -2090,17 +2115,15 @@
       "required": [
         "external_linkage",
         "name",
-        "symbol",
         "use"
       ]
     },
     "SymbolUse": {
-      "description": "ADR-055: how a reference uses its symbol: the callee of a direct call, a\nfunction as a value, a variable read, written or with its address taken.",
+      "description": "ADR-055: how a reference uses its function: the callee of a direct call, or\na value.",
       "type": "string",
       "enum": [
         "call",
-        "address",
-        "data"
+        "address"
       ]
     },
     "TypeDeclarations": {
@@ -2145,6 +2168,8 @@
         "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
+        "ambiguous_definition",
+        "incomplete_symbol_references",
         "incomplete_dependency_graph",
         "missing_api_list",
         "missing_evidence",
@@ -2175,9 +2200,18 @@
       ]
     },
     "VariableDefinition": {
-      "description": "ADR-051: a file-scope variable definition with external linkage: its name\nand the `[line, column]` where the name is written.",
+      "description": "ADR-051, ADR-085: a file-scope variable definition: its name, the\n`[line, column]` where the name is written, whether its type (an array's\nelement type) is `const` and `volatile`, and whether an attribute `used`,\n`retain` or `weak` keeps it for users that do not name it.",
       "type": "object",
       "properties": {
+        "const": {
+          "type": "boolean"
+        },
+        "internal_linkage": {
+          "type": "boolean"
+        },
+        "kept": {
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },
@@ -2190,12 +2224,60 @@
           },
           "maxItems": 2,
           "minItems": 2
+        },
+        "volatile": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
       "required": [
+        "const",
+        "internal_linkage",
+        "kept",
         "name",
-        "position"
+        "position",
+        "volatile"
+      ]
+    },
+    "VariableReference": {
+      "description": "ADR-085: one distinct way some code uses a file-scope variable.",
+      "type": "object",
+      "properties": {
+        "definition": {
+          "description": "As for [`SymbolReference::definition`], a tentative definition included.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "external_linkage": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/VariableUsage"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "external_linkage",
+        "name",
+        "usage"
+      ]
+    },
+    "VariableUsage": {
+      "description": "ADR-085: 変数の使い方。`address_const`は、`const`の付いた型へのポインタとしてアドレスを\n取ること、`address`は、それ以外の形でアドレスを取ること。",
+      "type": "string",
+      "enum": [
+        "read",
+        "write",
+        "read_write",
+        "address_const",
+        "address"
       ]
     },
     "WrittenBraces": {

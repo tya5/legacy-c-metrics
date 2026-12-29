@@ -74,8 +74,8 @@ struct Item<'a> {
     /// A base macro definition whose ID is the head's ID of another definition (an
     /// inserted line moved that one onto this position): not the same entity.
     reused_id: bool,
-    /// The function or macro name, a record's tag or first alias; none for the file
-    /// and the artifact.
+    /// The function, macro or variable name, a record's tag or first alias; none for
+    /// the file and the artifact.
     symbol: Option<&'a str>,
     /// The names of a function whose name is null (Issue #71).
     arm_names: Option<&'a [String]>,
@@ -94,6 +94,7 @@ impl Item<'_> {
                 EntityKind::Macro => 2,
                 EntityKind::Record => 3,
                 EntityKind::Artifact => 4,
+                EntityKind::Variable => 5,
             },
             self.id,
             self.reused_id,
@@ -312,8 +313,9 @@ fn matches_of(base: Option<&FileSnapshot>, head: Option<&FileSnapshot>) -> Match
 impl Matches {
     fn kind_of(kind: EntityKind) -> Option<EntityKind2> {
         match kind {
-            // An ID that is a path: nothing moves it.
-            EntityKind::File | EntityKind::Artifact => None,
+            // An ID without a position (ADR-085: a path and a name): nothing
+            // moves it.
+            EntityKind::File | EntityKind::Artifact | EntityKind::Variable => None,
             EntityKind::Function => Some(EntityKind2::Function),
             EntityKind::Macro => Some(EntityKind2::Macro),
             EntityKind::Record => Some(EntityKind2::Record),
@@ -419,6 +421,21 @@ fn items<'a>(
                     range: Some(record.source_range),
                 }),
         );
+    }
+    for variable in &file.variables {
+        let range = SourceRange {
+            start: variable.position,
+            end: variable.position,
+        };
+        let values = variable.values.iter().filter(|v| wanted(v));
+        items.extend(values.map(|value| Item {
+            value,
+            id: &variable.id,
+            reused_id: false,
+            symbol: Some(&variable.name),
+            arm_names: None,
+            range: Some(range),
+        }));
     }
     items.sort_by(|a, b| a.key().cmp(&b.key()));
     items

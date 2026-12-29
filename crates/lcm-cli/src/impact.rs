@@ -1,0 +1,530 @@
+//! `lcm impact` (ADR-085): what a change of one variable or function may
+//! reach, from the stored call edges and uses of variables, one step.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use lcm_core::{
+    Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactRelation, ImpactRow,
+    SymbolTargetKind, VariableUsage,
+};
+use lcm_storage::{Error, ImpactFunction, ImpactUse, StoredSnapshot};
+use serde_json::{Value, json};
+
+use crate::csv::{Column, keys};
+use crate::failure::Failure;
+use crate::rows::Stop;
+
+/// What `--variable` or `--function` names.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Changed<'a> {
+    Variable(&'a str),
+    Function(&'a str),
+}
+
+/// A variable as the uses name it in one profile: the file of its definition
+/// (`None`: in no analyzed file).
+type Variable = (String, Option<String>);
+
+pub(crate) fn prepare(
+    db: &Path,
+    snapshot: Option<i64>,
+    changed: Changed,
+    config: Option<&Path>,
+) -> Result<Impact, Failure> {
+    let unreadable = |err| crate::report::unreadable(db, err);
+    let modules = config
+        .map(|path| crate::config::load(Some(path), None))
+        .transpose()?
+        .flatten()
+        .map(|config| config.modules)
+        .unwrap_or_default();
+    let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
+    let mut found = Found::default();
+    match changed {
+        Changed::Variable(given) => {
+            let (path, name) = split(given);
+            let files = stored.files_defining(name).map_err(unreadable)?;
+            let uses = stored.uses_named(name).map_err(unreadable)?;
+            // Without a file, a name no analyzed file defines is one too.
+            let known = match path {
+                Some(path) => files.iter().any(|file| file == path),
+                None => !files.is_empty() || !uses.is_empty(),
+            };
+            if !known {
+                return Err(unknown("variable", given));
+            }
+            if path.is_none() && files.len() > 1 {
+                return Err(ambiguous("variable", name, &files));
+            }
+            found
+                .variable(&stored, path.map(str::to_owned), name, uses, &files)
+                .map_err(unreadable)?;
+        }
+        Changed::Function(given) => {
+            let (path, name) = split(given);
+            let functions = stored.functions_named(name, path).map_err(unreadable)?;
+            let files: BTreeSet<&String> = functions.iter().map(|one| &one.path).collect();
+            if files.is_empty() {
+                return Err(unknown("function", given));
+            }
+            if files.len() > 1 {
+                let files: Vec<String> = files.into_iter().cloned().collect();
+                return Err(ambiguous("function", name, &files));
+            }
+            found.function(&stored, &functions).map_err(unreadable)?;
+        }
+    }
+    for (profile, path) in stored.partial_units().map_err(unreadable)? {
+        found.limits.insert(ImpactLimit {
+            path: Some(path),
+            ..limit(profile, ImpactLimitReason::IncompleteTranslationUnit)
+        });
+    }
+    let mut rows: Vec<ImpactRow> = found.rows.into_values().collect();
+    if let Some(config) = config.filter(|_| !modules.is_empty()) {
+        let files = stored.files_by_path().map_err(unreadable)?;
+        let modules = crate::report::assign(&modules, &files, config)?.modules;
+        for row in &mut rows {
+            row.module = modules.get(&row.path).cloned();
+        }
+    }
+    let profiles = stored.profiles().map_err(unreadable)?;
+    let counts = profiles
+        .into_iter()
+        .map(|profile| {
+            let id = profile.build_profile_id;
+            let rows = || rows.iter().filter(|row| row.build_profile_id == id);
+            let count = |values: BTreeSet<&String>| values.len() as u64;
+            ImpactCounts {
+                functions: count(rows().filter_map(|row| row.entity_id.as_ref()).collect()),
+                files: count(rows().map(|row| &row.path).collect()),
+                modules: count(rows().filter_map(|row| row.module.as_ref()).collect()),
+                build_profile_id: id,
+            }
+        })
+        .collect();
+    Ok(Impact {
+        snapshot_id: stored.snapshot_id(),
+        rows,
+        counts,
+        limits: found.limits.into_iter().collect(),
+    })
+}
+
+/// `[FILE:]NAME`; a name has no `:`.
+fn split(given: &str) -> (Option<&str>, &str) {
+    match given.rsplit_once(':') {
+        Some((path, name)) => (Some(path), name),
+        None => (None, given),
+    }
+}
+
+fn unknown(kind: &str, given: &str) -> Failure {
+    Failure::input(
+        "unknown_entity",
+        format!("the snapshot has no {kind} `{given}`"),
+        json!({"entity": kind, "value": given}),
+    )
+}
+
+fn ambiguous(kind: &str, name: &str, files: &[String]) -> Failure {
+    let candidates: Vec<String> = files.iter().map(|file| format!("{file}:{name}")).collect();
+    Failure::input(
+        "ambiguous_entity",
+        format!(
+            "{} files define the {kind} `{name}`; give one of: {}",
+            files.len(),
+            candidates.join(", ")
+        ),
+        json!({"entity": kind, "value": name, "candidates": candidates}),
+    )
+}
+
+fn limit(profile: String, reason: ImpactLimitReason) -> ImpactLimit {
+    ImpactLimit {
+        build_profile_id: profile,
+        reason,
+        path: None,
+        entity_id: None,
+        symbol: None,
+        variable: None,
+    }
+}
+
+fn takes_address(usage: VariableUsage) -> bool {
+    matches!(usage, VariableUsage::Address | VariableUsage::AddressConst)
+}
+
+/// A row's place in the output: (profile, relation, variable, its file, path,
+/// function).
+type Place = (
+    String,
+    ImpactRelation,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+);
+
+#[derive(Default)]
+struct Found {
+    rows: BTreeMap<Place, ImpactRow>,
+    limits: BTreeSet<ImpactLimit>,
+}
+
+impl Found {
+    /// The uses of the variable `name` (`uses`: all of that name), that of the
+    /// file `path` if given, else also that of no analyzed file; `files`: the
+    /// files that define the name.
+    fn variable(
+        &mut self,
+        stored: &StoredSnapshot,
+        path: Option<String>,
+        name: &str,
+        uses: Vec<ImpactUse>,
+        files: &[String],
+    ) -> Result<(), Error> {
+        for profile in stored.profiles()? {
+            for file in files
+                .iter()
+                .filter(|file| path.as_ref().is_none_or(|p| p == *file))
+            {
+                self.copied(stored, &profile.build_profile_id, name, file)?;
+            }
+        }
+        for one in uses {
+            let named = match one.target_kind {
+                SymbolTargetKind::Ambiguous => {
+                    let profile = one.build_profile_id;
+                    if may_be_ambiguous(stored, &profile, path.as_deref(), name)? {
+                        self.ambiguous(profile, name.to_owned());
+                    }
+                    continue;
+                }
+                SymbolTargetKind::File => path.is_none() || one.target == path,
+                SymbolTargetKind::External => path.is_none(),
+            };
+            if named {
+                self.used(one, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// The callers of `functions` (of one name in one file) and the others that
+    /// use the variables they write.
+    fn function(
+        &mut self,
+        stored: &StoredSnapshot,
+        functions: &[ImpactFunction],
+    ) -> Result<(), Error> {
+        // By profile and variable: how the functions use it.
+        let mut changed: BTreeMap<(String, Variable), BTreeSet<VariableUsage>> = BTreeMap::new();
+        for function in functions {
+            for (profile, caller) in stored.callers_of(&function.id)? {
+                self.add(ImpactRow {
+                    build_profile_id: profile,
+                    relation: ImpactRelation::Caller,
+                    path: caller.path,
+                    entity_id: Some(caller.id),
+                    symbol: caller.name,
+                    module: None,
+                    variable: None,
+                    variable_path: None,
+                    usages: None,
+                    changed_usages: None,
+                });
+            }
+            for name in [&function.name, &function.effective_name]
+                .into_iter()
+                .flatten()
+            {
+                for profile in stored.ambiguous_functions(name)? {
+                    self.ambiguous(profile, name.clone());
+                }
+                for (profile, path) in stored.address_users(name, &function.path)? {
+                    self.limits.insert(ImpactLimit {
+                        path: Some(path),
+                        symbol: Some(name.clone()),
+                        ..limit(profile, ImpactLimitReason::CalledThroughPointer)
+                    });
+                }
+            }
+            for one in stored.uses_by(function)? {
+                let variable = (one.variable, one.target);
+                if one.target_kind == SymbolTargetKind::Ambiguous {
+                    if writes(one.usage) {
+                        self.ambiguous(one.build_profile_id, variable.0);
+                    }
+                } else {
+                    changed
+                        .entry((one.build_profile_id, variable))
+                        .or_default()
+                        .insert(one.usage);
+                }
+            }
+        }
+        changed.retain(|_, usages| usages.iter().any(|&usage| writes(usage)));
+        let own: BTreeSet<&String> = functions.iter().map(|function| &function.id).collect();
+        let names: BTreeSet<&String> = changed.keys().map(|(_, (name, _))| name).collect();
+        for name in names {
+            for one in stored.uses_named(name)? {
+                let written = |one: &ImpactUse| {
+                    let variable = (one.variable.clone(), one.target.clone());
+                    changed.get(&(one.build_profile_id.clone(), variable))
+                };
+                if one.target_kind == SymbolTargetKind::Ambiguous {
+                    // It may be one the functions write, in this profile.
+                    for (profile, (written, path)) in changed.keys() {
+                        if *profile == one.build_profile_id
+                            && written == name
+                            && may_be_ambiguous(stored, profile, path.as_deref(), name)?
+                        {
+                            self.ambiguous(profile.clone(), name.clone());
+                        }
+                    }
+                } else if let Some(changed) = written(&one) {
+                    if one
+                        .function
+                        .as_ref()
+                        .is_some_and(|(id, _)| own.contains(id))
+                    {
+                        self.address(&one);
+                    } else {
+                        self.used(one, Some(changed));
+                    }
+                }
+            }
+        }
+        // A function that only writes the variable does not see the change.
+        self.rows.retain(|_, row| {
+            row.usages
+                .as_ref()
+                .is_none_or(|usages| usages.iter().any(|usage| *usage != VariableUsage::Write))
+        });
+        for (profile, (name, path)) in changed.keys() {
+            if let Some(path) = path {
+                self.copied(stored, profile, name, path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `one` is a use of a variable the change reaches.
+    fn used(&mut self, one: ImpactUse, changed: Option<&BTreeSet<VariableUsage>>) {
+        self.address(&one);
+        let (entity_id, symbol) = one.function.unzip();
+        let usages = self
+            .add(ImpactRow {
+                build_profile_id: one.build_profile_id,
+                relation: ImpactRelation::Variable,
+                path: one.path,
+                entity_id,
+                symbol: symbol.flatten(),
+                module: None,
+                variable: Some(one.variable),
+                variable_path: one.target,
+                usages: Some(Vec::new()),
+                changed_usages: changed.map(|usages| usages.iter().copied().collect()),
+            })
+            .usages
+            .as_mut()
+            .expect("a use has usages");
+        if let Err(at) = usages.binary_search(&one.usage) {
+            usages.insert(at, one.usage);
+        }
+    }
+
+    fn add(&mut self, row: ImpactRow) -> &mut ImpactRow {
+        let place = (
+            row.build_profile_id.clone(),
+            row.relation,
+            row.variable.clone(),
+            row.variable_path.clone(),
+            row.path.clone(),
+            row.entity_id.clone(),
+        );
+        self.rows.entry(place).or_insert(row)
+    }
+
+    fn address(&mut self, one: &ImpactUse) {
+        if takes_address(one.usage) {
+            let (entity_id, symbol) = one.function.clone().unzip();
+            self.limits.insert(ImpactLimit {
+                path: Some(one.path.clone()),
+                entity_id,
+                symbol: symbol.flatten(),
+                variable: Some(one.variable.clone()),
+                ..limit(
+                    one.build_profile_id.clone(),
+                    ImpactLimitReason::AddressTaken,
+                )
+            });
+        }
+    }
+
+    fn ambiguous(&mut self, profile: String, name: String) {
+        self.limits.insert(ImpactLimit {
+            symbol: Some(name),
+            ..limit(profile, ImpactLimitReason::AmbiguousName)
+        });
+    }
+
+    fn copied(
+        &mut self,
+        stored: &StoredSnapshot,
+        profile: &str,
+        name: &str,
+        path: &str,
+    ) -> Result<(), Error> {
+        let variable = stored.variable_in(profile, path, name)?;
+        if variable.is_some_and(|one| one.copied != Some(false)) {
+            self.limits.insert(ImpactLimit {
+                path: Some(path.to_owned()),
+                variable: Some(name.to_owned()),
+                ..limit(profile.to_owned(), ImpactLimitReason::CopiedVariable)
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Whether an `ambiguous` reference may mean the variable `name` of `path`:
+/// it names one with external linkage.
+fn may_be_ambiguous(
+    stored: &StoredSnapshot,
+    profile: &str,
+    path: Option<&str>,
+    name: &str,
+) -> Result<bool, Error> {
+    let Some(path) = path else { return Ok(true) };
+    let variable = stored.variable_in(profile, path, name)?;
+    Ok(variable.is_some_and(|one| one.internal_linkage != Some(true)))
+}
+
+/// Whether what uses the variable this way may change its value.
+fn writes(usage: VariableUsage) -> bool {
+    matches!(
+        usage,
+        VariableUsage::Write | VariableUsage::ReadWrite | VariableUsage::Address
+    )
+}
+
+/// The rows as JSON values, for CSV and HTML.
+pub(crate) fn each_row<E>(
+    impact: &Impact,
+    mut visit: impl FnMut(&Value) -> Result<(), E>,
+) -> Result<(), Stop<E>> {
+    for row in &impact.rows {
+        let row = serde_json::to_value(row).map_err(Stop::read)?;
+        visit(&row).map_err(Stop::Visit)?;
+    }
+    Ok(())
+}
+
+/// The keys of a row in order.
+pub(crate) fn columns() -> Vec<Column> {
+    keys(&[
+        &["build_profile_id"],
+        &["changed_usages"],
+        &["entity_id"],
+        &["module"],
+        &["path"],
+        &["relation"],
+        &["symbol"],
+        &["usages"],
+        &["variable"],
+        &["variable_path"],
+    ])
+}
+
+/// A limit as text: the reason and what it is about.
+fn limit_text(limit: &ImpactLimit) -> String {
+    let tag = serde_json::to_value(limit.reason).expect("a reason serializes");
+    let mut text = format!(
+        "{} in build profile {}",
+        tag.as_str().expect("a reason is a string"),
+        limit.build_profile_id
+    );
+    for (what, value) in [
+        ("path", &limit.path),
+        ("function", &limit.symbol),
+        ("variable", &limit.variable),
+    ] {
+        if let Some(value) = value {
+            text.push_str(&format!(", {what} {value}"));
+        }
+    }
+    text
+}
+
+/// The limits as the warnings of `--format csv`, on stderr.
+pub(crate) fn stderr_warnings(impact: &Impact) -> Vec<String> {
+    impact.limits.iter().map(limit_text).collect()
+}
+
+/// The document around the table of `--format html` (ADR-048).
+pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
+    let cell = |value: &Option<String>| value.clone().unwrap_or_default();
+    let tag = |reason: ImpactLimitReason| {
+        serde_json::to_value(reason)
+            .expect("a reason serializes")
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    crate::html::Document {
+        command: "lcm impact",
+        summary: vec![
+            ("Snapshot", impact.snapshot_id.to_string()),
+            ("Tool version", env!("CARGO_PKG_VERSION").to_owned()),
+        ],
+        warnings: Vec::new(),
+        sections: vec![
+            crate::html::Section {
+                id: "counts",
+                title: "Counts",
+                header: vec!["build_profile_id", "functions", "files", "modules"],
+                rows: impact
+                    .counts
+                    .iter()
+                    .map(|one| {
+                        vec![
+                            one.build_profile_id.clone(),
+                            one.functions.to_string(),
+                            one.files.to_string(),
+                            one.modules.to_string(),
+                        ]
+                    })
+                    .collect(),
+            },
+            crate::html::Section {
+                id: "limits",
+                title: "Limits",
+                header: vec![
+                    "build_profile_id",
+                    "reason",
+                    "path",
+                    "entity_id",
+                    "symbol",
+                    "variable",
+                ],
+                rows: impact
+                    .limits
+                    .iter()
+                    .map(|one| {
+                        vec![
+                            one.build_profile_id.clone(),
+                            tag(one.reason),
+                            cell(&one.path),
+                            cell(&one.entity_id),
+                            cell(&one.symbol),
+                            cell(&one.variable),
+                        ]
+                    })
+                    .collect(),
+            },
+        ],
+    }
+}

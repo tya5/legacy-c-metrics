@@ -8,6 +8,7 @@
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/Diagnostic.h"
@@ -1394,13 +1395,21 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                                               file.bytes(), inclusions, fn),
                                     written});
   }
-  // ADR-051: where the definition's name is written in this file.
+  // ADR-051, ADR-085: where the definition's name is written in this file.
   std::set<VariableDefinition> variables;
   for (const auto *var : evidence.variables) {
     const auto at = sm.getExpansionLoc(var->getLocation());
-    if (llvm::is_contained(inclusions, sm.getFileID(at)))
-      variables.insert({var->getNameAsString(),
-                        position(file.bytes(), sm.getFileOffset(at))});
+    if (!llvm::is_contained(inclusions, sm.getFileID(at)))
+      continue;
+    const auto type = observed.ctx.getBaseElementType(var->getType());
+    // An attribute of a declaration is also one of those after it.
+    const auto &last = *var->getMostRecentDecl();
+    variables.insert({var->getNameAsString(),
+                      position(file.bytes(), sm.getFileOffset(at)),
+                      !var->hasExternalFormalLinkage(), type.isConstQualified(),
+                      type.isVolatileQualified(),
+                      last.hasAttr<UsedAttr>() || last.hasAttr<RetainAttr>() ||
+                          last.hasAttr<WeakAttr>()});
   }
   result.variables.emplace(variables.begin(), variables.end());
   // ADR-059: where each definition's keyword is spelled in this file. One
@@ -1800,17 +1809,21 @@ void analyzeTranslationUnit(
   for (std::size_t i = 0; i < evidence.functions.size(); ++i)
     if (const auto &record = placed[i])
       readingsOf[record->key()].push_back(&evidence.functions[i]);
+  const auto effects = [&](unsigned file) -> FileEffects & {
+    return file == 0 ? static_cast<FileEffects &>(result)
+                     : result.headers[file - 1].effects;
+  };
+  const auto effect = [&](unsigned file, bool effectiveOnly,
+                          unsigned index) -> FunctionEffect & {
+    if (effectiveOnly)
+      return effects(file).effectiveOnly[index];
+    return effects(file).source[index];
+  };
   for (const auto &[key, readings] : readingsOf) {
     const auto &[file, effectiveOnly, index] = key;
-    auto &effects = file == 0 ? static_cast<FileEffects &>(result)
-                              : result.headers[file - 1].effects;
-    auto &function = effectiveOnly
-                         ? static_cast<FunctionEffect &>(
-                               effects.effectiveOnly[index])
-                         : effects.source[index];
-    function.calls = callsOf(readings, evidenceOf, placed, sm,
-                             ctx.getLangOpts(), indexes[file]->bytes(),
-                             *analyzed[file]);
+    effect(file, effectiveOnly, index).calls =
+        callsOf(readings, evidenceOf, placed, sm, ctx.getLangOpts(),
+                indexes[file]->bytes(), *analyzed[file]);
   }
   // ADR-069: the reported warnings of the rules' set, in the analyzed file
   // of their expansion location (one elsewhere is not a finding of ours), with
@@ -1846,9 +1859,10 @@ void analyzeTranslationUnit(
   for (std::size_t file = 1; file < found.size(); ++file)
     result.headers[file - 1].effects.findings.emplace(found[file].begin(),
                                                       found[file].end());
-  // ADR-055: each analyzed file's references, from its placed definitions'
-  // bodies and the initializers written in it.
+  // ADR-055, ADR-085: each analyzed file's references, from its placed
+  // definitions' bodies and the initializers written in it.
   std::vector<std::set<FileReference>> references(analyzed.size());
+  std::vector<std::set<VariableReferenceRecord>> initializers(analyzed.size());
   const auto fileOf = [&](const Decl *decl) -> std::optional<unsigned> {
     if (!decl)
       return std::nullopt;
@@ -1858,42 +1872,46 @@ void analyzeTranslationUnit(
       return std::nullopt;
     return found->second;
   };
-  const auto add = [&](std::set<FileReference> &into, const ValueDecl &symbol,
+  const auto add = [&](unsigned file, const FunctionDecl &symbol,
                        FileReferenceUse use) {
-    const Decl *definition = nullptr;
-    const auto *variable = llvm::dyn_cast<VarDecl>(&symbol);
-    if (variable)
-      definition = variableDefinition(*variable, ctx);
-    else if (const auto *fn = llvm::dyn_cast<FunctionDecl>(&symbol))
-      definition = fn->getDefinition();
-    into.insert({symbol.getNameAsString(), variable != nullptr, use,
-                 symbol.isExternallyVisible(), fileOf(definition)});
+    references[file].insert({symbol.getNameAsString(), use,
+                             symbol.isExternallyVisible(),
+                             fileOf(symbol.getDefinition())});
   };
-  for (std::size_t i = 0; i < evidence.functions.size(); ++i) {
-    const auto &record = placed[i];
-    if (!record)
-      continue;
-    auto &into = references[record->file];
-    for (const auto *callee : evidence.functions[i].calls)
-      add(into, *callee, FileReferenceUse::Call);
-    for (const auto &reference : evidence.functions[i].references)
-      add(into, *reference.symbol,
-          reference.use == SymbolUse::Address ? FileReferenceUse::Address
-                                              : FileReferenceUse::Data);
+  const auto variablesOf = [&](const SymbolReferences &code,
+                               std::set<VariableReferenceRecord> &into) {
+    for (const auto &[variable, use] : code.variables)
+      into.insert({variable->getNameAsString(),
+                   variable->isExternallyVisible(),
+                   fileOf(variableDefinition(*variable, ctx)), use});
+  };
+  for (const auto &[key, readings] : readingsOf) {
+    const auto &[file, effectiveOnly, index] = key;
+    std::set<VariableReferenceRecord> variables;
+    for (const auto *fn : readings) {
+      for (const auto *callee : fn->calls)
+        add(file, *callee, FileReferenceUse::Call);
+      for (const auto *named : fn->references.addresses)
+        add(file, *named, FileReferenceUse::Address);
+      variablesOf(fn->references, variables);
+    }
+    effect(file, effectiveOnly, index)
+        .variables.assign(variables.begin(), variables.end());
   }
   for (const auto &initializer : evidence.initializers) {
     const auto file = fileOf(initializer.variable);
     if (!file)
       continue;
-    for (const auto &reference : initializer.references)
-      add(references[*file], *reference.symbol,
-          reference.use == SymbolUse::Address ? FileReferenceUse::Address
-                                              : FileReferenceUse::Data);
+    for (const auto *named : initializer.references.addresses)
+      add(*file, *named, FileReferenceUse::Address);
+    variablesOf(initializer.references, initializers[*file]);
   }
-  result.references.emplace(references[0].begin(), references[0].end());
-  for (std::size_t file = 1; file < references.size(); ++file)
-    result.headers[file - 1].effects.references.emplace(
-        references[file].begin(), references[file].end());
+  for (unsigned file = 0; file < references.size(); ++file) {
+    auto &into = effects(file);
+    into.references.emplace(references[file].begin(), references[file].end());
+    into.initializers.emplace(initializers[file].begin(),
+                              initializers[file].end());
+  }
 }
 
 } // namespace

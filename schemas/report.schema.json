@@ -191,6 +191,17 @@
         },
         "scope": {
           "$ref": "#/$defs/Scope"
+        },
+        "variable": {
+          "description": "変数グループの定義（スナップショットの変数IDと名前）。ほかのグループでは出さない。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GroupVariable"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -231,7 +242,8 @@
             "directory",
             "repository",
             "macro",
-            "record"
+            "record",
+            "variable"
           ]
         },
         {
@@ -289,6 +301,21 @@
         "id",
         "name",
         "aliases"
+      ]
+    },
+    "GroupVariable": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ]
     },
     "ModuleEdge": {
@@ -407,6 +434,8 @@
         "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
+        "ambiguous_definition",
+        "incomplete_symbol_references",
         "incomplete_dependency_graph",
         "missing_api_list",
         "missing_evidence",

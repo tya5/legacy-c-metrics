@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use lcm_core::{LayoutMember, SourceRange};
+use lcm_core::{LayoutMember, SourceRange, VariableUsage};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -77,13 +77,17 @@ pub struct ProfileResult {
     /// ADR-035: the `#include`/`#include_next` directives of the main file
     /// the unit processed; `None` when an error withheld E.
     pub includes: Option<Vec<Include>>,
-    /// ADR-051: the file-scope variable definitions with external linkage
-    /// written in the file, sorted and distinct; `None` when an error
-    /// withheld E.
+    /// ADR-051, ADR-085: the file-scope variable definitions written in the
+    /// file, sorted by position, then name; each name once. `None` when an
+    /// error withheld E.
     pub variable_definitions: Option<Vec<VariableDefinition>>,
-    /// ADR-055: the file's references to file-scope functions and variables,
-    /// sorted and distinct; `None` when an error withheld E.
+    /// ADR-055: the file's references to functions, sorted and distinct;
+    /// `None` when an error withheld E.
     pub symbol_references: Option<Vec<SymbolReference>>,
+    /// ADR-085: how the initializers of the file-scope variables written in
+    /// the file use file-scope variables, sorted and distinct; `None` when an
+    /// error withheld E.
+    pub initializer_references: Option<Vec<VariableReference>>,
     /// ADR-059: the struct/union definitions Clang read whose keyword is
     /// spelled in the file, sorted and distinct; `None` when an error withheld
     /// E.
@@ -197,13 +201,17 @@ pub struct HeaderEffects {
     /// ADR-035: the `#include`/`#include_next` directives of the header the
     /// unit processed; `None` when an error withheld E.
     pub includes: Option<Vec<Include>>,
-    /// ADR-051: the file-scope variable definitions with external linkage
-    /// written in the file, sorted and distinct; `None` when an error
-    /// withheld E.
+    /// ADR-051, ADR-085: the file-scope variable definitions written in the
+    /// file, sorted by position, then name; each name once. `None` when an
+    /// error withheld E.
     pub variable_definitions: Option<Vec<VariableDefinition>>,
-    /// ADR-055: the file's references to file-scope functions and variables,
-    /// sorted and distinct; `None` when an error withheld E.
+    /// ADR-055: the file's references to functions, sorted and distinct;
+    /// `None` when an error withheld E.
     pub symbol_references: Option<Vec<SymbolReference>>,
+    /// ADR-085: how the initializers of the file-scope variables written in
+    /// the file use file-scope variables, sorted and distinct; `None` when an
+    /// error withheld E.
+    pub initializer_references: Option<Vec<VariableReference>>,
     /// ADR-059: the struct/union definitions Clang read whose keyword is
     /// spelled in the file, sorted and distinct; `None` when an error withheld
     /// E.
@@ -289,35 +297,23 @@ pub struct TypeDeclarations {
 }
 
 /// ADR-055: one distinct reference of the code written in a file (its
-/// functions' bodies, its file-scope initializers) to a file-scope function or
-/// variable.
+/// functions' bodies, its file-scope initializers) to a function.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SymbolReference {
     /// The analysed file of this unit (0: the main file, `i + 1`:
-    /// `headers[i]`) that holds the symbol's definition (a variable's
-    /// tentative definition included); `None`: the profile decides by name.
+    /// `headers[i]`) that holds the function's definition; `None`: the profile
+    /// decides by name.
     pub definition: Option<u32>,
     pub external_linkage: bool,
-    /// The symbol's Clang name.
+    /// The function's Clang name.
     pub name: String,
-    pub symbol: SymbolKind,
     #[serde(rename = "use")]
     pub usage: SymbolUse,
 }
 
-/// ADR-055: what a reference names.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SymbolKind {
-    Function,
-    Variable,
-}
-
-/// ADR-055: how a reference uses its symbol: the callee of a direct call, a
-/// function as a value, a variable read, written or with its address taken.
+/// ADR-055: how a reference uses its function: the callee of a direct call, or
+/// a value.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -325,16 +321,34 @@ pub enum SymbolKind {
 pub enum SymbolUse {
     Call,
     Address,
-    Data,
 }
 
-/// ADR-051: a file-scope variable definition with external linkage: its name
-/// and the `[line, column]` where the name is written.
+/// ADR-085: one distinct way some code uses a file-scope variable.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VariableReference {
+    /// As for [`SymbolReference::definition`], a tentative definition included.
+    pub definition: Option<u32>,
+    pub external_linkage: bool,
+    pub name: String,
+    pub usage: VariableUsage,
+}
+
+/// ADR-051, ADR-085: a file-scope variable definition: its name, the
+/// `[line, column]` where the name is written, whether its type (an array's
+/// element type) is `const` and `volatile`, and whether an attribute `used`,
+/// `retain` or `weak` keeps it for users that do not name it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VariableDefinition {
+    #[serde(rename = "const")]
+    pub is_const: bool,
+    pub internal_linkage: bool,
+    pub kept: bool,
     pub name: String,
     pub position: [u32; 2],
+    #[serde(rename = "volatile")]
+    pub is_volatile: bool,
 }
 
 /// ADR-035: one processed `#include`/`#include_next` directive: the
@@ -483,6 +497,9 @@ pub struct SourceEffect {
     /// ADR-026: its points per macro definition, by definition: each distinct
     /// list of the readings that have an E.
     pub macro_points: Vec<Vec<MacroPoints>>,
+    /// ADR-085: how the corresponding E functions use file-scope variables,
+    /// sorted and distinct; empty when no E function corresponds.
+    pub variable_references: Vec<VariableReference>,
 }
 
 /// What Clang says of one E definition of a function, whatever its E.
@@ -713,6 +730,8 @@ pub struct EffectiveOnlyFunction {
     pub effective: EffectiveMeasurement,
     /// ADR-026: as for [`SourceEffect::macro_points`].
     pub macro_points: Vec<Vec<MacroPoints>>,
+    /// ADR-085: as for [`SourceEffect::variable_references`].
+    pub variable_references: Vec<VariableReference>,
 }
 
 /// ADR-022: the written positions (line, byte column) of the body braces,

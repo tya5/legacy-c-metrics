@@ -1,0 +1,92 @@
+//! `lcm impact` の出力（ADR-085）。
+
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::VariableUsage;
+
+/// 変数か関数一つの変更の影響範囲。封筒の`result`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Impact {
+    /// 調べたスナップショットのID。
+    pub snapshot_id: i64,
+    /// 構成ID・`relation`・変数・パス・関数の順。
+    pub rows: Vec<ImpactRow>,
+    /// 構成ごとの、行に現れるものの数。スナップショットの構成すべて。
+    pub counts: Vec<ImpactCounts>,
+    /// 構成ごとの、行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が
+    /// 見つかっていない。
+    pub limits: Vec<ImpactLimit>,
+}
+
+/// 影響を受け得る関数（または変数の初期化子）一つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImpactRow {
+    pub build_profile_id: String,
+    pub relation: ImpactRelation,
+    /// 関数・初期化子のあるファイル（ルート相対パス）。
+    pub path: String,
+    /// 関数のID。ファイルスコープの変数の初期化子ならnull。
+    pub entity_id: Option<String>,
+    /// 関数の名前。初期化子と、名前が決まらない関数（アームごとに名前が違う）ではnull。
+    pub symbol: Option<String>,
+    /// `path`のモジュール（`--config`の`[[modules]]`）。なければnull。
+    pub module: Option<String>,
+    /// つながりの根拠の変数。`caller`ではnull。
+    pub variable: Option<String>,
+    /// 変数の定義のあるファイル。解析したファイルに定義がなければnull。
+    pub variable_path: Option<String>,
+    /// この関数・初期化子が変数を使う使い方の一覧。`caller`ではnull。
+    pub usages: Option<Vec<VariableUsage>>,
+    /// `--function`で指定した関数が変数を使う使い方の一覧。`--variable`と`caller`ではnull。
+    pub changed_usages: Option<Vec<VariableUsage>>,
+}
+
+/// 行のつながり。`caller`は指定した関数を直接呼ぶ関数、`variable`は変数を通したつながり。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactRelation {
+    Caller,
+    Variable,
+}
+
+/// 一つの構成の行に現れる、異なる関数・ファイル・モジュールの数。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImpactCounts {
+    pub build_profile_id: String,
+    pub functions: u64,
+    pub files: u64,
+    pub modules: u64,
+}
+
+/// 見落としがあり得る理由と、それに当たるもの一つ。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct ImpactLimit {
+    pub build_profile_id: String,
+    pub reason: ImpactLimitReason,
+    /// 当たるもののあるファイル。`ambiguous_name`ではnull。
+    pub path: Option<String>,
+    /// `address_taken`の関数のID。初期化子とほかの理由ではnull。
+    pub entity_id: Option<String>,
+    /// `address_taken`の関数の名前、`ambiguous_name`の名前、`called_through_pointer`の関数の
+    /// 名前。ほかの理由ではnull。
+    pub symbol: Option<String>,
+    /// `address_taken`・`copied_variable`の変数。ほかの理由ではnull。
+    pub variable: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactLimitReason {
+    /// 翻訳単位`path`の解析が完全でない。
+    IncompleteTranslationUnit,
+    /// `symbol`への参照・呼び出しに、定義が2つ以上あって参照先が決まらないものがある。
+    AmbiguousName,
+    /// 関数・初期化子が`variable`のアドレスを取る。その先の読み書きは追わない。
+    AddressTaken,
+    /// `path`の`variable`は、読む翻訳単位ごとに別の実体になる（読む翻訳単位でリンケージが違い、
+    /// そうなり得るものを含む）。
+    CopiedVariable,
+    /// `path`のコードが関数`symbol`を値として使う。関数ポインタで呼ばれ得る。
+    CalledThroughPointer,
+}

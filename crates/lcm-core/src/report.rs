@@ -28,6 +28,8 @@ pub enum GroupLevel {
     Macro,
     // ADR-054: 行は定義一つ。
     Record,
+    // ADR-085: 行は定義一つ。
+    Variable,
     /// ADR-040: `lcm.toml`の`[[modules]]`で分けたファイルの集まり。
     Module,
     /// ADR-058: 構成ごとの翻訳単位一つ（`path`は主ファイル）。その翻訳単位がコンパイルした
@@ -67,6 +69,9 @@ pub struct Group {
     /// レコードグループの定義（スナップショットのレコードID、タグ、別名）。ほかのグループでは出さない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record: Option<GroupRecord>,
+    /// 変数グループの定義（スナップショットの変数IDと名前）。ほかのグループでは出さない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variable: Option<GroupVariable>,
     pub scope: Scope,
     /// E/D由来など構成ごとの値の行ではそのID。構成に依らない値ではnull。
     pub build_profile_id: Option<String>,
@@ -81,6 +86,12 @@ pub struct GroupFunction {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct GroupMacro {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct GroupVariable {
     pub id: String,
     pub name: String,
 }

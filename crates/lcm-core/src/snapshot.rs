@@ -117,7 +117,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 39;
+    pub const SCHEMA_VERSION: u32 = 40;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -161,9 +161,14 @@ pub struct FileSnapshot {
     /// ADR-035: 構成で処理された、ファイルに書かれた`#include`・`#include_next`の辺。
     /// 構成ID・位置・解決先の順。
     pub includes: Vec<IncludeRecord>,
-    /// ADR-055: 構成ごとの、ファイルに書かれたコードの`address`・`data`の参照。構成ID・
-    /// 名前・種類・使い方・参照先の順。`call`はADR-046の辺から得られるので持たない。
+    /// ADR-085: ファイルに書かれたファイルスコープの変数の定義。位置・名前の順。
+    pub variables: Vec<VariableSnapshot>,
+    /// ADR-055: 構成ごとの、ファイルに書かれたコードが関数を直接呼び出し以外で使う参照
+    /// （`address`）。構成ID・名前・参照先の順。直接の呼び出しはADR-046の辺にある。
     pub symbol_references: Vec<SymbolReferenceRecord>,
+    /// ADR-085: 構成ごとの、ファイルに書かれたコードがファイルスコープの変数を使う参照。
+    /// 構成ID・関数ID（初期化子が先）・名前・参照先・使い方の順。
+    pub variable_references: Vec<VariableReferenceRecord>,
     /// ADR-069: 規則の検出。構成ID・位置・規則の順。`findings_availability`が利用可能な
     /// 構成のものだけを持つ。
     pub findings: Vec<FindingRecord>,
@@ -268,38 +273,45 @@ pub struct FindingsAvailability {
     pub unavailable_reason: Option<UnavailableReason>,
 }
 
-/// ADR-055: ファイルのシンボル参照一つ（構成、名前、種類、使い方、参照先ごとに1つ）。
+/// ADR-055: ファイルのコードが関数を直接呼び出し以外で使う参照一つ（構成、名前、参照先
+/// ごとに1つ）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct SymbolReferenceRecord {
     pub build_profile_id: String,
-    /// 参照するファイルスコープの関数・変数のClangの名前。
+    /// 参照する関数のClangの名前。
     pub name: String,
-    pub symbol_kind: SymbolKind,
-    pub usage: SymbolUsage,
     pub target_kind: SymbolTargetKind,
     /// `file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。
     pub target: Option<String>,
 }
 
-/// ADR-055: 参照するシンボルの種類。
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SymbolKind {
-    Function,
-    Variable,
+/// ADR-085: ファイルスコープの変数への参照一つ（構成、参照する関数、名前、参照先、使い方
+/// ごとに1つ）。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct VariableReferenceRecord {
+    pub build_profile_id: String,
+    /// 参照を書いた関数のID。ファイルスコープの変数の初期化子ならnull。
+    pub function_id: Option<String>,
+    /// 参照する変数の名前。
+    pub name: String,
+    pub target_kind: SymbolTargetKind,
+    /// `file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。
+    pub target: Option<String>,
+    pub usage: VariableUsage,
 }
 
-/// ADR-055: 参照の使い方。`address`は関数を直接呼び出し以外で使うこと、`data`は変数の
-/// 読み書き・アドレス取得。
+/// ADR-085: 変数の使い方。`address_const`は、`const`の付いた型へのポインタとしてアドレスを
+/// 取ること、`address`は、それ以外の形でアドレスを取ること。
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum SymbolUsage {
+pub enum VariableUsage {
+    Read,
+    Write,
+    ReadWrite,
+    AddressConst,
     Address,
-    Data,
 }
 
 /// ADR-055: 参照先の種類。`file`は解析したファイルの定義、`external`は解析したファイルに
@@ -583,6 +595,40 @@ pub struct LayoutMember {
     pub size_bits: i64,
 }
 
+/// ファイルスコープの変数の定義（仮定義を含む。ADR-085）。同じファイルの同じ名前の定義は、
+/// 構成をまたいで同じエンティティ。
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct VariableSnapshot {
+    /// （ルート相対パス、名前）の圧縮JSON配列。
+    pub id: String,
+    pub name: String,
+    /// 名前の[行,列]。初期化子のある定義、なければ最初の仮定義のもの。構成で違えば、定義が
+    /// ある最初の構成のもの。
+    pub position: [u32; 2],
+    /// 定義がある構成ごとの性質。構成の順。
+    pub profiles: Vec<VariableProfile>,
+    pub values: Vec<MetricValue>,
+}
+
+/// ADR-085: 一つの構成での、変数の定義の性質。ヘッダーの変数で、読む翻訳単位によって違う
+/// ものはnull（警告`translation_unit_dependent`が付く）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct VariableProfile {
+    pub build_profile_id: String,
+    pub internal_linkage: Option<bool>,
+    /// 型（配列は要素の型）に`const`が付いているか。
+    #[serde(rename = "const")]
+    pub is_const: Option<bool>,
+    /// 型（配列は要素の型）に`volatile`が付いているか。
+    #[serde(rename = "volatile")]
+    pub is_volatile: Option<bool>,
+    /// 属性`used`・`retain`・`weak`のどれかがある。名前の参照がなくても使われ得る。
+    pub kept: Option<bool>,
+    /// 内部リンケージの定義がヘッダーにあり、2つ以上の翻訳単位が読む（翻訳単位ごとに別の
+    /// 実体になる）。`internal_linkage`がnullならnull。
+    pub copied: Option<bool>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordKind {
@@ -656,6 +702,8 @@ pub enum EntityKind {
     Macro,
     /// ADR-054: struct/unionの定義。
     Record,
+    /// ADR-085: ファイルスコープの変数の定義。
+    Variable,
     /// ADR-079: リンク後のELFファイル。
     Artifact,
 }
@@ -698,6 +746,11 @@ pub enum UnavailableReason {
     AmbiguousCallTarget,
     // ADR-046: 呼び出しを見落とし得る翻訳単位がある。
     IncompleteCallGraph,
+    // ADR-085: 変数の名前への参照に、同じ構成で外部リンケージの定義が2つ以上あって参照先が
+    // 決まらないものがある（`VARIABLE_*`）。
+    AmbiguousDefinition,
+    // ADR-085: 変数への参照を見落とし得る翻訳単位がある（`VARIABLE_*`）。
+    IncompleteSymbolReferences,
     // 依存の辺を見落とし得るものがある。ADR-057: モジュールのファイルに、利用不可の理由が
     // `missing_build_profile`以外のものがある（`lcm report`の行に出る）。ADR-062: 構成の
     // recordに、`TYPE_FAN_OUT`の利用不可の理由が`missing_build_profile`・`not_applicable`

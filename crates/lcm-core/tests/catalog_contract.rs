@@ -95,6 +95,7 @@ fn parse_doc() -> Vec<DocMetric> {
             "unique-source additive" => "unique_source_additive",
             "function distribution" => "function_distribution",
             "type distribution" => "type_distribution",
+            "variable distribution" => "variable_distribution",
             "macro distribution" => "macro_distribution",
             "defined max/mean" => "defined_max_mean",
             "profile statistic" => "profile_statistic",
@@ -238,7 +239,7 @@ fn formula_versions() {
 const GROUP_VALUED: [&str; 1] = ["CIRCULAR_DEPENDENCY_COUNT"];
 
 /// 契約: metric-catalog §1。`entity_kinds`と`inputs`は実装済みの指標だけが持つ
-/// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`、`record`、`artifact`の順に重複なく並べる。
+/// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`、`record`、`variable`、`artifact`の順に重複なく並べる。
 /// 空にできるのは、値がentityでなくグループに付く指標（ADR-057）だけ。
 #[test]
 fn entity_kinds_and_inputs_are_declared_for_implemented_metrics_only() {
@@ -248,7 +249,8 @@ fn entity_kinds_and_inputs_are_declared_for_implemented_metrics_only() {
         EntityKind::Function => 1,
         EntityKind::Macro => 2,
         EntityKind::Record => 3,
-        EntityKind::Artifact => 4,
+        EntityKind::Variable => 4,
+        EntityKind::Artifact => 5,
     };
     for metric in &catalog().metrics {
         assert_eq!(

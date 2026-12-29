@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 52;
+constexpr int64_t kResultVersion = 53;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -449,6 +449,40 @@ void interruptObject(OStream &j, const lcm::Interrupt &interrupt) {
   });
 }
 
+// ADR-085.
+void variableReferences(OStream &j,
+                        const std::vector<lcm::VariableReferenceRecord> &all) {
+  const auto usage = [](lcm::VariableUse use) {
+    switch (use) {
+    case lcm::VariableUse::Read:
+      return "read";
+    case lcm::VariableUse::Write:
+      return "write";
+    case lcm::VariableUse::ReadWrite:
+      return "read_write";
+    case lcm::VariableUse::AddressConst:
+      return "address_const";
+    case lcm::VariableUse::Address:
+      return "address";
+    }
+    llvm_unreachable("a use of a variable");
+  };
+  j.array([&] {
+    for (const auto &reference : all)
+      j.object([&] {
+        j.attributeBegin("definition");
+        if (reference.definition)
+          j.value(static_cast<int64_t>(*reference.definition));
+        else
+          j.value(nullptr);
+        j.attributeEnd();
+        j.attribute("external_linkage", reference.externalLinkage);
+        j.attribute("name", reference.name);
+        j.attribute("usage", usage(reference.use));
+      });
+  });
+}
+
 // The fields "calls" to "macro_points" of one function.
 void functionEffect(OStream &j, const lcm::FunctionEffect &function) {
   j.attributeBegin("calls");
@@ -491,6 +525,9 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
         j.attributeEnd();
         functionEffect(j, function);
         rangeAttribute(j, "source_range", function.range);
+        j.attributeBegin("variable_references");
+        variableReferences(j, function.variables);
+        j.attributeEnd();
       });
   });
   // ADR-069.
@@ -525,7 +562,12 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
   j.attributeEnd();
   j.attributeArray("functions", [&] {
     for (const auto &function : effects.source)
-      j.object([&] { functionEffect(j, function); });
+      j.object([&] {
+        functionEffect(j, function);
+        j.attributeBegin("variable_references");
+        variableReferences(j, function.variables);
+        j.attributeEnd();
+      });
   });
   middle();
   // ADR-035: [position, target] per processed include directive.
@@ -543,6 +585,13 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
           });
         });
     });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
+  // ADR-085.
+  j.attributeBegin("initializer_references");
+  if (effects.initializers)
+    variableReferences(j, *effects.initializers);
   else
     j.value(nullptr);
   j.attributeEnd();
@@ -644,12 +693,9 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
           j.attributeEnd();
           j.attribute("external_linkage", reference.externalLinkage);
           j.attribute("name", reference.name);
-          j.attribute("symbol", reference.variable ? "variable" : "function");
           j.attribute("use", reference.use == lcm::FileReferenceUse::Call
                                  ? "call"
-                             : reference.use == lcm::FileReferenceUse::Address
-                                 ? "address"
-                                 : "data");
+                                 : "address");
         });
     });
   else
@@ -686,8 +732,12 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
     j.array([&] {
       for (const auto &variable : *variables)
         j.object([&] {
+          j.attribute("const", variable.isConst);
+          j.attribute("internal_linkage", variable.internalLinkage);
+          j.attribute("kept", variable.kept);
           j.attribute("name", variable.name);
           positionAttribute(j, "position", variable.position);
+          j.attribute("volatile", variable.isVolatile);
         });
     });
   else

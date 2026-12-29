@@ -135,6 +135,7 @@ fn effective_only(
         calls: no_calls(),
         effective,
         macro_points: vec![macro_points.to_vec()],
+        variable_references: Vec::new(),
     }
 }
 
@@ -637,6 +638,8 @@ fn profile_effective_complexity_golden() {
                         ..one.clone()
                     })
                     .collect(),
+                // ADR-085: the contract of `crates/lcm-cli/tests/variables.rs`.
+                variable_references: Vec::new(),
                 ..f.clone()
             })
             .collect();

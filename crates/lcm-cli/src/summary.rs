@@ -70,7 +70,8 @@ pub(crate) fn read(
             .iter()
             .chain(file.functions.iter().flat_map(|f| &f.values))
             .chain(file.macros.iter().flat_map(|m| &m.values))
-            .chain(file.records.iter().flat_map(|r| &r.values));
+            .chain(file.records.iter().flat_map(|r| &r.values))
+            .chain(file.variables.iter().flat_map(|v| &v.values));
         for key in counts.add(all) {
             if let Some(count) = counts.unavailable.get_mut(&key) {
                 count.2 += 1;

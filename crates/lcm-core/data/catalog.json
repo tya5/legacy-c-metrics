@@ -1720,6 +1720,72 @@
       }
     },
     {
+      "id": "VARIABLE_FUNCTION_COUNT",
+      "name": "変数を参照する関数数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "構成ごとに、ファイルスコープの変数を名前で参照する異なる関数の数（変数の初期化子は数えない）（ADR-085）",
+      "formula_version": "VARIABLE_FUNCTION_COUNT/v1",
+      "aggregation_class": "variable_distribution",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "variable"
+      ],
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
+    },
+    {
+      "id": "VARIABLE_FILE_COUNT",
+      "name": "変数を参照するファイル数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "構成ごとに、ファイルスコープの変数への参照が書かれている異なるファイルの数（変数の初期化子を含む）（ADR-085）",
+      "formula_version": "VARIABLE_FILE_COUNT/v1",
+      "aggregation_class": "variable_distribution",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "variable"
+      ],
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
+    },
+    {
+      "id": "VARIABLE_WRITER_FILE_COUNT",
+      "name": "変数に書くファイル数",
+      "scopes": [
+        "I"
+      ],
+      "unit": "count",
+      "phase": "P2",
+      "definition": "構成ごとに、ファイルスコープの変数へのwriteかread_writeの参照が書かれている異なるファイルの数（アドレスを通した書き込みは含まない）（ADR-085）",
+      "formula_version": "VARIABLE_WRITER_FILE_COUNT/v1",
+      "aggregation_class": "variable_distribution",
+      "catalog_status": "implemented",
+      "entity_kinds": [
+        "variable"
+      ],
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
+    },
+    {
       "id": "MACRO_COUPLING",
       "name": "マクロ結合数",
       "scopes": [

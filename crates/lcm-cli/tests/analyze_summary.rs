@@ -86,7 +86,8 @@ fn values_of(files: &Value) -> u64 {
             (file["values"].as_array().unwrap().len()
                 + entities(file, "functions")
                 + entities(file, "macros")
-                + entities(file, "records")) as u64
+                + entities(file, "records")
+                + entities(file, "variables")) as u64
         })
         .sum()
 }
@@ -146,7 +147,8 @@ fn a_summary_counts_the_snapshot_it_stores() {
     // update.c: the two stack estimates and two coverage values of `update` and
     // the two coverage values of the file have no evidence, its
     // BLOCKING_CALL_COUNT has no list, and FAN_IN, RECURSIVE_CALL_COUNT,
-    // CALL_CHAIN_DEPTH of `update` and FAN_IN of `after` meet the partial unit.
+    // CALL_CHAIN_DEPTH of `update` and FAN_IN of `after` meet the partial unit, as
+    // the three values of each of its variables `a` and `n` do (ADR-085).
     let row = |reason: &str, values: u64| json!({"build_profile_id": "p", "unavailable_reason": reason, "values": values, "files": 1});
     let mut call_graph = row("incomplete_call_graph", 4);
     call_graph["files"] = json!(2);
@@ -156,6 +158,7 @@ fn a_summary_counts_the_snapshot_it_stores() {
         result["unavailable"],
         json!([
             call_graph,
+            row("incomplete_symbol_references", 6),
             row("missing_api_list", 1),
             row("missing_evidence", 6),
             header,
@@ -163,7 +166,7 @@ fn a_summary_counts_the_snapshot_it_stores() {
     );
     let values = &result["values"];
     assert_eq!(values["not_available"], 1 + 6 + 63);
-    assert_eq!(values["unknown"], 4);
+    assert_eq!(values["unknown"], 10);
     let total: u64 = ["available", "not_applicable", "not_available", "unknown"]
         .iter()
         .map(|key| values[key].as_u64().unwrap())

@@ -17,6 +17,7 @@ mod gate_config;
 mod gate_sarif;
 mod headers;
 mod html;
+mod impact;
 mod includes;
 mod isr;
 mod macros;
@@ -36,6 +37,7 @@ mod summary;
 mod symbol_deps;
 mod type_graph;
 mod unit_cache;
+mod variables;
 
 #[cfg(test)]
 mod output_tests;
@@ -134,7 +136,7 @@ enum Command {
         /// 集計するスナップショットID（省略時はDBで最後に公開したもの）
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// 集計単位（function、macro、record、file、directory、module、repository、
+        /// 集計単位（function、macro、record、variable、file、directory、module、repository、
         /// translation-unitのどれか1つ）。各行は常にscopeとビルド構成で分かれる
         #[arg(long, required = true, value_name = "LEVEL")]
         group_by: String,
@@ -152,6 +154,29 @@ enum Command {
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
         /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr。htmlは表・警告・要約を1つのHTML文書に出す）
+        #[arg(long, value_enum, default_value = "json")]
+        format: csv::TableFormat,
+    },
+    /// 変数か関数一つの変更の影響範囲を、根拠とともに一覧にする（解析は再実行しない）。たどるのは
+    /// 1段だけ。行に出ないものがあり得る理由をlimitsに出す
+    #[command(group = clap::ArgGroup::new("changed").required(true))]
+    Impact {
+        /// `lcm analyze --db`で保存したSQLiteファイル
+        #[arg(long, value_name = "PATH")]
+        db: PathBuf,
+        /// 調べるスナップショットID（省略時はDBで最後に公開したもの）
+        #[arg(long, value_name = "ID")]
+        snapshot: Option<i64>,
+        /// ファイルスコープの変数。それを参照する関数と初期化子を出す
+        #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
+        variable: Option<String>,
+        /// 関数。直接呼ぶ関数と、この関数が書く変数を参照するほかの関数・初期化子を出す
+        #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
+        function: Option<String>,
+        /// `[[modules]]`を持つlcm.toml（行にモジュールを付ける）
+        #[arg(long, value_name = "PATH")]
+        config: Option<PathBuf>,
+        /// 出力の形式（csvは行だけをRFC 4180で出す。limitsはstderr。htmlは表・件数・limitsを1つのHTML文書に出す）
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
@@ -317,6 +342,7 @@ fn main() -> ExitCode {
         Command::Compare { .. } => "compare",
         Command::Gate { .. } => "gate",
         Command::Findings { .. } => "findings",
+        Command::Impact { .. } => "impact",
     };
     match run(cli.command) {
         Ok(code) => code,
@@ -374,6 +400,36 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                         report.each_row(visit)
                     })
                 }
+            })
+        }
+        Command::Impact {
+            db,
+            snapshot,
+            variable,
+            function,
+            config,
+            format,
+        } => {
+            let changed = match (&variable, &function) {
+                (Some(variable), _) => impact::Changed::Variable(variable),
+                (None, Some(function)) => impact::Changed::Function(function),
+                (None, None) => unreachable!("one of the group `changed` is required"),
+            };
+            let impact = impact::prepare(&db, snapshot, changed, config.as_deref())?;
+            Ok(match format {
+                csv::TableFormat::Json => print_envelope("impact", &impact, &[], true),
+                csv::TableFormat::Csv => write_csv(
+                    &impact::columns(),
+                    &impact::stderr_warnings(&impact),
+                    0,
+                    |visit| impact::each_row(&impact, visit),
+                ),
+                csv::TableFormat::Html => write_html(
+                    &impact::columns(),
+                    &impact::html_document(&impact),
+                    0,
+                    |visit| impact::each_row(&impact, visit),
+                ),
             })
         }
         Command::Compare {

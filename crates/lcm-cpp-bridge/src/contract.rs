@@ -11,7 +11,7 @@ use crate::{
     EngineFunction, Include, IncludeTarget, MacroPoints, MacroUses, Measurement, ProfileAnalysis,
     ProfileDiagnostic, ProfileDiagnosticCode, ProfileResult, ProfileStatus, RecordEffect,
     RuleFinding, Severity, SourceEffect, SourceOnlyResult, SymbolReference, TypeDeclarations,
-    VariableDefinition,
+    VariableDefinition, VariableReference,
 };
 
 /// The Clang warnings the engine enables for every profile (ADR-069), as
@@ -126,6 +126,7 @@ struct FileEffects<'a> {
     includes: Option<&'a [Include]>,
     variable_definitions: Option<&'a [VariableDefinition]>,
     symbol_references: Option<&'a [SymbolReference]>,
+    initializer_references: Option<&'a [VariableReference]>,
     records: Option<&'a [RecordEffect]>,
     type_declarations: Option<TypeDeclarations>,
     findings: Option<&'a [RuleFinding]>,
@@ -143,6 +144,7 @@ macro_rules! file_effects {
             includes: $of.includes.as_deref(),
             variable_definitions: $of.variable_definitions.as_deref(),
             symbol_references: $of.symbol_references.as_deref(),
+            initializer_references: $of.initializer_references.as_deref(),
             records: $of.records.as_deref(),
             type_declarations: $of.type_declarations,
             findings: $of.findings.as_deref(),
@@ -189,7 +191,7 @@ pub(crate) fn check_unit(analysis: &ProfileAnalysis) -> Checked {
 }
 
 /// Every item an error withholds, and whether the file has it.
-fn items(file: &FileEffects) -> [(&'static str, bool); 10] {
+fn items(file: &FileEffects) -> [(&'static str, bool); 11] {
     [
         (
             "unresolved_expansion_count",
@@ -201,6 +203,10 @@ fn items(file: &FileEffects) -> [(&'static str, bool); 10] {
         ("includes", file.includes.is_some()),
         ("variable_definitions", file.variable_definitions.is_some()),
         ("symbol_references", file.symbol_references.is_some()),
+        (
+            "initializer_references",
+            file.initializer_references.is_some(),
+        ),
         ("records", file.records.is_some()),
         ("type_declarations", file.type_declarations.is_some()),
         ("findings", file.findings.is_some()),
@@ -230,6 +236,7 @@ fn check_withheld(file: &FileEffects) -> Checked {
             && file.functions.iter().all(|function| {
                 function.definitions.is_empty()
                     && function.calls.is_none()
+                    && function.variable_references.is_empty()
                     && matches!(function.effective,
                         EffectiveMeasurement::Unavailable { reason } if of_the_unit(reason))
             }),
@@ -251,6 +258,9 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
         ensure(function.calls.is_some() == compiled, || {
             format!("source function {index} has calls only if compiled")
         })?;
+        ensure(compiled || function.variable_references.is_empty(), || {
+            format!("source function {index} uses variables only if compiled")
+        })?;
         let holds = match function.effective {
             EffectiveMeasurement::Available { .. } => compiled,
             EffectiveMeasurement::Unavailable { reason } => match reason {
@@ -267,6 +277,7 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
             function.calls.iter(),
             &function.effective,
             &function.macro_points,
+            &function.variable_references,
         )?;
     }
     let mut seen = HashSet::new();
@@ -296,6 +307,7 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
             [&function.calls],
             &function.effective,
             &function.macro_points,
+            &function.variable_references,
         )?;
     }
     if let Some(uses) = file.macros {
@@ -313,9 +325,13 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
             known_file(files, target, "an include")?;
         }
     }
-    distinct(
-        "variable_definitions",
-        file.variable_definitions.unwrap_or_default(),
+    let variables = file.variable_definitions.unwrap_or_default();
+    let names: Vec<_> = variables.iter().map(|variable| &variable.name).collect();
+    distinct("variable_definitions", &names)?;
+    check_variable_references(
+        files,
+        "initializer_references",
+        file.initializer_references.unwrap_or_default(),
     )?;
     let references = file.symbol_references.unwrap_or_default();
     distinct("symbol_references", references)?;
@@ -352,7 +368,9 @@ fn check_function<'a>(
     calls: impl IntoIterator<Item = &'a crate::FunctionCalls>,
     effective: &EffectiveMeasurement,
     macro_points: &[Vec<MacroPoints>],
+    variables: &[VariableReference],
 ) -> Checked {
+    check_variable_references(files, "variable_references", variables)?;
     for call in calls.into_iter().flat_map(|calls| &calls.direct) {
         if let Some(record) = call.record {
             known_function(files, record, "a call")?;
@@ -369,6 +387,18 @@ fn check_function<'a>(
     }
     for points in macro_points.iter().flatten() {
         known_file(files, points.file, "a macro point")?;
+    }
+    Ok(())
+}
+
+fn check_variable_references(
+    files: &[FileEffects],
+    what: &str,
+    references: &[VariableReference],
+) -> Checked {
+    distinct(what, references)?;
+    for definition in references.iter().filter_map(|one| one.definition) {
+        known_file(files, definition, "a variable reference")?;
     }
     Ok(())
 }
@@ -440,6 +470,7 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
                     reason: EffectiveUnavailableReason::InternalError,
                 },
                 macro_points: Vec::new(),
+                variable_references: Vec::new(),
             };
             count
         ]
@@ -459,6 +490,7 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
             includes: None,
             variable_definitions: None,
             symbol_references: None,
+            initializer_references: None,
             records: None,
             type_declarations: None,
             findings: None,
@@ -485,6 +517,7 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
         includes: None,
         variable_definitions: None,
         symbol_references: None,
+        initializer_references: None,
         records: None,
         type_declarations: None,
         findings: None,

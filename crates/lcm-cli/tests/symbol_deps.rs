@@ -1,5 +1,6 @@
 //! ADR-055: each file's references to file-scope functions and variables per
-//! profile, the stored `address`/`data` references, and
+//! profile, the stored references to
+//! functions by address, and
 //! `EXTERNAL_SYMBOL_COUNT`/`DATA_COUPLING`/`CONTROL_COUPLING`. Expected values
 //! are hand-derived in `tests/fixtures/c/symbol_deps/README.md`.
 
@@ -77,7 +78,7 @@ fn cell(file: &Value, metric: &str, profile: &str) -> String {
 /// 参照先を翻訳単位の定義、なければ構成の同じ種類の外部リンケージの定義で決める（2つ
 /// 以上で`ambiguous`）。ローカルの`static`変数と`sizeof`の被演算子は参照にならない。
 /// 3指標の可用性は`FUNCTION_COUNT`のEと同じで、翻訳単位で参照の集合が違うヘッダーは
-/// `translation_unit_dependent`。address・dataの参照は保存して読み戻せ、`lcm report`は
+/// `translation_unit_dependent`。addressの参照は保存して読み戻せ、`lcm report`は
 /// `--group-by file`の行だけを出す。
 #[test]
 fn symbol_dependencies_per_profile() {
@@ -113,11 +114,9 @@ fn symbol_dependencies_per_profile() {
         }
         for reference in file["symbol_references"].as_array().unwrap() {
             references.push(format!(
-                "{path} {} {} {} {} -> {} {}",
+                "{path} {} {} -> {} {}",
                 reference["build_profile_id"].as_str().unwrap(),
                 reference["name"].as_str().unwrap(),
-                reference["symbol_kind"].as_str().unwrap(),
-                reference["usage"].as_str().unwrap(),
                 reference["target_kind"].as_str().unwrap(),
                 reference["target"].as_str().unwrap_or("-"),
             ));
@@ -142,23 +141,14 @@ fn symbol_dependencies_per_profile() {
             format!("util.h q | {unknown}"),
         ]
     );
-    let mut expected = vec!["alt.c p limit variable data -> file data.c".to_owned()];
-    for profile in ["p", "q"] {
-        for reference in [
-            "data.c {} counter variable data -> file data.c",
-            "data.c {} hidden variable data -> file data.c",
-            "main.c {} counter variable data -> file data.c",
-            "main.c {} ext_flag variable data -> external -",
-            "main.c {} limit variable data -> file data.c",
-            "main.c {} square function address -> file main.c",
-            "main.c {} twice function address -> file ops.c",
-            "ops.c {} counter variable data -> file data.c",
-        ] {
-            expected.push(reference.replace("{}", profile));
-        }
-    }
-    expected.push("main.c p helper function address -> ambiguous -".to_owned());
-    expected.push("main.c q helper function address -> file ops.c".to_owned());
+    let mut expected = [
+        "main.c p helper -> ambiguous -",
+        "main.c p square -> file main.c",
+        "main.c p twice -> file ops.c",
+        "main.c q helper -> file ops.c",
+        "main.c q square -> file main.c",
+        "main.c q twice -> file ops.c",
+    ];
     expected.sort();
     references.sort();
     assert_eq!(references, expected);

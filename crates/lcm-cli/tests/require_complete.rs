@@ -170,11 +170,13 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // `update` (external linkage) and the RECURSIVE_CALL_COUNT and
     // CALL_CHAIN_DEPTH of `update` (`after`'s are not_available with its E)
     // are unknown (incomplete_call_graph): the profile has a partial unit
-    // (ADR-046, ADR-066, ADR-075). `update` is no handler: its
+    // (ADR-046, ADR-066, ADR-075), and so are the three values of each of
+    // update.c's variables `a` and `n` (incomplete_symbol_references,
+    // ADR-085): ten. `update` is no handler: its
     // REALTIME_PATH_DEPTH is not_applicable.
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 63, "unknown": 4, "files": ["update.c", "missing.c"]})
+        json!({"not_available": 63, "unknown": 10, "files": ["update.c", "missing.c"]})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

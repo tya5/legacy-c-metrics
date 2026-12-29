@@ -168,6 +168,7 @@ public:
                                             (control && isBody(*stmt, *child))
                                         ? level + 1
                                         : level);
+      setParent(*stmt, pending, firstChild);
       // An `else if` continues the chain at the level of its `if`.
       if (const auto *branch = llvm::dyn_cast<IfStmt>(stmt))
         if (const auto *otherwise =
@@ -178,9 +179,12 @@ public:
     // ADR-055: a local `static` initializer runs before the program starts,
     // not on entry, but the function's code names what it references.
     for (const auto *init : staticInitializers) {
-      auto references = Walker(fn, registers).references(*init);
-      result.references.insert(result.references.end(), references.begin(),
-                               references.end());
+      const auto found = Walker(fn, registers).references(*init);
+      auto &[addresses, variables] = result.references;
+      addresses.insert(addresses.end(), found.addresses.begin(),
+                       found.addresses.end());
+      variables.insert(variables.end(), found.variables.begin(),
+                       found.variables.end());
     }
     return std::move(result);
   }
@@ -194,7 +198,7 @@ public:
 
   // ADR-055: the references of an expression that is not on a function's
   // evaluated tree (an initializer of static storage).
-  std::vector<SymbolReference> references(const Expr &init) {
+  SymbolReferences references(const Expr &init) {
     Worklist pending{&init};
     llvm::DenseSet<const Stmt *> visited;
     while (!pending.empty()) {
@@ -204,12 +208,124 @@ public:
       countAccess(*stmt);
       const auto firstChild = pending.size();
       appendEvaluatedChildren(*stmt, pending);
+      setParent(*stmt, pending, firstChild);
       std::reverse(pending.begin() + firstChild, pending.end());
     }
     return std::move(result.references);
   }
 
 private:
+  void setParent(const Stmt &stmt, const Worklist &pending,
+                 std::size_t firstChild) {
+    for (auto i = firstChild; i < pending.size(); ++i)
+      if (const auto *child = pending[i])
+        parents.try_emplace(child, &stmt);
+  }
+
+  // ADR-085: how the code around `reference` uses the variable it names. From
+  // the reference outwards, `at` is the variable or a part of it (through
+  // parentheses, `.` and a subscript of an array), or its address (through
+  // casts and the addition of an integer), which `*`, `->` or a subscript
+  // makes the variable again while the pointer is of the address's type.
+  VariableUse useOf(const DeclRefExpr &reference) const {
+    const Expr *at = &reference;
+    // The type of the object whose address `at` is; null for the object.
+    QualType object;
+    bool sameType = true; // Of every pointer since the address was taken.
+    bool moved = false;   // An integer was added since.
+    for (;;) {
+      const auto *parent = parents.lookup(at);
+      const auto *outer = llvm::dyn_cast_or_null<Expr>(parent);
+      if (outer && sameValue(*outer)) {
+        at = outer;
+        continue;
+      }
+      if (object.isNull()) {
+        if (const auto *assembly = llvm::dyn_cast_or_null<AsmStmt>(parent))
+          return operandUse(*assembly, *at);
+        if (!outer)
+          return VariableUse::Read;
+        if (const auto *op = llvm::dyn_cast<BinaryOperator>(outer);
+            op && op->isAssignmentOp() && op->getLHS() == at)
+          return op->isCompoundAssignmentOp() ? VariableUse::ReadWrite
+                                              : VariableUse::Write;
+        if (const auto *op = llvm::dyn_cast<UnaryOperator>(outer)) {
+          if (op->isIncrementDecrementOp())
+            return VariableUse::ReadWrite;
+          if (op->getOpcode() == UO_AddrOf)
+            object = at->getType();
+          else if (op->getOpcode() != UO_Real && op->getOpcode() != UO_Imag)
+            return VariableUse::Read;
+        } else if (const auto *cast = llvm::dyn_cast<CastExpr>(outer)) {
+          if (cast->getCastKind() != CK_ArrayToPointerDecay)
+            return VariableUse::Read;
+          object = cast->getType()->getPointeeType();
+        } else if (!llvm::isa<MemberExpr, ArraySubscriptExpr>(outer)) {
+          return VariableUse::Read;
+        }
+        sameType = true;
+        moved = false;
+        at = outer;
+        continue;
+      }
+      if (const auto *cast = llvm::dyn_cast_or_null<CastExpr>(outer)) {
+        if (cast->getCastKind() == CK_ToVoid)
+          return VariableUse::Read;
+        const auto pointee = cast->getType()->getPointeeType();
+        sameType = sameType && !pointee.isNull() &&
+                   ctx.hasSameUnqualifiedType(pointee, object);
+        at = outer;
+        continue;
+      }
+      if (outer && at->getType()->isPointerType()) {
+        if (const auto *op = llvm::dyn_cast<BinaryOperator>(outer);
+            op && op->isAdditiveOp() && op->getType()->isPointerType()) {
+          moved = true;
+          at = outer;
+          continue;
+        }
+        if (sameType && dereferences(*outer, *at)) {
+          object = QualType();
+          at = outer;
+          continue;
+        }
+      }
+      const auto pointee = at->getType()->getPointeeType();
+      return !moved && !pointee.isNull() &&
+                     ctx.getBaseElementType(pointee).isConstQualified()
+                 ? VariableUse::AddressConst
+                 : VariableUse::Address;
+    }
+  }
+
+  // Whether `outer` is the value or the object of its only evaluated operand.
+  static bool sameValue(const Expr &outer) {
+    if (const auto *op = llvm::dyn_cast<UnaryOperator>(&outer))
+      return op->getOpcode() == UO_Extension;
+    return llvm::isa<ParenExpr, GenericSelectionExpr, ChooseExpr>(&outer);
+  }
+
+  // Whether `outer` is the object the pointer `at` points to, or a part of it.
+  static bool dereferences(const Expr &outer, const Expr &at) {
+    if (const auto *op = llvm::dyn_cast<UnaryOperator>(&outer))
+      return op->getOpcode() == UO_Deref;
+    if (const auto *subscript = llvm::dyn_cast<ArraySubscriptExpr>(&outer))
+      return subscript->getBase() == &at;
+    if (const auto *member = llvm::dyn_cast<MemberExpr>(&outer))
+      return member->isArrow();
+    return false;
+  }
+
+  // ADR-085: an object as an operand of `asm`: an output `=` is written, an
+  // output `+` read and written, an input read.
+  static VariableUse operandUse(const AsmStmt &assembly, const Expr &operand) {
+    for (unsigned i = 0; i < assembly.getNumOutputs(); ++i)
+      if (assembly.getOutputExpr(i) == &operand)
+        return assembly.isOutputPlusConstraint(i) ? VariableUse::ReadWrite
+                                                  : VariableUse::Write;
+    return VariableUse::Read;
+  }
+
   // ADR-044: what one evaluated expression adds to the three counts.
   void countAccess(const Stmt &stmt) {
     if (const auto *op = llvm::dyn_cast<BinaryOperator>(&stmt)) {
@@ -240,13 +356,13 @@ private:
       if (const auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl())) {
         if (var->hasGlobalStorage() && !var->isStaticLocal()) {
           ++result.globalAccesses;
-          result.references.push_back({var, SymbolUse::Data});
+          result.references.variables.push_back({var, useOf(*ref)});
         }
       } else if (const auto *fn =
                      llvm::dyn_cast<FunctionDecl>(ref->getDecl())) {
         // ADR-055: a function named other than as a direct call's callee.
         if (!callees.contains(ref) && !fn->getName().starts_with("__builtin_"))
-          result.references.push_back({fn, SymbolUse::Address});
+          result.references.addresses.push_back(fn);
       }
     } else if (const auto *call = llvm::dyn_cast<CallExpr>(&stmt)) {
       // ADR-046: `(*f)(x)` names `f` as `f(x)` does.
@@ -654,6 +770,8 @@ private:
   SourceLocation fallback;
   const RegisterPatterns &registers;
   FunctionEvaluation result;
+  // The statement whose evaluated child each visited one is.
+  llvm::DenseMap<const Stmt *, const Stmt *> parents;
   // ADR-055: the callee names of the direct calls seen so far (a call comes
   // before its children in the walk).
   llvm::DenseSet<const DeclRefExpr *> callees;
@@ -697,12 +815,12 @@ bool matchesPattern(std::string_view pattern, std::string_view name) {
          rest.substr(rest.size() - parts.size()) == parts;
 }
 
-std::vector<SymbolReference> initializerReferences(const VarDecl &var) {
+SymbolReferences initializerReferences(const VarDecl &var) {
   const auto *init = var.getInit();
   // Its accesses are not collected, so no registration applies.
   static const RegisterPatterns none;
   return init ? Walker(var, none).references(*init)
-              : std::vector<SymbolReference>{};
+              : SymbolReferences{};
 }
 
 } // namespace lcm
