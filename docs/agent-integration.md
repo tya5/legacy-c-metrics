@@ -193,6 +193,24 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - 可用性は同じrecord・構成の`TYPE_MEMBER_COUNT`（E）と同じ。加えて、読んだ翻訳単位によって配置だけが違えば（同じヘッダーを違う`#pragma pack`の下で読んだ場合など）`unknown`/`translation_unit_dependent`で、違いを`diagnostics`の警告に出す。`status`と`--require-complete`には数えない。
 - `analyze`のJSONと`--db`だけに出る。`compare`・`gate`・`report`・CSV・HTMLは扱わず、異なる構成の配置を比べたり集計したりしない。
 
+### 2.5.5 GCCのコンパイルコマンド: enumの大きさ（ADR-084）
+
+`compile_commands.json`の`arguments`がGCCのコマンドでも、解析するのはClang 18.1.8である。ARMのベアメタル用GCCはenumを値の入る最小の整数型にし（AAPCS）、Clangは同じターゲットでもintの大きさにするので、次をすべて満たすコマンドは`-fshort-enums`を付けて解析する。
+
+- `argv[0]`のプログラム名が、ターゲットの接頭辞の付いたGCC（`arm-none-eabi-gcc`、`arm-none-eabi-gcc-13`、`arm-none-eabi-gcc.exe`など）。Clangのコマンドと、接頭辞のない`gcc`はそのまま。
+- そのターゲットがARM（Thumbを含む）のEABIで、OSがない。`arm-linux-gnueabi`などはintの大きさのまま。
+- コマンドに`-mabi=`がないか、最後の`-mabi=`が`aapcs`。
+
+コマンドに`-fshort-enums`・`-fno-short-enums`があれば、それに従う。GCCは起動せず、切り替える設定項目はない。
+
+**残る既知の違い。** Clangに指定する方法がないので、同じコマンドでもGCCと次が違う（`arm-none-eabi`の例）。型の一致を調べるコードはGCCが通しても`frontend_error`になることがあり、大きさや構造体の配置に使えば値が変わりうる。
+
+| 型 | GCC | Clang |
+|---|---|---|
+| `int32_t`、`uint32_t`の元の型 | `long`、`unsigned long` | `int`、`unsigned int` |
+| `int_fast8_t` | `int`（4バイト） | `signed char`（1バイト） |
+| `int_fast16_t` | `int`（4バイト） | `short`（2バイト） |
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。

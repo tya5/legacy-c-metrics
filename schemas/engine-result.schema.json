@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 48
+      "const": 49
     },
     "values": {
       "type": "array",

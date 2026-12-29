@@ -80,6 +80,19 @@ void registerTargetInfos() {
   (void)registered;
 }
 
+// ADR-084: a bare-metal ARM GCC makes an enum the smallest integer type that
+// holds its values (the AAPCS default); Clang makes it an int on that target.
+bool gccMakesShortEnums(const driver::ParsedClangName &name,
+                        const llvm::opt::InputArgList &command) {
+  if (name.ModeSuffix != "gcc" || !name.TargetIsValid)
+    return false;
+  const llvm::Triple target(llvm::Triple::normalize(name.TargetPrefix));
+  return (target.isARM() || target.isThumb()) && target.isOSUnknown() &&
+         (target.getEnvironment() == llvm::Triple::EABI ||
+          target.getEnvironment() == llvm::Triple::EABIHF) &&
+         command.getLastArgValue(options::OPT_mabi_EQ, "aapcs") == "aapcs";
+}
+
 } // namespace
 
 std::shared_ptr<CompilerInvocation>
@@ -130,6 +143,9 @@ createCompileInvocation(const ProfileInput &input,
   const auto name = driver::ToolChain::getTargetAndModeFromProgramName(argv.front());
   if (name.TargetIsValid)
     argv.insert(argv.begin() + 1, {"-target", name.TargetPrefix.c_str()});
+  // Before the command's arguments, so its own -f(no-)short-enums wins.
+  if (gccMakesShortEnums(name, command))
+    argv.insert(argv.begin() + 1, "-fshort-enums");
 
   driver::Driver driver(argv.front(), llvm::sys::getDefaultTargetTriple(),
                         diagnostics, "lcm", fs);
