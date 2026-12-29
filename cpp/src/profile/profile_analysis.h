@@ -350,6 +350,8 @@ struct VariableDefinition {
   bool isVolatile;
   // It has the attribute `used`, `retain` or `weak`.
   bool kept;
+  // ADR-095: the outermost macro whose expansion the name comes from.
+  std::optional<std::string> macro;
   bool operator<(const VariableDefinition &other) const {
     return std::tie(position, name) < std::tie(other.position, other.name);
   }

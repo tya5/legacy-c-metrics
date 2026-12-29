@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 55;
+constexpr int64_t kResultVersion = 56;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -737,6 +737,7 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
           j.attribute("const", variable.isConst);
           j.attribute("internal_linkage", variable.internalLinkage);
           j.attribute("kept", variable.kept);
+          j.attribute("macro", variable.macro);
           j.attribute("name", variable.name);
           positionAttribute(j, "position", variable.position);
           j.attribute("volatile", variable.isVolatile);

@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 40;
+    pub const SCHEMA_VERSION: u32 = 41;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -633,6 +633,11 @@ pub struct VariableProfile {
     pub is_volatile: Option<bool>,
     /// 属性`used`・`retain`・`weak`のどれかがある。名前の参照がなくても使われ得る。
     pub kept: Option<bool>,
+    /// ADR-095: 名前がマクロの展開から来る（引数として渡した名前、`##`で作った名前）とき、
+    /// いちばん外側の展開のマクロ名。ヘッダーの変数で翻訳単位によって違えば、バイト順で最初の
+    /// もの。nullはどの翻訳単位でもマクロが作らないことを表す。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
     /// 内部リンケージの定義がヘッダーにあり、2つ以上の翻訳単位が読む（翻訳単位ごとに別の
     /// 実体になる）。`internal_linkage`がnullならnull。
     pub copied: Option<bool>,

@@ -237,6 +237,9 @@ Each variable has one `kind`, the first that applies:
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
   scripts and build profiles that were not analyzed are not seen. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.
+- `macro` names the macro that makes the variable's name (null: none does). Such a variable
+  cannot be made `static`, moved or removed by itself, whatever its `kind`: the place to
+  change is the macro and its uses.
 - `isr_shared` true means that uses from an interrupt handler's side and from other
   functions were found; a function counted as another one may still run only in an
   interrupt, through a call that is not seen. Null means it cannot be told: without

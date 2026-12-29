@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 40
+      "const": 41
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -1629,6 +1629,13 @@
             "null"
           ]
         },
+        "macro": {
+          "description": "ADR-095: 名前がマクロの展開から来る（引数として渡した名前、`##`で作った名前）とき、\nいちばん外側の展開のマクロ名。ヘッダーの変数で翻訳単位によって違えば、バイト順で最初の\nもの。nullはどの翻訳単位でもマクロが作らないことを表す。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "volatile": {
           "description": "型（配列は要素の型）に`volatile`が付いているか。",
           "type": [
@@ -1643,6 +1650,7 @@
         "const",
         "volatile",
         "kept",
+        "macro",
         "copied"
       ]
     },

@@ -65,3 +65,8 @@ header is missing) and an entry for `gone.c` (there is no such file).
 ## `--base`: `change.c` with and without `-DOLD`
 
 `gone` is removed, `fresh` is new, `same` stays `unreferenced`, `state` goes from `never_read` to `single_file`.
+
+## `macro` (ADR-095): `macro.c`
+
+`made` is a plain name without an option, made by `ZETA` with `-DFIRST` and by `ALPHA` with `-DSECOND`: the
+row has the first in the order of the profiles, not of the names. No macro makes `plain`.

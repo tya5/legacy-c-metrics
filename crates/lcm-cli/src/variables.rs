@@ -25,6 +25,8 @@ pub(crate) struct VariableUse {
     is_const: Agreement<bool>,
     is_volatile: Agreement<bool>,
     kept: Agreement<bool>,
+    /// ADR-095: the first by bytes of the macros that make its name.
+    macro_name: Option<String>,
 }
 
 impl VariableUse {
@@ -42,6 +44,12 @@ impl VariableUse {
         found.is_const.value(ordinal, variable.is_const);
         found.is_volatile.value(ordinal, variable.is_volatile);
         found.kept.value(ordinal, variable.kept);
+        found.macro_name = found
+            .macro_name
+            .take()
+            .into_iter()
+            .chain(variable.macro_name.clone())
+            .min();
     }
 }
 
@@ -89,6 +97,7 @@ pub(crate) fn variables(
                             is_const: Some(one.is_const),
                             is_volatile: Some(one.is_volatile),
                             kept: Some(one.kept),
+                            macro_name: one.macro_name.clone(),
                             copied: Some(false),
                         },
                     );
@@ -129,6 +138,7 @@ pub(crate) fn variables(
                         is_const: agreed("const", &one.is_const),
                         is_volatile: agreed("volatile", &one.is_volatile),
                         kept: agreed("kept", &one.kept),
+                        macro_name: one.macro_name.clone(),
                         copied: internal_linkage
                             .map(|internal| internal && one.internal.given() >= 2),
                     };

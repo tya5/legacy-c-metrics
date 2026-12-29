@@ -190,6 +190,10 @@ fn classify(
             let functions: BTreeSet<&String> = uses.functions.iter().map(|(_, id)| id).collect();
             VariableRow {
                 line: variable.position[0],
+                macro_name: variable
+                    .profiles
+                    .iter()
+                    .find_map(|one| one.macro_name.clone()),
                 module: modules.get(&path).cloned(),
                 path,
                 kind,
@@ -649,6 +653,7 @@ pub(crate) fn columns() -> Vec<Column> {
         &["isr_shared"],
         &["kind"],
         &["line"],
+        &["macro"],
         &["module"],
         &["path"],
         &["reasons"],

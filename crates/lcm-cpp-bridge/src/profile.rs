@@ -340,7 +340,9 @@ pub struct VariableReference {
 /// ADR-051, ADR-085: a file-scope variable definition: its name, the
 /// `[line, column]` where the name is written, whether its type (an array's
 /// element type) is `const` and `volatile`, and whether an attribute `used`,
-/// `retain` or `weak` keeps it for users that do not name it.
+/// `retain` or `weak` keeps it for users that do not name it. ADR-095: the
+/// outermost macro whose expansion the name comes from (an argument or made
+/// with `##` too); null for a name no macro makes.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VariableDefinition {
@@ -348,6 +350,8 @@ pub struct VariableDefinition {
     pub is_const: bool,
     pub internal_linkage: bool,
     pub kept: bool,
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
     pub name: String,
     pub position: [u32; 2],
     #[serde(rename = "volatile")]

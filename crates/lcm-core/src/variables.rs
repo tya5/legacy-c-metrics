@@ -54,6 +54,10 @@ pub struct VariableRow {
     /// `const`でなく、割り込みハンドラからたどり着く関数と、そうでない側の関数の両方からの参照が
     /// 見つかったか。決まらなければnull。見えない呼び出しがあり得るので、共有の証明ではない。
     pub isr_shared: Option<bool>,
+    /// ADR-095: 変数の名前を作るマクロ（いちばん外側の展開のもの）。構成の順で最初のもの。
+    /// どの構成でもマクロが作らなければnull。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
     /// 組のID（`groups`）。参照がなければnull。
     pub group: Option<String>,
     /// 名前で書く参照のあるファイル。

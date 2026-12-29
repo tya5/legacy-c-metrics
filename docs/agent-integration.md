@@ -264,7 +264,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 `--compile-commands`のある解析は、ファイルスコープの変数の定義と、変数を名前で参照する場所を構成ごとに記録する。
 
-- `result.files[].variables`: そのファイルにある定義（仮定義と`static`を含む。関数の中の`static`は入らない）。`id`、`name`、定義の`position`、`profiles`（構成ごとの`internal_linkage`・`const`・`volatile`・`kept`・`copied`）、`values`（`VARIABLE_FUNCTION_COUNT`・`VARIABLE_FILE_COUNT`・`VARIABLE_WRITER_FILE_COUNT`）。`kept`は`used`・`retain`・`weak`の属性があること、`copied`はヘッダーの`static`の変数を2つ以上の翻訳単位が読み、それぞれ別の実体になること。翻訳単位で違う性質はnullで、警告`translation_unit_dependent`が出る。
+- `result.files[].variables`: そのファイルにある定義（仮定義と`static`を含む。関数の中の`static`は入らない）。`id`、`name`、定義の`position`、`profiles`（構成ごとの`internal_linkage`・`const`・`volatile`・`kept`・`macro`・`copied`）、`values`（`VARIABLE_FUNCTION_COUNT`・`VARIABLE_FILE_COUNT`・`VARIABLE_WRITER_FILE_COUNT`）。`kept`は`used`・`retain`・`weak`の属性があること、`copied`はヘッダーの`static`の変数を2つ以上の翻訳単位が読み、それぞれ別の実体になること。翻訳単位で違う性質はnullで、警告`translation_unit_dependent`が出る。`macro`（ADR-095）は、名前がマクロの展開から来る（引数として渡した名前、`##`で作った名前）とき、いちばん外側の展開のマクロ名で、そうでなければnull（`STATIC int x;`のように指定子だけがマクロのものもnull）。翻訳単位で違えばバイト順で最初のマクロ名とし、警告は出ない。
 - `result.files[].variable_references`: そのファイルに書かれたコードの参照。`function_id`（ファイルスコープの初期化子ならnull）、変数の`name`、`target_kind`（`file`・`external`・`ambiguous`）、`target`（定義のあるファイル。`file`だけ）、`usage`の異なる組を1件とする。数は持たない。
 - `usage`: `read`（値を読む）、`write`（単純代入の左辺）、`read_write`（複合代入、`++`・`--`）、`address_const`（アドレスが`const`の付いた型へのポインタになる）、`address`（ほかの形でアドレスを取る）。`a[i] = 1`、`s.x = 1`、`*(a + 1) = 1`は変数の`write`。アドレスを取った先の読み書きは追わない。ポインタの変数`p`の`p->x = 1`は`p`の`read`。
 - ヘッダーの参照は、読んだ翻訳単位の和。
@@ -452,13 +452,13 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `reasons`: `undetermined`では`incomplete_symbol_references`（解析が完全でない翻訳単位があり、参照か性質を見落とし得る）、`ambiguous_definition`（定義が2つ以上あって決まらない参照がある）、`kept`（属性`used`・`retain`・`weak`で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）、`translation_unit_dependent`（性質が、ヘッダーを読む翻訳単位で違う）のうち当たったものすべて。`writer_unknown`では`address`（アドレスを渡した先が書き得る）、`volatile_without_write`（名前で書く所のない`volatile`）。ほかでは空。
 - `isr_shared`: 割り込みハンドラ（ADR-068。`[embedded]`の`isr_names`は解析のときに渡す）から呼び出しをたどって着く関数と、そうでない側の関数の両方からの参照が見つかり、`const`でなければtrue。見えない呼び出し（関数ポインタなど）で割り込みからだけ呼ばれる関数を、通常の側と数えることはあり得る。ハンドラが見つからない構成だけのとき、または見落としがあり得てtrueと決まらないときはnull。
 - `group`: 参照のあるファイルの集合が同じ変数の組のID。参照がなければnull。`groups`に、組ごとのファイルの一覧、変数の数、`kind`ごとの数を、変数の多い順に持つ。
-- ほかのキー: `path`、`line`、`entity_id`、`symbol`、`module`（`--config`の`[[modules]]`。なければnull）、`internal_linkage`（構成で違えばnull）、`volatile`（どれかの構成で付けばtrue）、`writer_files`、`files`、`function_count`、`status`、`base_kind`。順は、書くファイルの数、参照のあるファイルの数、関数の数の多い順、次にパスと名前。
+- ほかのキー: `path`、`line`、`entity_id`、`symbol`、`module`（`--config`の`[[modules]]`。なければnull）、`internal_linkage`（構成で違えばnull）、`volatile`（どれかの構成で付けばtrue）、`macro`（変数の名前を作るマクロ。§2.5.10の`macro`のうち構成の順で最初のnullでないもの。なければnull。nullでない変数は一つずつ`static`にしたり消したりできず、直す場所はマクロである。`kind`は変わらない）、`writer_files`、`files`、`function_count`、`status`、`base_kind`。順は、書くファイルの数、参照のあるファイルの数、関数の数の多い順、次にパスと名前。
 - `counts`: 全体（`level`が`repository`）と、`--config`に`[[modules]]`があればモジュールごと（`module`。どのモジュールにも属さない変数は`module`がnull）の、`kind`ごとの変数の数と、そのうち`isr_shared`がtrueの数。0の`kind`は出さない。
 - `external_names`: 定義の見つからない構成が一つでもある名前の数。その構成の参照は`rows`に入らない。
 - `build_profile_ids`: 解析した構成。
 - `--kind`（繰り返せる）は`rows`だけを絞る。`counts`・`groups`・`removed`は全体のまま。
 - `--base ID`: 変数を（パス、名前）で対応させ、`status`を`new`・`changed`（`kind`が違う。`base_kind`にbaseのもの）・`existing`とし、`counts`にbaseの数（`base_variables`・`base_isr_shared`）、`removed`になくなった変数を持つ。スキーマ版か`VARIABLE_*`の3指標の式の版が違うときの扱いは`lcm compare`（§2.6）と同じ。判定で落とす機能はなく、増やさない検査は`lcm gate`で行う。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`module`、`path`、`reasons`、`status`、`symbol`、`volatile`、`writer_files`（配列はJSONテキスト）。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`、変数の`<table id="rows">`、`--base`があれば`<table id="removed">`の順。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`macro`、`module`、`path`、`reasons`、`status`、`symbol`、`volatile`、`writer_files`（配列はJSONテキスト）。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`、変数の`<table id="rows">`、`--base`があれば`<table id="removed">`の順。
 
 ## 3. Skill
 

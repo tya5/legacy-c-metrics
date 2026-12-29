@@ -165,6 +165,7 @@ fn each_variable_is_of_one_kind() {
             "isr_shared": null,
             "kind": "writer_unknown",
             "line": 22,
+            "macro": null,
             "module": null,
             "path": "a.c",
             "reasons": ["volatile_without_write"],
@@ -278,6 +279,24 @@ fn every_profile_that_compiles_the_variable_counts() {
     assert_eq!(
         items(&variables(&db, &[])["rows"], &row),
         ["level single_file - -"]
+    );
+}
+
+/// 契約: ADR-095の`macro`。構成の順で最初のnullでないマクロ名。`kind`は変わらない。
+#[test]
+fn the_macro_of_a_row() {
+    let tree = Fixture::new();
+    let db = analyze(
+        &tree,
+        &[
+            ("none", &[], &["macro.c"]),
+            ("first", &["-DFIRST"], &["macro.c"]),
+            ("second", &["-DSECOND"], &["macro.c"]),
+        ],
+    );
+    assert_eq!(
+        items(&variables(&db, &[])["rows"], &["symbol", "macro", "kind"]),
+        ["made ZETA unreferenced", "plain - unreferenced"]
     );
 }
 
@@ -410,11 +429,11 @@ fn the_rows_as_tables() {
     assert_eq!(
         lines[0],
         "base_kind,entity_id,files,function_count,group,internal_linkage,isr_shared,kind,line,\
-         module,path,reasons,status,symbol,volatile,writer_files"
+         macro,module,path,reasons,status,symbol,volatile,writer_files"
     );
     assert_eq!(
         lines[2],
-        ",\"[\"\"change.c\"\",\"\"fresh\"\"]\",[],0,,false,,unreferenced,8,,change.c,[],new,\
+        ",\"[\"\"change.c\"\",\"\"fresh\"\"]\",[],0,,false,,unreferenced,8,,,change.c,[],new,\
          fresh,false,[]"
     );
 

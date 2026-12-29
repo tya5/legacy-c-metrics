@@ -1245,6 +1245,24 @@ std::vector<char> pairsExisting(const SourceIndex &index,
   return exists;
 }
 
+// ADR-069: the outermost macro written in the file (one of its inclusions)
+// whose expansion produced `loc`; none for a location written in the file.
+std::optional<std::string> outermostMacro(const SourceManager &sm,
+                                          const LangOptions &lang,
+                                          llvm::ArrayRef<FileID> inclusions,
+                                          SourceLocation loc) {
+  if (!loc.isMacroID())
+    return std::nullopt;
+  const auto begin = sm.getExpansionRange(loc).getBegin();
+  if (!llvm::is_contained(inclusions, sm.getFileID(begin)))
+    return std::nullopt;
+  const auto name = Lexer::getSourceText(
+      CharSourceRange::getTokenRange(begin, begin), sm, lang);
+  if (name.empty())
+    return std::nullopt;
+  return name.str();
+}
+
 // The E of the functions written in one analyzed file, whose inclusions in
 // the translation unit are `inclusions` (none: the unit read the file but did
 // not enter it, so none of its functions is compiled). ADR-046: `placed`
@@ -1418,7 +1436,9 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                       !var->hasExternalFormalLinkage(), type.isConstQualified(),
                       type.isVolatileQualified(),
                       last.hasAttr<UsedAttr>() || last.hasAttr<RetainAttr>() ||
-                          last.hasAttr<WeakAttr>()});
+                          last.hasAttr<WeakAttr>(),
+                      outermostMacro(sm, observed.ctx.getLangOpts(), inclusions,
+                                     var->getLocation())});
   }
   result.variables.emplace(variables.begin(), variables.end());
   // ADR-059: where each definition's keyword is spelled in this file. One
@@ -1474,24 +1494,6 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
   }
   result.typeDeclarations = types;
   return result;
-}
-
-// ADR-069: the outermost macro written in the file (one of its inclusions)
-// whose expansion produced `loc`; none for a location written in the file.
-std::optional<std::string> outermostMacro(const SourceManager &sm,
-                                          const LangOptions &lang,
-                                          llvm::ArrayRef<FileID> inclusions,
-                                          SourceLocation loc) {
-  if (!loc.isMacroID())
-    return std::nullopt;
-  const auto begin = sm.getExpansionRange(loc).getBegin();
-  if (!llvm::is_contained(inclusions, sm.getFileID(begin)))
-    return std::nullopt;
-  const auto name = Lexer::getSourceText(
-      CharSourceRange::getTokenRange(begin, begin), sm, lang);
-  if (name.empty())
-    return std::nullopt;
-  return name.str();
 }
 
 // ADR-046: what one function calls, each callee once, summed over the unit's

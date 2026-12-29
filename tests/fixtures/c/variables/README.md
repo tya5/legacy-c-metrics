@@ -60,3 +60,15 @@ Each function's name says the use it makes (`read_`, `write_`, `update_`, `const
   writes `total`, so the change does not reach it.
 - Limits: in `p` the initializer takes the address of `total`, and `three.c` holds `one_set` in
   `hook`; in `q` `broken.c` is analyzed in part.
+
+## The macro that makes a name (ADR-095): `macros.c`, `made.h`, `zeta.c`, `alpha.c`
+
+| Variable | `macro` | Why |
+|---|---|---|
+| `specifier` | null | the macro gives only `static` |
+| `passed`, `declarator` | `DEFINE`, `NAME_OF` | the name is an argument |
+| `g_pasted` | `STATE` | made with `##` |
+| `nested`, `g_nested` | `BOTH` | `DEFINE` and `STATE` are expanded inside `BOTH` |
+| `argument` | `DEFINE` | `NAME_OF` is expanded inside the argument of `DEFINE` |
+| `fixed` | `FIXED` | the macro is the name |
+| `made.h`: `shared_name` | null with `macros.c` alone; `ALPHA` with `zeta.c` and `alpha.c` too | no macro in `macros.c`; `ALPHA` is before `ZETA` by bytes |
