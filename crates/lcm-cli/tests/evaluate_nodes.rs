@@ -81,6 +81,7 @@ fn functions_with_newly_decided_nodes_have_e_values() {
         ("complex_type", 2),
         ("typeof_plain", 1),
         ("typeof_sized", 2),
+        ("elements", 2),
         ("sized", 1),
     ]
     .iter()

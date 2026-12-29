@@ -4,6 +4,7 @@
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/TypeLoc.h"
+#include "clang/Basic/TypeTraits.h"
 
 // ADR-090: the evaluation of every kind of statement, expression, written type
 // and declaration that Clang (18.1.8, ADR-012) has. A kind without a rule here
@@ -439,6 +440,33 @@ constexpr DeclRule declRule(clang::Decl::Kind kind) {
   return DeclRule::Unclassified;
 }
 
+// The kinds of `sizeof` and its like.
+enum class TraitRule {
+  // Evaluates its operand only when that is variably modified.
+  SizeOf,
+  // Evaluates nothing.
+  Nothing,
+  // OpenMP, OpenCL and C++ alone.
+  Undecided,
+  Unclassified,
+};
+
+constexpr TraitRule traitRule(clang::UnaryExprOrTypeTrait kind) {
+  switch (kind) {
+  case clang::UETT_SizeOf:
+    return TraitRule::SizeOf;
+  case clang::UETT_AlignOf:
+  case clang::UETT_PreferredAlignOf:
+  case clang::UETT_VectorElements:
+    return TraitRule::Nothing;
+  case clang::UETT_VecStep:
+  case clang::UETT_OpenMPRequiredSimdAlign:
+  case clang::UETT_DataSizeOf:
+    return TraitRule::Undecided;
+  }
+  return TraitRule::Unclassified;
+}
+
 // Every kind has a rule.
 #define STMT(Name, Parent)                                                     \
   static_assert(stmtRule(clang::Stmt::Name##Class) != StmtRule::Unclassified,  \
@@ -457,6 +485,13 @@ constexpr DeclRule declRule(clang::Decl::Kind kind) {
                 #Class " has no evaluation rule (ADR-090)");
 #define ABSTRACT_DECL(Class)
 #include "clang/AST/DeclNodes.inc"
+
+#define UNARY_EXPR_OR_TYPE_TRAIT(Spelling, Name, Key)                          \
+  static_assert(traitRule(clang::UETT_##Name) != TraitRule::Unclassified,      \
+                #Name " has no evaluation rule (ADR-090)");
+#define CXX11_UNARY_EXPR_OR_TYPE_TRAIT(Spelling, Name, Key)                    \
+  UNARY_EXPR_OR_TYPE_TRAIT(Spelling, Name, Key)
+#include "clang/Basic/TokenKinds.def"
 
 } // namespace lcm
 #endif

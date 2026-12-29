@@ -158,6 +158,7 @@ int safe_size(int n) { return sizeof(__builtin_choose_expr(1, n ? 2 : 3, 0)); }
 int typ(int n) { __typeof__(n ? 2 : 3) x = 0; return x; }
 int choose(int n) { return __builtin_choose_expr(1, n ? 2 : 3, 0); }
 int neighbor(int n) { if (n) return 1; return 0; }
+int undecided(void) { return __builtin_omp_required_simd_align(int); }
 )",
                {{"optional", {{"base", 1, 5}}, {Reason::OptionalSizeofBound}},
                 {"mixed",
@@ -171,7 +172,10 @@ int neighbor(int n) { if (n) return 1; return 0; }
                 {"safe_size", {{"base", 6, 5}}, {}},
                 {"typ", {{"base", 7, 5}}, {}},
                 {"choose", {{"base", 8, 5}, {"conditional", 8, 55}}, {}},
-                {"neighbor", {{"base", 9, 5}, {"if", 9, 23}}, {}}});
+                {"neighbor", {{"base", 9, 5}, {"if", 9, 23}}, {}},
+                {"undecided",
+                 {{"base", 10, 5}},
+                 {Reason::UnsupportedExpression}}});
 }
 
 bool selectionAndUnevaluatedLeaves() {

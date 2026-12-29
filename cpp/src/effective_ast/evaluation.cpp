@@ -585,13 +585,13 @@ private:
   // evaluates it.
   void appendTraitChildren(const UnaryExprOrTypeTraitExpr &trait,
                            Worklist &pending) {
-    switch (trait.getKind()) {
-    case UETT_AlignOf:
-    case UETT_PreferredAlignOf:
+    switch (traitRule(trait.getKind())) {
+    case TraitRule::Nothing:
       return;
-    case UETT_SizeOf:
+    case TraitRule::SizeOf:
       break;
-    default:
+    case TraitRule::Undecided:
+    case TraitRule::Unclassified:
       note(EvaluationUncertainty::UnsupportedExpression,
            trait.getOperatorLoc());
       return;

@@ -17,6 +17,7 @@
 | `complex_type` | `?:` | 2 |
 | `typeof_plain` | none: the `?:` and `&&` are in an unevaluated `typeof` | 1 |
 | `typeof_sized` | the `?:` in `typeof`: the type is variably modified, so it is evaluated | 2 |
+| `elements` | `?:` (a `vector_size` type has no point; `__builtin_vectorelements` evaluates nothing) | 2 |
 | `sized` | none | 1 |
 
 `sized` has `EXIT_POINT_COUNT` 2 (ADR-061): its `return`, and `die()`, which is

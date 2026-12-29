@@ -13,5 +13,6 @@ int atomic_type(int n) { _Atomic(int) a = n ? 1 : 0; return a; }
 int complex_type(int n) { _Complex double z = n ? 1.0 : 2.0; return z != 0; }
 int typeof_plain(int n) { __typeof__(n ? 1 : 2 && n) y = n; return y; }
 int typeof_sized(int n, int (*p)[n]) { __typeof__(*(n ? p : p)) *q = p; return q != 0; }
+int elements(void) { int __attribute__((vector_size(16))) v = {0}; return __builtin_vectorelements(v) ? v[0] : 0; }
 _Noreturn void die(void);
 unsigned long sized(int n, int (*p)[n]) { return sizeof(*(die(), p)); }
