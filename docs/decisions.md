@@ -1949,7 +1949,7 @@ int f(int a, int b) {
 
 - カタログの各指標に`inputs`を足す。`{"required": [...], "optional": [...]}`で、それぞれ下の名前の配列（この表の順）。
   - `required`: ないと、その指標の値がどのentityでも利用できない入力。
-  - `optional`: なくても値は出るが、あると値が変わる入力。
+  - `optional`: なくても値は出るが、あると値が変わるか増える入力。SとEの両方を持つ指標（`FUNCTION_COUNT`、`TYPE_MEMBER_COUNT`など）では、Sの値は構成なしで出るので、`compile_commands`は`optional`になる（Eの値が増える）。
 - 名前は、渡す方法と一対一にする。
 
   | 名前 | 渡し方 |
@@ -1961,7 +1961,7 @@ int f(int a, int b) {
   | `modules` | `[[modules]]` |
   | `isr_names`・`heap_apis`・`blocking_apis`・`register_types`・`register_variables` | `[embedded]`の同じ名前のキー |
 
-- `build_profile_required`は、`required`に`compile_commands`があることと同じ事実なので消す（1.0より前なので残さない。ADR-081）。
+- `build_profile_required`は消す（1.0より前なので残さない。ADR-081）。「値のどれかが構成を要る」という意味だったが、それは`inputs`のどちらかに`compile_commands`があることと、`scopes`から分かる。`docs/metric-catalog.md` §1と`docs/basic-design.md`の説明も`inputs`に置き換える。
 - 他の指標の値から求める指標は、元の指標の入力も含める（`STACK_PATH_ESTIMATE`は`compile_commands`と`stack_usage`）。
 - SARIFと`[rules]`は指標ではなくfinding（ADR-069・ADR-076）の入力なので、カタログには入れず、Skillの表に書く。
 - 試験: `required`の各入力について、それだけを外した解析で、その指標の値がどれも`available`にならず、全部を渡した解析では`available`の値があることを、実装済みの全指標で確かめる。指標の一覧はカタログから取り、試験の中に写しを持たない。
