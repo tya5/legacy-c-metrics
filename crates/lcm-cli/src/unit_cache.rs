@@ -21,8 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lcm_cache::{Cache, Key, Lookup, Miss};
 use lcm_core::{CacheReport, MissCounts, StageReport};
 use lcm_cpp_bridge::{
-    Engine, ProfileAnalysis, ProfileRequest, RESULT_VERSION, ReadRecord, SourceOnlyResult,
-    engine_version, parse_profile, parse_source_only,
+    BridgeError, Engine, ProfileAnalysis, ProfileRequest, ProfileResult, RESULT_VERSION,
+    ReadRecord, SourceOnlyResult, engine_version, parse_profile, parse_source_only,
+    receive_profile,
 };
 use sha2::{Digest, Sha256};
 
@@ -92,6 +93,18 @@ pub(crate) struct UnitCache {
 
 fn cache_error(err: lcm_cache::Error) -> AnalyzeError {
     AnalyzeError::Cache(err.to_string())
+}
+
+/// Whether a unit's result can be used again: not one that depends on the date
+/// or time (ADR-056), nor one an error of lcm's own withheld (ADR-089).
+fn cacheable(profile: &ProfileResult) -> bool {
+    profile.read_record.uncacheable.is_empty() && !profile.internal_error()
+}
+
+/// An engine call that gave nothing for a unit: what it read is not known, so
+/// the whole analysis stops (ADR-089).
+fn unit_error(relative: &str, profile_id: &str, err: &BridgeError) -> AnalyzeError {
+    AnalyzeError::Analysis(format!("{relative} ({profile_id}): {err}"))
 }
 
 /// The content of a file as the engine reports it.
@@ -249,7 +262,7 @@ impl UnitCache {
         relative: &str,
         profile_id: &str,
     ) -> Result<ProfileAnalysis, AnalyzeError> {
-        let engine_error = |err| AnalyzeError::Analysis(format!("{relative}: {err}"));
+        let engine_error = |err| unit_error(relative, profile_id, &err);
         // A file that cannot be read has no key: the engine reports it.
         let Ok(content) = fs::read(&request.path) else {
             return engine.analyze_profile(request).map_err(engine_error);
@@ -289,9 +302,9 @@ impl UnitCache {
             return Ok(cached.clone());
         }
         let text = engine.analyze_profile_json(request).map_err(engine_error)?;
-        let result = parse_profile(&text).map_err(engine_error)?;
+        let result = receive_profile(&text).map_err(engine_error)?;
         let record = &result.profile.read_record;
-        let cacheable = record.uncacheable.is_empty();
+        let cacheable = cacheable(&result.profile);
         let keep = |this: &Self| -> Result<(), AnalyzeError> {
             if !cacheable {
                 return Ok(());
@@ -366,7 +379,7 @@ pub(crate) fn profile(
         Some(cache) => cache.analyze_profile(engine, request, relative, profile_id),
         None => engine
             .analyze_profile(request)
-            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}"))),
+            .map_err(|err| unit_error(relative, profile_id, &err)),
     }
 }
 
@@ -412,5 +425,49 @@ mod tests {
         // The engine's result was kept in its place.
         assert_eq!(cache.analyze_source(&engine, &file, "a.c").unwrap(), fresh);
         assert_eq!(cache.report().source.reused, 1);
+    }
+
+    /// 契約: ADR-089。契約に合わない翻訳単位の結果は、キャッシュにあればcache_corruptのミス
+    /// として解析し直す。`lcm`の誤りで値のない結果は、キャッシュに置かない。
+    #[test]
+    fn a_result_that_breaks_its_contract_is_not_kept() {
+        let tree = Fixture::new();
+        let file = tree.write("a.c", b"int a(void) { return 0; }\n");
+        let engine = Engine::load().unwrap();
+        let cache = UnitCache::open(&CacheSettings {
+            dir: tree.0.join("cache"),
+            max_size: lcm_cache::DEFAULT_MAX_SIZE,
+            verify: false,
+        })
+        .unwrap();
+        let request = ProfileRequest {
+            path: file.clone(),
+            directory: tree.0.clone(),
+            arguments: ["clang", "-c", "a.c"].map(String::from).to_vec(),
+            system_include: Vec::new(),
+            root: tree.0.clone(),
+            register_types: Vec::new(),
+            register_variables: Vec::new(),
+        };
+        let fresh = engine.analyze_profile(&request).unwrap();
+        let mut broken: serde_json::Value =
+            serde_json::from_str(&engine.analyze_profile_json(&request).unwrap()).unwrap();
+        broken["profile"]["records"] = serde_json::Value::Null;
+        let key = cache.effective_key("a.c", content_hash(fs::read(&file).unwrap()), &request);
+        let record = serde_json::to_vec(&fresh.profile.read_record).unwrap();
+        cache
+            .cache
+            .put_with_record(&key, &record, broken.to_string().as_bytes())
+            .unwrap();
+        let analyze =
+            |request: &ProfileRequest| cache.analyze_profile(&engine, request, "a.c", "p").unwrap();
+        assert_eq!(analyze(&request), fresh);
+        let report = cache.report().effective;
+        assert_eq!((report.misses.cache_corrupt, report.reused), (1, 0));
+        assert_eq!(analyze(&request), fresh);
+        assert_eq!(cache.report().effective.reused, 1);
+
+        let failed = receive_profile(&broken.to_string()).unwrap();
+        assert!(cacheable(&fresh.profile) && !cacheable(&failed.profile));
     }
 }

@@ -124,16 +124,14 @@ impl TypeLedger {
             let Some(records) = records else { continue };
             let placed = records
                 .iter()
-                .map(|record| {
-                    Ok(TypeRecord {
-                        position: record.position,
-                        members: places(record, nodes)?
-                            .into_iter()
-                            .map(|(member, targets)| (member, targets.into_iter().collect()))
-                            .collect(),
-                    })
+                .map(|record| TypeRecord {
+                    position: record.position,
+                    members: places(record, nodes)
+                        .into_iter()
+                        .map(|(member, targets)| (member, targets.into_iter().collect()))
+                        .collect(),
                 })
-                .collect::<Result<Vec<_>, AnalyzeError>>()?;
+                .collect::<Vec<_>>();
             scratch.type_observe(profile, file, at == 0, &placed)?;
         }
         Ok(())
@@ -369,24 +367,16 @@ fn graph(
 }
 
 /// The members of `record` with their targets as ledger places.
-fn places(
-    record: &RecordEffect,
-    nodes: &[u32],
-) -> Result<BTreeMap<Place, BTreeSet<Place>>, AnalyzeError> {
-    let place = |[at, line, column]: [u32; 3]| -> Result<Place, AnalyzeError> {
-        let file = nodes.get(at as usize).ok_or_else(|| {
-            AnalyzeError::Analysis("a record member names no analyzed file".into())
-        })?;
-        Ok((*file, [line, column]))
-    };
+fn places(record: &RecordEffect, nodes: &[u32]) -> BTreeMap<Place, BTreeSet<Place>> {
+    let place = |[at, line, column]: [u32; 3]| (nodes[at as usize], [line, column]);
     let mut placed: BTreeMap<Place, BTreeSet<Place>> = BTreeMap::new();
     for target in &record.targets {
         placed
-            .entry(place(target.member)?)
+            .entry(place(target.member))
             .or_default()
-            .insert(place(target.target)?);
+            .insert(place(target.target));
     }
-    Ok(placed)
+    placed
 }
 
 /// ADR-062 `TYPE_FAN_OUT` of `record` in profile number `profile`: available

@@ -4,11 +4,15 @@
 #include "effective_ast/evaluation.h"
 #include "effective_ast/interrupts.h"
 #include "effective_ast/records.h"
+#include "function_correspondence/correspondence.h"
 #include "profile/read_record.h"
 #include "source_index/source_index.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -17,8 +21,6 @@
 #include <vector>
 
 namespace lcm {
-
-class IndexedMain;
 
 // One translation unit of one build profile (ADR-016). `path` is the main
 // file; `arguments` is the full compile command, argv[0] included, which is
@@ -90,6 +92,7 @@ enum class EffectiveUnavailable {
   FrontendError,
   // ADR-083: the unit read the definition several times, with different values.
   InclusionDependent,
+  InternalError, // ADR-089: an error of lcm's own in the unit.
 };
 
 using EffectiveValue = std::variant<EffectiveCounts, EffectiveUnavailable>;
@@ -299,6 +302,7 @@ enum class ProfileDiagnosticCode {
   FrontendError,
   UnresolvedOrigin,
   InclusionDependent, // ADR-083.
+  InternalError,      // ADR-089.
 };
 
 struct ProfileDiagnostic {
@@ -455,6 +459,29 @@ struct ProfileAnalysis : FileEffects {
 
   bool complete() const;
 };
+
+// A header the unit read, with its S index from the bytes Clang read.
+struct UnitHeader {
+  std::string path;   // As HeaderAnalysis::path.
+  std::string sha256; // Lowercase hex.
+  std::unique_ptr<const IndexedMain> index;
+};
+
+// ADR-089: a translation unit while it is analyzed.
+struct UnitAnalysis {
+  ProfileAnalysis result;
+  // The headers read, sorted by path; none while they are not known: from the
+  // start of the parse until they are read back from it.
+  std::optional<std::vector<UnitHeader>> headers{std::in_place};
+};
+
+// ADR-089: `unit`'s result once `analyze` has filled it. An exception out of
+// `analyze` is an error of lcm's own: it withholds E of the main file and of
+// every header read, and nothing else `analyze` gave is used. It leaves this
+// function only where the headers read are not known.
+ProfileAnalysis
+containingInternalError(const IndexedMain &main,
+                        llvm::function_ref<void(UnitAnalysis &)> analyze);
 
 // Analyse `main` (the bytes already read from input.path for S/P) under the
 // compile command with Clang reading headers from the real filesystem. Each

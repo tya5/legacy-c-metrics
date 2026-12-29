@@ -92,7 +92,7 @@ fn databases_select_the_union_of_files_and_define_the_profiles() {
     // a.c and c.c lack an entry in one database each (E/D not_available there):
     // those files are not built in that configuration, so the result is complete.
     assert_eq!(json["status"], "complete");
-    assert_eq!(json["result"]["snapshot_schema_version"], 38);
+    assert_eq!(json["result"]["snapshot_schema_version"], 39);
     assert_eq!(
         json["result"]["profiles"],
         json!([
@@ -244,4 +244,69 @@ fn bad_compile_commands_input_exits_with_10() {
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(stderr.contains(message), "{args:?}: {stderr}");
     }
+}
+
+/// 契約: ADR-089の補足。`directory`が無いエントリは、その単位だけが`frontend_error`になり、
+/// 診断がディレクトリを示す。ほかの単位は通常どおり。ディレクトリができれば、キャッシュが
+/// あっても解析し直す（ADR-056）。
+#[test]
+fn an_entry_whose_directory_is_missing_withholds_its_unit_only() {
+    let tree = tree();
+    let gone = tree.0.join("gone");
+    let entry = |directory: &Path, file: &str| {
+        json!({
+            "directory": directory,
+            "file": tree.0.join("root").join(file),
+            "arguments": ["clang", "-c", tree.0.join("root").join(file)],
+        })
+    };
+    let entries = json!([entry(&tree.0, "a.c"), entry(&gone, "b.c")]);
+    tree.write("db/compile_commands.json", entries.to_string().as_bytes());
+    let run = || {
+        ok(Command::new(env!("CARGO_BIN_EXE_lcm"))
+            .args(["analyze", "--cache-dir", "cache", "--root", "root"])
+            .args(["--compile-commands", "p=db/compile_commands.json"])
+            .current_dir(&tree.0)
+            .output()
+            .unwrap())
+    };
+    let complexity = |json: &Value| -> Vec<(Value, Value)> {
+        json["result"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| {
+                let values = file["functions"][0]["values"].as_array().unwrap();
+                let value = values
+                    .iter()
+                    .find(|value| value["metric_id"] == "E_COMPLEXITY")
+                    .unwrap();
+                (value["value"].clone(), value["unavailable_reason"].clone())
+            })
+            .collect()
+    };
+
+    let json = run();
+    assert_eq!(json["status"], "partial");
+    assert_eq!(paths(&json), ["a.c", "b.c"]);
+    // One `if`.
+    let whole = (json!(2), Value::Null);
+    assert_eq!(
+        complexity(&json),
+        [whole.clone(), (Value::Null, json!("frontend_error"))]
+    );
+    let [diagnostic] = &json["diagnostics"].as_array().unwrap()[..] else {
+        panic!("{}", json["diagnostics"])
+    };
+    assert_eq!(diagnostic["severity"], "error");
+    assert_eq!(diagnostic["code"], "frontend_error");
+    assert_eq!(diagnostic["path"], "b.c");
+    assert_eq!(diagnostic["build_profile_id"], "p");
+    let message = diagnostic["message"].as_str().unwrap();
+    assert!(message.contains(gone.to_str().unwrap()), "{message}");
+
+    std::fs::create_dir(&gone).unwrap();
+    let json = run();
+    assert_eq!(json["status"], "complete");
+    assert_eq!(complexity(&json), [whole.clone(), whole]);
 }

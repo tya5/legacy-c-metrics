@@ -7,6 +7,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
+#include <stdexcept>
 
 // Real-frontend S<->E correspondence (#21) through the public profile
 // analysis (ADR-016). Fixture contracts: tests/fixtures/c/profile/
@@ -159,6 +161,67 @@ void failedAst(const std::filesystem::path &root) {
           "no partial or stale correspondence after a failed AST parse");
 }
 
+bool withheld(const FileEffects &effects, std::size_t functions) {
+  return effects.source.size() == functions &&
+         std::all_of(effects.source.begin(), effects.source.end(),
+                     [](const auto &value) {
+                       return is(value, EffectiveUnavailable::InternalError);
+                     }) &&
+         effects.effectiveOnly.empty() && !effects.unresolvedExpansions &&
+         !effects.macros && !effects.references && !effects.records;
+}
+
+bool oneInternalError(const ProfileAnalysis &result, const char *message) {
+  return result.diagnostics.size() == 1 &&
+         result.diagnostics[0].code == ProfileDiagnosticCode::InternalError &&
+         result.diagnostics[0].error &&
+         result.diagnostics[0].message == message;
+}
+
+// ADR-089: an exception out of the analysis withholds E of the main file and
+// of the headers read, and drops the effects given before it.
+void internalErrors(const std::filesystem::path &root) {
+  const auto file = root / "arms.c";
+  const IndexedMain main(read(file));
+  // The engine itself, before the parse: no header was read.
+  const auto unparsed = analyzeProfile({file.string(),
+                                        root.string(),
+                                        {"clang", "-c", file.string()},
+                                        {},
+                                        (root / "missing").string()},
+                                       main);
+  require(oneInternalError(unparsed, "cannot identify the root directory") &&
+              withheld(unparsed, 3) && unparsed.headers.empty(),
+          "an error before the parse withholds the main file");
+
+  const auto measured = run(file, main, true);
+  const auto afterTheParse = containingInternalError(
+      main, [&](UnitAnalysis &unit) {
+        unit.headers->push_back(
+            {"/h.h", "00",
+             std::make_unique<IndexedMain>("static int h(void) { return 0; }\n")});
+        unit.result = measured;
+        unit.result.headers.push_back({"/h.h", "00", {}});
+        throw std::logic_error("broken");
+      });
+  require(oneInternalError(afterTheParse, "broken") &&
+              withheld(afterTheParse, 3) && afterTheParse.headers.size() == 1 &&
+              afterTheParse.headers[0].path == "/h.h" &&
+              withheld(afterTheParse.headers[0].effects, 1),
+          "an error after the parse withholds every file the unit read");
+
+  bool escaped = false;
+  try {
+    containingInternalError(main, [](UnitAnalysis &unit) {
+      unit.headers.reset();
+      throw std::logic_error("broken");
+    });
+  } catch (const std::logic_error &) {
+    escaped = true;
+  }
+  require(escaped, "a unit whose headers are not known is not contained");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -168,4 +231,5 @@ int main(int argc, char **argv) {
   alternativeEnds(argv[1]);
   optionalTail(argv[1]);
   failedAst(argv[1]);
+  internalErrors(argv[1]);
 }

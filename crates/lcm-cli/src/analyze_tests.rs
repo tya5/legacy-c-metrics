@@ -486,7 +486,7 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
             .map(|file| (project.join(file), file.to_owned()))
             .into_iter()
     };
-    let run = |workers: usize, finished: Option<&(dyn Fn(&super::Job) + Sync)>| {
+    let run = |workers: usize, finished: Option<&super::Finished>| {
         let destination = Destination {
             jobs: workers,
             ..TEMPORARY
@@ -531,7 +531,7 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
         .collect();
     let completed = Mutex::new(Vec::new());
     // Each unit completes after the next one: the last first, the first last.
-    let reversed = |job: &super::Job| {
+    let reversed = |job: &super::Job, _: &mut Result<super::Done, AnalyzeError>| {
         let at = position(job);
         if at + 1 < UNITS {
             let (done, changed) = &gates[at + 1];
@@ -553,4 +553,179 @@ fn output_is_the_same_whatever_order_the_units_complete_in() {
     );
     let text = String::from_utf8(one_at_a_time).unwrap();
     assert!(text.contains("frontend_error"), "the broken profile fails");
+}
+
+/// 契約: ADR-089。契約に合わない結果の単位は、同じ範囲（主ファイルと読んだヘッダー）の
+/// フロントエンドエラーと、理由と診断のほかは同じになる。ほかのファイルの値は、構成全体から
+/// 求めるもののほかは、その単位を解析しないときと同じである。
+#[test]
+fn a_result_that_breaks_its_contract_withholds_its_unit_only() {
+    use super::Analyzer;
+    use crate::compile_commands::Input;
+    use crate::config::Excluder;
+
+    let tree = Fixture::new();
+    tree.write(
+        "shared.h",
+        b"static inline int shared(int a) { return a ? 1 : 2; }\n",
+    );
+    tree.write(
+        "own.h",
+        b"static inline int own(int a) { return a ? 3 : 4; }\n",
+    );
+    tree.write(
+        "good.c",
+        b"#include \"shared.h\"\n#include \"own.h\"\nint good(void) { return own(shared(1)); }\n",
+    );
+    tree.write(
+        "bad.c",
+        b"#include \"shared.h\"\n#define MAKE(n) int n(void) { return shared(0); }\nMAKE(made)\n\
+          int bad(void) { return made(); }\n#ifdef FAIL\n#error fail\n#endif\n",
+    );
+    let root = tree.0.canonicalize().unwrap();
+    let engine = Engine::load().unwrap();
+    let run = |files: &[&str], extra: &[&str], finished: Option<&super::Finished>| -> Value {
+        let entries: Vec<Value> = files
+            .iter()
+            .map(|file| {
+                let mut arguments = vec!["clang"];
+                arguments.extend(extra);
+                arguments.extend(["-c", file]);
+                json!({"directory": root.to_str().unwrap(), "file": file, "arguments": arguments})
+            })
+            .collect();
+        let database = tree.write(
+            "db/compile_commands.json",
+            serde_json::to_string(&entries).unwrap().as_bytes(),
+        );
+        let input = Input::load(
+            &[format!("p={}", database.to_str().unwrap())],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let analyzer = Analyzer::new(
+            &engine,
+            &input,
+            Some(&root),
+            Excluder::new(&[]),
+            None,
+            lcm_storage::Scratch::open().unwrap(),
+        );
+        let analyzer = match finished {
+            Some(finished) => analyzer.with_finished(finished),
+            None => analyzer,
+        };
+        let stored = run_jobs_with(
+            files
+                .iter()
+                .map(|file| (root.join(file), (*file).to_owned()))
+                .collect::<Vec<_>>()
+                .into_iter(),
+            input
+                .profiles
+                .iter()
+                .map(|profile| profile.snapshot())
+                .collect(),
+            TEMPORARY,
+            SnapshotWriter::open(None).unwrap(),
+            &Pending::new(2),
+            analyzer,
+        )
+        .unwrap();
+        serde_json::from_slice(&bytes_of(&stored)).unwrap()
+    };
+    // The same definition twice, as in Issue #86.
+    let twice = |job: &super::Job, done: &mut Result<super::Done, AnalyzeError>| {
+        if job.relative != "bad.c" {
+            return;
+        }
+        let Ok(super::Done::Unit(unit)) = done else {
+            panic!("bad.c is a unit")
+        };
+        let mut broken = unit.source.clone();
+        let mut profile = unit.profile.clone();
+        profile
+            .effective_only
+            .push(profile.effective_only[0].clone());
+        broken.profile = Some(profile);
+        let text = serde_json::to_string(&broken).unwrap();
+        **unit = lcm_cpp_bridge::receive_profile(&text).unwrap();
+    };
+    let broken = run(&["bad.c", "good.c"], &[], Some(&twice));
+    let mut failed = run(&["bad.c", "good.c"], &["-DFAIL"], None);
+    let alone = run(&["good.c"], &[], None);
+
+    let diagnostics = broken["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["severity"], "error");
+    assert_eq!(diagnostics[0]["code"], "internal_error");
+    assert_eq!(diagnostics[0]["path"], "bad.c");
+    assert_eq!(diagnostics[0]["build_profile_id"], "p");
+    let message = diagnostics[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("effective_only function made at line 3 is given twice"),
+        "{message}"
+    );
+    assert_eq!(broken["status"], "partial");
+
+    let files = |document: &Value| -> Vec<Value> {
+        document["result"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(|mut file| {
+                for profile in file["profiles"].as_array_mut().unwrap() {
+                    profile["command_hash"] = Value::Null;
+                }
+                file
+            })
+            .collect()
+    };
+    failed = serde_json::from_str(
+        &serde_json::to_string(&failed)
+            .unwrap()
+            .replace("\"frontend_error\"", "\"internal_error\""),
+    )
+    .unwrap();
+    assert_eq!(files(&broken), files(&failed));
+
+    // Values of the whole profile's calls are unknown while a unit is incomplete;
+    // those of its include graph have the reason of the unit (ADR-035, ADR-060).
+    let of_the_graph = [
+        "CIRCULAR_INCLUDE_COUNT",
+        "HEADER_COUPLING",
+        "INCLUDE_FAN_IN",
+        "RECURSIVE_INCLUDE_COUNT",
+    ];
+    let own = |document: &Value, path: &str| -> Vec<Value> {
+        let file = files(document)
+            .into_iter()
+            .find(|file| file["path"] == path)
+            .unwrap();
+        file["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|function| function["values"].as_array().unwrap().clone())
+            .chain(file["values"].as_array().unwrap().clone())
+            .collect()
+    };
+    for path in ["good.c", "own.h"] {
+        let (with, without) = (own(&broken, path), own(&alone, path));
+        assert_eq!(with.len(), without.len());
+        for (with, without) in with.iter().zip(&without) {
+            let reason = with["unavailable_reason"].as_str().unwrap_or_default();
+            if of_the_graph.contains(&with["metric_id"].as_str().unwrap()) {
+                assert_eq!(reason, "internal_error", "{with}");
+            } else {
+                let incomplete = reason.starts_with("incomplete_");
+                assert!(incomplete || with == without, "{with} {without}");
+            }
+        }
+    }
 }

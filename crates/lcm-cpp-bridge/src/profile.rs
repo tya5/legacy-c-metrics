@@ -36,6 +36,15 @@ pub struct ProfileAnalysis {
     pub profile: ProfileResult,
 }
 
+impl ProfileResult {
+    /// ADR-089: whether an error of lcm's own withheld E.
+    pub fn internal_error(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == ProfileDiagnosticCode::InternalError)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileResult {
@@ -430,7 +439,8 @@ pub struct ProfileDiagnostic {
 /// `unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a
 /// warning for a point counted in `E_UNRESOLVED` (ADR-002);
 /// `inclusion_dependent` a warning for a function the unit reads several times
-/// with different values (ADR-083).
+/// with different values (ADR-083); `internal_error` an error of lcm's own in
+/// the unit, which withholds E as the other errors do (ADR-089).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileDiagnosticCode {
@@ -439,6 +449,7 @@ pub enum ProfileDiagnosticCode {
     FrontendError,
     UnresolvedOrigin,
     InclusionDependent,
+    InternalError,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -682,6 +693,8 @@ pub enum EffectiveUnavailableReason {
     FrontendError,
     /// ADR-083: the unit read the function several times, with different values.
     InclusionDependent,
+    /// ADR-089: an error of lcm's own in the unit.
+    InternalError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

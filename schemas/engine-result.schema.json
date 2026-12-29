@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 51
+      "const": 52
     },
     "values": {
       "type": "array",
@@ -562,6 +562,11 @@
           "description": "ADR-083: the unit read the function several times, with different values.",
           "type": "string",
           "const": "inclusion_dependent"
+        },
+        {
+          "description": "ADR-089: an error of lcm's own in the unit.",
+          "type": "string",
+          "const": "internal_error"
         }
       ]
     },
@@ -1569,14 +1574,15 @@
       ]
     },
     "ProfileDiagnosticCode": {
-      "description": "Errors withhold E for the whole translation unit (`missing_header`,\n`unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a\nwarning for a point counted in `E_UNRESOLVED` (ADR-002);\n`inclusion_dependent` a warning for a function the unit reads several times\nwith different values (ADR-083).",
+      "description": "Errors withhold E for the whole translation unit (`missing_header`,\n`unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a\nwarning for a point counted in `E_UNRESOLVED` (ADR-002);\n`inclusion_dependent` a warning for a function the unit reads several times\nwith different values (ADR-083); `internal_error` an error of lcm's own in\nthe unit, which withholds E as the other errors do (ADR-089).",
       "type": "string",
       "enum": [
         "missing_header",
         "unsupported_compiler_flag",
         "frontend_error",
         "unresolved_origin",
-        "inclusion_dependent"
+        "inclusion_dependent",
+        "internal_error"
       ]
     },
     "ProfileResult": {
@@ -2136,6 +2142,7 @@
         "not_applicable",
         "translation_unit_dependent",
         "inclusion_dependent",
+        "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",

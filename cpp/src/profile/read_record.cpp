@@ -194,6 +194,12 @@ RecordingFileSystem::getRealPath(const llvm::Twine &path,
   return error;
 }
 
+std::error_code
+RecordingFileSystem::setCurrentWorkingDirectory(const llvm::Twine &path) {
+  (void)status(path);
+  return ProxyFileSystem::setCurrentWorkingDirectory(path);
+}
+
 void RecordingFileSystem::read(const std::string &path, llvm::StringRef bytes) {
   auto &file = contents.at(path);
   if (file.kind == Kind::File && !file.sha256)

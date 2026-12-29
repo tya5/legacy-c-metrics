@@ -13,13 +13,15 @@ pub const ABI_VERSION: u32 = match u32::from_str_radix(env!("LCM_ABI_VERSION"), 
     Err(_) => panic!("LCM_ABI_VERSION is not a number"),
 };
 
+mod contract;
 mod profile;
+pub use contract::CLANG_RULES;
 pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 7;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 51;
+pub const RESULT_VERSION: u32 = 52;
 
 #[repr(C)]
 struct LcmStatus {
@@ -300,15 +302,13 @@ impl Engine {
         &self,
         request: &ProfileRequest,
     ) -> Result<ProfileAnalysis, BridgeError> {
-        parse_profile(&Self::call_abi(&Self::profile_request(request)?)?)
+        receive_profile(&self.analyze_profile_json(request)?)
     }
 
-    /// The engine's result for a profile request as it came, after checking
-    /// that it can be read (ADR-056: the cache keeps these bytes).
+    /// The engine's result for a profile request as it came, for
+    /// [`receive_profile`] (ADR-056: the cache keeps these bytes).
     pub fn analyze_profile_json(&self, request: &ProfileRequest) -> Result<String, BridgeError> {
-        let text = Self::call_abi(&Self::profile_request(request)?)?;
-        parse_profile(&text)?;
-        Ok(text)
+        Self::call_abi(&Self::profile_request(request)?)
     }
 
     fn profile_request(request: &ProfileRequest) -> Result<String, BridgeError> {
@@ -373,37 +373,27 @@ pub fn parse_source_only(text: &str) -> Result<SourceOnlyResult, BridgeError> {
 /// A profile result as the engine wrote it: the text of a result this bridge
 /// reads, or an error saying why not.
 pub fn parse_profile(text: &str) -> Result<ProfileAnalysis, BridgeError> {
+    let analysis = read_profile(text)?;
+    contract::check_unit(&analysis).map_err(BridgeError::InvalidResult)?;
+    Ok(analysis)
+}
+
+/// ADR-089: a profile result the engine just gave. One that breaks its
+/// contract is an error of lcm's own in the unit, whose E is then withheld as
+/// the engine withholds it. It is an error only where the headers the unit
+/// read are not known, or the file's S/P does not hold.
+pub fn receive_profile(text: &str) -> Result<ProfileAnalysis, BridgeError> {
+    let analysis = read_profile(text)?;
+    Ok(match contract::check_unit(&analysis) {
+        Ok(()) => analysis,
+        Err(broken) => contract::withhold(analysis, broken),
+    })
+}
+
+fn read_profile(text: &str) -> Result<ProfileAnalysis, BridgeError> {
     let mut source = parse_result(text, true)?;
     let profile = source.profile.take().expect("checked by parse_result");
-    if profile.functions.len() != source.functions.len() {
-        return Err(BridgeError::InvalidResult(
-            "profile entries do not align with the source functions".into(),
-        ));
-    }
-    let count = source.macros.len();
-    if profile.macros.as_ref().is_some_and(|uses| {
-        uses.skipped
-            .iter()
-            .chain(uses.references.iter().map(|[definition, ..]| definition))
-            .chain(
-                uses.unresolved_expansions
-                    .iter()
-                    .map(|[definition, ..]| definition),
-            )
-            .chain(uses.expansions.iter().map(|(definition, ..)| definition))
-            .chain(&uses.redefined)
-            .chain(&uses.tested)
-            .any(|&definition| definition as usize >= count)
-    }) {
-        return Err(BridgeError::InvalidResult(
-            "profile macro uses name no source macro".into(),
-        ));
-    }
-    if !profile.headers.is_sorted_by(|a, b| a.path < b.path) {
-        return Err(BridgeError::InvalidResult(
-            "profile headers are not sorted by path".into(),
-        ));
-    }
+    contract::check_headers(&profile).map_err(BridgeError::InvalidResult)?;
     Ok(ProfileAnalysis { source, profile })
 }
 
@@ -421,6 +411,7 @@ fn parse_result(text: &str, with_profile: bool) -> Result<SourceOnlyResult, Brid
             "profile record does not match request mode".into(),
         ));
     }
+    contract::check_source(&parsed).map_err(BridgeError::InvalidResult)?;
     Ok(parsed)
 }
 

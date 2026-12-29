@@ -117,7 +117,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 38;
+    pub const SCHEMA_VERSION: u32 = 39;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -692,6 +692,8 @@ pub enum UnavailableReason {
     TranslationUnitDependent,
     // ADR-083: 1つの翻訳単位が同じ関数定義を2回以上読み、読み込みによって値が違う。
     InclusionDependent,
+    // ADR-089: 翻訳単位の解析で`lcm`自身の誤りが起きた。
+    InternalError,
     // ADR-046: 呼び出し先の名前に、同じ構成で外部リンケージの定義が2つ以上ある。
     AmbiguousCallTarget,
     // ADR-046: 呼び出しを見落とし得る翻訳単位がある。

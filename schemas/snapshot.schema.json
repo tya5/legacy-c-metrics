@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 38
+      "const": 39
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -1583,6 +1583,7 @@
         "not_applicable",
         "translation_unit_dependent",
         "inclusion_dependent",
+        "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",

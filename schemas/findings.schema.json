@@ -366,6 +366,7 @@
         "not_applicable",
         "translation_unit_dependent",
         "inclusion_dependent",
+        "internal_error",
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",

@@ -13,7 +13,7 @@ use lcm_core::{
     Availability, FindingRecord, FindingSeverity, FindingsAvailability, RuleRef, RuleStandard,
     Suppression,
 };
-use lcm_cpp_bridge::ProfileResult;
+use lcm_cpp_bridge::{CLANG_RULES, ProfileResult};
 use lcm_storage::{FindingRow, Scratch};
 
 use crate::analyze::{AnalyzeError, function_counts};
@@ -25,22 +25,6 @@ const BANNED_API: &str = "banned-api";
 
 /// The edition of the `lcm` rules.
 const LCM_EDITION: &str = "1";
-
-/// The Clang warnings the engine enables for every profile (ADR-069); a
-/// finding's `rule_id` is its option name.
-const CLANG_RULES: [&str; 11] = [
-    "-Warray-bounds",
-    "-Warray-bounds-pointer-arithmetic",
-    "-Wconditional-uninitialized",
-    "-Wformat",
-    "-Wformat-extra-args",
-    "-Wformat-insufficient-args",
-    "-Wformat-security",
-    "-Wnonnull",
-    "-Wnull-dereference",
-    "-Wsometimes-uninitialized",
-    "-Wuninitialized",
-];
 
 /// The name a call is matched to the lists of `lcm.toml` by (ADR-069
 /// supplement): `_FORTIFY_SOURCE` headers turn `memcpy` into
@@ -169,8 +153,8 @@ impl FindingLedger {
             let Some(Some(file)) = files.get(at).copied() else {
                 continue;
             };
-            let found = clang
-                .map(|clang| {
+            let found =
+                clang.map(|clang| {
                     let mut found: BTreeMap<Found, usize> = BTreeMap::new();
                     for (key, _, calls) in unit_functions(functions, effective_only, main) {
                         for site in calls.sites.iter().filter(|site| {
@@ -193,30 +177,14 @@ impl FindingLedger {
                         }
                     }
                     for finding in clang {
-                        if !CLANG_RULES.contains(&finding.option.as_str()) {
-                            return Err(AnalyzeError::Analysis(format!(
-                                "the engine reported the unknown rule {}",
-                                finding.option
-                            )));
-                        }
-                        let function = match finding.function {
-                            None => None,
-                            Some(record) if record.file as usize != at => {
-                                return Err(AnalyzeError::Analysis(
-                                    "a finding names a function of another file".into(),
-                                ));
+                        let function = finding.function.map(|record| {
+                            let index = record.index as usize;
+                            if record.effective_only {
+                                only_key(&effective_only[index], index, main)
+                            } else {
+                                FunctionKey::Source(record.index)
                             }
-                            Some(record) if record.effective_only => {
-                                let function =
-                                    effective_only.get(record.index as usize).ok_or_else(|| {
-                                        AnalyzeError::Analysis(
-                                            "a finding names no effective_only function".into(),
-                                        )
-                                    })?;
-                                Some(only_key(function, record.index as usize, main))
-                            }
-                            Some(record) => Some(FunctionKey::Source(record.index)),
-                        };
+                        });
                         let found_here = Found {
                             standard: RuleStandard::clang(),
                             rule_id: finding.option.clone(),
@@ -227,9 +195,8 @@ impl FindingLedger {
                         };
                         found.insert(found_here, 1);
                     }
-                    Ok(found)
-                })
-                .transpose()?;
+                    found
+                });
             let rows: Option<Vec<FindingRow>> = found.map(|found| {
                 found
                     .into_iter()

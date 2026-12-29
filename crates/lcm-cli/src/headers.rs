@@ -295,11 +295,9 @@ pub(crate) struct Headers {
 }
 
 /// One translation unit's result, as the header observations need it.
-pub(crate) struct Unit<'a> {
+pub(crate) struct Unit {
     /// The unit's position in the input.
     pub(crate) ordinal: usize,
-    /// Root-relative.
-    pub(crate) path: &'a str,
     pub(crate) status: ProfileStatus,
     /// Why an error withheld the unit's E, if it did.
     pub(crate) withheld: Option<EffectiveUnavailableReason>,
@@ -401,55 +399,25 @@ impl Headers {
     }
 
     /// Keep what `unit` of profile number `profile` observed in the headers it
-    /// read. Units are observed in input order.
-    pub(crate) fn observe(
+    /// read, each with its path from the root. Units are observed in input
+    /// order.
+    pub(crate) fn observe<'a>(
         &mut self,
         scratch: &Scratch,
-        root: &Path,
         profile: usize,
         unit: &Unit,
-        headers: Vec<HeaderEffects>,
+        headers: impl Iterator<Item = (&'a String, HeaderEffects)>,
     ) -> Result<(), AnalyzeError> {
         let profile_number = number(profile);
-        for header in headers {
-            let relative = root_relative(root, Path::new(&header.path)).ok_or_else(|| {
-                AnalyzeError::Analysis(format!(
-                    "{}: the engine reported {} as a header under the root",
-                    unit.path, header.path
-                ))
-            })?;
-            let file = scratch.file(&relative)?;
+        for (relative, header) in headers {
+            let file = scratch.file(relative)?;
             if !scratch.header_check(
                 file,
                 &header.sha256,
                 profile_number,
                 header.functions.len(),
             )? {
-                return Err(changed(&relative));
-            }
-            if header.variable_definitions.is_none() && unit.withheld.is_none() {
-                return Err(AnalyzeError::Analysis(format!(
-                    "{}: the engine withheld the variables of {relative} without an error",
-                    unit.path
-                )));
-            }
-            if header.records.is_none() && unit.withheld.is_none() {
-                return Err(AnalyzeError::Analysis(format!(
-                    "{}: the engine withheld the records of {relative} without an error",
-                    unit.path
-                )));
-            }
-            if header.type_declarations.is_none() && unit.withheld.is_none() {
-                return Err(AnalyzeError::Analysis(format!(
-                    "{}: the engine withheld the type declarations of {relative} without an error",
-                    unit.path
-                )));
-            }
-            if header.unresolved_expansion_count.is_none() && unit.withheld.is_none() {
-                return Err(AnalyzeError::Analysis(format!(
-                    "{}: the engine withheld E of {relative} without an error",
-                    unit.path
-                )));
+                return Err(changed(relative));
             }
             let view = View::new(header);
             let mut hashing = Hashing(Sha256::new());

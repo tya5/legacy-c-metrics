@@ -125,6 +125,7 @@ When a value is not available, `unavailable_reason` tells what to pass next:
 | `missing_build_profile` | A compilation database that has an entry for the file (`--compile-commands`) |
 | `missing_header` | The include path in the compile command, or `--system-include NAME=DIR` for system headers |
 | `unsupported_compiler_flag`, `frontend_error` | Read `diagnostics`; correct the compile command or the code, then analyze again |
+| `internal_error` | Nothing: it is a defect of `lcm`, and no further input helps. Report the `message` of its entry in `diagnostics` at <https://github.com/tya5/legacy-c-metrics/issues>. The issues are public: first remove private names (paths, files, functions, code) from the message |
 | `missing_evidence` | The evidence of the metric: `--stack-usage` for stack, `--coverage` for coverage (for branches, a tracefile with `BRDA` lines) |
 | `missing_api_list` | `[embedded] blocking_apis` in `lcm.toml` (an empty array counts 0) |
 | `external_call_path` | The sources of the called library with their `.su` files; without them there is nothing to pass |

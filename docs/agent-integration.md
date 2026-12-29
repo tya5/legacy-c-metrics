@@ -248,6 +248,16 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - 構成によらず一つで、`--compile-commands`がなくても出る。
 - `lcm report --group-by record`の行の`group.record`にも出る。`lcm compare`・`lcm gate`は、タグがnullのrecordの名前として`aliases`の最初の名前を使う（§2.6、§2.7）。
 
+### 2.5.9 `lcm`の誤り: `internal_error`（ADR-089）
+
+一つの翻訳単位の解析で`lcm`自身の誤り（エンジンの内部エラー、契約に合わないエンジンの結果）が起きても、ほかのファイルの結果は出る。
+
+- 失敗した翻訳単位の主ファイルと、その単位が読んだヘッダーのEは`not_available`/`internal_error`。範囲は`frontend_error`と同じで、S・P・Mの構成によらない値は出る。`status`と`--require-complete`にも同じく数える。
+- `diagnostics`に、失敗した単位ごとに`severity`が`error`、`code`が`internal_error`の診断が一件出る。`path`が主ファイル、`build_profile_id`が構成、`message`が何が合わなかったか。入力の誤りではないので、`message`を添えて`https://github.com/tya5/legacy-c-metrics/issues`に報告する。
+- 失敗した単位の結果はキャッシュに置かず、次の解析でまた解析する。
+- `compile_commands.json`のエントリの`directory`が無いのは入力の誤りで、`internal_error`ではない。その単位だけが`frontend_error`になり、`message`がディレクトリを示す。
+- その単位が読んだヘッダーが分からない誤り（エンジンの呼び出し全体の失敗、結果として読めない出力）と、単位の結果を集めた後の誤りは、解析全体を止める（終了20または40）。前者の`message`はファイルと構成を示す。
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。

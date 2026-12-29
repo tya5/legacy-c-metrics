@@ -35,7 +35,7 @@ use lcm_storage::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::analyze::{AnalyzeError, build_metric, function_count_e, unavailable};
+use crate::analyze::{AnalyzeError, RECEIVED, build_metric, function_count_e, unavailable};
 use crate::includes::{Graph, Node};
 use crate::source_metrics::Reading;
 
@@ -112,6 +112,7 @@ pub(crate) fn reason_code(reason: EffectiveUnavailableReason) -> u8 {
         EffectiveUnavailableReason::UnsupportedCompilerFlag => 4,
         EffectiveUnavailableReason::FrontendError => 5,
         EffectiveUnavailableReason::InclusionDependent => 6,
+        EffectiveUnavailableReason::InternalError => 7,
     }
 }
 
@@ -124,6 +125,7 @@ pub(crate) fn reason_from_code(code: u8) -> Result<EffectiveUnavailableReason, A
         4 => EffectiveUnavailableReason::UnsupportedCompilerFlag,
         5 => EffectiveUnavailableReason::FrontendError,
         6 => EffectiveUnavailableReason::InclusionDependent,
+        7 => EffectiveUnavailableReason::InternalError,
         _ => {
             return Err(AnalyzeError::Analysis(format!(
                 "the work tables keep the unknown reason code {code}"
@@ -180,13 +182,11 @@ impl MacroLedger {
             let Some(file) = *file else { continue };
             scratch.macro_read(profile_number, file, at != 0 && Some(file) != own)?;
             let Some(uses) = uses else {
-                let reason = withheld.ok_or_else(|| {
-                    AnalyzeError::Analysis("the engine withheld macro uses without an error".into())
-                })?;
+                let reason = withheld.expect(RECEIVED);
                 scratch.macro_withheld(profile_number, file, reason_code(reason))?;
                 continue;
             };
-            let view = view(files, uses)?;
+            let view = view(files, uses);
             let hash = view_hash(&view);
             scratch.macro_unit(profile_number, file, &uses.skipped, &hash, || view)?;
         }
@@ -261,23 +261,11 @@ impl MacroLedger {
         for (file, includes) in files.iter().zip(includes) {
             // The directives of an excluded file are not recorded.
             let Some(file) = *file else { continue };
-            let Some(includes) = includes else {
-                if withheld.is_none() {
-                    return Err(AnalyzeError::Analysis(
-                        "the engine withheld include directives without an error".into(),
-                    ));
-                }
-                continue;
-            };
+            let Some(includes) = includes else { continue };
             let mut edges = Vec::with_capacity(includes.len());
             for include in *includes {
                 let (external, target) = match &include.target {
-                    IncludeTarget::File(index) => (
-                        false,
-                        *nodes.get(*index as usize).ok_or_else(|| {
-                            AnalyzeError::Analysis("an include names no analyzed file".into())
-                        })?,
-                    ),
+                    IncludeTarget::File(index) => (false, nodes[*index as usize]),
                     IncludeTarget::External(name) => (true, scratch.macro_external(name)?),
                 };
                 edges.push(IncludeEdge {
@@ -495,14 +483,13 @@ impl MacroLedger {
 
 /// What one unit gave for one file, with the positions as file numbers
 /// (references and calls written in an excluded file are not counted).
-fn view(files: &[Option<u32>], uses: &MacroUses) -> Result<MacroView, AnalyzeError> {
+fn view(files: &[Option<u32>], uses: &MacroUses) -> MacroView {
     let mut calls = Vec::with_capacity(uses.expansions.len());
     for &(definition, at, offset, produced, written, depth, side_effect) in &uses.expansions {
-        let at = *files.get(at as usize).ok_or_else(|| {
-            AnalyzeError::Analysis("a macro expansion names no analyzed file".into())
-        })?;
         // A call written in an excluded file is not counted.
-        let Some(at) = at else { continue };
+        let Some(at) = files[at as usize] else {
+            continue;
+        };
         calls.push(MacroCall {
             definition,
             at_file: at,
@@ -519,11 +506,10 @@ fn view(files: &[Option<u32>], uses: &MacroUses) -> Result<MacroView, AnalyzeErr
         (&uses.unresolved_expansions, true),
     ] {
         for &[definition, at, offset] in list {
-            let at = *files.get(at as usize).ok_or_else(|| {
-                AnalyzeError::Analysis("a macro reference names no analyzed file".into())
-            })?;
             // A reference written in an excluded file is not counted.
-            let Some(at) = at else { continue };
+            let Some(at) = files[at as usize] else {
+                continue;
+            };
             references.push(MacroReference {
                 definition,
                 at_file: at,
@@ -532,11 +518,11 @@ fn view(files: &[Option<u32>], uses: &MacroUses) -> Result<MacroView, AnalyzeErr
             });
         }
     }
-    Ok(MacroView {
+    MacroView {
         tested: uses.tested.clone(),
         calls,
         references,
-    })
+    }
 }
 
 /// The SHA-256 that tells two views apart.

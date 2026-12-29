@@ -16,11 +16,11 @@ use lcm_core::{
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, ClangDefinition, DiagnosticCode,
-    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine,
-    EngineFunction, EngineMacro, EngineRecord, EngineRecordKind, Interrupt, MacroPoints,
-    Measurement, ProfileAnalysis, ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest,
-    ProfileResult, ProfileStatus, RecordLayout, RegisterRule as EngineRegisterRule, Severity,
-    SourceOnlyResult, VariableDefinition, WrittenBraces,
+    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineMacro,
+    EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
+    ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
+    RecordLayout, RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult,
+    VariableDefinition, WrittenBraces,
 };
 use lcm_storage::{Dependence, MacroPart, Scratch, SnapshotWriter};
 
@@ -189,6 +189,8 @@ pub(super) enum ProfileCode {
     UnresolvedOrigin,
     /// ADR-083: a unit reads a function several times, with different values.
     InclusionDependent,
+    /// ADR-089: an error of lcm's own in the unit.
+    InternalError,
 }
 
 impl From<ProfileDiagnosticCode> for ProfileCode {
@@ -199,6 +201,7 @@ impl From<ProfileDiagnosticCode> for ProfileCode {
             ProfileDiagnosticCode::FrontendError => Self::FrontendError,
             ProfileDiagnosticCode::UnresolvedOrigin => Self::UnresolvedOrigin,
             ProfileDiagnosticCode::InclusionDependent => Self::InclusionDependent,
+            ProfileDiagnosticCode::InternalError => Self::InternalError,
         }
     }
 }
@@ -783,10 +786,14 @@ struct Calls<'a> {
     input: &'a Input,
     root: Option<&'a Path>,
     cache: Option<&'a UnitCache>,
-    /// Tests: runs when a job's engine call is over, before the job is done.
+    /// Tests: runs when a job's engine call is over, before the job is done,
+    /// and may put another result in its place.
     #[cfg(test)]
-    finished: Option<&'a (dyn Fn(&Job<'a>) + Sync)>,
+    finished: Option<&'a Finished<'a>>,
 }
+
+#[cfg(test)]
+type Finished<'a> = dyn Fn(&Job<'_>, &mut Result<Done, AnalyzeError>) + Sync + 'a;
 
 /// One engine call for an input file, and where it lies in the input.
 struct Job<'a> {
@@ -852,10 +859,11 @@ impl<'a> Calls<'a> {
     }
 
     fn call(self, job: &Job<'a>) -> Result<Done, AnalyzeError> {
-        let done = self.engine_call(job);
+        #[cfg_attr(not(test), expect(unused_mut))]
+        let mut done = self.engine_call(job);
         #[cfg(test)]
         if let Some(finished) = self.finished {
-            finished(job);
+            finished(job, &mut done);
         }
         done
     }
@@ -1027,7 +1035,7 @@ impl<'a> Analyzer<'a> {
 
     /// Tests: `finished` runs when each job's engine call is over.
     #[cfg(test)]
-    fn with_finished(mut self, finished: &'a (dyn Fn(&Job<'a>) + Sync)) -> Self {
+    fn with_finished(mut self, finished: &'a Finished<'a>) -> Self {
         self.calls.finished = Some(finished);
         self
     }
@@ -1122,18 +1130,36 @@ impl<'a> Analyzer<'a> {
                 ));
             }
         }
-        let unit_withheld = withheld(&analysis.profile)?;
-        self.observe_macros(root, index, relative, &mut analysis.profile, unit_withheld)
-            .map_err(|err| fail(&err))?;
+        let unit_withheld = withheld(&analysis.profile);
+        let paths = analysis
+            .profile
+            .headers
+            .iter()
+            .map(|header| {
+                headers::root_relative(root, Path::new(&header.path)).ok_or_else(|| {
+                    fail(&format!(
+                        "the engine reported {} as a header under the root for {}",
+                        header.path, self.input.profiles[index].id
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.observe_macros(
+            index,
+            relative,
+            &paths,
+            &mut analysis.profile,
+            unit_withheld,
+        )
+        .map_err(|err| fail(&err))?;
         let headers = std::mem::take(&mut analysis.profile.headers);
         let unit = headers::Unit {
             ordinal,
-            path: relative,
             status: analysis.profile.status,
             withheld: unit_withheld,
         };
         self.headers
-            .observe(&self.scratch, root, index, &unit, headers)?;
+            .observe(&self.scratch, index, &unit, paths.iter().zip(headers))?;
         // The profiles between the last unit and this one have no entry.
         self.assembling.units.resize_with(index, || None);
         self.assembling.units.push(Some((entry, analysis.profile)));
@@ -1143,11 +1169,12 @@ impl<'a> Analyzer<'a> {
     /// ADR-026: number the unit's analyzed files (the unit's own file, then
     /// the headers it read; an excluded one has none), renumber its points by
     /// them, and record its macro uses and (ADR-035) include directives.
+    /// `headers` are the headers' paths from the root.
     fn observe_macros(
         &mut self,
-        root: &Path,
         profile: usize,
         relative: &str,
+        headers: &[String],
         result: &mut ProfileResult,
         withheld: Option<EffectiveUnavailableReason>,
     ) -> Result<(), AnalyzeError> {
@@ -1158,45 +1185,35 @@ impl<'a> Analyzer<'a> {
         let own = self.scratch.file(relative)?;
         files.push(Some(own));
         nodes.push(own);
-        for header in &result.headers {
-            let path = headers::root_relative(root, Path::new(&header.path)).ok_or_else(|| {
-                AnalyzeError::Analysis(format!(
-                    "the engine reported {} as a header under the root",
-                    header.path
-                ))
-            })?;
-            let node = self.scratch.file(&path)?;
-            files.push((!self.excluder.matches(&path)).then_some(node));
+        for path in headers {
+            let node = self.scratch.file(path)?;
+            files.push((!self.excluder.matches(path)).then_some(node));
             nodes.push(node);
         }
-        let renumber = |readings: &mut Vec<Vec<MacroPoints>>| -> Result<(), AnalyzeError> {
+        let renumber = |readings: &mut Vec<Vec<MacroPoints>>| {
             for points in readings {
                 let mut renumbered = Vec::with_capacity(points.len());
                 for point in points.iter() {
-                    let file = files.get(point.file as usize).ok_or_else(|| {
-                        AnalyzeError::Analysis("a macro point names no analyzed file".into())
-                    })?;
-                    if let Some(file) = *file {
+                    if let Some(file) = files[point.file as usize] {
                         renumbered.push(MacroPoints { file, ..*point });
                     }
                 }
                 renumbered.sort_unstable();
                 *points = renumbered;
             }
-            Ok(())
         };
         for function in &mut result.functions {
-            renumber(&mut function.macro_points)?;
+            renumber(&mut function.macro_points);
         }
         for function in &mut result.effective_only {
-            renumber(&mut function.macro_points)?;
+            renumber(&mut function.macro_points);
         }
         for header in &mut result.headers {
             for function in &mut header.functions {
-                renumber(&mut function.macro_points)?;
+                renumber(&mut function.macro_points);
             }
             for function in &mut header.effective_only {
-                renumber(&mut function.macro_points)?;
+                renumber(&mut function.macro_points);
             }
         }
         let uses: Vec<_> = std::iter::once(result.macros.as_ref())
@@ -1738,7 +1755,7 @@ fn project_source_with(
                 _ => None,
             },
         )
-        .ok_or_else(|| AnalyzeError::Analysis("engine returned no SLOC".into()))?;
+        .expect(RECEIVED);
     let mut values = result
         .values
         .into_iter()
@@ -1761,25 +1778,14 @@ fn project_source_with(
     let mut linkages: Vec<Vec<Linkage>> = Vec::new();
     // ADR-074: for each function, where its head is and what it is called.
     let mut probes: Vec<StackProbe> = Vec::new();
-    let preprocessed = runs
-        .iter()
-        .map(preprocessed)
-        .collect::<Result<Vec<_>, _>>()?;
+    let preprocessed: Vec<_> = runs.iter().map(preprocessed).collect();
     let functions = result
         .functions
         .into_iter()
         .enumerate()
         .map(|(index, function)| {
             let range = function.source_range;
-            let loc = range.end[0]
-                .checked_sub(range.start[0])
-                .filter(|_| {
-                    range.start[0] > 0
-                        && range.start[1] > 0
-                        && range.end[1] > 0
-                        && range.end >= range.start
-                })
-                .ok_or_else(|| AnalyzeError::Analysis("invalid engine function range".into()))?;
+            let loc = range.end[0] - range.start[0];
             let id = serde_json::to_string(&(
                 &relative,
                 range.start,
@@ -1793,7 +1799,6 @@ fn project_source_with(
             };
             function_loc.push(loc.clone());
             s_complexity.push(function.s_complexity.clone());
-            check_complexity_terms(&function)?;
             let s_measurement = function.s_complexity.clone();
             let function_metrics = [
                 (Scope::S, "FUNCTION_LOC", loc),
@@ -2181,7 +2186,7 @@ fn project_source_with(
             EntityKind::File,
             &file_entity,
             Some(run.id),
-            match profile_unavailable(run)? {
+            match profile_unavailable(run) {
                 Some((availability, reason)) => Reading::unavailable(availability, reason),
                 None => isr::count(run.id, &functions)?,
             },
@@ -2283,7 +2288,10 @@ fn project_source_with(
                             Severity::Warning => DiagnosticSeverity::Warning,
                         },
                         code: code_tag(&ProfileCode::from(d.code)),
-                        message: d.message.clone(),
+                        message: match d.code {
+                            ProfileDiagnosticCode::InternalError => internal_error(&d.message),
+                            _ => d.message.clone(),
+                        },
                         path: relative.clone(),
                         build_profile_id: Some(run.id.to_owned()),
                         // Only a point in the analyzed file itself has a range here.
@@ -2863,11 +2871,7 @@ fn effective_values(
         (Some((_, Some(ratio))), _) => {
             let value =
                 serde_json::Number::from_f64(ratio.numerator as f64 / ratio.denominator as f64)
-                    .ok_or_else(|| {
-                        AnalyzeError::Analysis(
-                            "engine returned a macro trace coverage without a denominator".into(),
-                        )
-                    })?;
+                    .expect(RECEIVED);
             Reading {
                 numerator: Some(ratio.numerator),
                 denominator: Some(ratio.denominator),
@@ -3181,7 +3185,7 @@ fn effective_only_functions(
                                 None => {
                                     function_linkage.push(Linkage::None);
                                     EffectiveMeasurement::Unavailable {
-                                        reason: withheld(profile)?
+                                        reason: withheld(profile)
                                             .unwrap_or(EffectiveUnavailableReason::NotApplicable),
                                     }
                                 }
@@ -3304,12 +3308,7 @@ fn macro_snapshot(relative: &str, definition: EngineMacro) -> Result<MacroSnapsh
             };
             (MacroKind::ObjectLike, not_applicable(), not_applicable())
         }
-        _ => {
-            return Err(AnalyzeError::Analysis(format!(
-                "{relative}: macro {} has parameter counts only if function-like",
-                definition.name
-            )));
-        }
+        _ => unreachable!("{RECEIVED}"),
     };
     let values = [
         ("M_PARAMETER_COUNT", parameters),
@@ -3523,15 +3522,11 @@ fn record_run(
             ));
         }
         Built::Unit { profile, .. } => {
-            if let Some(reason) = withheld(profile)? {
+            if let Some(reason) = withheld(profile) {
                 let (availability, reason) = unavailable(reason);
                 return Ok(whole(availability, reason));
             }
-            let found = profile.records.as_ref().ok_or_else(|| {
-                AnalyzeError::Analysis(format!(
-                    "{relative}: the engine gave no records of a complete analysis"
-                ))
-            })?;
+            let found = profile.records.as_ref().expect(RECEIVED);
             let mut agreements: BTreeMap<[u32; 2], RecordUse> = BTreeMap::new();
             for record in found {
                 agreements.entry(record.position).or_default().value(
@@ -3655,12 +3650,18 @@ fn inconsistent_names(relative: &str, range: SourceRange, names: &[(&str, &str)]
     }
 }
 
+/// ADR-089: the message of a unit that failed for `what`, an error of lcm's own.
+fn internal_error(what: &str) -> String {
+    format!(
+        "lcm failed to analyze this translation unit, so it and the headers it reads have no \
+         effective values: {what}. This is an error of lcm; please report it at \
+         https://github.com/tya5/legacy-c-metrics/issues"
+    )
+}
+
 /// Why an error withheld E for the whole translation unit in this profile, or
 /// `None` when E was computed: the first error diagnostic.
-fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason>, AnalyzeError> {
-    if profile.unresolved_expansion_count.is_some() {
-        return Ok(None);
-    }
+fn withheld(profile: &ProfileResult) -> Option<EffectiveUnavailableReason> {
     profile
         .diagnostics
         .iter()
@@ -3671,13 +3672,15 @@ fn withheld(profile: &ProfileResult) -> Result<Option<EffectiveUnavailableReason
                 Some(EffectiveUnavailableReason::UnsupportedCompilerFlag)
             }
             ProfileDiagnosticCode::FrontendError => Some(EffectiveUnavailableReason::FrontendError),
+            ProfileDiagnosticCode::InternalError => Some(EffectiveUnavailableReason::InternalError),
             ProfileDiagnosticCode::UnresolvedOrigin | ProfileDiagnosticCode::InclusionDependent => {
                 None
             }
         })
-        .map(Some)
-        .ok_or_else(|| AnalyzeError::Analysis("engine withheld E without an error".into()))
 }
+
+/// What a result without an error gives of every file it analyzed.
+pub(crate) const RECEIVED: &str = "checked when the engine's result was received (ADR-089)";
 
 /// The availability of a file's `FUNCTION_COUNT` in E in `profile` among its
 /// `values` (ADR-041), which the file values of ADR-055 and ADR-060 share.
@@ -3733,20 +3736,18 @@ pub(crate) fn function_counts(
 /// Why the profile has no E of the file's functions: `missing_build_profile`
 /// where no unit of the profile is or reads the file, or the reason of an error
 /// that withheld it.
-fn profile_unavailable(
-    run: &ProfileRun,
-) -> Result<Option<(Availability, UnavailableReason)>, AnalyzeError> {
+fn profile_unavailable(run: &ProfileRun) -> Option<(Availability, UnavailableReason)> {
     let withheld = match &run.built {
         Built::Missing => {
-            return Ok(Some((
+            return Some((
                 Availability::NotAvailable,
                 UnavailableReason::MissingBuildProfile,
-            )));
+            ));
         }
-        Built::Unit { profile, .. } => withheld(profile)?,
+        Built::Unit { profile, .. } => withheld(profile),
         Built::Header(header) => header.withheld.map(|(_, reason)| reason),
     };
-    Ok(withheld.map(unavailable))
+    withheld.map(unavailable)
 }
 
 /// ADR-041 `FUNCTION_COUNT` in E: the file's functions (source and
@@ -3759,7 +3760,7 @@ fn counted_functions(
     run: &ProfileRun,
     functions: &[FunctionSnapshot],
 ) -> Result<Counted, AnalyzeError> {
-    if let Some((availability, reason)) = profile_unavailable(run)? {
+    if let Some((availability, reason)) = profile_unavailable(run) {
         return Ok(Counted::Unavailable(availability, reason));
     }
     let mut counted = Vec::new();
@@ -3866,16 +3867,15 @@ fn variable_definition_count(
 ) -> Result<Option<i64>, AnalyzeError> {
     let withheld = || {
         AnalyzeError::Analysis(format!(
-            "{relative}: the engine gave no variable definitions of a complete analysis"
+            "{relative}: a counted file has no variable definitions"
         ))
     };
     match &run.built {
         Built::Missing => Err(withheld()),
-        Built::Unit { profile, .. } => profile
-            .variable_definitions
-            .as_ref()
-            .map(|variables| Some(variables.len() as i64))
-            .ok_or_else(withheld),
+        Built::Unit { profile, .. } => {
+            let variables = profile.variable_definitions.as_ref().expect(RECEIVED);
+            Ok(Some(variables.len() as i64))
+        }
         Built::Header(header) => match header.variables.verdict(header.withheld) {
             Verdict::Agreed(variables) => Ok(Some(variables.len() as i64)),
             Verdict::Unavailable(_) | Verdict::NotApplicable => Err(withheld()),
@@ -3924,12 +3924,12 @@ fn fixed_width_ratio(
     }
     let withheld = || {
         AnalyzeError::Analysis(format!(
-            "{relative}: the engine gave no type declarations of a complete analysis"
+            "{relative}: a counted file has no type declarations"
         ))
     };
     let types = match &run.built {
         Built::Missing => return Err(withheld()),
-        Built::Unit { profile, .. } => profile.type_declarations.ok_or_else(withheld)?,
+        Built::Unit { profile, .. } => profile.type_declarations.expect(RECEIVED),
         Built::Header(header) => match header.type_declarations.verdict(header.withheld) {
             Verdict::Agreed(types) => *types,
             Verdict::Unavailable(_) | Verdict::NotApplicable => return Err(withheld()),
@@ -4029,15 +4029,13 @@ struct Preprocessed {
 
 /// The file's [`Preprocessed`] in one profile, or why the profile has none: no
 /// unit read the file, or the first unit whose error withheld E.
-fn preprocessed(
-    run: &ProfileRun,
-) -> Result<Result<Preprocessed, (Availability, UnavailableReason)>, AnalyzeError> {
-    Ok(match &run.built {
+fn preprocessed(run: &ProfileRun) -> Result<Preprocessed, (Availability, UnavailableReason)> {
+    match &run.built {
         Built::Missing => Err((
             Availability::NotAvailable,
             UnavailableReason::MissingBuildProfile,
         )),
-        Built::Unit { profile, .. } => match withheld(profile)? {
+        Built::Unit { profile, .. } => match withheld(profile) {
             Some(reason) => Err(unavailable(reason)),
             None => match (
                 &profile.selected_arms,
@@ -4050,11 +4048,7 @@ fn preprocessed(
                     undefined: names.len(),
                     redefined: macros.redefined.len(),
                 }),
-                _ => {
-                    return Err(AnalyzeError::Analysis(
-                        "the engine withheld the preprocessing without an error".into(),
-                    ));
-                }
+                _ => unreachable!("{RECEIVED}"),
             },
         },
         Built::Header(header) => match header.withheld {
@@ -4066,7 +4060,7 @@ fn preprocessed(
                 redefined: header.redefined.len(),
             }),
         },
-    })
+    }
 }
 
 /// `M_UNRESOLVED_EXPANSION_COUNT` of one file in one profile. Where an error
@@ -4084,7 +4078,7 @@ fn unresolved_expansion_count(
             UnavailableReason::MissingBuildProfile,
         ),
         Built::Unit { profile, .. } => {
-            match (profile.unresolved_expansion_count, withheld(profile)?) {
+            match (profile.unresolved_expansion_count, withheld(profile)) {
                 (Some(count), _) => reading_of(Outcome::Value(count)),
                 (None, Some(reason)) => {
                     let (availability, reason) = unavailable(reason);
@@ -4157,33 +4151,10 @@ pub(crate) fn unavailable(reason: EffectiveUnavailableReason) -> (Availability, 
         EffectiveUnavailableReason::InclusionDependent => {
             (Availability::Unknown, UnavailableReason::InclusionDependent)
         }
+        EffectiveUnavailableReason::InternalError => {
+            (Availability::NotAvailable, UnavailableReason::InternalError)
+        }
     }
-}
-
-/// ADR-004: S_COMPLEXITY = 1 + branches + loops + conditions. The engine
-/// derives the first from the other three, so a disagreement is an engine bug.
-fn check_complexity_terms(function: &EngineFunction) -> Result<(), AnalyzeError> {
-    if let (
-        Measurement::Available { value: total },
-        Measurement::Available { value: branches },
-        Measurement::Available { value: loops },
-        Measurement::Available { value: conditions },
-    ) = (
-        &function.s_complexity,
-        &function.s_branch_count,
-        &function.s_loop_count,
-        &function.s_condition_count,
-    ) && *total != 1 + branches + loops + conditions
-    {
-        return Err(AnalyzeError::Analysis(format!(
-            "engine S_COMPLEXITY {total} is not 1 + {branches} + {loops} + {conditions} for {}",
-            function
-                .name
-                .as_deref()
-                .unwrap_or("a function with several names")
-        )));
-    }
-    Ok(())
 }
 
 fn metric(

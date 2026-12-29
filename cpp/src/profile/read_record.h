@@ -70,6 +70,9 @@ public:
   std::error_code
   getRealPath(const llvm::Twine &path,
               llvm::SmallVectorImpl<char> &output) const override;
+  // Entering a directory asks whether it is one.
+  std::error_code
+  setCurrentWorkingDirectory(const llvm::Twine &path) override;
 
   // The bytes Clang read from `path` (the absolute key of a recorded open).
   void read(const std::string &path, llvm::StringRef bytes);

@@ -8,7 +8,6 @@
 #include "clang/Basic/Version.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
-#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -26,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 51;
+constexpr int64_t kResultVersion = 52;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -155,6 +154,8 @@ const char *unavailableName(lcm::EffectiveUnavailable reason) {
     return "frontend_error";
   case Reason::InclusionDependent:
     return "inclusion_dependent";
+  case Reason::InternalError:
+    return "internal_error";
   }
   throw std::logic_error("invalid E unavailability");
 }
@@ -172,6 +173,8 @@ const char *diagnosticName(lcm::ProfileDiagnosticCode code) {
     return "unresolved_origin";
   case Code::InclusionDependent:
     return "inclusion_dependent";
+  case Code::InternalError:
+    return "internal_error";
   }
   throw std::logic_error("invalid profile diagnostic code");
 }
@@ -896,9 +899,6 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     profileRequest = profileInput(*request, *path);
     if (!profileRequest)
       return makeStatus(kInvalidRequest, "invalid profile request");
-    if (!llvm::sys::fs::is_directory(profileRequest->directory))
-      return makeStatus(kInvalidRequest,
-                        "compile directory is not a directory");
   } else if (version != kSourceOnlyRequestVersion ||
              mode != llvm::StringRef("source_only") || request->size() != 3) {
     return makeStatus(kInvalidRequest, "unsupported request version or shape");

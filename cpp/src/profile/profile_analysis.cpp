@@ -1583,29 +1583,38 @@ bool ProfileAnalysis::complete() const {
 
 namespace {
 
-ProfileAnalysis analyzeTranslationUnit(
+// An error withholds E for the whole translation unit: of the main file and of
+// every header it read.
+void withhold(UnitAnalysis &unit, const IndexedMain &main,
+              EffectiveUnavailable reason) {
+  const auto withheld = [&](const IndexedMain &file) {
+    FileEffects effects;
+    effects.source.assign(file.index().functions.size(), {reason, {}, {}, {}});
+    return effects;
+  };
+  static_cast<FileEffects &>(unit.result) = withheld(main);
+  unit.result.headers.clear();
+  for (const auto &header : *unit.headers)
+    unit.result.headers.push_back(
+        {header.path, header.sha256, withheld(*header.index)});
+}
+
+void analyzeTranslationUnit(
     const ProfileInput &input, const IndexedMain &main,
-    const llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> &fs) {
-  ProfileAnalysis result;
+    const llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> &fs,
+    UnitAnalysis &unit) {
+  auto &result = unit.result;
   llvm::sys::fs::UniqueID root;
   if (llvm::sys::fs::getUniqueID(input.root, root))
     throw std::runtime_error("cannot identify the root directory");
-  std::map<std::string, ReadHeader> headers;
-  // An error withholds E for the whole translation unit: of the main file and
-  // of every header it read.
-  const auto withhold = [&](EffectiveUnavailable reason) {
-    result.source.assign(main.index().functions.size(), {reason, {}, {}, {}});
-    for (const auto &[path, header] : headers) {
-      const IndexedMain indexed(header.bytes.str());
-      FileEffects effects;
-      effects.source.assign(indexed.index().functions.size(),
-                            {reason, {}, {}, {}});
-      result.headers.push_back({path, header.sha256, std::move(effects)});
-    }
-    return std::move(result);
-  };
-  if (fs->setCurrentWorkingDirectory(input.directory))
-    throw std::runtime_error("cannot enter the compile directory");
+  // ADR-089: an entry left from another checkout is a wrong input of this unit.
+  if (fs->setCurrentWorkingDirectory(input.directory)) {
+    result.diagnostics.push_back(
+        {ProfileDiagnosticCode::FrontendError, true,
+         "cannot enter the compile directory " + input.directory, std::nullopt,
+         std::nullopt});
+    return withhold(unit, main, EffectiveUnavailable::FrontendError);
+  }
   std::vector<std::string> rejections;
   auto invocation = createCompileInvocation(input, fs, rejections);
   if (!invocation) {
@@ -1613,7 +1622,7 @@ ProfileAnalysis analyzeTranslationUnit(
       result.diagnostics.push_back({ProfileDiagnosticCode::UnsupportedCompilerFlag,
                                     true, std::move(message), std::nullopt,
                                     std::nullopt});
-    return withhold(EffectiveUnavailable::UnsupportedCompilerFlag);
+    return withhold(unit, main, EffectiveUnavailable::UnsupportedCompilerFlag);
   }
 
   UndefinedNames undefined;
@@ -1627,7 +1636,7 @@ ProfileAnalysis analyzeTranslationUnit(
   // An unknown target or ABI in the command is a rejected argument.
   consumer.errorCode = ProfileDiagnosticCode::UnsupportedCompilerFlag;
   if (!compiler.createTarget())
-    return withhold(EffectiveUnavailable::UnsupportedCompilerFlag);
+    return withhold(unit, main, EffectiveUnavailable::UnsupportedCompilerFlag);
   consumer.errorCode = ProfileDiagnosticCode::FrontendError;
 
   compiler.createFileManager(fs);
@@ -1671,12 +1680,28 @@ ProfileAnalysis analyzeTranslationUnit(
   compiler.createASTContext();
   compiler.setASTConsumer(std::make_unique<ASTConsumer>());
   compiler.createSema(TU_Complete, nullptr);
-  ParseAST(compiler.getSema());
-  pp.EndSourceFile();
-  result.dependencies = dependencies(sm);
-  headers = readHeaders(sm, root, entry->getFileEntry());
+  std::map<std::string, ReadHeader> headers;
+  const auto readBack = [&] {
+    result.dependencies = dependencies(sm);
+    headers = readHeaders(sm, root, entry->getFileEntry());
+    std::vector<UnitHeader> read;
+    for (const auto &[path, header] : headers)
+      read.push_back({path, header.sha256,
+                      std::make_unique<IndexedMain>(header.bytes.str())});
+    unit.headers = std::move(read);
+  };
+  unit.headers.reset();
+  try {
+    ParseAST(compiler.getSema());
+    pp.EndSourceFile();
+  } catch (...) {
+    readBack();
+    throw;
+  }
+  readBack();
   if (compiler.getDiagnostics().hasErrorOccurred())
-    return withhold(consumer.missingHeader
+    return withhold(unit, main,
+                    consumer.missingHeader
                         ? EffectiveUnavailable::MissingHeader
                         : EffectiveUnavailable::FrontendError);
 
@@ -1702,11 +1727,8 @@ ProfileAnalysis analyzeTranslationUnit(
       analyzedIds.try_emplace(id, file);
   const auto isAnalyzed = [&](FileID id) { return analyzedIds.contains(id); };
   std::vector<const IndexedMain *> indexes{&main};
-  std::vector<std::unique_ptr<IndexedMain>> headerIndexes;
-  for (const auto &[path, header] : headers) {
-    headerIndexes.push_back(std::make_unique<IndexedMain>(header.bytes.str()));
-    indexes.push_back(headerIndexes.back().get());
-  }
+  for (const auto &header : *unit.headers)
+    indexes.push_back(header.index.get());
   AnalyzedMacros macros(sm, analyzedIds, indexes, tree);
   FileConditions groups;
   for (auto &[id, ranges] : conditionals.groups)
@@ -1872,18 +1894,40 @@ ProfileAnalysis analyzeTranslationUnit(
   for (std::size_t file = 1; file < references.size(); ++file)
     result.headers[file - 1].effects.references.emplace(
         references[file].begin(), references[file].end());
-  return result;
 }
 
 } // namespace
+
+ProfileAnalysis
+containingInternalError(const IndexedMain &main,
+                        llvm::function_ref<void(UnitAnalysis &)> analyze) {
+  UnitAnalysis unit;
+  const auto contain = [&](std::string message) {
+    if (!unit.headers)
+      throw;
+    unit.result.diagnostics.assign(1, {ProfileDiagnosticCode::InternalError,
+                                       true, std::move(message), std::nullopt,
+                                       std::nullopt});
+    withhold(unit, main, EffectiveUnavailable::InternalError);
+  };
+  try {
+    analyze(unit);
+  } catch (const std::exception &error) {
+    contain(error.what());
+  } catch (...) {
+    contain("unknown exception");
+  }
+  return std::move(unit.result);
+}
 
 ProfileAnalysis analyzeProfile(const ProfileInput &input,
                                const IndexedMain &main) {
   const auto fs =
       llvm::makeIntrusiveRefCnt<RecordingFileSystem>(analysisFileSystem());
-  auto result = analyzeTranslationUnit(input, main, fs);
-  fs->complete(result.read, input.root, input.path, main.bytes());
-  return result;
+  return containingInternalError(main, [&](UnitAnalysis &unit) {
+    analyzeTranslationUnit(input, main, fs, unit);
+    fs->complete(unit.result.read, input.root, input.path, main.bytes());
+  });
 }
 
 } // namespace lcm

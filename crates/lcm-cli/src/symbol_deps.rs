@@ -152,14 +152,12 @@ impl SymbolLedger {
             let Some(Some(file)) = files.get(at).copied() else {
                 continue;
             };
-            let references = references
-                .map(|references| {
-                    references
-                        .iter()
-                        .map(|reference| unit_reference(reference, files))
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .transpose()?;
+            let references = references.map(|references| {
+                references
+                    .iter()
+                    .map(|reference| unit_reference(reference, files))
+                    .collect::<Vec<_>>()
+            });
             let view = View {
                 references,
                 definitions: definitions(functions, effective_only, variables),
@@ -206,7 +204,7 @@ impl SymbolLedger {
                                     .symbol_found(profile_number, view)?
                                     .ok_or_else(|| {
                                         AnalyzeError::Analysis(format!(
-                                            "{path}: a unit withheld the references of a counted file"
+                                            "{path}: a counted file has no references in the work tables"
                                         ))
                                     })?;
                                 Ok::<_, AnalyzeError>(
@@ -377,21 +375,13 @@ fn view_hash(view: &View) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn unit_reference(
-    reference: &SymbolReference,
-    files: &[Option<u32>],
-) -> Result<UnitReference, AnalyzeError> {
+fn unit_reference(reference: &SymbolReference, files: &[Option<u32>]) -> UnitReference {
     let target = match reference.definition {
-        Some(at) => {
-            let file = files.get(at as usize).ok_or_else(|| {
-                AnalyzeError::Analysis("a reference names no analyzed file".into())
-            })?;
-            // A definition in an excluded file is not an analyzed one.
-            file.map_or(UnitTarget::Name, UnitTarget::File)
-        }
+        // A definition in an excluded file is not an analyzed one.
+        Some(at) => files[at as usize].map_or(UnitTarget::Name, UnitTarget::File),
         None => UnitTarget::Name,
     };
-    Ok(UnitReference {
+    UnitReference {
         name: reference.name.clone(),
         symbol: match reference.symbol {
             lcm_cpp_bridge::SymbolKind::Function => SymbolKind::Function,
@@ -400,7 +390,7 @@ fn unit_reference(
         usage: reference.usage,
         external: reference.external_linkage,
         target,
-    })
+    }
 }
 
 /// ADR-055 (ADR-046 supplement): the unit's own definition, else the profile's

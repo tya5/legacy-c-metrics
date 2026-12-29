@@ -311,25 +311,16 @@ impl CallLedger {
             ));
         }
         let callee = |record: &CalleeRecord, name: &str, external: bool| {
-            let file = *files
-                .get(record.file as usize)
-                .ok_or_else(|| AnalyzeError::Analysis("a call names no analyzed file".into()))?;
             // A function of an excluded file is not an analyzed function.
-            let Some(file) = file else {
-                return Ok(Callee::Name(name.to_owned(), external));
+            let Some(file) = files[record.file as usize] else {
+                return Callee::Name(name.to_owned(), external);
             };
             let key = if record.effective_only {
-                unit_files[record.file as usize]
-                    .0
-                    .get(record.index as usize)
-                    .cloned()
-                    .ok_or_else(|| {
-                        AnalyzeError::Analysis("a call names no effective_only function".into())
-                    })?
+                unit_files[record.file as usize].0[record.index as usize].clone()
             } else {
                 FunctionKey::Source(record.index)
             };
-            Ok::<_, AnalyzeError>(Callee::Record((file, key)))
+            Callee::Record((file, key))
         };
         let profile_number = u32::try_from(profile).expect("fewer than 2^32 profiles");
         for (at, (file, (_, functions))) in files.iter().zip(&unit_files).enumerate() {
@@ -343,7 +334,7 @@ impl CallLedger {
                 let mut direct: Vec<(Callee, i64)> = Vec::with_capacity(calls.direct.len());
                 for call in &calls.direct {
                     let to = match &call.record {
-                        Some(record) => callee(record, &call.name, call.external_linkage)?,
+                        Some(record) => callee(record, &call.name, call.external_linkage),
                         None => Callee::Name(call.name.clone(), call.external_linkage),
                     };
                     add_calls(&mut direct, to, call.count);
@@ -801,14 +792,14 @@ fn api_calls(
         ));
     }
     let observed = observed.ok_or_else(|| {
-        AnalyzeError::Analysis("the engine gave a compiled function without its calls".into())
+        AnalyzeError::Analysis("a compiled function has no calls in the work tables".into())
     })?;
     Ok(Reading::available(count(observed).into()))
 }
 
 fn no_calls(id: &str) -> AnalyzeError {
     AnalyzeError::Analysis(format!(
-        "{id}: the engine gave a compiled function without its calls"
+        "{id}: a compiled function has no calls in the work tables"
     ))
 }
 
