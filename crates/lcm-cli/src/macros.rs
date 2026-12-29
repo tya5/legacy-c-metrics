@@ -38,11 +38,15 @@ use sha2::{Digest, Sha256};
 use crate::analyze::{AnalyzeError, RECEIVED, build_metric, function_count_e, unavailable};
 use crate::includes::{Graph, Node};
 use crate::source_metrics::Reading;
+use crate::unseen::UnseenReads;
 
 /// One file's definitions in one profile, as the units used them.
 struct ProfileUse {
     /// The units of the profile that read the file and have an E.
     units: u32,
+    /// ADR-093: a unit of the profile may have read the file unnoticed, and
+    /// why: what its definitions are used by is then not known.
+    unseen: Option<EffectiveUnavailableReason>,
     /// A unit of the profile read the file.
     read: bool,
     /// The first unit, in input order, that read the file and whose error
@@ -72,9 +76,13 @@ struct Coupled {
 }
 
 impl ProfileUse {
-    fn new(file: MacroFile) -> Result<Self, AnalyzeError> {
+    fn new(
+        file: MacroFile,
+        unseen: Option<EffectiveUnavailableReason>,
+    ) -> Result<Self, AnalyzeError> {
         Ok(Self {
             units: file.units,
+            unseen,
             read: file.read,
             unavailable: file.unavailable.map(reason_from_code).transpose()?,
             definitions: file.definitions,
@@ -373,6 +381,7 @@ impl MacroLedger {
     pub(crate) fn into_values(
         self,
         scratch: &Scratch,
+        unseen: &UnseenReads,
         store: &mut dyn FnMut(FileMacroValues) -> bool,
     ) -> Result<bool, AnalyzeError> {
         let profiles = &self.profiles;
@@ -414,7 +423,8 @@ impl MacroLedger {
                     .map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
             let uses: Vec<ProfileUse> = (0..profiles.len())
                 .map(|profile| {
-                    ProfileUse::new(scratch.macro_file(number(profile), number_of_file)?)
+                    let read = scratch.macro_file(number(profile), number_of_file)?;
+                    ProfileUse::new(read, unseen.of(profile, number_of_file))
                 })
                 .collect::<Result<_, AnalyzeError>>()?;
             let mut values = profiles
@@ -678,15 +688,16 @@ fn macro_coupling(
 /// profile: those the profile does not skip that no unit referenced or tested.
 /// Unavailable as their `M_REFERENCE_COUNT` is.
 fn unused(read: &ProfileUse, definitions: usize) -> Reading {
+    // A failed unit known to have read the file gives its reason first.
+    if let Some(reason) = read.unavailable.or(read.unseen) {
+        let (availability, reason) = unavailable(reason);
+        return Reading::unavailable(availability, reason);
+    }
     if !read.read {
         return Reading::unavailable(
             Availability::NotAvailable,
             UnavailableReason::MissingBuildProfile,
         );
-    }
-    if let Some(reason) = read.unavailable {
-        let (availability, reason) = unavailable(reason);
-        return Reading::unavailable(availability, reason);
     }
     let unused = (0..definitions)
         .filter(|&index| {
@@ -746,15 +757,16 @@ const METRICS: [&str; 11] = [
 /// first one's reason), every unit skipped the definition, or the counts.
 fn readings(read: &ProfileUse, used: &MacroDefinition) -> [Reading; 11] {
     let all = |availability, reason| [(); 11].map(|()| Reading::unavailable(availability, reason));
+    // A failed unit known to have read the file gives its reason first.
+    if let Some(reason) = read.unavailable.or(read.unseen) {
+        let (availability, reason) = unavailable(reason);
+        return all(availability, reason);
+    }
     if !read.read {
         return all(
             Availability::NotAvailable,
             UnavailableReason::MissingBuildProfile,
         );
-    }
-    if let Some(reason) = read.unavailable {
-        let (availability, reason) = unavailable(reason);
-        return all(availability, reason);
     }
     // Every unit that read the file skipped the definition's arm.
     if used.skipped == read.units {

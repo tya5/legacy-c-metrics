@@ -481,6 +481,10 @@ struct ProfileAnalysis : FileEffects {
   std::vector<ProfileDependency> dependencies; // Sorted by path.
   std::vector<HeaderAnalysis> headers;         // Sorted by path.
   ReadRecord read;                             // ADR-056.
+  // ADR-093: every file the unit reads is among those it recorded. True only
+  // after the parse ran to its end without a fatal diagnostic or an error of
+  // the lexer or the preprocessor.
+  bool readsComplete = false;
 
   bool complete() const;
 };

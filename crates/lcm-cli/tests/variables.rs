@@ -261,7 +261,8 @@ fn variables_and_their_references() {
         "one.c:twin 6:5 p |  | ambiguous_definition".to_owned(),
         "one.c:twin 6:5 q |  | incomplete_symbol_references".to_owned(),
         format!("shared.h:shared 2:12 p | {shared} | 3 2 1"),
-        format!("shared.h:shared 2:12 q | {shared} | 3 2 1"),
+        // broken.c stops on a missing header, so it may use `shared` (ADR-093).
+        format!("shared.h:shared 2:12 q | {shared} | incomplete_symbol_references"),
         "three.c:hook 7:8 p |  | 0 0 0".to_owned(),
         "three.c:hook 7:8 q |  | missing_build_profile".to_owned(),
         "three.c:watch 6:6 p |  | 0 0 0".to_owned(),
@@ -311,7 +312,6 @@ fn variables_and_their_references() {
             "one.c state q 1",
             "one.c total p 2",
             "shared.h shared p 1",
-            "shared.h shared q 1",
             "three.c watch p 0",
             "three.c hook p 0",
             "two.c state p 0",

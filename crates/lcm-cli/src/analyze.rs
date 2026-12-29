@@ -44,6 +44,7 @@ use crate::source_metrics::{self, Reading};
 use crate::stack_usage::{StackEvidence, StackProbe};
 use crate::symbol_deps::{FileSymbolValues, SymbolLedger};
 use crate::type_graph::{FileTypeValues, TypeLedger};
+use crate::unseen::UnseenReads;
 use crate::variables::{self, VariableState};
 
 #[derive(Debug, thiserror::Error)]
@@ -1033,6 +1034,8 @@ pub(crate) struct Analyzer<'a> {
     ledger: MacroLedger,
     /// ADR-046: the calls the units observed in the analyzed functions.
     call_graph: CallLedger,
+    /// ADR-093: the headers some unit may have read unnoticed.
+    unseen: UnseenReads,
     /// ADR-072: the work tables the ledgers keep the units' observations in.
     scratch: Scratch,
     /// ADR-055: the references the units observed in the analyzed files.
@@ -1099,6 +1102,7 @@ impl<'a> Analyzer<'a> {
                     .collect(),
                 &input.embedded,
             ),
+            unseen: UnseenReads::new(input.profiles.len()),
             scratch,
             symbol_deps: SymbolLedger::new(
                 input
@@ -1150,6 +1154,7 @@ impl<'a> Analyzer<'a> {
                 self.call_graph.lost_unit(number);
                 self.type_graph.lost_unit(number);
                 self.symbol_deps.lost_unit(number);
+                self.unseen.lost_entry(number);
             }
         }
         self.unusable = unusable;
@@ -1306,6 +1311,8 @@ impl<'a> Analyzer<'a> {
         // the target of an include edge.
         let mut nodes = Vec::with_capacity(result.headers.len() + 1);
         let own = self.scratch.file(relative)?;
+        let unseen = (!result.reads_complete).then(|| withheld.expect(RECEIVED));
+        self.unseen.unit(profile, own, unseen);
         files.push(Some(own));
         nodes.push(own);
         for path in headers {
@@ -1760,19 +1767,25 @@ impl<'a> Analyzer<'a> {
     ) -> Result<u64, AnalyzeError> {
         if !self
             .ledger
-            .into_values(&self.scratch, &mut |values| store(Arrived::Macros(values)))?
+            .into_values(&self.scratch, &self.unseen, &mut |values| {
+                store(Arrived::Macros(values))
+            })?
         {
             return Ok(added_excluded);
         }
         if !self
             .call_graph
-            .into_values(&self.scratch, &mut |values| store(Arrived::Calls(values)))?
+            .into_values(&self.scratch, &self.unseen, &mut |values| {
+                store(Arrived::Calls(values))
+            })?
         {
             return Ok(added_excluded);
         }
         if !self
             .symbol_deps
-            .into_values(&self.scratch, &mut |values| store(Arrived::Symbols(values)))?
+            .into_values(&self.scratch, &self.unseen, &mut |values| {
+                store(Arrived::Symbols(values))
+            })?
         {
             return Ok(added_excluded);
         }

@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::analyze::{AnalyzeError, build_metric, function_counts, json_id};
 use crate::call_graph::{FunctionKey, only_key};
 use crate::source_metrics::Reading;
+use crate::unseen::UnseenReads;
 use crate::variables::VariableState;
 
 /// Where a reference's definition is in the profile.
@@ -232,6 +233,7 @@ impl SymbolLedger {
     pub(crate) fn into_values(
         self,
         scratch: &Scratch,
+        unseen: &UnseenReads,
         emit: &mut dyn FnMut(FileSymbolValues) -> bool,
     ) -> Result<bool, AnalyzeError> {
         scratch.symbol_define()?;
@@ -310,7 +312,7 @@ impl SymbolLedger {
                     )?);
                 }
             }
-            let variables = self.variable_values(scratch, file, &path)?;
+            let variables = self.variable_values(scratch, unseen, file, &path)?;
             if !emit(FileSymbolValues {
                 ordinal,
                 path,
@@ -331,6 +333,7 @@ impl SymbolLedger {
     fn variable_values(
         &self,
         scratch: &Scratch,
+        unseen: &UnseenReads,
         file: u32,
         path: &str,
     ) -> Result<Vec<(usize, Vec<MetricValue>)>, AnalyzeError> {
@@ -342,7 +345,7 @@ impl SymbolLedger {
             let mut values = Vec::new();
             for (number, (profile, state)) in self.profiles.iter().zip(states).enumerate() {
                 let readings =
-                    self.variable_readings(scratch, number, file, &variable.name, state)?;
+                    self.variable_readings(scratch, unseen, number, file, &variable.name, state)?;
                 for (metric, reading) in VARIABLE_METRICS.into_iter().zip(readings) {
                     values.push(build_metric(
                         metric,
@@ -364,6 +367,7 @@ impl SymbolLedger {
     fn variable_readings(
         &self,
         scratch: &Scratch,
+        unseen: &UnseenReads,
         number: usize,
         file: u32,
         name: &str,
@@ -392,7 +396,8 @@ impl SymbolLedger {
         }
         // Only a unit that reads the definition can use an internal one.
         let incomplete = if internal {
-            scratch.file_read_partially(profile, file)?
+            // ADR-093: or a unit that did not record the file it reads.
+            scratch.file_read_partially(profile, file)? || unseen.of(number, file).is_some()
         } else {
             self.partial[number]
         };

@@ -37,6 +37,7 @@ mod summary;
 mod symbol_deps;
 mod type_graph;
 mod unit_cache;
+mod unseen;
 mod variables;
 
 #[cfg(test)]

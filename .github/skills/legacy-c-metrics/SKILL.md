@@ -143,6 +143,12 @@ values that need every translation unit of the profile are unavailable, and
 `lcm impact` lists the entry in `limits` as an `incomplete_translation_unit`. Generate the
 database again, widen `--root`, or add the file to `exclude` if it is out of scope.
 
+When a unit of a profile may not have recorded every file it read (a missing header, a
+preprocessor error, a unit that could not start), the macro values and
+`M_UNUSED_COUNT` of the headers are unavailable in that profile, as are `FAN_IN` of
+their `static` functions and the values of their `static` variables: do not remove
+anything from a header as unused until that unit is analyzed.
+
 For the other reasons (for example `recursive_call_path`, `indirect_call_path`,
 `ambiguous_call_target`, `ambiguous_definition`, `unbounded_dynamic_stack`,
 `translation_unit_dependent` or `inclusion_dependent`) no further input helps: the code decides them. Report them.

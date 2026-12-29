@@ -38,6 +38,7 @@ use crate::config::Embedded;
 use crate::findings::library_name;
 use crate::scc;
 use crate::source_metrics::Reading;
+use crate::unseen::UnseenReads;
 
 /// How a function record is identified within its file, the same when a unit
 /// reports it and when the file is stored (ADR-022, ADR-024).
@@ -439,6 +440,7 @@ impl CallLedger {
     pub(crate) fn into_values(
         self,
         scratch: &Scratch,
+        unseen: &UnseenReads,
         emit: &mut dyn FnMut(FunctionCallValues) -> bool,
     ) -> Result<bool, AnalyzeError> {
         let count = u32::try_from(self.profiles.len()).expect("fewer than 2^32 profiles");
@@ -498,6 +500,7 @@ impl CallLedger {
                     };
                     let fan_in = self.fan_in(
                         scratch,
+                        unseen,
                         profile_number,
                         file,
                         &stored.key,
@@ -695,6 +698,7 @@ impl CallLedger {
     fn fan_in(
         &self,
         scratch: &Scratch,
+        unseen: &UnseenReads,
         profile: u32,
         file: u32,
         key: &[u8],
@@ -731,7 +735,10 @@ impl CallLedger {
         let complete = if external {
             !self.partial[profile as usize]
         } else {
+            // ADR-093: a caller in a header may be in a unit that did not
+            // record it.
             !scratch.call_file_partial(profile, file)?
+                && unseen.of(profile as usize, file).is_none()
         };
         if !complete {
             return Ok(Reading::unknown(UnavailableReason::IncompleteCallGraph));

@@ -191,7 +191,8 @@ void internalErrors(const std::filesystem::path &root) {
                                         (root / "missing").string()},
                                        main);
   require(oneInternalError(unparsed, "cannot identify the root directory") &&
-              withheld(unparsed, 3) && unparsed.headers.empty(),
+              withheld(unparsed, 3) && unparsed.headers.empty() &&
+              !unparsed.readsComplete,
           "an error before the parse withholds the main file");
 
   const auto measured = run(file, main, true);
@@ -206,6 +207,8 @@ void internalErrors(const std::filesystem::path &root) {
       });
   require(oneInternalError(afterTheParse, "broken") &&
               withheld(afterTheParse, 3) && afterTheParse.headers.size() == 1 &&
+              // ADR-093: the parse ran to its end.
+              afterTheParse.readsComplete &&
               afterTheParse.headers[0].path == "/h.h" &&
               withheld(afterTheParse.headers[0].effects, 1),
           "an error after the parse withholds every file the unit read");

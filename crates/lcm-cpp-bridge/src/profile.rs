@@ -50,6 +50,9 @@ impl ProfileResult {
 pub struct ProfileResult {
     /// `partial` when any error diagnostic withheld E for this translation unit.
     pub status: ProfileStatus,
+    /// ADR-093: every file the unit reads is among those it recorded; `false`
+    /// only with an error.
+    pub reads_complete: bool,
     pub diagnostics: Vec<ProfileDiagnostic>,
     /// Every file Clang read, sorted by path (input of `dependency_hash`).
     pub dependencies: Vec<ProfileDependency>,

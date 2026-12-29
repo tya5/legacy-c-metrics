@@ -210,6 +210,8 @@ type Expected = (
 /// 数えない。可否は missing_build_profile / not_applicable / 最初の翻訳単位の理由。
 /// `MACRO_TRACE_COVERAGE`は置換リストに綴られたE点と帰属した未解決点の比率で、
 /// 関数の寄与が翻訳単位で違えば unknown/translation_unit_dependent。
+/// 前処理の誤りがある単位の構成では、読んだと記録のないヘッダーも
+/// missing_build_profile でなくその単位の理由（ADR-093）。
 #[test]
 fn macro_definitions_carry_their_values_per_profile() {
     let tree = Fixture::new();
@@ -251,7 +253,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "object_like",
             [1, 11],
             [
-                NA, "0", "0", NA, MISSING, MISSING, MISSING, MISSING, MISSING, MISSING,
+                NA, "0", "0", NA, MISSING, MISSING, MISSING, FAILED, FAILED, FAILED,
             ],
         ),
         (
@@ -327,7 +329,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "function_like",
             [1, 26],
             [
-                "1", "4", "0", DEPENDENT, MISSING, MISSING, MISSING, MISSING, MISSING, MISSING,
+                "1", "4", "0", DEPENDENT, MISSING, MISSING, MISSING, FAILED, FAILED, FAILED,
             ],
         ),
     ];

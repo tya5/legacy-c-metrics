@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 54
+      "const": 55
     },
     "values": {
       "type": "array",
@@ -1686,6 +1686,10 @@
           "description": "ADR-056: what the result depends on besides the compile command.",
           "$ref": "#/$defs/ReadRecord"
         },
+        "reads_complete": {
+          "description": "ADR-093: every file the unit reads is among those it recorded; `false`\nonly with an error.",
+          "type": "boolean"
+        },
         "records": {
           "description": "ADR-059: the struct/union definitions Clang read whose keyword is\nspelled in the file, sorted and distinct; `None` when an error withheld\nE.",
           "type": [
@@ -1765,6 +1769,7 @@
       "additionalProperties": false,
       "required": [
         "status",
+        "reads_complete",
         "diagnostics",
         "dependencies",
         "headers",

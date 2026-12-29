@@ -170,6 +170,9 @@ pub(crate) fn check_unit(analysis: &ProfileAnalysis) -> Checked {
     ensure(failed == (profile.status == ProfileStatus::Partial), || {
         "its status does not follow from its diagnostics".into()
     })?;
+    ensure(failed || profile.reads_complete, || {
+        "it may miss files it read without an error".into()
+    })?;
     ensure(profile.functions.len() == source.functions.len(), || {
         "its entries do not align with the source functions".into()
     })?;
@@ -498,6 +501,7 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
         .collect();
     let profile = ProfileResult {
         status: ProfileStatus::Partial,
+        reads_complete: profile.reads_complete,
         diagnostics: vec![ProfileDiagnostic {
             code: ProfileDiagnosticCode::InternalError,
             severity: Severity::Error,

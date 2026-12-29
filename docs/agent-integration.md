@@ -287,6 +287,17 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - GCCのマニュアルの「Common Function Attributes」にある属性（`optimize`など。`__optimize__`のような書き方も同じ）は、割り込みの判定を変えず、診断も出ない。
 - 警告なので`status`と`--require-complete`の判定を変えない（値が`unknown`であることは、ほかの値と同じく数える）。
 
+### 2.5.12 読んだファイルが全部は分からない翻訳単位（ADR-093）
+
+見つからないヘッダー、前処理の誤り、解析を始められない失敗（`directory`が無い、受け付けないコンパイル引数、使えないデータベースのエントリ）があると、その単位がどのヘッダーを読むかは全部は分からない。構成にそのような単位があれば、その構成で自分のエントリを持たないファイル（ヘッダー）の次の値を利用不可にする。
+
+- マクロ定義の構成ごとの値と`M_UNUSED_COUNT`: 入力順で最初のその単位の理由（使えないエントリは`frontend_error`）。
+- 内部リンケージの関数の`FAN_IN`は`unknown/incomplete_call_graph`、内部リンケージの変数の`VARIABLE_*`は`unknown/incomplete_symbol_references`。
+
+構文や型の誤りだけの失敗のように、読んだファイルが全部分かる場合は、その単位が読んだファイルの値だけに影響する。
+
+残る見落とし: 自分のエントリを持つ`.c`を、別の単位が`#include "x.c"`で取り込んでいて（unity build、テストの取り込み）、その単位が失敗した場合、`x.c`の値は読めた単位だけで決まる。
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。

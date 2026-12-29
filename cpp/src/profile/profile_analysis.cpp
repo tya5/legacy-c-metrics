@@ -654,6 +654,9 @@ public:
 
   ProfileDiagnosticCode errorCode = ProfileDiagnosticCode::FrontendError;
   bool missingHeader = false;
+  // ADR-093: a diagnostic after which a file the unit reads may not have been
+  // read. A fatal one also silences every diagnostic that follows.
+  bool mayMissReads = false;
 
   void HandleDiagnostic(DiagnosticsEngine::Level level,
                         const Diagnostic &info) override {
@@ -678,6 +681,8 @@ public:
     }
     if (level < DiagnosticsEngine::Error)
       return;
+    mayMissReads |= level == DiagnosticsEngine::Fatal ||
+                    (id >= diag::DIAG_START_LEX && id < diag::DIAG_START_PARSE);
     const bool missing =
         id == diag::err_pp_file_not_found ||
         id == diag::err_pp_file_not_found_angled_include_not_fatal ||
@@ -1712,6 +1717,7 @@ void analyzeTranslationUnit(
     throw;
   }
   readBack();
+  result.readsComplete = !consumer.mayMissReads;
   if (compiler.getDiagnostics().hasErrorOccurred())
     return withhold(unit, main,
                     consumer.missingHeader

@@ -582,7 +582,7 @@ fn a_result_that_breaks_its_contract_withholds_its_unit_only() {
     tree.write(
         "bad.c",
         b"#include \"shared.h\"\n#define MAKE(n) int n(void) { return shared(0); }\nMAKE(made)\n\
-          int bad(void) { return made(); }\n#ifdef FAIL\n#error fail\n#endif\n",
+          int bad(void) { return made(); }\n#ifdef FAIL\nint = ;\n#endif\n",
     );
     let root = tree.0.canonicalize().unwrap();
     let engine = Engine::load().unwrap();
