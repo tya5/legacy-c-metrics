@@ -15,7 +15,7 @@ pub struct AnalyzeSummary {
     pub cache: Option<CacheReport>,
     /// 解析したファイルの数。
     pub files: u64,
-    /// ファイル・関数・マクロ定義・recordの値の数（可用性ごと）。
+    /// ファイル・関数・マクロ定義・record・成果物（ADR-079）の値の数（可用性ごと）。
     pub values: ValueCounts,
     /// `not_available`と`unknown`の値の内訳。構成ID（構成のない値はnull）、理由の順。
     pub unavailable: Vec<UnavailableCount>,

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
-    AnalyzeSummary, Availability, CacheReport, DiagnosticCount, DiagnosticSeverity,
+    AnalyzeSummary, Availability, CacheReport, DiagnosticCount, DiagnosticSeverity, MetricValue,
     UnavailableCount, UnavailableReason, ValueCounts,
 };
 use lcm_storage::{Error, StoredSnapshot};
@@ -17,13 +17,49 @@ fn name(value: impl serde::Serialize) -> String {
         .unwrap_or_default()
 }
 
+type Key = (Option<String>, String);
+
+#[derive(Default)]
+struct Counts {
+    values: ValueCounts,
+    /// Per profile and reason: the reason, the values and the files.
+    unavailable: BTreeMap<Key, (UnavailableReason, u64, u64)>,
+}
+
+impl Counts {
+    /// Count the values; returns the keys of the unavailable ones.
+    fn add<'a>(&mut self, all: impl IntoIterator<Item = &'a MetricValue>) -> BTreeSet<Key> {
+        let mut keys = BTreeSet::new();
+        for value in all {
+            match value.availability {
+                Availability::Available => self.values.available += 1,
+                Availability::NotApplicable => self.values.not_applicable += 1,
+                Availability::NotAvailable | Availability::Unknown => {
+                    if value.availability == Availability::Unknown {
+                        self.values.unknown += 1;
+                    } else {
+                        self.values.not_available += 1;
+                    }
+                    if let Some(reason) = value.unavailable_reason {
+                        let key = (value.build_profile_id.clone(), name(reason));
+                        self.unavailable
+                            .entry(key.clone())
+                            .or_insert((reason, 0, 0))
+                            .1 += 1;
+                        keys.insert(key);
+                    }
+                }
+            }
+        }
+        keys
+    }
+}
+
 pub(crate) fn read(
     stored: &StoredSnapshot,
     cache: Option<CacheReport>,
 ) -> Result<AnalyzeSummary, Error> {
-    let mut values = ValueCounts::default();
-    let mut unavailable: BTreeMap<(Option<String>, String), (UnavailableReason, u64, u64)> =
-        BTreeMap::new();
+    let mut counts = Counts::default();
     let mut diagnostics: BTreeMap<(Option<String>, String, String), (DiagnosticSeverity, u64)> =
         BTreeMap::new();
     for ordinal in 0..stored.file_count() {
@@ -35,27 +71,8 @@ pub(crate) fn read(
             .chain(file.functions.iter().flat_map(|f| &f.values))
             .chain(file.macros.iter().flat_map(|m| &m.values))
             .chain(file.records.iter().flat_map(|r| &r.values));
-        let mut in_file = BTreeSet::new();
-        for value in all {
-            match value.availability {
-                Availability::Available => values.available += 1,
-                Availability::NotApplicable => values.not_applicable += 1,
-                Availability::NotAvailable | Availability::Unknown => {
-                    if value.availability == Availability::Unknown {
-                        values.unknown += 1;
-                    } else {
-                        values.not_available += 1;
-                    }
-                    if let Some(reason) = value.unavailable_reason {
-                        let key = (value.build_profile_id.clone(), name(reason));
-                        unavailable.entry(key.clone()).or_insert((reason, 0, 0)).1 += 1;
-                        in_file.insert(key);
-                    }
-                }
-            }
-        }
-        for key in in_file {
-            if let Some(count) = unavailable.get_mut(&key) {
+        for key in counts.add(all) {
+            if let Some(count) = counts.unavailable.get_mut(&key) {
                 count.2 += 1;
             }
         }
@@ -68,6 +85,14 @@ pub(crate) fn read(
             diagnostics.entry(key).or_insert((diagnostic.severity, 0)).1 += 1;
         }
     }
+    // The linked artifacts (ADR-079) are not analyzed files.
+    for artifact in stored.artifacts()? {
+        counts.add(&artifact.values);
+    }
+    let Counts {
+        values,
+        unavailable,
+    } = counts;
     Ok(AnalyzeSummary {
         snapshot_id: Some(stored.snapshot_id()),
         profiles: stored.profiles()?,

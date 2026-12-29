@@ -50,7 +50,7 @@
       }
     },
     "values": {
-      "description": "ファイル・関数・マクロ定義・recordの値の数（可用性ごと）。",
+      "description": "ファイル・関数・マクロ定義・record・成果物（ADR-079）の値の数（可用性ごと）。",
       "$ref": "#/$defs/ValueCounts"
     }
   },
@@ -262,6 +262,7 @@
         "tool_not_installed",
         "not_applicable",
         "translation_unit_dependent",
+        "inclusion_dependent",
         "ambiguous_call_target",
         "incomplete_call_graph",
         "incomplete_dependency_graph",

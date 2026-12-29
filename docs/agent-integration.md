@@ -114,8 +114,8 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
 - `result`（`schemas/analyze-summary.schema.json`）:
   - `snapshot_id`、`profiles`、`cache`: 付けないときと同じ形。
   - `files`: 解析したファイルの数。
-  - `values`: 可用性（`available`・`not_applicable`・`not_available`・`unknown`）ごとの、ファイル・関数・マクロ定義・recordの値の数。
-  - `unavailable`: `not_available`と`unknown`の値の、（`build_profile_id`、`unavailable_reason`）ごとの`values`と`files`。構成ID（構成のない値はnullで先頭）、理由の順。
+  - `values`: 可用性（`available`・`not_applicable`・`not_available`・`unknown`）ごとの、ファイル・関数・マクロ定義・record・成果物（ADR-079）の値の数。
+  - `unavailable`: `not_available`と`unknown`の値の、（`build_profile_id`、`unavailable_reason`）ごとの`values`と`files`（成果物は解析したファイルに数えない）。構成ID（構成のない値はnullで先頭）、理由の順。
   - `diagnostics`: （`build_profile_id`、`severity`、`code`）ごとの`count`。同じ順。
 - 封筒の`diagnostics`は空（内容は保存したスナップショットにある）。
 - 変わった値だけを見るのは`lcm compare`、指標を選ぶのは`lcm report --metric`・`lcm compare --metric`。

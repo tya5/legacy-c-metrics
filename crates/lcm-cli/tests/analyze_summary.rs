@@ -3,11 +3,14 @@
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
+#[path = "support/elf.rs"]
+mod elf_file;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use capture_fixture::Fixture;
+use elf_file::{ALLOC, EXEC, NOBITS, PROGBITS, WRITE, elf};
 use rusqlite::{Connection, types::Value as Sql};
 use serde_json::{Value, json};
 
@@ -180,4 +183,52 @@ fn a_summary_counts_the_snapshot_it_stores() {
     assert_eq!(out.status.code(), Some(10), "{out:?}");
     let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(envelope["error"]["code"], "usage_error");
+}
+
+#[test]
+fn the_values_of_linked_artifacts_are_counted() {
+    let tree = Fixture::new();
+    let entries = json!([{
+        "directory": profiles().to_str().unwrap(),
+        "file": "update.c",
+        "arguments": ["clang", "-c", "update.c"],
+    }]);
+    let database = tree.write("p/compile_commands.json", entries.to_string().as_bytes());
+    // An executable with one section of each class the four sizes sum.
+    let image = tree.write(
+        "app.elf",
+        &elf(
+            2,
+            &[
+                (".text", PROGBITS, ALLOC | EXEC, 8),
+                (".data", PROGBITS, ALLOC | WRITE, 4),
+                (".bss", NOBITS, ALLOC | WRITE, 2),
+            ],
+        ),
+    );
+    let profile = format!("p={}", database.display());
+    let artifact = format!("p={}", image.display());
+    let summarize = |name: &str, extra: &[&str]| -> Value {
+        let db = tree.0.join(name);
+        let mut args = vec![
+            "--compile-commands",
+            &profile,
+            "--db",
+            db.to_str().unwrap(),
+            "--summary",
+        ];
+        args.extend_from_slice(extra);
+        let out = lcm(&args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].take()
+    };
+    let without = summarize("without.sqlite", &[]);
+    let with = summarize("with.sqlite", &["--artifact", &artifact]);
+    // TEXT_SIZE, DATA_SIZE, BSS_SIZE and BINARY_SIZE of the one artifact, all
+    // available; an artifact is not an analyzed file.
+    let mut expected = without.clone();
+    expected["values"]["available"] = json!(without["values"]["available"].as_u64().unwrap() + 4);
+    assert_eq!(with["values"], expected["values"]);
+    assert_eq!(with["files"], 1);
+    assert_eq!(with["unavailable"], without["unavailable"]);
 }
