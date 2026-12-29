@@ -97,6 +97,9 @@ adds values. The names are `compile_commands`, `stack_usage`, `coverage`, `artif
 | Findings of other tools | `compile_commands`, SARIF logs | A SARIF 2.1.0 log with `tool.driver.version`; GCC 13 or later writes one with `-fdiagnostics-format=sarif-file` | `lcm analyze --sarif NAME=STANDARD=DIR`, then `lcm findings` |
 | Dependencies between modules | `compile_commands`, `modules` | One `[[modules]]` table per module in `lcm.toml` | `lcm report --group-by module --config lcm.toml` |
 
+When `ISR_COUNT` or `ISR_COMPLEXITY` is `unknown` with `unsupported_language_extension`, read
+the `message` of the `ignored_attribute` warnings: each names an attribute and where it is.
+
 The compilation database (`compile_commands.json`) comes from the build:
 `cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, or `bear -- make`. NAME is the name of the
 build profile: of `--compile-commands NAME=PATH`, or else the directory of the database

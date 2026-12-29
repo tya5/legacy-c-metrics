@@ -280,6 +280,13 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - `lcm impact`の`result.limits`には、エントリごとに`incomplete_translation_unit`が出る（`path`はデータベースの`file`の文字列）。
 - 直し方: データベースを作り直す、`--root`を広げる、または対象外のファイルなら`exclude`に入れる（`exclude`に当たるエントリは診断を出さず、完全さにも数えない）。
 
+### 2.5.12 割り込みの判定と知らない属性: `ignored_attribute`（ADR-068、ADR-092）
+
+- 関数の宣言の属性をClangが知らない・無視したと警告すると、割り込みかどうかは分からないので、`ISR_COMPLEXITY`は`unknown`/`unsupported_language_extension`になる（名前が`isr_names`に合っても）。その関数を持つファイルの`ISR_COUNT`も同じ。
+- 判定を`unknown`にした属性ごとに、`diagnostics`に`severity`が`warning`、`code`が`ignored_attribute`の診断が出る。`message`が属性の名前を示し、`location`がその属性を書いた位置（マクロなら使った位置）。`path`と`build_profile_id`はほかの診断と同じ。
+- GCCのマニュアルの「Common Function Attributes」にある属性（`optimize`など。`__optimize__`のような書き方も同じ）は、割り込みの判定を変えず、診断も出ない。
+- 警告なので`status`と`--require-complete`の判定を変えない（値が`unknown`であることは、ほかの値と同じく数える）。
+
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 
 同じDBの二つのスナップショットを比べる（ADR-033）。解析は再実行しない。`result`は`schemas/compare.schema.json`。

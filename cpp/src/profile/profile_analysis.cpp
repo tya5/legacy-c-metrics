@@ -648,7 +648,7 @@ public:
   FrontendDiagnostics(std::vector<ProfileDiagnostic> &out,
                       UndefinedNames &undefined,
                       std::vector<RawFinding> &findings,
-                      std::vector<SourceLocation> &attributeWarnings)
+                      std::vector<AttributeWarning> &attributeWarnings)
       : out(out), undefined(undefined), findings(findings),
         attributeWarnings(attributeWarnings) {}
 
@@ -664,7 +664,8 @@ public:
         undefined[info.getSourceManager().getFileID(loc)].insert(
             info.getArgIdentifier(0)->getName().str());
     if (attributeWarning(id))
-      attributeWarnings.push_back(info.getLocation());
+      if (auto warning = attributeWarningOf(info))
+        attributeWarnings.push_back(std::move(*warning));
     if (level == DiagnosticsEngine::Remark) {
       const auto option = DiagnosticIDs::getWarningOptionForDiag(id);
       if (llvm::is_contained(findingOptions, option)) {
@@ -696,7 +697,7 @@ private:
   std::vector<ProfileDiagnostic> &out;
   UndefinedNames &undefined;
   std::vector<RawFinding> &findings;
-  std::vector<SourceLocation> &attributeWarnings;
+  std::vector<AttributeWarning> &attributeWarnings;
 };
 
 std::string sha256Hex(llvm::StringRef data) {
@@ -1162,8 +1163,10 @@ struct Observed {
   std::function<std::optional<RecordTarget>(SourceLocation)> analyzedAt;
   const IncludedAt &includedAt;
   // ADR-068: where the unit's -Wunknown-attributes and -Wignored-attributes
-  // diagnostics are.
-  const std::vector<SourceLocation> &attributeWarnings;
+  // diagnostics are (without ADR-092's attributes), and those of them that made
+  // the judgement of a function unknown.
+  const std::vector<AttributeWarning> &attributeWarnings;
+  DecidingAttributes &decidingAttributes;
 };
 
 // ADR-065: the accesses of `fn`, a function of `file` (whose inclusions in the
@@ -1308,7 +1311,8 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
       definitions.push_back(
           {fn.definition->getNameAsString(),
            !fn.definition->hasExternalFormalLinkage(),
-           interruptOf(sm, *fn.definition, observed.attributeWarnings)});
+           interruptOf(sm, *fn.definition, observed.attributeWarnings,
+                       observed.decidingAttributes)});
       values.push_back(
           effectiveValue(fn, accessRecords(observed, file, inclusions, fn)));
       if (!std::holds_alternative<EffectiveCounts>(values.back()))
@@ -1636,7 +1640,7 @@ void analyzeTranslationUnit(
 
   UndefinedNames undefined;
   std::vector<RawFinding> rawFindings;
-  std::vector<SourceLocation> attributeWarnings;
+  std::vector<AttributeWarning> attributeWarnings;
   FrontendDiagnostics consumer(result.diagnostics, undefined, rawFindings,
                                attributeWarnings);
   CompilerInstance compiler;
@@ -1779,9 +1783,10 @@ void analyzeTranslationUnit(
         position(indexes[found->second]->bytes(), sm.getFileOffset(at));
     return RecordTarget{found->second, placed[0], placed[1]};
   };
-  const Observed observed{ctx,        evidence,         conditionals,
-                          expansions, undefined,        analyzedAt,
-                          includedAt, attributeWarnings};
+  DecidingAttributes decidingAttributes;
+  const Observed observed{ctx,        evidence,          conditionals,
+                          expansions, undefined,         analyzedAt,
+                          includedAt, attributeWarnings, decidingAttributes};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions, 0, placed,
@@ -1798,6 +1803,18 @@ void analyzeTranslationUnit(
     result.headers.back().effects.macros = std::move(uses[next]);
     result.headers.back().effects.includes = std::move(includes[next]);
     ++next;
+  }
+  // ADR-092: one warning for each attribute that made a judgement unknown.
+  for (const auto &[at, attribute] : decidingAttributes) {
+    ProfileDiagnostic diagnostic{
+        ProfileDiagnosticCode::IgnoredAttribute, false,
+        "Clang does not know or ignores " +
+            (attribute.empty() ? std::string("an attribute")
+                               : "the attribute `" + attribute + "`") +
+            ": whether the function is an interrupt handler is unknown",
+        std::nullopt, std::nullopt};
+    locate(sm, SourceLocation::getFromRawEncoding(at), diagnostic);
+    result.diagnostics.push_back(std::move(diagnostic));
   }
   // ADR-046: every placed definition's calls, now that each has its record.
   llvm::DenseMap<const FunctionDecl *, std::size_t> evidenceOf;

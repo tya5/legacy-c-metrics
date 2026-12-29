@@ -323,6 +323,7 @@ enum class ProfileDiagnosticCode {
   UnresolvedOrigin,
   InclusionDependent, // ADR-083.
   InternalError,      // ADR-089.
+  IgnoredAttribute,   // ADR-092.
 };
 
 struct ProfileDiagnostic {

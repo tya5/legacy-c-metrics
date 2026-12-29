@@ -225,6 +225,64 @@ fn handlers_by_attribute_and_name_per_profile() {
         ])
     );
     assert_eq!(counts(&json, "b.c", &profiles), [UNSUPPORTED, UNSUPPORTED]);
+    // ADR-092: an interrupt attribute the target ignores is reported too.
+    assert_eq!(
+        ignored(&json),
+        [
+            "arm b.c 2:16 bogus",
+            "arm b.c 7:34 bogus",
+            "riscv a.c 20:16 interrupt",
+            "riscv a.c 4:16 interrupt",
+            "riscv b.c 2:16 bogus",
+            "riscv b.c 7:34 bogus",
+        ]
+    );
+}
+
+/// The `ignored_attribute` diagnostics as `profile path line:column attribute`.
+fn ignored(json: &Value) -> Vec<String> {
+    let mut found: Vec<String> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "ignored_attribute")
+        .map(|d| {
+            assert_eq!(d["severity"], "warning", "{d}");
+            format!(
+                "{} {} {}:{} {}",
+                d["build_profile_id"].as_str().unwrap(),
+                d["location"]["path"].as_str().unwrap(),
+                d["location"]["line"],
+                d["location"]["column"],
+                d["message"].as_str().unwrap().split('`').nth(1).unwrap(),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// 契約: ADR-092。GCCの共通の関数の属性は、Clangが知らなくても判定を変えない。
+/// 一覧にない属性は`unknown`のままで、属性の名前と位置の警告が出る。
+#[test]
+fn common_attributes_leave_the_judgement() {
+    let tree = Fixture::new();
+    let json = analyze(
+        &tree,
+        &project(""),
+        &[("arm", &[("d.c", &[ARM][..])])],
+        Some(NAMES),
+    );
+    assert_eq!(
+        rows(&json, "d.c", &["arm"]),
+        expected(&[
+            ("TIM4_IRQHandler", &["1"], &["arm name *_IRQHandler"]),
+            ("fast", &["not_applicable"], &[]),
+            ("mixed", &[UNSUPPORTED], &[]),
+        ])
+    );
+    assert_eq!(counts(&json, "d.c", &["arm"]), [UNSUPPORTED]);
+    assert_eq!(ignored(&json), ["arm d.c 8:32 bogus"]);
 }
 
 /// 契約: ADR-068（補足）。判定はEによらず、本体の中の属性の警告にもよらない。Eが未解決の

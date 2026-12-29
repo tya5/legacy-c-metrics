@@ -454,7 +454,9 @@ pub struct ProfileDiagnostic {
 /// warning for a point counted in `E_UNRESOLVED` (ADR-002);
 /// `inclusion_dependent` a warning for a function the unit reads several times
 /// with different values (ADR-083); `internal_error` an error of lcm's own in
-/// the unit, which withholds E as the other errors do (ADR-089).
+/// the unit, which withholds E as the other errors do (ADR-089);
+/// `ignored_attribute` a warning for each attribute that made an interrupt
+/// judgement unknown (ADR-092).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileDiagnosticCode {
@@ -464,6 +466,7 @@ pub enum ProfileDiagnosticCode {
     UnresolvedOrigin,
     InclusionDependent,
     InternalError,
+    IgnoredAttribute,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

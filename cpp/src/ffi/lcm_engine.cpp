@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 53;
+constexpr int64_t kResultVersion = 54;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -175,6 +175,8 @@ const char *diagnosticName(lcm::ProfileDiagnosticCode code) {
     return "inclusion_dependent";
   case Code::InternalError:
     return "internal_error";
+  case Code::IgnoredAttribute:
+    return "ignored_attribute";
   }
   throw std::logic_error("invalid profile diagnostic code");
 }

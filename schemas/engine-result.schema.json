@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 53
+      "const": 54
     },
     "values": {
       "type": "array",
@@ -1592,7 +1592,7 @@
       ]
     },
     "ProfileDiagnosticCode": {
-      "description": "Errors withhold E for the whole translation unit (`missing_header`,\n`unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a\nwarning for a point counted in `E_UNRESOLVED` (ADR-002);\n`inclusion_dependent` a warning for a function the unit reads several times\nwith different values (ADR-083); `internal_error` an error of lcm's own in\nthe unit, which withholds E as the other errors do (ADR-089).",
+      "description": "Errors withhold E for the whole translation unit (`missing_header`,\n`unsupported_compiler_flag`, `frontend_error`); `unresolved_origin` is a\nwarning for a point counted in `E_UNRESOLVED` (ADR-002);\n`inclusion_dependent` a warning for a function the unit reads several times\nwith different values (ADR-083); `internal_error` an error of lcm's own in\nthe unit, which withholds E as the other errors do (ADR-089);\n`ignored_attribute` a warning for each attribute that made an interrupt\njudgement unknown (ADR-092).",
       "type": "string",
       "enum": [
         "missing_header",
@@ -1600,7 +1600,8 @@
         "frontend_error",
         "unresolved_origin",
         "inclusion_dependent",
-        "internal_error"
+        "internal_error",
+        "ignored_attribute"
       ]
     },
     "ProfileResult": {

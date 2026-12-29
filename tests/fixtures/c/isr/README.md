@@ -50,6 +50,23 @@ Profile `arm` compiles it with `--target=arm-none-eabi`, with the same `isr_name
 
 `ISR_COUNT`: 1 (`TIM3_IRQHandler`).
 
+The warnings (`ignored_attribute`, ADR-092) name each attribute that made a judgement unknown,
+where the unit writes it (for a macro, where it is used): in `b.c` `bogus` at 2:16 and 7:34 in
+both profiles; in `a.c`, in `riscv` only, `interrupt` at 4:16 (the use of `IRQ`) and 20:16.
+
+## `d.c` (ADR-092)
+
+Profile `arm` compiles it with `--target=arm-none-eabi`, with the same `isr_names`. `optimize`
+is in GCC's "Common Function Attributes" and Clang does not know it.
+
+| Function | `arm` |
+|---|---|
+| `TIM4_IRQHandler` | 1: `name *_IRQHandler`, as without the attribute |
+| `fast` | `not_applicable`: `__optimize__` is the same name |
+| `mixed` | `unsupported_language_extension`: `bogus` is on no list |
+
+One warning: `bogus` at 8:32. `ISR_COUNT`: `unsupported_language_extension` (`mixed`).
+
 ## `headers/` (ADR-024)
 
 `shared.h` and `ticks.h` are read by `tu_a.c` (`-DFAST`) and `tu_b.c`, all with

@@ -191,6 +191,8 @@ pub(super) enum ProfileCode {
     InclusionDependent,
     /// ADR-089: an error of lcm's own in the unit.
     InternalError,
+    /// ADR-092: an attribute that made an interrupt judgement unknown.
+    IgnoredAttribute,
 }
 
 impl From<ProfileDiagnosticCode> for ProfileCode {
@@ -202,6 +204,7 @@ impl From<ProfileDiagnosticCode> for ProfileCode {
             ProfileDiagnosticCode::UnresolvedOrigin => Self::UnresolvedOrigin,
             ProfileDiagnosticCode::InclusionDependent => Self::InclusionDependent,
             ProfileDiagnosticCode::InternalError => Self::InternalError,
+            ProfileDiagnosticCode::IgnoredAttribute => Self::IgnoredAttribute,
         }
     }
 }
@@ -3811,9 +3814,9 @@ pub(crate) fn withheld(profile: &ProfileResult) -> Option<EffectiveUnavailableRe
             }
             ProfileDiagnosticCode::FrontendError => Some(EffectiveUnavailableReason::FrontendError),
             ProfileDiagnosticCode::InternalError => Some(EffectiveUnavailableReason::InternalError),
-            ProfileDiagnosticCode::UnresolvedOrigin | ProfileDiagnosticCode::InclusionDependent => {
-                None
-            }
+            ProfileDiagnosticCode::UnresolvedOrigin
+            | ProfileDiagnosticCode::InclusionDependent
+            | ProfileDiagnosticCode::IgnoredAttribute => None,
         })
 }
 
