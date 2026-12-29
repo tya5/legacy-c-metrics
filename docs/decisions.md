@@ -1855,3 +1855,83 @@ int f(int a, int b) {
 - ほかのターゲットの既定の違いは、実際のコードで誤った結果になる例が見つかったときに、それぞれ決める。
 - 版: 同じコマンドの結果が変わるので、エンジンの結果の版を上げる（キャッシュの古い結果を使わない）。出力の形は変えない。
 - この決定に含めないもの: GCCを起動して既定を調べること（ADR-005）、GCCの定義済みマクロの取り込み、フロントエンドのエラーがヘッダーの関数に及ぶ範囲（ADR-024のまま）。
+
+## ADR-085: ファイルスコープの変数の参照の記録と、変更の影響範囲（`variable`、`lcm impact`、Issue #89の1段目）
+
+### 決定（2026-12-29。FR-041。ADR-044・ADR-046・ADR-055の次。分類はADR-086）
+
+- 背景: 関数の`GLOBAL_ACCESS_COUNT`は数だけ、`symbol_references`の`data`はファイル単位で読み書きの区別がない。どの関数がどの変数を書き、どの関数がそれを読むかが分からないので、変数を通した影響（呼び出しのグラフに現れないつながり）を答えられない。
+- 進め方: 関数と変数の参照を事実として保存し、影響範囲も分類も保存した事実から求める。解析は再実行しない。
+- 参照の観測（構成ごと、展開後のAST）: ファイルスコープの変数（`extern`宣言とファイルスコープの`static`を含む。関数内の`static`は含めない）を名前で参照する式。集める場所はADR-055と同じ（関数の本体の評価される木と、ファイルスコープの変数・`static`のローカル変数の初期化子）。
+- 使い方（`usage`）: 参照の式から外側へ、括弧、member参照`.`、配列型への添字、`*&`の組をたどり、最後にその値がどう使われるかで決める。
+  - `read`: 値を読む変換（ADR-065の読み出し）。値を捨てる式（`(void)x;`）も含む。
+  - `write`: 単純代入の左辺。
+  - `read_write`: 複合代入の左辺と、`++`・`--`の対象。
+  - `address_const`: アドレス（配列のポインタへの変換を含む）が、`const`の付いた型へのポインタに、そのまま暗黙に変換されるもの（`const`のポインタを受け取る関数へ渡す、など）。
+  - `address`: それ以外の形でアドレスを取るもの。
+  - ポインタの変数を通した先（`p->x = 1`）は、`p`の`read`である。ポインタの指す先の変数は推定しない。
+  - 構造体の変数は、memberごとではなく変数全体で一つとする。
+- 記録: （構成、参照する関数。初期化子ならnull、変数の名前、参照先の種類、参照先のファイル、使い方）の異なる組を1件とする。数は持たない。参照先の決め方と種類（`file`・`external`・`ambiguous`）はADR-055の規則のまま。ヘッダーの関数は、翻訳単位ごとの組の和を取る（ADR-046の辺と同じ）。
+  - ファイルの`variable_references`としてJSONとSQLite（新しい表）に同じ形で持つ。
+  - ADR-055の`symbol_references`の`data`は同じ事実なので消し、`symbol_references`には関数の`address`だけを残す。`DATA_COUPLING`・`EXTERNAL_SYMBOL_COUNT`の値と、モジュールのグラフ（ADR-057）の`data`の辺は変わらない。モジュールのグラフは新しい表から読む。
+- entity `variable`: 解析したファイルにある、ファイルスコープの変数の定義（仮定義を含む。ADR-051で集めるもの。内部リンケージのものも集める）。同一性は（ファイル、名前）。ファイルの`variables`に、ID、名前、定義の位置、構成ごとの性質を持つ。
+  - 構成ごとの性質: 内部リンケージか、`const`か（最も外側の型。配列は要素の型）、`volatile`か（同じ）、`kept`（`used`・`retain`・`weak`の属性のどれかがある。名前の参照がなくても外から使われ得る）、`copied`（内部リンケージの定義がヘッダーにあり、その構成の2つ以上の翻訳単位が読む。翻訳単位ごとに別の実体になる）。
+  - 指標（`scope`は`I`、構成ごと、単位count）: どれもその変数を参照先とする`file`の参照から数える。
+    - `VARIABLE_FUNCTION_COUNT`: 参照する異なる関数の数。
+    - `VARIABLE_FILE_COUNT`: 参照が書かれている異なるファイルの数（初期化子を含む）。
+    - `VARIABLE_WRITER_FILE_COUNT`: `write`か`read_write`の参照が書かれている異なるファイルの数。名前で書くものだけを数える（アドレスを通した書き込みは含まない。`address`の参照があるかは記録で分かる）。
+  - 可用性（最初に当たったもの）: その構成でコンパイルされなければ`not_applicable`または`not_available/missing_build_profile`（ADR-059と同じ）。その名前への`ambiguous`の参照があれば`unknown/ambiguous_definition`。外部リンケージで、その構成のどれかの翻訳単位の解析が完全でなければ`unknown/incomplete_symbol_references`（ADR-046の`FAN_IN`と同じ考え方。内部リンケージは、定義を読む翻訳単位だけを見る）。それ以外は値。
+  - `lcm compare`・`lcm gate`・`lcm report`では、ほかのentityと同じに扱う（集計はfunction distributionと同じ分布）。`lcm gate --base`で「複数のファイルから書く変数を増やさない」を検査できる。
+- コマンド`lcm impact --db PATH [--snapshot ID] (--variable [FILE:]NAME | --function [FILE:]NAME) [--config PATH] [--format json|csv|html]`: 変更の影響範囲を、根拠とともに一覧にする。
+  - `--variable`: その変数を参照する関数・初期化子を1行ずつ。解析したファイルに定義のない変数（`external`）も名前で引ける。
+  - `--function`: 次の二つを1行ずつ。
+    - `relation: "caller"`: その関数を直接呼ぶ関数（ADR-046の辺）。
+    - `relation: "variable"`: その関数が`write`・`read_write`・`address`で参照する変数を、`read`・`read_write`・`address_const`・`address`で参照するほかの関数・初期化子。根拠として変数と、両側の使い方を持つ。
+  - 行のキー: `relation`、`build_profile_id`、`path`、`entity_id`、`symbol`、`module`（`--config`の`[[modules]]`。ADR-040。なければnull）、`variable`・`variable_path`、`usages`（行の側の使い方の一覧）、`changed_usages`（指定した関数の側の使い方の一覧。`--variable`と`caller`ではnull）。順は構成ID、`relation`、変数、パス、関数。
+  - `result.counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数。
+  - `result.limits`: 構成ごとの、見落としがあり得る理由と該当するものの一覧。解析が完全でない翻訳単位、`ambiguous`の名前、対象の変数のアドレスを取る関数（その先の読み書きは追わない）、`copied`の変数、関数ポインタで呼ばれ得ること（指定した関数に`address`の参照がある）。空なら、解析した範囲では見落としの原因が見つかっていないという意味になる。
+  - たどるのは1段だけとする。グローバル変数の多いプロジェクトでは、何段もたどると大半の関数に届き、答えにならない。次の段は、行の関数を指定してもう一度調べる。
+  - 名前に当たる変数・関数がなければ`unknown_entity`（終了10）。同じ名前が2つ以上のファイルにあれば`ambiguous_entity`（終了10）として候補を示し、`FILE:`での指定を求める。
+- ADR-056との関係: ここで出すのは人とエージェントが読む一覧で、解析し直す範囲を決めるためには使わない。ADR-056は変わらない。
+- 値の決め方: 参照の観測は作業用の表（ADR-072）に置き、最後の翻訳単位の後にファイル順に求める。
+- 版: エンジンの結果、スナップショットのスキーマ、SQLiteのスキーマを上げる。カタログに3指標とentity `variable`を足す。
+- この決定に含めないもの: 構造体のmemberごとの参照、ポインタの指す先の推定、アセンブリ・リンカスクリプトからの参照、関数内の`static`変数、参照の位置の一覧、2段以上の影響の追跡、グラフの図。
+
+## ADR-086: グローバル変数を、減らすのに要る作業で分ける（`lcm variables`、Issue #89の2段目）
+
+### 決定（2026-12-29。FR-041。ADR-085の記録から求める）
+
+- 目的: 数が多くて一つずつ見られないグローバル変数を、直すのに要る作業ごとに分け、件数と一覧で「どこから減らすか」を示す。総合点は作らない（重みに根拠がないため）。
+- コマンド: `lcm variables --db PATH [--snapshot ID] [--base ID] [--config PATH] [--kind KIND]... [--format json|csv|html]`。保存したスナップショットを読み、解析は再実行しない。
+- 1行はentity `variable`一つとする。直す対象はソースなので、その変数がコンパイルされるすべての構成の参照の和で分ける。ある構成で使わなくても、別の構成で使えば使うものとする。解析した構成の外のことは分からないので、結果に解析した構成のIDを並べる。
+- 分類`kind`（上から見て最初に当たったもの一つ。「書く」は`write`・`read_write`、「参照」は名前の参照すべて）:
+
+  | `kind` | 条件 | 要る作業 |
+  |---|---|---|
+  | `constant` | すべての構成で`const` | なし（書き換わらない） |
+  | `multiple_writer_files` | 書くファイルが2つ以上 | 持ち主を決める設計の見直し |
+  | `undetermined` | 下の理由のどれかがある | 理由を取り除いて解析し直すか、人が確かめる |
+  | `unreferenced` | 参照がない | 消す候補 |
+  | `never_written` | 書く参照と`address`がなく、`volatile`でない | `const`を付ける候補 |
+  | `never_read` | 参照がすべて`write`で、`volatile`でない | 書き込みごと消す候補 |
+  | `single_function` | 参照がすべて同じ一つの関数にある（初期化子からの参照がない） | 関数の中へ移す候補 |
+  | `file_private` | 内部リンケージ | なし（すでにファイルに閉じている） |
+  | `single_file` | 参照が一つのファイルだけ | そのファイルへ移して`static`にする候補 |
+  | `single_writer_file` | 書くファイルが一つで、`address`がない | 読む側を関数経由にする候補 |
+  | `writer_unknown` | 残り。`address`がある（アドレスを渡した先が書き得る）か、名前で書く所のない`volatile`（ハードウェアなどが書き得る） | 誰が書くかを人が確かめる |
+
+  - `writer_unknown`の`reasons`は`address`・`volatile_without_write`のうち当たったもの。
+  - `undetermined`の理由: `incomplete_symbol_references`、`ambiguous_definition`（ADR-085の可用性）、`kept`（属性で外から使われ得る）、`copied`（翻訳単位ごとに別の実体）。当たった理由をすべて`reasons`に持つ。ほかの`kind`の`reasons`は空。
+  - `multiple_writer_files`を`undetermined`より先に見るのは、見落とした参照が増えても、書くファイルが2つ以上であることは変わらないため。ただし`ambiguous_definition`と`copied`の変数は、書く相手が同じ実体と決まらないので`undetermined`とする。
+  - 分類は候補であり、変えて安全であることの証明ではない。アセンブリ・リンカスクリプト・解析していない構成からの使用は見えない。出力の説明と文書にそう書く。
+- 割り込みとの共有`isr_shared`（分類とは別の列）: 割り込みハンドラ（ADR-068）から`function`の辺でたどり着く関数（ハンドラ自身を含む）を「割り込みの側」、それ以外の関数と、そこからたどり着く関数を「通常の側」とする（両方に入る関数もある）。両方の側から参照され、`const`でなければtrue。
+  - 割り込みハンドラが一つも見つからない構成だけなら、判定できないのでnull。割り込みの側の関数に`indirect`・`ambiguous`の辺があり、trueと決まらないときもnull。それ以外はfalse。
+- 組`group`: 参照が書かれているファイルの集合が同じ変数を、一つの組とする。IDは、そのファイルのパスを並べた列のSHA-256の先頭12桁。`result.groups`に、組ごとのファイルの一覧と、変数の数、`kind`ごとの数を持つ。
+  - 関数の集合ではなくファイルの集合を使うのは、組が一緒に直す単位になるようにするため。関数の集合が完全に同じ変数は少なく、似ている度合いで集めると閾値と順序で結果が変わる。
+- 行のキー: `path`、`line`、`entity_id`、`symbol`、`module`、`kind`、`reasons`、`internal_linkage`、`volatile`、`isr_shared`、`group`、`writer_files`・`files`（パスの一覧）、`function_count`、`status`。順は、書くファイルの数、参照のあるファイルの数、関数の数の多い順、次にパスと名前。
+- 件数`result.counts`: （モジュール、`kind`）ごとの変数の数と、そのうち`isr_shared`がtrueの数。全体の行も持つ。`external_names`に、定義が解析したファイルになく分類していない変数の名前の数を持つ（黙って落とさない）。
+- `--base ID`: 変数を（パス、名前）で対応させ、`status`を`new`・`changed`（`kind`が違う。`base_kind`を持つ）・`existing`とする。`counts`にbaseの数を足し、なくなった変数は`result.removed`に並べる。版と構成が違うときの扱いは`lcm compare`と同じ。
+- 判定で落とす機能は持たない。増やさない検査は`lcm gate`とADR-085の指標で行う。
+- `--format html`: ADR-048の形で、件数の表、組の表、変数の表の順に置く（人に見せて説明する順）。CSVは変数の行だけ。
+- 版: スナップショットもSQLiteも変えない。`schemas/variables.schema.json`を足す。
+- この決定に含めないもの: 総合点・優先順位の点数、直した後のコードの生成、似た変数のあいまいな集約、構造体のmemberごとの分類。
