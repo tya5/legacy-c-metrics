@@ -2026,3 +2026,23 @@ int f(int a, int b) {
   - ヘッダーのSの索引との照合は、単位の結果だけではできないので、台帳に入れた後の誤りとして扱う。
   - 検査の置き場所の一覧は、Issue #90のコメントのとおりとする。
 - この決定に含めないもの: Clangがプロセスごと落ちる場合（Issue #91）、失敗した単位の自動の再試行。
+
+## ADR-090: CのASTの全種類について、評価の扱いを決める（Issue #92）
+
+### 決定（2026-12-29。ADR-004・ADR-019・ADR-020の「評価する範囲」を、書き方ごとの追加から全種類の決定に改める）
+
+- 背景: エンジンは、扱いを決めた種類の式・型・宣言だけを通し、ほかが一つでもあれば、その関数のEをすべて`unknown/unresolved_effective_structure`にする。推定しないためには正しいが、決めていない種類が残っていても誰も気づかない。`asm`（ADR-019）、文式（Issue #76）に続き、`__typeof__`・`__auto_type`・`__atomic_*`（Issue #92）で同じことが起きた。Cの規則で扱いが決まっているのに出せない関数が残る。`__func__`、`__builtin_types_compatible_p`、`_Atomic(T)`、`_Complex`、`vector_size`の型も、今は同じ理由で止まる。
+- 規則: 使っているClang（ADR-012で18.1.8に固定）でCの入力から作られ得る式・文・型（`TypeLoc`）・ブロックの中の宣言の全種類について、次のどれかを決める。
+  - 評価する: 子を通常どおり数える。`__atomic_*`（`AtomicExpr`）、`__builtin_shufflevector`・`__builtin_convertvector`、指示付き初期化子を重ねた形（`DesignatedInitUpdateExpr`・`NoInitExpr`）など。どれも自分は点にならない。
+  - 評価しない: 点にならず、中も数えない。`__func__`、`__builtin_types_compatible_p`、`__builtin_LINE`など、`__label__`の宣言。
+  - 選ばれた側だけ評価する: `_Generic`と`__builtin_choose_expr`。後者は今も選ばれた側だけをたどりながら`unknown`にしているので、`unknown`をやめる。
+  - 決めない: 今と同じ`unknown/unresolved_effective_structure`。Cの規則にない別の実行のしかたを持つもの（OpenMP、SEH、Blocks、MSのproperty）と、誤りの回復のための式だけとする。
+- `typeof`:
+  - `typeof(式)`（`__typeof__`、C23の`typeof`・`typeof_unqual`を含む）の式は評価しない。式の型が可変長（variably modified）なら評価する（GCCの規定。Clangも同じ）。`sizeof`の式オペランドの今の扱いと同じ所を使う。
+  - `typeof(型)`の中の型は、そこに直接書かれた型と同じに扱う。
+  - `__auto_type`・C23の`auto`は点を含まない。初期化子は通常どおり評価する。
+- 型: `_Atomic(T)`は中の`T`を同じに扱う。`_Complex`、`_BitInt(N)`、`vector_size`は点を含まない（大きさは定数式）。
+- 漏れを残さない仕組み: 種類の一覧はClangが持つ一覧（`StmtNodes.inc`、`TypeLocNodes.def`、`DeclNodes.inc`）から取り、扱いを決めていない種類があれば、ビルドか試験が失敗するようにする。C++・Objective-Cだけの種類は、Cの入力から作られないものとしてまとめてよい。Clangの版を上げたときにも、新しい種類がここで分かる。
+- 同じ木を使うほかの走査（`STATEMENT_COUNT`、認知的複雑度、`EXIT_POINT_COUNT`）も、評価する・しないの判断をこの決定と同じにする。判断を写さず、一か所の判断を使う。
+- 値が変わるのは、今まで`unknown`だった関数（と、その関数が決まらないために`unknown`だった値）だけである。利用可能だった値が変わる種類が見つかったら、実装の前に知らせる。式の版は上げない。エンジンの結果の版は上げる（キャッシュの古い結果を使わない）。
+- この決定に含めないもの: `unknown`の原因になった書き方を診断に出すこと（全種類を決めれば、残るのは上の「決めない」ものだけになるため）、大きさが可変の型へのキャスト（ADR-004のまま）。
