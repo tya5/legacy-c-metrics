@@ -322,7 +322,7 @@ pub struct FunctionSnapshot {
     /// ファイル上の名前。アームごとに頭が違い名前も違う関数ではnull（ADR-025 R3）。
     pub name: Option<String>,
     /// `name`がnullのとき、アームの頭部が付ける異なる名前を読む順に並べたもの（2つ以上）。
-    /// `name`があるとき、および版15までに保存された関数ではnull（Issue #71）。
+    /// `name`があるときはnull（Issue #71）。
     pub arm_names: Option<Vec<String>>,
     /// 対応したE関数のClangの名前が`name`と異なり、関数をコンパイルする全構成で
     /// 同じときのその名前。構成によって異なるとき（警告の診断が付く）と、

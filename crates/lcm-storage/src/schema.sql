@@ -1,0 +1,271 @@
+-- The one schema of a `--db` file (ADR-017). There are no migrations before 1.0
+-- (ADR-081): a change edits this file and raises SCHEMA_VERSION in lib.rs.
+
+CREATE TABLE snapshot (
+    id INTEGER PRIMARY KEY,
+    snapshot_schema_version INTEGER NOT NULL,
+    lcm_version TEXT NOT NULL,
+    engine_abi_version INTEGER NOT NULL,
+    clang_version TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    -- ADR-023: the configuration file; NULL when none was used.
+    config_path TEXT,
+    config_sha256 TEXT,
+    excluded_file_count INTEGER NOT NULL
+);
+
+CREATE TABLE build_profile (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+    build_profile_id TEXT NOT NULL,
+    compile_commands TEXT NOT NULL,
+    entry_count INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_id, build_profile_id)
+);
+
+-- ADR-074, ADR-076, ADR-077: the external evidence's inputs. `standard`, `run` and
+-- `other_kinds` are of a SARIF input.
+CREATE TABLE evidence_input (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+    id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    build_profile_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    tool TEXT,
+    tool_version TEXT,
+    standard TEXT,
+    run INTEGER,
+    other_kinds INTEGER,
+    unmatched INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_id, id)
+);
+
+-- `ordinal` is the input order: files are written as they arrive and read back in it
+-- (ADR-015).
+CREATE TABLE source_file (
+    id INTEGER PRIMARY KEY,
+    snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+    ordinal INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    analysis_status TEXT NOT NULL,
+    UNIQUE (snapshot_id, path),
+    UNIQUE (snapshot_id, ordinal)
+);
+
+-- `translation_units` (ADR-024): the units that read a header, a JSON array of
+-- root-relative paths; NULL for a unit's own record.
+CREATE TABLE file_profile (
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    build_profile_id TEXT NOT NULL,
+    analysis_status TEXT NOT NULL,
+    command_hash TEXT,
+    dependency_hash TEXT,
+    translation_units TEXT,
+    PRIMARY KEY (source_file_id, build_profile_id)
+);
+
+-- `name` is NULL for a function whose arms name it differently (ADR-025 R3); those
+-- names are `arm_names`, a JSON array (Issue #71). `effective_name` is Clang's (ADR-022).
+CREATE TABLE function_record (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    ordinal INTEGER NOT NULL,
+    function_id TEXT NOT NULL,
+    name TEXT,
+    arm_names TEXT,
+    effective_name TEXT,
+    origin TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    start_column INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    end_column INTEGER NOT NULL,
+    UNIQUE (source_file_id, ordinal),
+    UNIQUE (source_file_id, function_id)
+);
+
+-- ADR-026.
+CREATE TABLE macro_definition (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    ordinal INTEGER NOT NULL,
+    macro_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    start_column INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    end_column INTEGER NOT NULL,
+    UNIQUE (source_file_id, ordinal),
+    UNIQUE (source_file_id, macro_id)
+);
+
+-- ADR-054.
+CREATE TABLE record_definition (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    ordinal INTEGER NOT NULL,
+    record_id TEXT NOT NULL,
+    name TEXT,
+    kind TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    start_column INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    end_column INTEGER NOT NULL,
+    UNIQUE (source_file_id, ordinal),
+    UNIQUE (source_file_id, record_id)
+);
+
+-- A value belongs to the entity one of the three references names, else to the file.
+-- `value` has no type: the NUMERIC affinity would turn 3.0 into 3. `evidence_inputs`
+-- (ADR-074) is a JSON array of evidence_input ids; NULL when there are none.
+CREATE TABLE metric_value (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    function_record_id INTEGER REFERENCES function_record(id),
+    macro_definition_id INTEGER REFERENCES macro_definition(id),
+    record_definition_id INTEGER REFERENCES record_definition(id),
+    entity_kind TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    build_profile_id TEXT,
+    metric_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    value,
+    numerator NUMERIC,
+    denominator NUMERIC,
+    formula_version TEXT NOT NULL,
+    availability TEXT NOT NULL,
+    unavailable_reason TEXT,
+    estimated INTEGER NOT NULL,
+    measured INTEGER NOT NULL,
+    evidence_inputs TEXT
+);
+CREATE INDEX metric_value_owner ON metric_value (source_file_id);
+
+CREATE TABLE diagnostic (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    severity TEXT NOT NULL,
+    code TEXT NOT NULL,
+    message TEXT NOT NULL,
+    path TEXT NOT NULL,
+    build_profile_id TEXT,
+    range_start_line INTEGER,
+    range_start_column INTEGER,
+    range_end_line INTEGER,
+    range_end_column INTEGER,
+    location_path TEXT,
+    location_line INTEGER,
+    location_column INTEGER
+);
+CREATE INDEX diagnostic_owner ON diagnostic (source_file_id);
+
+-- ADR-035: the include graph's edges.
+CREATE TABLE include_directive (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    build_profile_id TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    column INTEGER NOT NULL,
+    target TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    UNIQUE (source_file_id, build_profile_id, line, column, target, target_kind)
+);
+
+-- ADR-046: the call graph's edges.
+CREATE TABLE function_call (
+    id INTEGER PRIMARY KEY,
+    function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+    build_profile_id TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    target TEXT,
+    count INTEGER NOT NULL,
+    UNIQUE (function_record_id, build_profile_id, target_kind, target)
+);
+
+-- ADR-055.
+CREATE TABLE symbol_reference (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    build_profile_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    symbol_kind TEXT NOT NULL,
+    usage TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    target TEXT,
+    UNIQUE (source_file_id, build_profile_id, name, symbol_kind, usage, target_kind, target)
+);
+
+-- ADR-058: the units that compiled a function, and the values of those that differ.
+CREATE TABLE function_translation_unit (
+    id INTEGER PRIMARY KEY,
+    function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+    build_profile_id TEXT NOT NULL,
+    translation_unit TEXT NOT NULL,
+    UNIQUE (function_record_id, build_profile_id, translation_unit)
+);
+CREATE TABLE translation_unit_value (
+    function_translation_unit_id INTEGER NOT NULL
+        REFERENCES function_translation_unit(id),
+    metric_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    value,
+    numerator NUMERIC,
+    denominator NUMERIC,
+    formula_version TEXT NOT NULL,
+    availability TEXT NOT NULL,
+    unavailable_reason TEXT
+);
+
+-- ADR-065, ADR-071: `register_rule` is NULL when the access is of no register.
+CREATE TABLE function_access (
+    id INTEGER PRIMARY KEY,
+    function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+    build_profile_id TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    column INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    volatile INTEGER NOT NULL,
+    register INTEGER NOT NULL,
+    register_rule TEXT,
+    register_pattern TEXT,
+    macro TEXT,
+    count INTEGER NOT NULL
+);
+
+-- ADR-068.
+CREATE TABLE function_isr_evidence (
+    id INTEGER PRIMARY KEY,
+    function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+    build_profile_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
+
+-- ADR-069, ADR-076: a suppression the tool wrote has no exclusion, and may have no reason.
+CREATE TABLE finding (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    build_profile_id TEXT NOT NULL,
+    standard TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    column INTEGER NOT NULL,
+    macro TEXT,
+    function_id TEXT,
+    message TEXT NOT NULL,
+    evidence_input INTEGER,
+    suppressed INTEGER NOT NULL,
+    suppression_reason TEXT,
+    suppression_exclusion INTEGER
+);
+CREATE TABLE finding_availability (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    build_profile_id TEXT NOT NULL,
+    availability TEXT NOT NULL,
+    unavailable_reason TEXT,
+    UNIQUE (source_file_id, build_profile_id)
+);

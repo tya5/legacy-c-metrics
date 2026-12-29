@@ -28,14 +28,17 @@ use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// このツールが知っているスキーマの版（`PRAGMA user_version`）。
-const SCHEMA_VERSION: u32 = 23;
+/// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
+const SCHEMA_VERSION: u32 = 24;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// ファイルのスキーマ版がこのツールより新しい。ファイルは変更しない。
-    #[error("the database schema version {found} is newer than the supported version {supported}")]
-    NewerSchema { found: u32, supported: u32 },
+    /// ファイルのスキーマ版がこのツールの版と違う。ファイルは変更しない。
+    #[error(
+        "the database schema version is {found}, and this lcm uses only {supported}; \
+         analyze again into a new file"
+    )]
+    OtherSchema { found: u32, supported: u32 },
     /// 公開しようとしたスナップショットのファイル順に欠番がある。
     #[error("the snapshot holds {files} files but their order keys do not run from 0 to {files}")]
     BrokenOrder { files: i64 },
@@ -67,8 +70,8 @@ pub struct SnapshotWriter {
 }
 
 impl SnapshotWriter {
-    /// `path`のデータベースを開き、ファイルがなければ作り、版が古ければ現在の版へ移行する。
-    /// ツールより新しい版は開かない。`path`がなければ、SQLite自身が作る解析ごとの
+    /// `path`のデータベースを開き、ファイルがなければ作る。
+    /// ほかの版のファイルは開かない。`path`がなければ、SQLite自身が作る解析ごとの
     /// 一時データベースを使う。一時データベースは接続を閉じたときに消え、名前に
     /// 入力の情報を含まない。書き始めるのは[`start`](Self::start)。
     pub fn open(path: Option<&Path>) -> Result<Self, Error> {
@@ -85,7 +88,7 @@ impl SnapshotWriter {
                 // 捨てる前提の一時データベースに、耐久性のための書き込みは要らない。
                 connection.pragma_update(None, "journal_mode", "OFF")?;
                 connection.pragma_update(None, "synchronous", "OFF")?;
-                upgrade(&connection, true)?;
+                create_schema(&connection)?;
                 connection
             }
         });
@@ -109,8 +112,8 @@ impl SnapshotWriter {
         // 作成時刻はスナップショットの識別用で、メトリクス値には影響しない（ADR-017）。
         connection.execute(
             "INSERT INTO snapshot (snapshot_schema_version, lcm_version, engine_abi_version, \
-             clang_version, created_at_utc, config_path, config_sha256) \
-             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6)",
+             clang_version, created_at_utc, config_path, config_sha256, excluded_file_count) \
+             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?5, ?6, 0)",
             params![
                 Snapshot::SCHEMA_VERSION,
                 tool.lcm_version,
@@ -505,11 +508,10 @@ impl Drop for SnapshotWriter {
     }
 }
 
-/// ファイルを開く唯一の経路（書き込みも読み戻しも）。ツールより新しい版は、ファイルを
+/// ファイルを開く唯一の経路（書き込みも読み戻しも）。ほかの版は、ファイルを
 /// 変えずに拒否する。`create`でなければ、ファイルがないか、このツールが作ったものでない
 /// （版が0）ときは開かない。`--db`のファイルはWALモードにして、長い書き込み中も読み手が
 /// 直前のスナップショットを読めるようにし、読み手がいてもキャッシュを書き出せるようにする。
-/// 古い版は現在の版へ移行する。
 fn open_database(path: &Path, create: bool) -> Result<Connection, Error> {
     let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if create {
@@ -517,663 +519,41 @@ fn open_database(path: &Path, create: bool) -> Result<Connection, Error> {
     }
     let connection = Connection::open_with_flags(path, flags)?;
     connection.pragma_update(None, "foreign_keys", true)?;
-    check_version(&connection, create)?;
+    let version = check_version(&connection, create)?;
     connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| {
         let mode: String = row.get(0)?;
         Ok(mode)
     })?;
-    upgrade(&connection, create)?;
+    if version == 0 {
+        create_schema(&connection)?;
+    }
     Ok(connection)
 }
 
+/// ファイルの版。このツールの版でも、空のファイルに作るとき（`create`）の0でもなければ拒否する。
 fn check_version(connection: &Connection, create: bool) -> Result<u32, Error> {
     let found: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if found > SCHEMA_VERSION {
-        return Err(Error::NewerSchema {
+    match found {
+        SCHEMA_VERSION => Ok(found),
+        0 if create => Ok(found),
+        0 => Err(Error::NotOurDatabase),
+        _ => Err(Error::OtherSchema {
             found,
             supported: SCHEMA_VERSION,
-        });
+        }),
     }
-    if found == 0 && !create {
-        return Err(Error::NotOurDatabase);
-    }
-    Ok(found)
 }
 
-/// 古い版のファイルを現在の版へ、1つのトランザクションで移行する。
-/// `PRAGMA user_version` もトランザクションの一部で、失敗すれば版も戻る。
-fn upgrade(connection: &Connection, create: bool) -> Result<(), Error> {
-    let found = check_version(connection, create)?;
-    if found == SCHEMA_VERSION {
-        return Ok(());
-    }
-    // Rebuilding a table that others refer to (版8) needs the foreign keys off
-    // for the transaction; they are checked before it commits.
-    connection.pragma_update(None, "foreign_keys", false)?;
-    let migrated = migrate(connection, found);
-    connection.pragma_update(None, "foreign_keys", true)?;
-    migrated
-}
-
-fn migrate(connection: &Connection, found: u32) -> Result<(), Error> {
+/// `schema.sql`のスキーマを1つのトランザクションで作る。`PRAGMA user_version`も
+/// トランザクションの一部で、失敗すれば何も残らない。
+fn create_schema(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch("BEGIN IMMEDIATE")?;
-    if found < 1 {
-        migrate_to_1(connection)?;
+    // Another process may have created it since the version was read.
+    if check_version(connection, true)? == 0 {
+        connection.execute_batch(include_str!("schema.sql"))?;
+        connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
-    if found < 2 {
-        migrate_to_2(connection)?;
-    }
-    if found < 3 {
-        migrate_to_3(connection)?;
-    }
-    if found < 4 {
-        migrate_to_4(connection)?;
-    }
-    if found < 5 {
-        migrate_to_5(connection)?;
-    }
-    if found < 6 {
-        migrate_to_6(connection)?;
-    }
-    if found < 7 {
-        migrate_to_7(connection)?;
-    }
-    if found < 8 {
-        migrate_to_8(connection)?;
-    }
-    if found < 9 {
-        migrate_to_9(connection)?;
-    }
-    if found < 10 {
-        migrate_to_10(connection)?;
-    }
-    if found < 11 {
-        migrate_to_11(connection)?;
-    }
-    if found < 12 {
-        migrate_to_12(connection)?;
-    }
-    if found < 13 {
-        migrate_to_13(connection)?;
-    }
-    if found < 14 {
-        migrate_to_14(connection)?;
-    }
-    if found < 15 {
-        migrate_to_15(connection)?;
-    }
-    if found < 16 {
-        migrate_to_16(connection)?;
-    }
-    if found < 17 {
-        migrate_to_17(connection)?;
-    }
-    if found < 18 {
-        migrate_to_18(connection)?;
-    }
-    if found < 20 {
-        migrate_to_20(connection)?;
-    }
-    if found < 21 {
-        migrate_to_21(connection)?;
-    }
-    if found < 22 {
-        migrate_to_22(connection)?;
-    }
-    if found < 23 {
-        migrate_to_23(connection)?;
-    }
-    let mut check = connection.prepare("PRAGMA foreign_key_check")?;
-    if check.query([])?.next()?.is_some() {
-        return Err(Error::Corrupt("a migration broke a foreign key".into()));
-    }
-    drop(check);
     connection.execute_batch("COMMIT")?;
-    Ok(())
-}
-
-/// ADR-017の最初の版のテーブル。
-fn migrate_to_1(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE snapshot (
-            id INTEGER PRIMARY KEY,
-            snapshot_schema_version INTEGER NOT NULL,
-            lcm_version TEXT NOT NULL,
-            engine_abi_version INTEGER NOT NULL,
-            clang_version TEXT NOT NULL,
-            created_at_utc TEXT NOT NULL
-        );
-        CREATE TABLE build_profile (
-            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            build_profile_id TEXT NOT NULL,
-            compile_commands TEXT NOT NULL,
-            entry_count INTEGER NOT NULL,
-            PRIMARY KEY (snapshot_id, build_profile_id)
-        );
-        CREATE TABLE source_file (
-            id INTEGER PRIMARY KEY,
-            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            path TEXT NOT NULL,
-            input_hash TEXT NOT NULL,
-            analysis_status TEXT NOT NULL,
-            UNIQUE (snapshot_id, path)
-        );
-        CREATE TABLE function_record (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            ordinal INTEGER NOT NULL,
-            function_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            start_line INTEGER NOT NULL,
-            start_column INTEGER NOT NULL,
-            end_line INTEGER NOT NULL,
-            end_column INTEGER NOT NULL,
-            UNIQUE (source_file_id, ordinal)
-        );
-        CREATE TABLE metric_value (
-            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            entity_kind TEXT NOT NULL,
-            entity_id TEXT NOT NULL,
-            build_profile_id TEXT,
-            metric_id TEXT NOT NULL,
-            scope TEXT NOT NULL,
-            value NUMERIC,
-            numerator NUMERIC,
-            denominator NUMERIC,
-            formula_version TEXT NOT NULL,
-            availability TEXT NOT NULL,
-            unavailable_reason TEXT
-        );
-        PRAGMA user_version = 1;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-017 版2: ファイルごとのビルド構成の記録と、関数レコードの由来。
-/// 版1のファイルの関数はすべて入力ソースの関数だった。
-fn migrate_to_2(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE file_profile (
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            build_profile_id TEXT NOT NULL,
-            analysis_status TEXT NOT NULL,
-            command_hash TEXT,
-            dependency_hash TEXT,
-            PRIMARY KEY (source_file_id, build_profile_id)
-        );
-        ALTER TABLE function_record ADD COLUMN origin TEXT NOT NULL DEFAULT 'source';
-        PRAGMA user_version = 2;
-        ",
-    )?;
-    Ok(())
-}
-
-/// 版3: 関数レコードのClangの名前（ADR-022）。版2までの関数には記録がない（NULL）。
-fn migrate_to_3(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE function_record ADD COLUMN effective_name TEXT;
-        PRAGMA user_version = 3;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-017 版4（設定ファイル、ADR-023）: 解析に使った設定ファイルのパスとSHA-256
-/// （使わなければNULL）と、`exclude`で外したファイルの数。
-fn migrate_to_4(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE snapshot ADD COLUMN config_path TEXT;
-        ALTER TABLE snapshot ADD COLUMN config_sha256 TEXT;
-        ALTER TABLE snapshot ADD COLUMN excluded_file_count INTEGER NOT NULL DEFAULT 0;
-        PRAGMA user_version = 4;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-017 版5: 届いた順に書いて入力順に読み戻すための順序キーと所有関係、保存される診断。
-/// `metric_value`は`value`を型なし列にして作り直す（NUMERIC親和性は`3.0`を`3`にする）。
-/// 版2までの値は、ファイルの値をパス、関数の値を関数IDで所有者に結び付け、順序を保つ。
-fn migrate_to_5(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE source_file ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0;
-        UPDATE source_file SET ordinal = ranked.position FROM (
-            SELECT id, ROW_NUMBER() OVER (PARTITION BY snapshot_id ORDER BY id) - 1 AS position
-            FROM source_file
-        ) AS ranked WHERE source_file.id = ranked.id;
-        CREATE UNIQUE INDEX source_file_order ON source_file (snapshot_id, ordinal);
-
-        CREATE INDEX migrate_function_id ON function_record (function_id);
-        CREATE TABLE metric_value_v3 (
-            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            function_record_id INTEGER REFERENCES function_record(id),
-            entity_kind TEXT NOT NULL,
-            entity_id TEXT NOT NULL,
-            build_profile_id TEXT,
-            metric_id TEXT NOT NULL,
-            scope TEXT NOT NULL,
-            value,
-            numerator NUMERIC,
-            denominator NUMERIC,
-            formula_version TEXT NOT NULL,
-            availability TEXT NOT NULL,
-            unavailable_reason TEXT
-        );
-        INSERT INTO metric_value_v3 (snapshot_id, source_file_id, function_record_id, entity_kind,
-            entity_id, build_profile_id, metric_id, scope, value, numerator, denominator,
-            formula_version, availability, unavailable_reason)
-        SELECT mv.snapshot_id, coalesce(sf.id, owner.source_file_id), owner.id, mv.entity_kind,
-            mv.entity_id, mv.build_profile_id, mv.metric_id, mv.scope, mv.value, mv.numerator,
-            mv.denominator, mv.formula_version, mv.availability, mv.unavailable_reason
-        FROM metric_value AS mv
-        LEFT JOIN source_file AS sf ON mv.entity_kind = 'file'
-            AND sf.snapshot_id = mv.snapshot_id AND sf.path = mv.entity_id
-        LEFT JOIN (
-            SELECT fr.id AS id, fr.source_file_id AS source_file_id,
-                fr.function_id AS function_id, f.snapshot_id AS snapshot_id
-            FROM function_record AS fr JOIN source_file AS f ON f.id = fr.source_file_id
-        ) AS owner ON mv.entity_kind = 'function'
-            AND owner.snapshot_id = mv.snapshot_id AND owner.function_id = mv.entity_id
-        ORDER BY mv.rowid;
-        DROP TABLE metric_value;
-        ALTER TABLE metric_value_v3 RENAME TO metric_value;
-        DROP INDEX migrate_function_id;
-        CREATE INDEX metric_value_owner ON metric_value (source_file_id);
-
-        CREATE TABLE diagnostic (
-            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            severity TEXT NOT NULL,
-            code TEXT NOT NULL,
-            message TEXT NOT NULL,
-            path TEXT NOT NULL,
-            build_profile_id TEXT,
-            range_start_line INTEGER,
-            range_start_column INTEGER,
-            range_end_line INTEGER,
-            range_end_column INTEGER,
-            location_path TEXT,
-            location_line INTEGER,
-            location_column INTEGER
-        );
-        CREATE INDEX diagnostic_owner ON diagnostic (source_file_id);
-        PRAGMA user_version = 5;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-024 版6: ヘッダーの構成ごとの記録に、そのファイルを読んだ翻訳単位（ルート相対パスの
-/// JSON配列）。翻訳単位自身の記録と、版5までの記録はNULL。
-fn migrate_to_6(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE file_profile ADD COLUMN translation_units TEXT;
-        PRAGMA user_version = 6;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-026 版7: マクロ定義（ファイルごとに書かれた順）と、その値の所有関係。
-fn migrate_to_7(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE macro_definition (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            ordinal INTEGER NOT NULL,
-            macro_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            start_line INTEGER NOT NULL,
-            start_column INTEGER NOT NULL,
-            end_line INTEGER NOT NULL,
-            end_column INTEGER NOT NULL,
-            UNIQUE (source_file_id, ordinal)
-        );
-        ALTER TABLE metric_value ADD COLUMN macro_definition_id INTEGER
-            REFERENCES macro_definition(id);
-        PRAGMA user_version = 7;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-035 版8: includeグラフの辺（構成、ディレクティブの`#`の位置、解決先のノード）。
-fn migrate_to_8(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE include_directive (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            build_profile_id TEXT NOT NULL,
-            line INTEGER NOT NULL,
-            column INTEGER NOT NULL,
-            target TEXT NOT NULL,
-            target_kind TEXT NOT NULL,
-            UNIQUE (source_file_id, build_profile_id, line, column, target, target_kind)
-        );
-        PRAGMA user_version = 8;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-025 R3 版9: 関数の`name`がnull可になる（アームごとに名前が違う関数）。SQLiteは列の
-/// NOT NULLを外せないので、表を作り直す。`id`は保ち、`metric_value`からの参照は
-/// コミットの前に確かめる（`upgrade`）。
-fn migrate_to_9(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE function_record_v9 (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            ordinal INTEGER NOT NULL,
-            function_id TEXT NOT NULL,
-            name TEXT,
-            start_line INTEGER NOT NULL,
-            start_column INTEGER NOT NULL,
-            end_line INTEGER NOT NULL,
-            end_column INTEGER NOT NULL,
-            origin TEXT NOT NULL DEFAULT 'source',
-            effective_name TEXT,
-            UNIQUE (source_file_id, ordinal)
-        );
-        INSERT INTO function_record_v9 (id, source_file_id, ordinal, function_id, name, start_line,
-            start_column, end_line, end_column, origin, effective_name)
-        SELECT id, source_file_id, ordinal, function_id, name, start_line, start_column,
-            end_line, end_column, origin, effective_name
-        FROM function_record;
-        DROP TABLE function_record;
-        ALTER TABLE function_record_v9 RENAME TO function_record;
-        PRAGMA user_version = 9;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-036 版11（Issue #71）: 名前がnullの関数のアームの名前（JSON配列の文字列）。
-/// 版10までに保存した関数は記録がなく、NULLのまま（推測しない）。
-fn migrate_to_11(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE function_record ADD COLUMN arm_names TEXT;
-        PRAGMA user_version = 11;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-025 版10: 1つのファイルの中で関数のID、マクロ定義のIDは一意。版9までのIDは
-/// 本体の波括弧の位置を持たず、重複した行があり得る（Issue #72）。その行は変えずに残し、
-/// 制約は移行後に書く行に掛ける（`id`は増えるだけ）。
-fn migrate_to_10(connection: &Connection) -> Result<(), Error> {
-    for (table, column) in [
-        ("function_record", "function_id"),
-        ("macro_definition", "macro_id"),
-    ] {
-        let last: i64 = connection.query_row(
-            &format!("SELECT coalesce(max(id), 0) FROM {table}"),
-            [],
-            |row| row.get(0),
-        )?;
-        connection.execute_batch(&format!(
-            "CREATE UNIQUE INDEX {table}_identity ON {table} (source_file_id, {column}) \
-             WHERE id > {last};"
-        ))?;
-    }
-    connection.execute_batch("PRAGMA user_version = 10;")?;
-    Ok(())
-}
-
-/// ADR-046 版12: 呼び出しグラフの辺（呼び出し元の関数、構成、呼び出し先の種類とノード、数）。
-fn migrate_to_12(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE function_call (
-            id INTEGER PRIMARY KEY,
-            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
-            build_profile_id TEXT NOT NULL,
-            target_kind TEXT NOT NULL,
-            target TEXT,
-            count INTEGER NOT NULL,
-            UNIQUE (function_record_id, build_profile_id, target_kind, target)
-        );
-        PRAGMA user_version = 12;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-055 版13: ファイルのシンボル参照（構成、名前、種類、使い方、参照先の種類とファイル）。
-fn migrate_to_13(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE symbol_reference (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            build_profile_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            symbol_kind TEXT NOT NULL,
-            usage TEXT NOT NULL,
-            target_kind TEXT NOT NULL,
-            target TEXT,
-            UNIQUE (source_file_id, build_profile_id, name, symbol_kind, usage, target_kind, target)
-        );
-        PRAGMA user_version = 13;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-054 版14: struct/unionの定義（ファイルごとに書かれた順）と、その値の所有関係。
-/// 版13までのスナップショットにはレコードの記録がなく、そのまま（推測しない）。
-fn migrate_to_14(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE record_definition (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            ordinal INTEGER NOT NULL,
-            record_id TEXT NOT NULL,
-            name TEXT,
-            kind TEXT NOT NULL,
-            start_line INTEGER NOT NULL,
-            start_column INTEGER NOT NULL,
-            end_line INTEGER NOT NULL,
-            end_column INTEGER NOT NULL,
-            UNIQUE (source_file_id, ordinal),
-            UNIQUE (source_file_id, record_id)
-        );
-        ALTER TABLE metric_value ADD COLUMN record_definition_id INTEGER
-            REFERENCES record_definition(id);
-        PRAGMA user_version = 14;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-058 版15: 構成ごとに関数をコンパイルした翻訳単位と、翻訳単位によって値が違う
-/// 関数の翻訳単位ごとの値。
-fn migrate_to_15(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE function_translation_unit (
-            id INTEGER PRIMARY KEY,
-            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
-            build_profile_id TEXT NOT NULL,
-            translation_unit TEXT NOT NULL,
-            UNIQUE (function_record_id, build_profile_id, translation_unit)
-        );
-        CREATE TABLE translation_unit_value (
-            function_translation_unit_id INTEGER NOT NULL
-                REFERENCES function_translation_unit(id),
-            metric_id TEXT NOT NULL,
-            scope TEXT NOT NULL,
-            value,
-            numerator NUMERIC,
-            denominator NUMERIC,
-            formula_version TEXT NOT NULL,
-            availability TEXT NOT NULL,
-            unavailable_reason TEXT
-        );
-        PRAGMA user_version = 15;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-069 版16: 規則の検出（finding）と、構成ごとに調べたか。版15までのスナップショットには
-/// 検出の記録がなく、そのまま（調べたとは読まない）。
-fn migrate_to_16(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE finding (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            build_profile_id TEXT NOT NULL,
-            standard TEXT NOT NULL,
-            edition TEXT NOT NULL,
-            rule_id TEXT NOT NULL,
-            severity TEXT NOT NULL,
-            line INTEGER NOT NULL,
-            column INTEGER NOT NULL,
-            macro TEXT,
-            function_id TEXT,
-            message TEXT NOT NULL,
-            suppression_reason TEXT,
-            suppression_exclusion INTEGER
-        );
-        CREATE TABLE finding_availability (
-            id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id),
-            build_profile_id TEXT NOT NULL,
-            availability TEXT NOT NULL,
-            unavailable_reason TEXT,
-            UNIQUE (source_file_id, build_profile_id)
-        );
-        PRAGMA user_version = 16;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-065 版17: 構成ごとの関数のvolatileアクセスとレジスタアクセスの列挙（位置・種類・
-/// 2つの真偽・マクロ名・数）。版16までのスナップショットには列挙がなく、そのまま（推測しない）。
-fn migrate_to_17(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE function_access (
-            id INTEGER PRIMARY KEY,
-            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
-            build_profile_id TEXT NOT NULL,
-            line INTEGER NOT NULL,
-            column INTEGER NOT NULL,
-            kind TEXT NOT NULL,
-            volatile INTEGER NOT NULL,
-            register INTEGER NOT NULL,
-            macro TEXT,
-            count INTEGER NOT NULL
-        );
-        PRAGMA user_version = 17;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-068 版18: 構成ごとの、関数をISRと判定した根拠（種類と詳細）。版17までの
-/// スナップショットには根拠がなく、そのまま（推測しない）。
-fn migrate_to_18(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE function_isr_evidence (
-            id INTEGER PRIMARY KEY,
-            function_record_id INTEGER NOT NULL REFERENCES function_record(id),
-            build_profile_id TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            detail TEXT NOT NULL
-        );
-        PRAGMA user_version = 18;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-071 版20: アクセスの列挙に、レジスタとした規則と合ったパターンを足す。版19までの
-/// レジスタアクセスは固定アドレスだけなので、規則は`address`（パターンはnull）。
-fn migrate_to_20(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE function_access ADD COLUMN register_rule TEXT;
-        ALTER TABLE function_access ADD COLUMN register_pattern TEXT;
-        UPDATE function_access SET register_rule = 'address' WHERE register = 1;
-        PRAGMA user_version = 20;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-074: the external evidence's inputs, and on a value whether it is an estimate and
-/// which inputs it comes from.
-fn migrate_to_21(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        CREATE TABLE evidence_input (
-            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            id INTEGER NOT NULL,
-            kind TEXT NOT NULL,
-            build_profile_id TEXT NOT NULL,
-            path TEXT NOT NULL,
-            sha256 TEXT NOT NULL,
-            tool TEXT,
-            tool_version TEXT,
-            unmatched_lines INTEGER NOT NULL,
-            PRIMARY KEY (snapshot_id, id)
-        );
-        ALTER TABLE metric_value ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE metric_value ADD COLUMN evidence_inputs TEXT;
-        PRAGMA user_version = 21;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-076: the SARIF inputs (the standard's name, the run's place, the results that are
-/// not failures), `unmatched_lines` is `unmatched` for every kind, and a finding says which
-/// input it comes from and whether a suppression is one (a suppression the tool wrote has
-/// no exclusion).
-fn migrate_to_22(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE evidence_input RENAME COLUMN unmatched_lines TO unmatched;
-        ALTER TABLE evidence_input ADD COLUMN standard TEXT;
-        ALTER TABLE evidence_input ADD COLUMN run INTEGER;
-        ALTER TABLE evidence_input ADD COLUMN other_kinds INTEGER;
-        ALTER TABLE finding ADD COLUMN evidence_input INTEGER;
-        ALTER TABLE finding ADD COLUMN suppressed INTEGER NOT NULL DEFAULT 0;
-        UPDATE finding SET suppressed = 1 WHERE suppression_exclusion IS NOT NULL;
-        PRAGMA user_version = 22;
-        ",
-    )?;
-    Ok(())
-}
-
-/// ADR-077: on a value, whether it is a measurement.
-fn migrate_to_23(connection: &Connection) -> Result<(), Error> {
-    connection.execute_batch(
-        "
-        ALTER TABLE metric_value ADD COLUMN measured INTEGER NOT NULL DEFAULT 0;
-        PRAGMA user_version = 23;
-        ",
-    )?;
     Ok(())
 }
 
@@ -1520,7 +900,7 @@ pub struct StoredSnapshot {
 }
 
 impl StoredSnapshot {
-    /// `path`のデータベースを開いて（古い版は現在の版へ移行する。[`open_database`]）、
+    /// `path`のデータベースを開いて（[`open_database`]）、
     /// 公開済みのスナップショット`snapshot_id`を読み戻す。`None`なら最後に公開したもの。
     /// ファイルがなければ作らない。
     pub fn open(path: &Path, snapshot_id: Option<i64>) -> Result<Self, Error> {

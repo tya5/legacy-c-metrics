@@ -411,26 +411,32 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     assert_eq!(snapshots, 2);
 }
 
-/// ADR-017: ツールより新しい版のファイルは開かず、何も変更しない。
+/// ADR-017, ADR-081: ほかの版のファイルは、古くても新しくても、書くためにも読むためにも開かず、
+/// 1バイトも変えない。
 #[test]
-fn a_newer_schema_version_is_refused_and_left_untouched() {
-    let temp = TempDb::new();
-    temp.open().pragma_update(None, "user_version", 99).unwrap();
-    match save_snapshot(&temp.0, &snapshot()) {
-        Err(Error::NewerSchema {
-            found: 99,
-            supported: 23,
-        }) => {}
-        other => panic!("{other:?}"),
+fn another_schema_version_is_refused_and_left_untouched() {
+    for version in [1, 23, 99] {
+        let temp = TempDb::new();
+        temp.open()
+            .execute_batch(&format!(
+                "CREATE TABLE snapshot (id INTEGER PRIMARY KEY); PRAGMA user_version = {version};"
+            ))
+            .unwrap();
+        let before = std::fs::read(&temp.0).unwrap();
+        for result in [
+            save_snapshot(&temp.0, &snapshot()).map(|_| ()),
+            StoredSnapshot::open(&temp.0, None).map(|_| ()),
+        ] {
+            match result {
+                Err(Error::OtherSchema {
+                    found,
+                    supported: 24,
+                }) if found == version => {}
+                other => panic!("{version}: {other:?}"),
+            }
+        }
+        assert_eq!(std::fs::read(&temp.0).unwrap(), before, "{version}");
     }
-    let db = temp.open();
-    let version: i64 = db
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
-    let tables: i64 = db
-        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!((version, tables), (99, 0));
 }
 
 /// ADR-017/ADR-015: 書き込みの途中で失敗したら、何も残らない（原子的公開）。
@@ -449,48 +455,6 @@ fn a_function_without_a_name_reads_back_with_its_arm_names() {
     assert_eq!(loaded, snapshot);
 }
 
-/// 契約: Issue #71。版10のファイルの関数は`arm_names`の記録がなく、移行後もNULL（推測しない）で、
-/// 移行後に書くスナップショットは名前を持つ。
-#[test]
-fn a_version_10_file_has_no_arm_names_for_its_nameless_functions() {
-    let temp = TempDb::new();
-    let mut nameless = snapshot();
-    nameless.files[0].functions[0].name = None;
-    save_snapshot(&temp.0, &nameless).unwrap();
-    temp.open()
-        .execute_batch(
-            "DROP TABLE evidence_input;
-             ALTER TABLE metric_value DROP COLUMN measured;
-             ALTER TABLE metric_value DROP COLUMN estimated;
-             ALTER TABLE metric_value DROP COLUMN evidence_inputs;
-             DROP TABLE function_isr_evidence; DROP TABLE function_access;
-             DROP TABLE translation_unit_value; DROP TABLE function_translation_unit;
-             ALTER TABLE metric_value DROP COLUMN record_definition_id;
-             DROP TABLE record_definition;
-             DROP TABLE finding_availability; DROP TABLE finding;
-             DROP TABLE symbol_reference; DROP TABLE function_call;
-             ALTER TABLE function_record DROP COLUMN arm_names;
-             PRAGMA user_version = 10;",
-        )
-        .unwrap();
-    let old = StoredSnapshot::open(&temp.0, Some(1))
-        .unwrap()
-        .read_file(0)
-        .unwrap();
-    assert_eq!(old.functions[0].name, None);
-    assert_eq!(old.functions[0].arm_names, None);
-    nameless.files[0].functions[0].arm_names = Some(vec!["a".into(), "b".into()]);
-    assert_eq!(save_snapshot(&temp.0, &nameless).unwrap(), 2);
-    let new = StoredSnapshot::open(&temp.0, Some(2))
-        .unwrap()
-        .read_file(0)
-        .unwrap();
-    assert_eq!(
-        new.functions[0].arm_names,
-        Some(vec!["a".into(), "b".into()])
-    );
-}
-
 #[test]
 fn a_failed_write_leaves_no_snapshot_behind() {
     let temp = TempDb::new();
@@ -503,7 +467,7 @@ fn a_failed_write_leaves_no_snapshot_behind() {
         save_snapshot(&temp.0, &broken),
         Err(Error::Sqlite(_))
     ));
-    // Opening migrated the file, which is kept; the failed snapshot left no row.
+    // Opening created the schema in the file, which is kept; the failed snapshot left no row.
     let snapshots: i64 = temp
         .open()
         .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
@@ -630,79 +594,6 @@ fn profile_records_and_function_origin_are_stored() {
     assert_eq!(names, [Some("clang_f"), None]);
 }
 
-/// ADR-017: 版1のファイルを開くと版3へ移行し、既存の関数はsourceでClangの名前の記録はなく（NULL）、
-/// 既存の行は変わらない。
-/// `V1`は版1の確定したスキーマ（以後変えない）。
-#[test]
-fn a_version_1_file_is_migrated_in_place() {
-    const V1: &str = "
-        CREATE TABLE snapshot (id INTEGER PRIMARY KEY, snapshot_schema_version INTEGER NOT NULL,
-            lcm_version TEXT NOT NULL, engine_abi_version INTEGER NOT NULL,
-            clang_version TEXT NOT NULL, created_at_utc TEXT NOT NULL);
-        CREATE TABLE build_profile (snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            build_profile_id TEXT NOT NULL, compile_commands TEXT NOT NULL,
-            entry_count INTEGER NOT NULL, PRIMARY KEY (snapshot_id, build_profile_id));
-        CREATE TABLE source_file (id INTEGER PRIMARY KEY,
-            snapshot_id INTEGER NOT NULL REFERENCES snapshot(id), path TEXT NOT NULL,
-            input_hash TEXT NOT NULL, analysis_status TEXT NOT NULL, UNIQUE (snapshot_id, path));
-        CREATE TABLE function_record (id INTEGER PRIMARY KEY,
-            source_file_id INTEGER NOT NULL REFERENCES source_file(id), ordinal INTEGER NOT NULL,
-            function_id TEXT NOT NULL, name TEXT NOT NULL, start_line INTEGER NOT NULL,
-            start_column INTEGER NOT NULL, end_line INTEGER NOT NULL,
-            end_column INTEGER NOT NULL, UNIQUE (source_file_id, ordinal));
-        CREATE TABLE metric_value (snapshot_id INTEGER NOT NULL REFERENCES snapshot(id),
-            entity_kind TEXT NOT NULL, entity_id TEXT NOT NULL, build_profile_id TEXT,
-            metric_id TEXT NOT NULL, scope TEXT NOT NULL, value NUMERIC, numerator NUMERIC,
-            denominator NUMERIC, formula_version TEXT NOT NULL, availability TEXT NOT NULL,
-            unavailable_reason TEXT);
-        INSERT INTO snapshot VALUES (1, 3, '0.1.0', 1, '18.1.8', '2026-12-01T00:00:00Z');
-        INSERT INTO source_file VALUES (1, 1, 'old.c', 'sha256:o', 'complete');
-        INSERT INTO function_record VALUES (1, 1, 0, 'old-id', 'old', 1, 1, 2, 2);
-        INSERT INTO source_file VALUES (2, 1, 'newer.c', 'sha256:n', 'complete');
-        INSERT INTO metric_value VALUES
-            (1, 'file', 'old.c', NULL, 'SLOC', 'S', 4, NULL, NULL, 'SLOC/v1', 'available', NULL),
-            (1, 'function', 'old-id', NULL, 'FUNCTION_LOC', 'S', 2, NULL, NULL, 'F/v1', 'available', NULL),
-            (1, 'file', 'newer.c', NULL, 'SLOC', 'S', 9, NULL, NULL, 'SLOC/v1', 'available', NULL);
-        PRAGMA user_version = 1;
-    ";
-    let temp = TempDb::new();
-    temp.open().execute_batch(V1).unwrap();
-    assert_eq!(save_snapshot(&temp.0, &snapshot()).unwrap(), 2);
-    let db = temp.open();
-    let version: i64 = db
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, 23);
-    let old: (String, String, Option<String>) = db
-        .query_row(
-            "SELECT name, origin, effective_name FROM function_record WHERE function_id = 'old-id'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(old, ("old".into(), "source".into(), None));
-    let loaded = StoredSnapshot::open(&temp.0, Some(1))
-        .unwrap()
-        .read_file(0)
-        .unwrap();
-    assert_eq!(loaded.functions[0].effective_name, None);
-    let snapshots: i64 = db
-        .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(snapshots, 2);
-    // Order keys follow the old insertion order; every value keeps its owner and position.
-    let migrated = StoredSnapshot::open(&temp.0, Some(1)).unwrap();
-    assert_eq!(migrated.file_count(), 2);
-    let old = migrated.read_file(0).unwrap();
-    assert_eq!(old.path, "old.c");
-    assert_eq!(old.values.len(), 1);
-    assert_eq!(old.functions[0].values[0].metric_id, "FUNCTION_LOC");
-    let newer = migrated.read_file(1).unwrap();
-    assert_eq!(newer.path, "newer.c");
-    assert_eq!(newer.values[0].value, Some(9.into()));
-    assert!(newer.functions.is_empty());
-}
-
 /// 契約: ADR-025（Issue #72）。1つのファイルの2つの関数、または2つのマクロ定義が同じIDを持つ
 /// スナップショットは書けず、何も残らない。別のファイルの同じIDは妨げない。
 #[test]
@@ -742,58 +633,6 @@ fn two_entities_of_a_file_with_one_id_are_refused() {
         .query_row("SELECT count(*) FROM snapshot", [], |row| row.get(0))
         .unwrap();
     assert_eq!(snapshots, 1);
-}
-
-/// 契約: ADR-017 + ADR-025。版9のファイルにはIDの重複した関数があり得る（Issue #72）。移行はそれを
-/// 残し、その後に書くスナップショットでは重複を拒否する。
-#[test]
-fn a_version_9_file_keeps_its_repeated_ids() {
-    let temp = TempDb::new();
-    save_snapshot(&temp.0, &snapshot()).unwrap();
-    // Version 9 is version 10 without the two indexes (10 is 11 without `arm_names`,
-    // 11 is 12 without the call table, 12 is 13 without the symbol references, 13 is 14
-    // without the records, 14 is 15 without the translation units).
-    temp.open()
-        .execute_batch(
-            "DROP TABLE evidence_input;
-             ALTER TABLE metric_value DROP COLUMN measured;
-             ALTER TABLE metric_value DROP COLUMN estimated;
-             ALTER TABLE metric_value DROP COLUMN evidence_inputs;
-             DROP INDEX function_record_identity;
-             DROP TABLE function_isr_evidence;
-             DROP TABLE function_access;
-             DROP TABLE translation_unit_value;
-             DROP TABLE function_translation_unit;
-             DROP TABLE finding_availability; DROP TABLE finding;
-             DROP TABLE symbol_reference;
-             DROP TABLE function_call;
-             DROP INDEX macro_definition_identity;
-             ALTER TABLE function_record DROP COLUMN arm_names;
-             ALTER TABLE metric_value DROP COLUMN record_definition_id;
-             DROP TABLE record_definition;
-             INSERT INTO function_record (source_file_id, ordinal, function_id, name, start_line,
-                 start_column, end_line, end_column)
-             SELECT source_file_id, 1, function_id, name, 3, 1, 12, 2 FROM function_record;
-             PRAGMA user_version = 9;",
-        )
-        .unwrap();
-    assert_eq!(save_snapshot(&temp.0, &snapshot()).unwrap(), 2);
-    let ids: Vec<_> = StoredSnapshot::open(&temp.0, Some(1))
-        .unwrap()
-        .read_file(0)
-        .unwrap()
-        .functions
-        .into_iter()
-        .map(|f| (f.id, f.source_range.end))
-        .collect();
-    assert_eq!(ids, [("f-id".into(), [9, 2]), ("f-id".into(), [12, 2])]);
-    let mut broken = snapshot();
-    let function = broken.files[0].functions[0].clone();
-    broken.files[0].functions.push(function);
-    assert!(matches!(
-        save_snapshot(&temp.0, &broken),
-        Err(Error::DuplicateEntity { .. })
-    ));
 }
 
 fn with_diagnostic(file: FileSnapshot, code: &str) -> (FileSnapshot, Vec<Diagnostic>) {
@@ -1238,46 +1077,6 @@ fn accesses_read_back_with_their_function() {
     assert_eq!(stored.files[0].functions[0].accesses, accesses);
 }
 
-/// ADR-071 版20: 版19までのレジスタアクセスは固定アドレスだけなので、移行で規則は`address`
-/// （パターンはnull）になり、レジスタでないアクセスはnullのまま。
-#[test]
-fn a_version_18_register_access_is_by_address() {
-    let temp = TempDb::new();
-    let mut snapshot = snapshot();
-    let accesses = vec![
-        access("debug", 4, AccessKind::Read, true, None, None, 1),
-        access(
-            "debug",
-            5,
-            AccessKind::Write,
-            false,
-            Some((RegisterRule::Address, None)),
-            None,
-            1,
-        ),
-    ];
-    snapshot.files[0].functions[0].accesses = accesses.clone();
-    save_snapshot(&temp.0, &snapshot).unwrap();
-    temp.open()
-        .execute_batch(
-            "DROP TABLE evidence_input;
-             ALTER TABLE metric_value DROP COLUMN measured;
-             ALTER TABLE metric_value DROP COLUMN estimated;
-             ALTER TABLE metric_value DROP COLUMN evidence_inputs;
-             ALTER TABLE finding DROP COLUMN evidence_input;
-             ALTER TABLE finding DROP COLUMN suppressed;
-             ALTER TABLE function_access DROP COLUMN register_pattern;
-             ALTER TABLE function_access DROP COLUMN register_rule;
-             PRAGMA user_version = 18;",
-        )
-        .unwrap();
-    let stored = StoredSnapshot::open(&temp.0, Some(1))
-        .unwrap()
-        .read_file(0)
-        .unwrap();
-    assert_eq!(stored.functions[0].accesses, accesses);
-}
-
 /// ADR-068: 関数をISRと判定した根拠（構成・種類・詳細）を、その関数に書いた順で読み戻す。
 #[test]
 fn isr_evidence_reads_back_with_its_function() {
@@ -1381,10 +1180,9 @@ fn a_reader_sees_the_published_snapshot_while_another_is_being_written() {
     );
 }
 
-/// 開く経路は一つ: 読み戻しでも、ファイルがなければ作らず、このツールのものでなければ
-/// 採用せず、新しい版は拒否する。
+/// 読み戻しでは、ファイルがなければ作らず、このツールのものでなければ採用しない。
 #[test]
-fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
+fn opening_to_read_never_creates_or_adopts_a_file() {
     let temp = TempDb::new();
     assert!(StoredSnapshot::open(&temp.0, None).is_err());
     assert!(!temp.0.exists());
@@ -1393,24 +1191,11 @@ fn opening_to_read_never_creates_adopts_or_downgrades_a_file() {
         StoredSnapshot::open(&temp.0, None),
         Err(Error::NotOurDatabase)
     ));
-    temp.open().pragma_update(None, "user_version", 99).unwrap();
-    assert!(matches!(
-        StoredSnapshot::open(&temp.0, None),
-        Err(Error::NewerSchema {
-            found: 99,
-            supported: 23
-        })
-    ));
-    let version: i64 = temp
-        .open()
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, 99);
 }
 
 /// ADR-023/ADR-017 版3: 解析に使った設定ファイルのパスとSHA-256、`exclude`で外した
 /// ファイル数を保存し、スナップショットのJSONと同じ値で読み戻す。設定を使わなければ
-/// config は null（版2までのファイルも同じ）。
+/// config は null。
 #[test]
 fn the_configuration_record_reads_back_with_the_snapshot() {
     let temp = TempDb::new();

@@ -99,7 +99,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
 | `cache_error` | 40 | なし | 翻訳単位のキャッシュ（ADR-056）を開けない、読み書きできない。`--no-cache`で使わずに解析できる |
-| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、ツールより新しいスキーマ版など。ADR-017）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
+| `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、このツールと違うスキーマ版など。ADR-017、ADR-081）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
 ### 2.4 結果サイズ制御
 

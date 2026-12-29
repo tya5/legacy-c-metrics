@@ -224,7 +224,7 @@ fn a_second_run_appends_without_touching_the_first_snapshot() {
 }
 
 /// ADR-017 / agent-integration §2.3: a storage failure is exit 40 with a message on
-/// stderr (and no snapshot on stdout) — a newer schema version, or a path that cannot be opened.
+/// stderr (and no snapshot on stdout) — another schema version, or a path that cannot be opened.
 #[test]
 fn storage_failures_exit_with_40_and_print_no_snapshot() {
     let tree = tree();
