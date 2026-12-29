@@ -232,7 +232,8 @@ Each variable has one `kind`, the first that applies:
 | `writer_unknown` | Find who writes it: its address is taken, or it is `volatile` and no code writes it |
 
 - Report the `counts` first, then the `groups` (variables used by the same files, to change
-  together), then single variables. There is no score, and do not make one.
+  together), then single variables. `lcm` gives no score. When the user wants an order,
+  agree on the criteria first and let a script apply them to the CSV (section 9).
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
   scripts and build profiles that were not analyzed are not seen. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.
@@ -330,7 +331,8 @@ criteria with the user, then let a script rank. Do not sort by eye.
 | Behaves differently per configuration | `E_RANGE` (D): `E_MAX` minus `E_MIN` across profiles; `E_CONFIG_COUNT` (D): distinct `E_COMPLEXITY` values across profiles (both need `lcm analyze --profile-stats`); `P_COMPLEXITY` (P): conditional directives and their operators |
 | Interrupt time and stack | `ISR_COMPLEXITY` (E), `REALTIME_PATH_DEPTH` (EMB): complexity and call depth of interrupt handlers; `STACK_PATH_ESTIMATE` (EXT): stack along the deepest call path (needs `stack_usage`) |
 
-`lcm catalog` has the full definition of each metric.
+`lcm catalog` has the full definition of each metric. For too many global variables, sort
+them by the work with `lcm variables` (section 4) before you rank any.
 
 3. Keep the criteria in a file in the project, so that the same snapshot and criteria give
    the same order. The script below is that file: edit its first lines, save it as
