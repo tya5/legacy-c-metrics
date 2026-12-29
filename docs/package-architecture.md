@@ -256,7 +256,7 @@ host-specific package:
 | macOS | x86_64 | signed/notarized pkg or tar.gz |
 | macOS | arm64 | signed/notarized pkg or tar.gz |
 
-各packageは同じCLI機能とschemaを提供する。OS release、署名、notarizationはリリースsupport matrixで管理する。
+各packageは同じCLI機能とschemaを提供する。対応するOSの版はリリースsupport matrixで管理する。コード署名・公証はしない（ADR-096）。
 
 ## 4. C++パッケージ
 
