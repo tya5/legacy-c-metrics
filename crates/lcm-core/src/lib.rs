@@ -10,7 +10,8 @@ mod snapshot;
 
 pub use cache::{CacheCommandResult, CacheReport, MissCounts, StageReport};
 pub use catalog::{
-    AggregationClass, Catalog, CatalogStatus, MetricSpec, Phase, Scope, Unit, catalog,
+    AggregationClass, AnalysisInput, Catalog, CatalogStatus, MetricInputs, MetricSpec, Phase,
+    Scope, Unit, catalog,
 };
 pub use compare::{Compare, CompareRow, DeltaType, Incompatibility, IncompatibilityKind};
 pub use findings::{FindingCount, FindingRow, FindingStatus, Findings, Unexamined};

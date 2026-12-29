@@ -41,6 +41,61 @@
         "no_group_aggregate"
       ]
     },
+    "AnalysisInput": {
+      "description": "lcmへ渡す入力（ADR-087）。宣言の順が配列の順。",
+      "oneOf": [
+        {
+          "description": "`--compile-commands`・`[[profiles]]`の`compile_commands`。",
+          "type": "string",
+          "const": "compile_commands"
+        },
+        {
+          "description": "`--stack-usage`・`stack_usage`（コンパイラの`.su`）。",
+          "type": "string",
+          "const": "stack_usage"
+        },
+        {
+          "description": "`--coverage`・`coverage`（LCOV）。",
+          "type": "string",
+          "const": "coverage"
+        },
+        {
+          "description": "`--artifact`・`artifacts`（リンク後のELF）。",
+          "type": "string",
+          "const": "artifacts"
+        },
+        {
+          "description": "`[[modules]]`。",
+          "type": "string",
+          "const": "modules"
+        },
+        {
+          "description": "`[embedded]`の`isr_names`。",
+          "type": "string",
+          "const": "isr_names"
+        },
+        {
+          "description": "`[embedded]`の`heap_apis`。",
+          "type": "string",
+          "const": "heap_apis"
+        },
+        {
+          "description": "`[embedded]`の`blocking_apis`。",
+          "type": "string",
+          "const": "blocking_apis"
+        },
+        {
+          "description": "`[embedded]`の`register_types`。",
+          "type": "string",
+          "const": "register_types"
+        },
+        {
+          "description": "`[embedded]`の`register_variables`。",
+          "type": "string",
+          "const": "register_variables"
+        }
+      ]
+    },
     "CatalogStatus": {
       "description": "実装状態（FR-011）。スナップショットへは `Implemented` だけを出力する。",
       "type": "string",
@@ -76,19 +131,37 @@
         }
       ]
     },
+    "MetricInputs": {
+      "description": "指標の値に要る入力と、値を変えるか増やす入力（ADR-087）。",
+      "type": "object",
+      "properties": {
+        "optional": {
+          "description": "なくても値は出るが、あると値が変わるか増える入力。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnalysisInput"
+          }
+        },
+        "required": {
+          "description": "ないと、その指標の値がどのentityでも利用できない入力。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnalysisInput"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "required",
+        "optional"
+      ]
+    },
     "MetricSpec": {
       "description": "カタログの1メトリクス。",
       "type": "object",
       "properties": {
         "aggregation_class": {
           "$ref": "#/$defs/AggregationClass"
-        },
-        "build_profile_required": {
-          "description": "その指標の値を測るのに、ビルド構成が要るか（「値が`build_profile_id`を持つ」ではない:\n構成横断の統計はIDを持たないがtrue）。実装済みの指標だけが持つ。",
-          "type": [
-            "boolean",
-            "null"
-          ]
         },
         "catalog_status": {
           "$ref": "#/$defs/CatalogStatus"
@@ -111,6 +184,17 @@
         },
         "id": {
           "type": "string"
+        },
+        "inputs": {
+          "description": "その指標の値を出すためにlcmへ渡す入力（ADR-087）。実装済みの指標だけが持つ。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MetricInputs"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "name": {
           "type": "string"

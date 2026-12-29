@@ -1,6 +1,6 @@
 ---
 name: legacy-c-metrics
-description: Measure legacy C code with the `lcm` command (complexity before and after preprocessing, preprocessor and macro metrics, include dependencies), store snapshots, compare them, gate them in CI, and explain the results without recomputing them.
+description: Measure legacy C code with the `lcm` command (complexity before and after preprocessing, preprocessor and macro metrics, include dependencies, stack, coverage, ELF sizes, interrupts, rule findings), store snapshots, compare them, gate them in CI, and explain the results without recomputing them.
 ---
 
 # legacy-c-metrics (`lcm`)
@@ -72,10 +72,67 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --req
 
 Without it, a result with such values is `partial` and still exits 0.
 
-## 3. Read
+## 3. What to pass
 
-The catalog is the definition of every metric (ID, scope, unit, entity kinds, whether a
-build profile is required, formula version, whether it is implemented):
+`lcm` only reads inputs that already exist: it does not look for them, run the build or
+run the tests. `inputs` of a metric in `lcm catalog` names what to pass: without a
+`required` input no value of the metric is available, and an `optional` input changes or
+adds values. The names are `compile_commands`, `stack_usage`, `coverage`, `artifacts`,
+`modules` (`[[modules]]`) and the `[embedded]` keys `isr_names`, `heap_apis`,
+`blocking_apis`, `register_types` and `register_variables` (`lcm.toml`).
+
+| You want to know | Inputs | How to make them | Command |
+|---|---|---|---|
+| Stack of each function and of its deepest call path | `compile_commands`, `stack_usage` | Compile with `-fstack-usage` (GCC or Clang); a `.su` file is written beside each object file | `lcm analyze --stack-usage NAME=DIR`, then `lcm report --metric STACK_ALLOCATION_ESTIMATE,STACK_PATH_ESTIMATE` |
+| Line and branch coverage | `compile_commands`, `coverage` | LCOV tracefiles (`*.info`), see below | `lcm analyze --coverage NAME=DIR`, then `lcm report --metric COVERAGE_LINES,COVERAGE_BRANCHES` |
+| Size of the linked image | `compile_commands`, `artifacts` | Link the build; pass the ELF file that is written to the device, not a `.bin` or `.hex` | `lcm analyze --artifact NAME=FILE`; the values are in `result.artifacts` |
+| Interrupt handlers and their depth | `compile_commands`, optional `isr_names` | Handler attributes of the target are found by themselves; name the others in `[embedded] isr_names` | `lcm report --metric ISR_COUNT,ISR_COMPLEXITY,REALTIME_PATH_DEPTH` |
+| Findings of the rules (banned calls, Clang warnings) | `compile_commands`, `[rules]` | `banned_apis` and `fail_on` in `lcm.toml` | `lcm analyze`, then `lcm findings` |
+| Findings of other tools | `compile_commands`, SARIF logs | A SARIF 2.1.0 log with `tool.driver.version`; GCC 13 or later writes one with `-fdiagnostics-format=sarif-file` | `lcm analyze --sarif NAME=STANDARD=DIR`, then `lcm findings` |
+| Dependencies between modules | `compile_commands`, `modules` | One `[[modules]]` table per module in `lcm.toml` | `lcm report --group-by module --config lcm.toml` |
+
+The compilation database (`compile_commands.json`) comes from the build:
+`cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, or `bear -- make`. NAME is the name of the
+build profile: of `--compile-commands NAME=PATH`, or else the directory of the database
+(`build` here). `lcm.toml` can name the same inputs per profile in `[[profiles]]`.
+
+Coverage tracefiles, after running the tests on the build of the profile:
+
+- GCC: build with `--coverage`, run the tests, then
+  `lcov --capture --directory build --rc branch_coverage=1 --output-file out/coverage/tests.info`
+  (lcov 1.x spells it `--rc lcov_branch_coverage=1`).
+- Clang: build with `-fprofile-instr-generate -fcoverage-mapping`, run the tests with
+  `LLVM_PROFILE_FILE=tests.profraw`, then `llvm-profdata merge -sparse tests.profraw -o tests.profdata`
+  and `llvm-cov export -format=lcov ./tests -instr-profile=tests.profdata > out/coverage/tests.info`.
+
+```sh
+lcm analyze --db evidence.sqlite --compile-commands build/compile_commands.json --stack-usage build=out/su --coverage build=out/coverage --artifact build=build/firmware.elf --sarif build=cppcheck=out/cppcheck
+lcm report --db evidence.sqlite --snapshot 1 --group-by function --metric STACK_ALLOCATION_ESTIMATE,STACK_PATH_ESTIMATE
+lcm report --db evidence.sqlite --snapshot 1 --group-by file --metric COVERAGE_LINES,COVERAGE_BRANCHES,ISR_COUNT
+lcm report --db evidence.sqlite --snapshot 1 --group-by module --config lcm.toml --metric CIRCULAR_DEPENDENCY_COUNT
+```
+
+When a value is not available, `unavailable_reason` tells what to pass next:
+
+| `unavailable_reason` | Pass next |
+|---|---|
+| `missing_build_profile` | A compilation database that has an entry for the file (`--compile-commands`) |
+| `missing_header` | The include path in the compile command, or `--system-include NAME=DIR` for system headers |
+| `unsupported_compiler_flag`, `frontend_error` | Read `diagnostics`; correct the compile command or the code, then analyze again |
+| `missing_evidence` | The evidence of the metric: `--stack-usage` for stack, `--coverage` for coverage (for branches, a tracefile with `BRDA` lines) |
+| `missing_api_list` | `[embedded] blocking_apis` in `lcm.toml` (an empty array counts 0) |
+| `external_call_path` | The sources of the called library with their `.su` files; without them there is nothing to pass |
+| `incomplete_call_graph`, `incomplete_dependency_graph`, `incomplete_stack_evidence` | Resolve the reason of the translation unit or callee that is unavailable |
+| `not_applicable` | Nothing: the value does not exist for this entity |
+
+For the other reasons (for example `recursive_call_path`, `indirect_call_path`,
+`ambiguous_call_target`, `unbounded_dynamic_stack`, `translation_unit_dependent` or
+`inclusion_dependent`) no further input helps: the code decides them. Report them.
+
+## 4. Read
+
+The catalog is the definition of every metric (ID, scope, unit, entity kinds, inputs,
+formula version, whether it is implemented):
 
 ```sh
 lcm catalog
@@ -112,7 +169,7 @@ two snapshots of the same database:
 lcm compare --db lcm.sqlite --base 1 --head 2
 ```
 
-## 4. Gate
+## 5. Gate
 
 `lcm gate` checks a stored snapshot against the `[[gate.rules]]` (and the dated
 `[[gate.exceptions]]`) of `lcm.toml`. It exits 30 when a violation counts as failing:
@@ -132,7 +189,25 @@ lcm gate --db lcm.sqlite --config lcm.toml --snapshot 3 --base 2
 (analyze the base and the head into one database, gate the head against the base) is in
 `examples/ci/`; the script is `examples/ci/lcm-pr-gate.sh`.
 
-## 5. Rules for reading results
+## 6. Findings
+
+`lcm findings` lists what the rules found in a stored snapshot (it does not analyze
+again): the banned calls of `[rules] banned_apis`, the Clang warnings for uninitialized
+variables, format strings, NULL and array bounds, and the imported SARIF results. It
+takes the last snapshot, or `--snapshot ID`. With `--config`, a finding of a rule in
+`fail_on` that is not suppressed makes it exit 30:
+
+```sh
+lcm findings --db evidence.sqlite
+lcm findings --db evidence.sqlite --config lcm.toml # exit 30
+lcm findings --db evidence.sqlite --format sarif
+```
+
+`counts` counts the findings per profile, standard, rule and severity. `unexamined`
+counts the files that were not checked: do not report them as having no findings. With
+`--base ID` each finding is `new` or `existing`, and only new ones fail.
+
+## 7. Rules for reading results
 
 - Never treat `not_available`, `unknown` or null as 0.
 - Never call a `partial` result complete. Report how many values are unavailable, and
@@ -143,7 +218,7 @@ lcm gate --db lcm.sqlite --config lcm.toml --snapshot 3 --base 2
 - Never recompute a value yourself. The AI only summarizes, explains and proposes
   thresholds.
 
-## 6. Rules for reading advice
+## 8. Rules for reading advice
 
 - A large D (the expanded code is more complex than the code as written) is not bad in
   itself. A good abstraction in a macro makes the code easier to read before expansion.

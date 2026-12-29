@@ -3,3 +3,19 @@
 metric = "S_COMPLEXITY"
 entity = "function"
 max = 3
+
+# `lcm findings` fails on a direct call of `clamp` (the fixture's banned call).
+[rules]
+banned_apis = ["clamp"]
+fail_on = ["lcm:banned-api"]
+
+[embedded]
+isr_names = ["*_Handler"]
+
+[[modules]]
+id = "parser"
+paths = ["src/parser.c"]
+
+[[modules]]
+id = "util"
+paths = ["src/util.c", "src/util.h"]

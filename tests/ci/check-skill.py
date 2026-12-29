@@ -10,7 +10,7 @@ an optional trailing `# exit N` for an expected exit code other than 0.
     subcommand's `--help`, and a value of an option that has `[possible values: ...]`
     must be one of them. A difference fails the check.
 (b) The examples run in order in a copy of tests/fixtures/skill (the fixed names
-    build/compile_commands.json, lcm.sqlite, lcm.toml). Each must exit with its
+    build/compile_commands.json, lcm.sqlite, lcm.toml; build/firmware.elf is written here). Each must exit with its
     expected code. A JSON output must be the FR-036 envelope, and the `result` must
     match the command's schema in schemas/ (a status `error` has a null `result` and
     an `error` with code, message and details).
@@ -21,6 +21,7 @@ import json
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,7 @@ RESULT_SCHEMA = {
     "report": "report",
     "compare": "compare",
     "gate": "gate",
+    "findings": "findings",
 }
 ENVELOPE_KEYS = {"lcm_output_version", "command", "status", "result", "diagnostics", "error"}
 TIMEOUT_SECONDS = 600
@@ -303,11 +305,31 @@ def check_output(example, code, out):
                       + "\n  ".join(errors[:10]))
 
 
+def linked_image():
+    """A linked 32-bit little-endian ELF executable with a 4-byte `.text` section: what
+    `--artifact` reads (a header, the section headers and their names, ADR-079)."""
+    names = b"\0.text\0.shstrtab\0"
+    header_size, section_size = 52, 40
+    text_at = header_size
+    names_at = text_at + 4
+    sections_at = (names_at + len(names) + 3) // 4 * 4
+    header = b"\x7fELF\x01\x01\x01" + bytes(9) + struct.pack(
+        "<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, sections_at, 0, header_size, 0, 0, section_size, 3, 2
+    )
+    sections = bytes(section_size)
+    # name, type (1: PROGBITS, 3: STRTAB), flags (2: ALLOC, 4: EXECINSTR), addr, offset, size
+    for name, kind, flags, offset, size in ((1, 1, 6, text_at, 4), (7, 3, 0, names_at, len(names))):
+        sections += struct.pack("<IIIIIIIIII", name, kind, flags, 0, offset, size, 0, 0, 1, 0)
+    image = header + bytes(4) + names
+    return image + bytes(sections_at - len(image)) + sections
+
+
 def prepare_project(work):
     shutil.copytree(FIXTURE, work, dirs_exist_ok=True)
     (work / "README.md").unlink()
     build = work / "build"
     build.mkdir()
+    (build / "firmware.elf").write_bytes(linked_image())
     # The compilation database of the project build; the directory is the host's path.
     entries = [
         {

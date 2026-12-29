@@ -1,6 +1,6 @@
 //! What the catalog claims about its implemented metrics (metric-catalog §1) is
 //! proven by analyzing every fixture project: `entity_kinds`, `scopes` and
-//! `build_profile_required` agree with the values the analyses produce.
+//! `inputs` naming `compile_commands` agree with the values the analyses produce.
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
@@ -15,7 +15,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use capture_fixture::Fixture;
-use lcm_core::{AggregationClass, EntityKind};
+use lcm_core::{AggregationClass, AnalysisInput, EntityKind, MetricSpec};
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {
@@ -258,13 +258,23 @@ fn analyzed_scopes_are_the_declared_scopes() {
     assert_same_pairs(&pairs(all, "scope"), &declared, "a scope");
 }
 
-/// 契約: metric-catalog §1の`build_profile_required`（Issue #73）。「その指標の値を測るのに
-/// ビルド構成が要る」。trueなのは、構成ごとの値（`build_profile_id`つき）を持つmetricと、
+/// The metric has a value that is measured with a build profile.
+fn measured_with_a_profile(metric: &MetricSpec) -> bool {
+    let inputs = metric.inputs.as_ref().unwrap();
+    inputs
+        .required
+        .iter()
+        .chain(&inputs.optional)
+        .any(|input| *input == AnalysisInput::CompileCommands)
+}
+
+/// 契約: metric-catalog §1の`inputs`の`compile_commands`（Issue #73、ADR-087）。`required`か
+/// `optional`にあるのは、構成ごとの値（`build_profile_id`つき）を持つmetricと、
 /// IDを持たないが構成がないと測れない構成横断の統計である。構成で測るscopeの値は、
 /// 構成を指定しない解析には出ない。どのdatabaseにもないファイルの構成ごとの値は
 /// `not_available/missing_build_profile`。
 #[test]
-fn build_profile_required_matches_the_values() {
+fn compile_commands_input_matches_the_values() {
     let analyses = analyses();
     let implemented = || {
         lcm_core::catalog()
@@ -294,9 +304,9 @@ fn build_profile_required_matches_the_values() {
             .collect();
         let statistic = metric.aggregation_class == AggregationClass::ProfileStatistic;
         assert_eq!(
-            metric.build_profile_required,
-            Some(statistic || !measured.is_empty()),
-            "{id}: build_profile_required"
+            measured_with_a_profile(metric),
+            statistic || !measured.is_empty(),
+            "{id}: compile_commands in inputs"
         );
         let without_profile: BTreeSet<&str> = source_only
             .iter()
@@ -328,7 +338,7 @@ fn build_profile_required_matches_the_values() {
     // A value of a linked ELF file (ADR-079) is of no source file, so of no database.
     let per_profile: BTreeSet<&str> = implemented()
         .filter(|metric| {
-            metric.build_profile_required == Some(true)
+            measured_with_a_profile(metric)
                 && metric.aggregation_class != AggregationClass::ProfileStatistic
                 && !metric
                     .entity_kinds

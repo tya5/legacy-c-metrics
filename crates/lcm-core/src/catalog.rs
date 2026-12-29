@@ -76,6 +76,44 @@ pub enum CatalogStatus {
     Planned,
 }
 
+/// lcmへ渡す入力（ADR-087）。宣言の順が配列の順。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AnalysisInput {
+    /// `--compile-commands`・`[[profiles]]`の`compile_commands`。
+    CompileCommands,
+    /// `--stack-usage`・`stack_usage`（コンパイラの`.su`）。
+    StackUsage,
+    /// `--coverage`・`coverage`（LCOV）。
+    Coverage,
+    /// `--artifact`・`artifacts`（リンク後のELF）。
+    Artifacts,
+    /// `[[modules]]`。
+    Modules,
+    /// `[embedded]`の`isr_names`。
+    IsrNames,
+    /// `[embedded]`の`heap_apis`。
+    HeapApis,
+    /// `[embedded]`の`blocking_apis`。
+    BlockingApis,
+    /// `[embedded]`の`register_types`。
+    RegisterTypes,
+    /// `[embedded]`の`register_variables`。
+    RegisterVariables,
+}
+
+/// 指標の値に要る入力と、値を変えるか増やす入力（ADR-087）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MetricInputs {
+    /// ないと、その指標の値がどのentityでも利用できない入力。
+    pub required: Vec<AnalysisInput>,
+    /// なくても値は出るが、あると値が変わるか増える入力。
+    pub optional: Vec<AnalysisInput>,
+}
+
 /// カタログの1メトリクス。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -94,10 +132,9 @@ pub struct MetricSpec {
     /// これに含まれるものだけである。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity_kinds: Option<Vec<EntityKind>>,
-    /// その指標の値を測るのに、ビルド構成が要るか（「値が`build_profile_id`を持つ」ではない:
-    /// 構成横断の統計はIDを持たないがtrue）。実装済みの指標だけが持つ。
+    /// その指標の値を出すためにlcmへ渡す入力（ADR-087）。実装済みの指標だけが持つ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub build_profile_required: Option<bool>,
+    pub inputs: Option<MetricInputs>,
 }
 
 impl MetricSpec {

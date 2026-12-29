@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use lcm_core::catalog;
+use lcm_core::{MetricInputs, catalog};
 use serde::Serialize;
 
 fn repo_file(relative: &str) -> PathBuf {
@@ -27,6 +27,23 @@ fn metric_ids_are_unique() {
     }
 }
 
+/// The「入力」cell of §3-§9 for the inputs.
+fn inputs_cell(inputs: &MetricInputs) -> String {
+    let names = |list: &[_]| list.iter().map(json_name).collect::<Vec<_>>().join(", ");
+    let mut parts = Vec::new();
+    if !inputs.required.is_empty() {
+        parts.push(names(&inputs.required));
+    }
+    if !inputs.optional.is_empty() {
+        parts.push(format!("任意: {}", names(&inputs.optional)));
+    }
+    if parts.is_empty() {
+        "なし".to_string()
+    } else {
+        parts.join("; ")
+    }
+}
+
 /// `docs/metric-catalog.md` の§3-§9の指標表と§11の集約分類表から取り出した行。
 struct DocMetric {
     id: String,
@@ -35,8 +52,8 @@ struct DocMetric {
     unit: String,
     /// `file/function/macro`をそのまま。予定の指標は`—`。
     entity_kinds: String,
-    /// `true`か`false`。予定の指標は`—`。
-    build_profile_required: String,
+    /// `required; 任意: optional`、どちらも空なら`なし`。予定の指標は`—`。
+    inputs: String,
     phase: String,
     definition: String,
     aggregation_class: String,
@@ -120,7 +137,7 @@ fn parse_doc() -> Vec<DocMetric> {
             }
             .to_string(),
             entity_kinds: cells[4].to_string(),
-            build_profile_required: cells[5].to_string(),
+            inputs: cells[5].to_string(),
             phase: cells[6].to_string(),
             definition: cells[7].to_string(),
             aggregation_class: aggregation_class.to_string(),
@@ -136,7 +153,7 @@ fn parse_doc() -> Vec<DocMetric> {
 
 /// 契約: 文書同期（docs/testing.md §5）。catalog.jsonはdocs/metric-catalog.md §3-§9と§11の
 /// 表と、ID集合・順序・name/scopes/unit/entity_kinds/
-/// build_profile_required/phase/definition/aggregation_classまで一致する。
+/// inputs/phase/definition/aggregation_classまで一致する。
 #[test]
 fn catalog_matches_metric_catalog_doc() {
     let doc = parse_doc();
@@ -167,10 +184,9 @@ fn catalog_matches_metric_catalog_doc() {
             "{id}: entity_kinds"
         );
         assert_eq!(
-            data.build_profile_required
-                .map_or("—".to_string(), |required| required.to_string()),
-            doc.build_profile_required,
-            "{id}: build_profile_required"
+            data.inputs.as_ref().map_or("—".to_string(), inputs_cell),
+            doc.inputs,
+            "{id}: inputs"
         );
         assert_eq!(json_name(&data.phase), doc.phase, "{id}: phase");
         assert_eq!(data.definition, doc.definition, "{id}: definition");
@@ -221,11 +237,11 @@ fn formula_versions() {
 /// 値がentityではなくグループに付く指標（`entity_kinds`は空、ADR-057）。
 const GROUP_VALUED: [&str; 1] = ["CIRCULAR_DEPENDENCY_COUNT"];
 
-/// 契約: metric-catalog §1。`entity_kinds`と`build_profile_required`は実装済みの指標だけが持つ
+/// 契約: metric-catalog §1。`entity_kinds`と`inputs`は実装済みの指標だけが持つ
 /// （予定の指標は未決）。`entity_kinds`は`file`、`function`、`macro`、`record`、`artifact`の順に重複なく並べる。
 /// 空にできるのは、値がentityでなくグループに付く指標（ADR-057）だけ。
 #[test]
-fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
+fn entity_kinds_and_inputs_are_declared_for_implemented_metrics_only() {
     use lcm_core::{CatalogStatus, EntityKind};
     let rank = |kind: &EntityKind| match kind {
         EntityKind::File => 0,
@@ -236,11 +252,25 @@ fn entity_kinds_and_build_profile_are_declared_for_implemented_metrics_only() {
     };
     for metric in &catalog().metrics {
         assert_eq!(
-            metric.build_profile_required.is_some(),
+            metric.inputs.is_some(),
             metric.catalog_status == CatalogStatus::Implemented,
-            "{}: build_profile_required",
+            "{}: inputs",
             metric.id
         );
+        if let Some(inputs) = &metric.inputs {
+            for list in [&inputs.required, &inputs.optional] {
+                assert!(
+                    list.windows(2).all(|w| w[0] < w[1]),
+                    "{}: inputs are in the order of the table, without duplicates",
+                    metric.id
+                );
+            }
+            assert!(
+                inputs.required.iter().all(|i| !inputs.optional.contains(i)),
+                "{}: an input is required or optional",
+                metric.id
+            );
+        }
         match (&metric.catalog_status, &metric.entity_kinds) {
             (CatalogStatus::Implemented, Some(kinds)) => {
                 assert_eq!(

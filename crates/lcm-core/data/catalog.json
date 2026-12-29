@@ -16,7 +16,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "BLOC",
@@ -33,7 +36,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "CLOC",
@@ -50,7 +56,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "SLOC",
@@ -67,7 +76,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "STATEMENT_COUNT",
@@ -85,7 +97,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "FUNCTION_COUNT",
@@ -103,7 +120,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "AVG_FUNCTION_LOC",
@@ -120,7 +142,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "MAX_FUNCTION_LOC",
@@ -137,7 +162,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "FUNCTION_LOC",
@@ -154,7 +182,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "S_COMPLEXITY",
@@ -171,7 +202,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "S_MAX",
@@ -188,7 +222,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "S_AVERAGE",
@@ -205,7 +242,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "S_TOTAL",
@@ -222,7 +262,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "S_BRANCH_COUNT",
@@ -239,7 +282,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "S_LOOP_COUNT",
@@ -256,7 +302,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "S_CONDITION_COUNT",
@@ -273,7 +322,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "E_COMPLEXITY",
@@ -290,7 +342,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_SOURCE",
@@ -307,7 +364,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_MACRO_BODY",
@@ -324,7 +386,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_BUILTIN_OR_GENERATED",
@@ -341,7 +408,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_UNRESOLVED",
@@ -358,7 +430,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_CONDITIONAL_ACTIVE_COUNT",
@@ -375,7 +452,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_MAX",
@@ -392,7 +474,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_MIN",
@@ -409,7 +496,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_AVERAGE",
@@ -426,7 +518,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_RANGE",
@@ -443,7 +540,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "E_CONFIG_COUNT",
@@ -460,7 +562,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "D_COMPLEXITY",
@@ -477,7 +584,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "D_POSITIVE_COUNT",
@@ -494,7 +606,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "D_NEGATIVE_COUNT",
@@ -511,7 +628,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "D_MACRO_SHARE",
@@ -528,7 +650,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "D_CONDITION_SHARE",
@@ -545,7 +672,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "COGNITIVE_COMPLEXITY",
@@ -563,7 +695,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "NESTING_DEPTH",
@@ -581,7 +718,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "PARAMETER_COUNT",
@@ -598,7 +740,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "LOCAL_VARIABLE_COUNT",
@@ -615,7 +760,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "GLOBAL_ACCESS_COUNT",
@@ -632,7 +782,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "STATE_MUTATION_COUNT",
@@ -649,7 +804,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "RETURN_COUNT",
@@ -666,7 +826,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "EXIT_POINT_COUNT",
@@ -683,7 +846,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "CONTINUATION_COUNT",
@@ -701,7 +869,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "POINTER_DEREFERENCE_COUNT",
@@ -718,7 +891,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "FAN_OUT",
@@ -735,7 +913,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "FAN_IN",
@@ -752,7 +935,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "HALSTEAD_VOLUME",
@@ -769,7 +957,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "MAINTAINABILITY_INDEX",
@@ -786,7 +977,10 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "P_COMPLEXITY",
@@ -804,7 +998,10 @@
         "file",
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "PP_BRANCH_COUNT",
@@ -822,7 +1019,10 @@
         "file",
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "PP_ELIF_COUNT",
@@ -840,7 +1040,10 @@
         "file",
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "PP_DEPENDENCY_COUNT",
@@ -857,7 +1060,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "PP_DEPTH",
@@ -875,7 +1081,10 @@
         "file",
         "function"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "PP_ACTIVE_BRANCH_COUNT",
@@ -893,7 +1102,12 @@
         "file",
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "PP_VARIANT_COUNT",
@@ -910,7 +1124,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "PP_UNDEFINED_MACRO_COUNT",
@@ -927,7 +1146,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "PP_DIRECTIVE_DENSITY",
@@ -944,7 +1168,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "M_REFERENCE_COUNT",
@@ -961,7 +1188,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_DEFINITION_COUNT",
@@ -978,7 +1210,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "M_REDEFINITION_COUNT",
@@ -995,7 +1230,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_PARAMETER_COUNT",
@@ -1012,7 +1252,10 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "M_EXPANSION_TOKENS",
@@ -1029,7 +1272,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_EXPANSION_DEPTH",
@@ -1046,7 +1294,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_CONTROL_CONTRIBUTION",
@@ -1063,7 +1316,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_EXPRESSION_CONTRIBUTION",
@@ -1080,7 +1338,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_STATEMENT_CONTRIBUTION",
@@ -1097,7 +1360,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_CONTINUATION_CONTRIBUTION",
@@ -1114,7 +1382,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_SOURCE_EXPANSION_RATIO",
@@ -1131,7 +1404,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_UNRESOLVED_EXPANSION_COUNT",
@@ -1150,7 +1428,12 @@
         "file",
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "MACRO_TRACE_COVERAGE",
@@ -1169,7 +1452,12 @@
         "function",
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_UNUSED_COUNT",
@@ -1186,7 +1474,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_SIDE_EFFECT_COUNT",
@@ -1203,7 +1496,12 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "M_MULTIPLE_EVALUATION_COUNT",
@@ -1220,7 +1518,10 @@
       "entity_kinds": [
         "macro"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "PP_CONDITIONAL_RATIO",
@@ -1237,7 +1538,10 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": false
+      "inputs": {
+        "required": [],
+        "optional": []
+      }
     },
     {
       "id": "INCLUDE_COUNT",
@@ -1254,7 +1558,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "RECURSIVE_INCLUDE_COUNT",
@@ -1271,7 +1580,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "INCLUDE_FAN_OUT",
@@ -1288,7 +1602,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "INCLUDE_FAN_IN",
@@ -1305,7 +1624,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "EXTERNAL_SYMBOL_COUNT",
@@ -1322,7 +1646,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "HEADER_COUPLING",
@@ -1339,7 +1668,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "DATA_COUPLING",
@@ -1356,7 +1690,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "CONTROL_COUPLING",
@@ -1373,7 +1712,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "MACRO_COUPLING",
@@ -1390,7 +1734,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "CIRCULAR_INCLUDE_COUNT",
@@ -1407,7 +1756,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "CIRCULAR_DEPENDENCY_COUNT",
@@ -1422,7 +1776,13 @@
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
       "entity_kinds": [],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "modules"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "PUBLIC_API_COUNT",
@@ -1439,7 +1799,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "STATIC_FUNCTION_RATIO",
@@ -1456,7 +1821,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "RECORD_TYPE_COUNT",
@@ -1474,7 +1844,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "TYPE_MEMBER_COUNT",
@@ -1492,7 +1867,12 @@
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "TYPE_NESTING_DEPTH",
@@ -1509,7 +1889,12 @@
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "TYPE_POINTER_INDIRECTION_MAX",
@@ -1527,7 +1912,12 @@
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "TYPE_ARRAY_DIMENSION_MAX",
@@ -1545,7 +1935,12 @@
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [],
+        "optional": [
+          "compile_commands"
+        ]
+      }
     },
     {
       "id": "TYPE_FAN_OUT",
@@ -1562,7 +1957,12 @@
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "TYPE_FAN_IN",
@@ -1579,7 +1979,12 @@
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "TYPE_CYCLE_COUNT",
@@ -1596,7 +2001,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "ISR_COUNT",
@@ -1613,7 +2023,14 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": [
+          "isr_names"
+        ]
+      }
     },
     {
       "id": "ISR_COMPLEXITY",
@@ -1630,7 +2047,14 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": [
+          "isr_names"
+        ]
+      }
     },
     {
       "id": "VOLATILE_ACCESS_COUNT",
@@ -1647,7 +2071,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "REGISTER_ACCESS_COUNT",
@@ -1664,7 +2093,15 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": [
+          "register_types",
+          "register_variables"
+        ]
+      }
     },
     {
       "id": "BIT_FIELD_COUNT",
@@ -1681,7 +2118,12 @@
       "entity_kinds": [
         "record"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "BITWISE_EXPRESSION_COUNT",
@@ -1698,7 +2140,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "FIXED_WIDTH_TYPE_RATIO",
@@ -1715,7 +2162,12 @@
       "entity_kinds": [
         "file"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "HEAP_API_COUNT",
@@ -1732,7 +2184,14 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": [
+          "heap_apis"
+        ]
+      }
     },
     {
       "id": "RECURSIVE_CALL_COUNT",
@@ -1749,7 +2208,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "BLOCKING_CALL_COUNT",
@@ -1766,7 +2230,13 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "blocking_apis"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "CALL_CHAIN_DEPTH",
@@ -1783,7 +2253,12 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "REALTIME_PATH_DEPTH",
@@ -1800,7 +2275,14 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands"
+        ],
+        "optional": [
+          "isr_names"
+        ]
+      }
     },
     {
       "id": "STACK_ALLOCATION_ESTIMATE",
@@ -1817,7 +2299,13 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "stack_usage"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "STACK_PATH_ESTIMATE",
@@ -1834,7 +2322,13 @@
       "entity_kinds": [
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "stack_usage"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "STACK_ALLOCATION_MEASURED",
@@ -1878,7 +2372,13 @@
       "entity_kinds": [
         "artifact"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "artifacts"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "TEXT_SIZE",
@@ -1895,7 +2395,13 @@
       "entity_kinds": [
         "artifact"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "artifacts"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "BSS_SIZE",
@@ -1912,7 +2418,13 @@
       "entity_kinds": [
         "artifact"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "artifacts"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "DATA_SIZE",
@@ -1929,7 +2441,13 @@
       "entity_kinds": [
         "artifact"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "artifacts"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "COVERAGE_LINES",
@@ -1947,7 +2465,13 @@
         "file",
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "coverage"
+        ],
+        "optional": []
+      }
     },
     {
       "id": "COVERAGE_BRANCHES",
@@ -1965,7 +2489,13 @@
         "file",
         "function"
       ],
-      "build_profile_required": true
+      "inputs": {
+        "required": [
+          "compile_commands",
+          "coverage"
+        ],
+        "optional": []
+      }
     }
   ]
 }
