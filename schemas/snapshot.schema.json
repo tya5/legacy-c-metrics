@@ -683,7 +683,7 @@
           }
         },
         "arm_names": {
-          "description": "`name`がnullのとき、アームの頭部が付ける異なる名前を読む順に並べたもの（2つ以上）。\n`name`があるとき、および版15までに保存された関数ではnull（Issue #71）。",
+          "description": "`name`がnullのとき、アームの頭部が付ける異なる名前を読む順に並べたもの（2つ以上）。\n`name`があるときはnull（Issue #71）。",
           "type": [
             "array",
             "null"
