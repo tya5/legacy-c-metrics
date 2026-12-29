@@ -290,6 +290,101 @@ Betaflight自身の、ソースに定義がある関数6115個の全指標・全
 - 欠陥の予測。ここの「本物」は保守のしにくさの主観的な判定で、不具合の有無ではない。
 - 出力の大きさと時間が実用的かどうか（`--summary` を付けずに全件のJSONを標準出力に出すと約3.3 GBになり、そのままでは人にもエージェントにも読めない。`--summary` を付ければ要約だけになる。SQLiteの大きさは変わらない）。
 
+## 9. グローバル変数を、どこから減らすか（`lcm variables`・`lcm impact`）
+
+[Issue #89](https://github.com/tya5/legacy-c-metrics/issues/89)の五つの問いを、同じBetaflight 2026.12.2と同じ3構成で確かめた。`lcm` はこの節だけ `9ba388fc538672ab979a8633f08fa19fb6b0eef3` を使った（`lcm.toml` は3節と同じ）。数は3構成を合わせたもので、ベンダーのライブラリ（`lib/`）の変数も含む。
+
+### 9.1 命令
+
+```sh
+lcm analyze  --root betaflight --config lcm.toml --jobs 2 --cache-dir cache --db lcm.sqlite --summary   # snapshot 1（約5分、DBは約1.5 GB）
+lcm variables --db lcm.sqlite --snapshot 1                          # JSON。約11秒
+lcm variables --db lcm.sqlite --snapshot 1 --format html
+lcm variables --db lcm.sqlite --snapshot 1 --config modules.toml    # モジュールごとの件数
+lcm impact    --db lcm.sqlite --snapshot 1 --variable ws2811LedDataTransferInProgress
+```
+
+`modules.toml` は `src/main/` の下の各ディレクトリ、`src/platform/`、`lib/` を一つずつ `[[modules]]` にしたもの。
+
+### 9.2 種類ごとの件数
+
+解析したファイルに定義のある変数は2,858個。定義が見つからず分類していない名前（`external_names`）は47個。
+
+| `kind` | 件数 | うち割り込みと共有（true） | 要る作業 |
+|---|--:|--:|---|
+| `file_private` | 1,284 | 11 | なし（すでに `static`） |
+| `constant` | 570 | 0 | なし |
+| `single_file` | 371 | 15 | そのファイルへ移して `static` |
+| `single_function` | 245 | 1 | 関数の中へ移す |
+| `writer_unknown` | 178 | 6 | 誰が書くかを人が確かめる |
+| `single_writer_file` | 74 | 2 | 読む側を関数経由にする |
+| `multiple_writer_files` | 55 | 12 | 持ち主を決める設計の見直し |
+| `never_written` | 46 | 0 | `const` を付ける |
+| `never_read` | 24 | 0 | 書き込みごと消す |
+| `unreferenced` | 11 | 0 | 消す |
+| `undetermined` | 0 | 0 | ― |
+
+**影響の大きい変数（問い1）。** 行は書くファイルの数の順に並ぶ。`lib/` を除く上位は、`debug`（書くファイル53、使うファイル58、使う関数133。調査用の出力配列）、`rssiSource`（12・13・26）、`telemetrySharedPort`（6・9・10）、`detectedSensors`（6・8・12）。
+
+**すぐ狭められる候補（問い3）。** 件数が小さく中身を読める `unreferenced`（11）、`never_read`（24）、`never_written`（46）が最初の一組になる。`lcm variables --kind never_read --format csv` のように取り出す。候補であって、アセンブリ、リンカスクリプト、解析していない構成からの使用は見ていない。
+
+**割り込みとの共有（問い4）。** trueは47個で、そのうち38個は `volatile` ではない。これは「割り込みの側と通常の側の両方から使っている」ことを示すだけで、不具合という意味ではない。
+
+### 9.3 一つの変数から影響範囲まで
+
+`multiple_writer_files` で割り込みと共有するものの一つ、[`ws2811LedDataTransferInProgress`](https://github.com/betaflight/betaflight/blob/2026.12.2/src/main/drivers/light_ws2811strip.c#L53)（`volatile bool`）。`lcm variables` の行は、書くファイル3、使うファイル3、`isr_shared` true。`lcm impact --variable` は、この変数を使う関数を構成ごとに並べる（問い2）。
+
+| 関数 | ファイル | 使い方 | 構成 |
+|---|---|---|---|
+| `isWS2811LedStripReady` | `drivers/light_ws2811strip.c` | 読む | 3構成 |
+| `ws2811UpdateStrip` | `drivers/light_ws2811strip.c` | 読む・書く | 3構成 |
+| `ws2811LedStripStartTransfer` | `platform/STM32/light_ws2811strip_hal.c` | 書く | F745・H743 |
+| `WS2811_DMA_IRQHandler` | `platform/STM32/light_ws2811strip_hal.c` | 書く | F745・H743 |
+| `WS2811_DMA_IRQHandler` | `platform/STM32/light_ws2811strip_stdperiph.c` | 書く | F405 |
+
+この変数の扱いを変えるなら、見る範囲はF405で3関数・2ファイル、F745とH743で4関数・2ファイル。割り込みハンドラが書き、本体側が読む。`limits` は空で、解析した範囲では見落としの原因は見つかっていない。
+
+### 9.4 前との差（問い5）
+
+作業用の複製に、答えが手で分かる変更を入れてsnapshot 2を作った。`core.c` に新しいグローバル変数 `lcmCaseCounter` とそれを書く関数を足し、`tasks.c` にその変数を書く関数を足して、同じ関数で `debugMode`（書くのは `init.c` だけだった）にも書いた。
+
+```sh
+lcm variables --db lcm.sqlite --snapshot 2 --base 1
+lcm compare   --db lcm.sqlite --base 1 --head 2 --metric VARIABLE_FUNCTION_COUNT,VARIABLE_FILE_COUNT,VARIABLE_WRITER_FILE_COUNT
+lcm gate      --db lcm.sqlite --config gate-vars.toml --snapshot 2 --base 1
+```
+
+`gate-vars.toml` は「書くファイルは1まで」の規則一つ。
+
+```toml
+[[gate.rules]]
+metric = "VARIABLE_WRITER_FILE_COUNT"
+entity = "variable"
+max = 1
+```
+
+- `variables --base`: `lcmCaseCounter` は `new` の `multiple_writer_files`、`debugMode` は `changed`（`single_writer_file` から `multiple_writer_files`）。ほかの変数は `existing`、なくなった変数はない。
+- `compare`: この2変数の追加と変化が出た。
+- `gate`: 終了30。違反123件のうち、失敗に数える `new` は6件（2変数×3構成）で、117件は以前からある `existing`。
+
+### 9.5 ソースを読んで確かめた範囲
+
+全翻訳単位を `arm-none-eabi-gcc -E` で前処理して対象の名前がある行を集め（`lcm` と別の手段）、その行を読んだ。
+
+- 出てきた10種類の `kind` それぞれの先頭3行（出力順）の30行: `kind`、`writer_files`、`files`。
+- `isr_shared` がtrueの3行、falseの3行（falseは `constant` の行だけ）。
+- `lcm impact` の読み手と書き手: `ws2811LedDataTransferInProgress`、`rssiSource`、`SystemCoreClock`（F7）の3変数。3変数とも、前処理後の行を含む関数を数え直して一覧と突き合わせた（順に5、26、31関数）。
+
+食い違いはなかった。前処理後にだけ現れるファイルは、宣言、定義の行、同じ名前のローカル変数・引数・構造体のmemberだった。
+
+### 9.6 `lcm` が決められなかったことと、使いにくいところ
+
+- **`isr_shared` の false は定数にしか出ない。** 定数でない2,288個のうちtrueが47、残り2,241はnull（判断できない）。割り込みハンドラから届く関数のうち、構成ごとに26〜33個が呼び先の分からない呼び出し（関数ポインタなど）を持つため（ADR-086の規則どおり）。「この変数は割り込みと共有していない」とは一つも言えず、行にも理由は出ない。
+- **`writer_unknown` の178個は、アドレスが渡っている**（うち16個は `volatile` で名前による書き込みもない）。その先の書き込みは追わない。
+- **組（`groups`）から始めると行き詰まる。** 組は609あり、大きい順の先頭は `cms_menu_imu.c` の107個だが、92個が `file_private`、11個が `constant` で作業がない。組の表には件数とファイルしかなく、変数名を知るには行を `group` のIDで自分で絞る（`--group` のような指定はない）。HTMLの組の表と変数の表は、一覧をJSONの文字列のまま表示する。`--kind` で件数の小さい種類から入るほうが進められる。
+- **マクロが作る変数が候補に混ざる。** `src/` の `single_file` 353個のうち90個は `src/main/pg/` の `_fnv_hash`・`_Copy` などで、`PG_REGISTER` のマクロが名前を作る。一つずつ `static` にはできないが、行からはマクロ由来と分からない。
+- **ベンダーのコードが同じ一覧に入る。** `lib/` の139個は、`--config` のモジュールで分けて読み飛ばす。パスで絞る指定はない。
+
 ## 付録A: 順位の対象から外したファイル
 
 `src/main` と `src/platform` の `.c`・`.h` 1563個のうち、ヘッダーコメントに印のない140個。`own.py` は INAV・Baseflight の表記も印として探すが、その表記だけで対象になったファイルは0個。
