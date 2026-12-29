@@ -1935,3 +1935,28 @@ int f(int a, int b) {
 - `--format html`: ADR-048の形で、件数の表、組の表、変数の表の順に置く（人に見せて説明する順）。CSVは変数の行だけ。
 - 版: スナップショットもSQLiteも変えない。`schemas/variables.schema.json`を足す。
 - この決定に含めないもの: 総合点・優先順位の点数、直した後のコードの生成、似た変数のあいまいな集約、構造体のmemberごとの分類。
+
+## ADR-087: 指標ごとに要る入力をカタログに持つ（`inputs`、Issue #88）
+
+### 決定（2026-12-29。FR-036・FR-037。AIエージェントが、解析する前に、渡すべき入力を知るため）
+
+- カタログの各指標に`inputs`を足す。`{"required": [...], "optional": [...]}`で、それぞれ下の名前の配列（この表の順）。
+  - `required`: ないと、その指標の値がどのentityでも利用できない入力。
+  - `optional`: なくても値は出るが、あると値が変わる入力。
+- 名前は、渡す方法と一対一にする。
+
+  | 名前 | 渡し方 |
+  |---|---|
+  | `compile_commands` | `--compile-commands`・`[[profiles]]`の`compile_commands` |
+  | `stack_usage` | `--stack-usage`・`stack_usage`（コンパイラの`.su`） |
+  | `coverage` | `--coverage`・`coverage`（LCOV） |
+  | `artifacts` | `--artifact`・`artifacts`（リンク後のELF） |
+  | `modules` | `[[modules]]` |
+  | `isr_names`・`heap_apis`・`blocking_apis`・`register_types`・`register_variables` | `[embedded]`の同じ名前のキー |
+
+- `build_profile_required`は、`required`に`compile_commands`があることと同じ事実なので消す（1.0より前なので残さない。ADR-081）。
+- 他の指標の値から求める指標は、元の指標の入力も含める（`STACK_PATH_ESTIMATE`は`compile_commands`と`stack_usage`）。
+- SARIFと`[rules]`は指標ではなくfinding（ADR-069・ADR-076）の入力なので、カタログには入れず、Skillの表に書く。
+- 試験: `required`の各入力について、それだけを外した解析で、その指標の値がどれも`available`にならず、全部を渡した解析では`available`の値があることを、実装済みの全指標で確かめる。指標の一覧はカタログから取り、試験の中に写しを持たない。
+- 値の作り方、スナップショット、SQLiteは変えない。カタログのスキーマだけが変わる。
+- この決定に含めないもの: 入力を探す・作る機能、利用不可の値に「次に渡すもの」を付けること（理由から渡すものへの対応はSkillの表に書く）。
