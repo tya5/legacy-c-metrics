@@ -18,6 +18,7 @@
 | [docs/product-milestones.md](docs/product-milestones.md)、[docs/competitive-analysis.md](docs/competitive-analysis.md) | 製品計画・位置付け | 参考 |
 | [docs/user-guide.md](docs/user-guide.md) | 利用者向けの手引き（入れる、上げる、消す、困ったとき、報告）。リリースごとに版と制限を見直す | 参考 |
 | [docs/guides/](docs/guides/README.md) | 困りごとから選ぶガイド。コマンドの動きを変えたら、当たるガイドも同じ変更で直す | 参考 |
+| [docs/gallery/](docs/gallery/README.md) | 結果を見せる例。数字は元の出力とソースで確かめてから載せる | 参考 |
 | [docs/case-study-betaflight.md](docs/case-study-betaflight.md) | 公開ファームウェアの実例（手順と結果） | 参考 |
 | [docs/license-audit.md](docs/license-audit.md) | 依存ライセンス・再配布条件の監査（Issue #6） | 草案。承認までバイナリを配布しない（ADR-005）。承認後の決定はADRへ移す |
 

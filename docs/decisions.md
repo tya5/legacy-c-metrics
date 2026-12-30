@@ -2278,3 +2278,11 @@ int f(int a, int b) {
 - 警告`unsupported_source_function_declarator`のmessageに、その関数の展開前の値が出ないことを書く。
 - ヘルプ: `--root`は出力のパスの基準で、引数のファイルは現在のディレクトリからたどることを書く。`impact --function`は「その関数を呼ぶ関数」と書く。`--cache-dir`に既定の場所と`--no-cache`を書く。
 - コードやキーを足すだけで、値と式は変えない。
+
+## ADR-104: 文書とギャラリーをGitHub Pagesで公開する
+
+### 決定（2026-12-30。プロダクトオーナーが承認）
+
+- `main`の`docs/`を、そのまま https://tya5.github.io/legacy-c-metrics/ に出す。ギャラリーのHTMLは、GitHubの画面ではソースしか見えず、保存しないと開けないため。
+- サイト用の別の原稿、生成の手順、テーマの設定は持たない。GitHubの既定の変換だけを使う。`docs/index.md`が入口になる。
+- `docs/`の文書から`docs/`の外へのリンクは、GitHubのURLで書く（相対パスはサイトで切れるため）。

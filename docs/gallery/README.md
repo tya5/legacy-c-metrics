@@ -2,7 +2,7 @@
 
 `lcm`で公開プロジェクトを調べ、`lcm`を知らない人に見せる形にした例です。どれも、このリポジトリを今日初めて見たAIエージェントに、下の「頼んだこと」（要約）と作業の決まりだけを伝えて作らせました。見せ方は指定していません。**まねる必要はありません。** 同じ道具から、相手と決めることに合わせて違う形ができることを見てください。
 
-どの例も、1つのHTMLファイルです。GitHubの画面ではソースが表示されるので、ファイルを保存してブラウザで開いてください。ネットワークは要りません。
+どの例も、1つのHTMLファイルです。下の「開く」から、ブラウザでそのまま見られます。保存すれば、ネットワークなしでも開けます。
 
 ## どのグローバル変数から減らすか（lwIP）
 
@@ -10,7 +10,7 @@
 - **頼んだこと**: 「グローバル変数が多くて手を入れにくい。全体の様子をつかみ、候補を比べて決められるものを」
 - **形**: 6つのタブ。作業の重さごとの件数、誰が書いて誰が読むかの行列、絞り込める一覧、AIの案（事実と色で分けてある）
 - **使ったもの**: `lcm variables`、`lcm impact`（[ガイド](../guides/global-variables.md)）
-- **開く**: [`lwip.html`](lwip.html)（Claude Opus）
+- **開く**: [`lwip.html`](https://tya5.github.io/legacy-c-metrics/gallery/lwip.html)（Claude Opus）
 
 ![変数とモジュールの行列。どのモジュールが書き、どこが読むかを色と数で示す](lwip.png)
 
@@ -20,7 +20,7 @@
 - **頼んだこと**: 「どこに響くかが一目で分かり、気になった所を自分で掘り下げられるものを」
 - **形**: 読む順、構成ごとに誰が使うかの表、開くと出る行番号付きのソース
 - **使ったもの**: `lcm impact`、3つの構成（[ガイド](../guides/change-impact.md)）
-- **開く**: [`freertos.html`](freertos.html)（GPT、sol）
+- **開く**: [`freertos.html`](https://tya5.github.io/legacy-c-metrics/gallery/freertos.html)（GPT、sol）
 
 ![xPendedTicksを読む順と、構成ごとに使う関数の表](freertos.png)
 
@@ -30,7 +30,7 @@
 - **頼んだこと**: 「v1.7.0からv1.7.18までにどう変わったかを、5分で説明できるものを」
 - **形**: 先に結論を3つ。次に、合計の折れ線、版ごとに変わった関数の数、関数と19の版の表
 - **使ったもの**: `lcm analyze`を19の版で実行した結果
-- **開く**: [`cjson.html`](cjson.html)（Claude Sonnet）
+- **開く**: [`cjson.html`](https://tya5.github.io/legacy-c-metrics/gallery/cjson.html)（Claude Sonnet）
 
 ![結論の3枚のカードと、版ごとの分岐の合計](cjson.png)
 

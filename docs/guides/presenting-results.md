@@ -19,7 +19,7 @@
 | 変数や関数のつながり | `lcm impact`（JSONに行`rows`、件数`counts`、見落としの理由`limits`） |
 | 前と後の差 | `lcm compare`、`lcm gate --base`、`lcm variables --base` |
 
-キーの意味は[エージェント連携仕様](../agent-integration.md)、JSONの形は[`schemas/`](../../schemas)、指標の定義は`lcm catalog`にあります。
+キーの意味は[エージェント連携仕様](../agent-integration.md)、JSONの形は[`schemas/`](https://github.com/tya5/legacy-c-metrics/tree/main/schemas)、指標の定義は`lcm catalog`にあります。
 
 ## 守ること
 

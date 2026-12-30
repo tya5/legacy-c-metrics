@@ -31,7 +31,7 @@ lcm report --db lcm.sqlite --group-by function --format csv \
   --metric COGNITIVE_COMPLEXITY,NESTING_DEPTH,FUNCTION_LOC > functions.csv
 ```
 
-並べるスクリプトの例は、[エージェント用の説明書 §9](../../.github/skills/legacy-c-metrics/SKILL.md#9-ranking-technical-debt)にあります。最初の数行を書き換えて使います。スクリプトをプロジェクトに置いておけば、次も同じ基準で並びます。
+並べるスクリプトの例は、[エージェント用の説明書 §9](https://github.com/tya5/legacy-c-metrics/blob/main/.github/skills/legacy-c-metrics/SKILL.md#9-ranking-technical-debt)にあります。最初の数行を書き換えて使います。スクリプトをプロジェクトに置いておけば、次も同じ基準で並びます。
 
 ## 4. 確かめる
 

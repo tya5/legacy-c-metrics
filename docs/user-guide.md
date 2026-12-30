@@ -83,7 +83,7 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 
 - **データベース**: 1.0 より前は、古い版で作った `--db` のファイルを新しい版で開けないことがあります。この場合は終了コード 40 で止まり、ファイルは変わりません（`the database schema version is ...` と出ます）。`--db` に新しいファイル名を指定して、解析し直してください。
 - **比較の基準**: `compare` や `gate --base` で比べていた変更前の結果も、作り直します。変更前のソースを取り出して新しい版で解析し、次に今のソースを同じ新しいファイルへ解析します。
-- **JSON を読むプログラム**: スナップショットのスキーマの版が変わることがあります。新しい版の [`schemas/`](../schemas) に合わせてください。
+- **JSON を読むプログラム**: スナップショットのスキーマの版が変わることがあります。新しい版の [`schemas/`](https://github.com/tya5/legacy-c-metrics/tree/main/schemas) に合わせてください。
 - **キャッシュ**: 操作は要りません。必要なものは最初の解析で作り直されます。
 
 ## 4. 消す
@@ -166,7 +166,7 @@ arm-none-eabi-gcc -E -Wp,-v -xc /dev/null
 
 **不足を失敗にしたいとき**（CI など）は `--require-complete` を付けます。足りない値があると、結果を保存せずに終了コード 30 になります。
 
-**解析しないファイルを決めるとき**は、プロジェクトのディレクトリの `lcm.toml` に書きます（ほかの書き方は [`lcm.toml.example`](../lcm.toml.example)）。
+**解析しないファイルを決めるとき**は、プロジェクトのディレクトリの `lcm.toml` に書きます（ほかの書き方は [`lcm.toml.example`](https://github.com/tya5/legacy-c-metrics/blob/main/lcm.toml.example)）。
 
 ```toml
 [analysis]
