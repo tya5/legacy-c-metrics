@@ -18,6 +18,6 @@ python3 tests/benchmark/measure.py --lcm PATH/lcm --data /tmp/lcm-bench-1m --out
   キャッシュディレクトリも使わない）で、1つずつ順に実行する。(d)(e) は (c) に `--cache-dir` を付けた
   1回目（空のキャッシュ）と2回目、(f)(g) は source-only の同じ組。`--jobs N` で全実行に `--jobs` を渡し、
   `--only a,b` で一部だけ走らせる。実時間と、`lcm` とその子プロセス（ADR-097）の RSS の合計のピークを `ps` で 0.1 秒ごとに取り
-  （共有するページは二重に数えるので、実際より多め）、`report.json` に
+  （子が共有するコードのページを子の数だけ数える。閾値の判定に使う補正は testing.md §8）、`report.json` に
   機械・ツール版・入力数・レコード数・キャッシュの報告・出力サイズ・DBサイズ・キャッシュのサイズ・
   一時ディスクを書く。重い実行なので `rust-slot` 経由で1回に1つ。

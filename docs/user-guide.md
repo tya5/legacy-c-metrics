@@ -171,12 +171,14 @@ exclude = ["vendor/**", "src/io.c"]
 
 ### 解析が遅い、メモリが足りない
 
-- `--jobs N` は、同時に解析する数です（既定は 6）。メモリが足りないときは `--jobs 1` や `--jobs 2` に減らします。結果は変わりません。
+- `--jobs N` は、同時に解析する数です（既定は 2）。メモリに余裕があれば、`--jobs 6` のように増やすと速くなります。足りないときは `--jobs 1` に減らします。結果は変わりません。
 - 2 回目からは、変わっていないファイルの結果をキャッシュから使います。キャッシュが原因だと疑うときは `--no-cache`（使わない）か `--cache-verify`（解析し直して比べる）を付けます。
 
 ### 診断に `internal_error` が出る
 
 `lcm` の不具合です。解析に使う Clang が異常終了したときも、`diagnostics` にそのファイルの `internal_error` が出て、ほかのファイルの結果は出ます。入力を直す必要はありません。`message` を添えて報告をお願いします。
+
+0.3.0 では、Clang が異常終了すると、何も出力せずに `lcm` ごと終わります（[#91](https://github.com/tya5/legacy-c-metrics/issues/91)）。`lcm analyze --compile-commands build/compile_commands.json src/app.c` のようにファイルを指定して原因のファイルを絞り、上の `exclude` に入れてください。
 
 ## 6. 不具合を報告する
 

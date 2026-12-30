@@ -66,12 +66,11 @@ const STDOUT_BUFFER_BYTES: usize = 64 * 1024;
 
 /// How many jobs `lcm analyze` runs at once without `--jobs`.
 ///
-/// ADR-028's rule: the fastest number whose peak RSS stays within the 256 MiB
-/// threshold on the 1M LOC two-profile benchmark, judged by the largest of
-/// five runs. After ADR-072 (C37, C38) every measured number does (Issue #11:
-/// 1 job 137 MiB in 277-289 s, 2 jobs 160 MiB, 4 jobs 178 MiB, 6 jobs 210 MiB
-/// in 87-99 s); 8 was slower than 6 on the 8-core reference machine.
-const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(6).unwrap();
+/// ADR-028's rule: the fastest number whose peak memory, `lcm` and its engine
+/// processes together (ADR-097), stays within the 256 MiB threshold on the 1M
+/// LOC two-profile benchmark, judged by the largest of five runs: 2 jobs
+/// 246 MiB, 3 jobs 283 MiB (docs/testing.md section 8).
+const DEFAULT_JOBS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 #[derive(Parser)]
 #[command(name = "lcm", version, about = "legacy-c-metrics")]
