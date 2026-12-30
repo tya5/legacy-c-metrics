@@ -40,10 +40,10 @@ lcm analyze --db lcm.sqlite --summary src/app.c src/util.c
 lcm analyze --compile-commands build/compile_commands.json --db lcm.sqlite --summary
 ```
 
-1. `result.diagnostics`に`missing_header`があれば、ヘッダーが見つかっていません。`--summary`を外すと、`message`にヘッダーの名前が出ます。すべてのファイルで失敗していても、足りないのは一つのヘッダーだけということがよくあります。
+1. `result.missing_headers`に、見つからなかったヘッダーの名前と、困った翻訳単位の数が、多い順に出ます。すべてのファイルで失敗していても、足りないのは一つのヘッダーだけということがよくあります。上から直して、解析し直してください。
    - 標準ヘッダー（`stdio.h`など）なら、`--system-include DIR`を足します（[場所の調べ方](../user-guide.md#partial-のとき)）。
    - プロジェクトのヘッダーなら、`compile_commands.json`の`-I`を直します。
-2. `status`は`partial`のままで構いません。コードの書き方で決まる理由も含むためです。直すべき理由は[手引きの表](../user-guide.md#partial-のとき)にあります。
+2. `status`が`partial`なら、`result.incomplete`に理由と件数が出ます。[手引きの表](../user-guide.md#partial-のとき)にある理由は直せます。ほかはコードの書き方で決まる理由で、`partial`のままで構いません。
 
 ファイルを引数で指定するときのパスは、今いるディレクトリから見たものです。`--root`は、出力に書くパスの基準を変えるだけです。
 
