@@ -754,6 +754,47 @@ fn a_file_in_no_database_has_s_p_and_missing_build_profile() {
     assert_eq!(json["diagnostics"], json!([]));
 }
 
+/// 契約: ADR-101。戻り値の型をマクロで包んだ定義は、Clangの関数と同じ1件の`source`の
+/// レコードになり、`effective_only`は出ない。IDは頭の最初の字句からの署名を持つ（ADR-022）。
+/// 値は`function_shapes/README.md`で手で導いた（どれもマクロは型だけなのでE = S）。
+#[test]
+fn a_wrapped_return_type_gives_one_record_per_function() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("function_shapes");
+    let name = "wrapped_type.c";
+    let db = database(&tree, "p", &dir, &[(name, &["clang", "-c", name])]);
+    let json = ok(lcm(&dir, &["--compile-commands", &format!("p={db}")]));
+    let records: Vec<_> = file(&json, name)["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            assert_eq!(f["origin"], "source");
+            let id: Vec<Value> = serde_json::from_str(f["id"].as_str().unwrap()).unwrap();
+            let e = f["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["metric_id"] == "E_COMPLEXITY")
+                .unwrap();
+            (id[2].as_str().unwrap().to_owned(), e["value"].as_i64())
+        })
+        .collect();
+    let expected = [
+        ("EXPORT ( int ) plain ( void )", 1),
+        ("static EXPORT ( const char * ) text ( int a )", 2),
+        ("EXPORT ( void ) empty ( )", 1),
+        (
+            "extern __attribute__ ( ( cold ) ) EXPORT ( T ) marked ( T a , T b ) \
+             __attribute__ ( ( used ) )",
+            2,
+        ),
+        ("POOL ( a ) static EXPORT ( int ) pooled ( void )", 1),
+    ]
+    .map(|(signature, e)| (signature.to_owned(), Some(e)));
+    assert_eq!(records, expected);
+}
+
 /// 契約: ADR-016 値。S関数に対応しないE関数は`origin: "effective_only"`の関数
 /// レコードで、その構成のE値だけを持つ（S・Dは出さない）。
 /// braces.cは波括弧をマクロが作るので、どちらの関数も対応せず、基準点1（ソース宣言）だけ。

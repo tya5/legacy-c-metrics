@@ -36,7 +36,28 @@ counted from the first token of the head), S, B, L, C, N, R, P (parameters).
   P1. `END_TEST` after the previous `}` is a word of the next head, so the first test
   spans lines 1–4 (LOC 4, S1) and the second test lines 5–9 (LOC 5, S2, B1, N1).
 
+- `wrapped_type.c` (ADR-101): `EXPORT(int) plain(void) {` has no type before
+  `EXPORT(...)`, the parameters of a prototype after the second name and the
+  body behind them, so the second name is the function's and `EXPORT(int)` is
+  in front of the head, as `static`, an attribute or the call `POOL(a)` (ADR-025
+  R4) before it is. The function starts at the first of these tokens. `declared`
+  (line 4) is a declaration that ends at its `;`: `plain` is line 5 alone, not
+  lines 4–5. `plain` LOC 1/S1/R1/P0, `text` lines 6–11 (LOC 6, S2, B1, N1, R2,
+  P1), `empty` S1 R0 P0, `marked` S2 (`a && b`) C1 R1 P2, with an attribute on
+  both sides, `pooled` S1 R1 P0. Five functions, S 7 (total), maximum 2, mean
+  1.4; maximum LOC 6, mean 10 / 5. Directives: 2 over 14 SLOC.
+- `not_wrapped_type.c` (ADR-101): what does not meet its three conditions. Lines
+  1–5 are `unsupported_source_function_declarator`: a type before the first name
+  (1), a list of only identifiers after the second (2), a word (3) or a tag (4)
+  that may be the type before the first, something other than an attribute
+  between the second list and the body (5). `listed` (line 6) is a K&R
+  definition, S1 R1 P1. Line 7 has a K&R list after the macro call: the first `;`
+  ends the declaration, so its block belongs to no function. The first loss
+  makes the file's aggregates `unproven_source_structure`. 7 SLOC.
+- `macro_pair.c` (the second limit of ADR-101): `ISR(vector) OPTION() {`, a macro
+  that makes the head and one behind it, has the same tokens as `EXPORT(void)
+  empty() {`, so the function is named `OPTION`. LOC 1, S1, R0, P0.
+
 Not accepted (still `unsupported_source_function_declarator`, see
-`../functions/unsupported.c`): a function returning a function pointer, a
-parenthesized direct declarator, and a macro call with arguments before the
-head (`A(x) void f(void) {`).
+`../functions/unsupported.c`): a function returning a function pointer and a
+parenthesized direct declarator.

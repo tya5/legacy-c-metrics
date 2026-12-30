@@ -81,8 +81,9 @@ bool isControlWord(llvm::StringRef word) {
 // declaration/parameter parser here. A header is a function definition head
 // when it is `words... NAME ( parameters )`, optionally followed by attribute
 // groups or a K&R declaration list. The words before NAME are specifiers,
-// tags, `*`, attribute groups, or identifiers we cannot classify (macros and
-// typedef names alike); none of them is interpreted.
+// tags, `*`, attribute groups, macro calls (ADR-025 R4, ADR-101), or
+// identifiers we cannot classify (macros and typedef names alike); none of them
+// is interpreted.
 class Declaration {
 public:
   Declaration(Tokens tokens, const Header &header)
@@ -97,12 +98,14 @@ public:
 
   std::optional<Head> head() const {
     size_t i = 0;
+    bool type = false; // a word so far may be the return type
     std::optional<size_t> name;
     while (i < header.size() && !name) {
       const auto &token = at(i);
       if (isDecoration(token.spelling) && next(i, tok::l_paren)) {
         i = parenEnd(i + 1) + 1;
       } else if (token.kind == tok::star) {
+        type = true;
         ++i;
       } else if (token.kind != tok::raw_identifier ||
                  token.spelling == "typedef" || isControlWord(token.spelling)) {
@@ -110,6 +113,7 @@ public:
       } else if (isTag(token.spelling)) {
         if (i + 1 >= header.size() || !isName(at(i + 1)))
           return std::nullopt;
+        type = true;
         i += 2;
       } else if (!isSpecifier(token.spelling) && next(i, tok::l_paren)) {
         const size_t close = parenEnd(i + 1);
@@ -117,8 +121,9 @@ public:
           i = close + 1; // ADR-025 R4: a macro call before the head
           continue;
         }
-        name = i;
+        name = !type && wrapsReturnType(close) ? close + 1 : i;
       } else {
+        type |= isType(token.spelling) || isName(token);
         ++i;
       }
     }
@@ -130,11 +135,7 @@ public:
     const auto identifiers = identifierList(*name + 2, close);
     if (!identifiers && !supportedParameters(*name + 2, close))
       return std::nullopt;
-    size_t tail = close + 1;
-    while (tail < header.size() && isDecoration(at(tail).spelling) &&
-           next(tail, tok::l_paren))
-      tail = parenEnd(tail + 1) + 1;
-    return Head{*name, close, identifiers, tail};
+    return Head{*name, close, identifiers, tailAfter(close)};
   }
 
   std::optional<size_t> supportedName() const {
@@ -287,6 +288,28 @@ private:
       if (isName(at(i)) && at(i + 1).kind == tok::l_paren)
         return true;
     return false;
+  }
+
+  // ADR-101: `NAME(...)` closed at `close`, with no type before it, wraps the
+  // return type when what follows it is the rest of the head: a name with the
+  // parameters of a prototype (`EXPORT(int) f(void)`, not `f(a) ATTR(x)`).
+  bool wrapsReturnType(size_t close) const {
+    const size_t name = close + 1;
+    if (!next(name, tok::l_paren) || !isName(at(name)) ||
+        isControlWord(at(name).spelling))
+      return false;
+    const size_t end = parenEnd(name + 1);
+    return end < header.size() && supportedParameters(name + 2, end) &&
+           tailAfter(end) == header.size();
+  }
+
+  // The first token after the ')' at `close` and the attributes behind it.
+  size_t tailAfter(size_t close) const {
+    size_t tail = close + 1;
+    while (tail < header.size() && isDecoration(at(tail).spelling) &&
+           next(tail, tok::l_paren))
+      tail = parenEnd(tail + 1) + 1;
+    return tail;
   }
 
   bool next(size_t i, tok::TokenKind kind) const {

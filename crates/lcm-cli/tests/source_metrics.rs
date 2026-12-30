@@ -336,6 +336,33 @@ fn cases() -> Vec<Case> {
             file: [Int(1), Int(1), Int(1), Real(1.0), Int(2), Real(2.0)],
             density: (Real(0.0), 0, 6),
         },
+        // function_shapes README: wrapped_type
+        Case {
+            path: "function_shapes/wrapped_type.c",
+            functions: vec![
+                ("plain", known([1, 1, 0, 0, 0, 0, 1, 0])),
+                ("text", known([6, 2, 1, 0, 0, 1, 2, 1])),
+                ("empty", known([1, 1, 0, 0, 0, 0, 0, 0])),
+                ("marked", known([1, 2, 0, 0, 1, 0, 1, 2])),
+                ("pooled", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
+            file: [Int(5), Int(7), Int(2), Real(1.4), Int(6), Real(2.0)],
+            density: (Real(2.0 / 14.0), 2, 14),
+        },
+        // function_shapes README: not_wrapped_type
+        Case {
+            path: "function_shapes/not_wrapped_type.c",
+            functions: vec![("listed", known([1, 1, 0, 0, 0, 0, 1, 1]))],
+            file: [Unknown("unproven_source_structure"); 6],
+            density: (Real(0.0), 0, 7),
+        },
+        // function_shapes README: macro_pair
+        Case {
+            path: "function_shapes/macro_pair.c",
+            functions: vec![("OPTION", known([1, 1, 0, 0, 0, 0, 0, 0]))],
+            file: [Int(1), Int(1), Int(1), Real(1.0), Int(1), Real(1.0)],
+            density: (Real(0.0), 0, 1),
+        },
         // ADR-025 R1 (functions README: linkage_block): the braces of
         // `extern "C"` are transparent, also when `{` and `}` sit in different
         // `#ifdef __cplusplus` groups; nothing is ambiguous.
@@ -640,4 +667,26 @@ fn complexity_partition_holds_for_every_fixture_function() {
         }
     }
     assert!(checked >= 30, "only {checked} functions were checked");
+}
+
+/// ADR-101, derived by hand in `function_shapes/README.md`: a head that does not meet
+/// the conditions of a wrapped return type keeps its diagnostic.
+#[test]
+fn heads_that_wrap_no_return_type_stay_unsupported() {
+    let envelope = analyze(&["function_shapes/not_wrapped_type.c".to_owned()]);
+    let found: Vec<_> = envelope["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap(),
+                d["source_range"]["start"][0].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    let expected: Vec<_> = (1..=5)
+        .map(|line| ("unsupported_source_function_declarator", line))
+        .collect();
+    assert_eq!(found, expected);
 }
