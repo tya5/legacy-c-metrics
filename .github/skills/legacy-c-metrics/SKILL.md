@@ -256,7 +256,7 @@ Each variable has one `kind`, the first that applies:
 - `declared_files` lists the files with an `extern` declaration of the variable, headers and
   `.c` files. Remove those declarations when making it `static`. Null is not "none": another
   file has a declaration, and which of the variables of that name it means is not known.
-  Search for the name. In HTML null and an empty list look the same; read the JSON or CSV.
+  Search for the name. In CSV and HTML null is a blank and "none" is `[]`.
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
   scripts and build profiles that were not analyzed do not count. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.

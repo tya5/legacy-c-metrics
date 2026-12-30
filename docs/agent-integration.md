@@ -372,7 +372,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 `lcm report`・`lcm compare`・`lcm impact`・`lcm variables`は`--format json|csv|html`、`lcm gate`は`--format json|sarif|csv|html`。`lcm analyze`にHTMLはない。stdoutに、人が読む1つの自己完結したHTML5の文書を出す（UTF-8、`<meta charset="utf-8">`）。JavaScript・外部の資源・リンクは使わない。見た目は文書内の`<style>`だけ。
 
 - 内容の順: (1) 見出し（`lcm report`など）と要約（スナップショットのID、compareとgateはbaseとhead、gateは判定日`evaluated_on`、`lcm`の版。`<dl id="summary">`）、(2) 行の表（`<table id="rows">`）、(3) 警告の診断（CSVがstderrに出すもの。コードとメッセージ。`<ul id="warnings">`。なければ出さない）、(4) gateは規則ごとの集計（`checked`・`unchecked`・`violations`・`failing`。`<table id="rules">`）。`lcm variables`だけは、件数と組の表を行の表の前に置く（§2.13）。
-- 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。ただし文字列の配列のセルはJSONテキストではなく、要素を1行ずつ（`<br>`で区切って）並べる（空の配列は空のセル。ADR-095）。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計（`lcm variables`の件数と組を除く）は表の後に置く。
+- 表の列・列の順・行の順・セルの文字列はCSV（§2.8）と同じで、同じ列の定義と値の変換を共有する。ただし文字列の配列のセルはJSONテキストではなく、要素を1行ずつ（`<br>`で区切って）並べる（空の配列はCSVと同じ`[]`。ADR-095、ADR-105）。nullと利用不可の値は空のセル。行がなくても見出しの行は出す。行は逐次に書き出し、警告と集計（`lcm variables`の件数と組を除く）は表の後に置く。
 - すべての文字列は`&` `<` `>` `"` `'`をエスケープする。ソースの内容は入れない。
 - バイト単位で決定的（生成日時は入れない。日付はgateの`evaluated_on`だけ）。終了コードはJSONと同じ。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出す。書き出し・読み出しの失敗は終了40でstderrに1行、第二の封筒はない。
 
@@ -482,7 +482,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `build_profile_ids`: 解析した構成。
 - `--kind`（繰り返せる）は`rows`だけを絞る。`counts`・`groups`・`removed`は全体のまま。
 - `--base ID`: 変数を（パス、名前）で対応させ、`status`を`new`・`changed`（`kind`が違う。`base_kind`にbaseのもの）・`existing`とし、`counts`にbaseの数（`base_variables`・`base_isr_shared`）、`removed`になくなった変数を持つ。スキーマ版か`VARIABLE_*`の3指標の式の版が違うときの扱いは`lcm compare`（§2.6）と同じ。判定で落とす機能はなく、増やさない検査は`lcm gate`で行う。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`declared_files`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`macro`、`module`、`path`、`reasons`、`status`、`symbol`、`uncompiled_files`、`volatile`、`writer_files`（配列はJSONテキスト）。`declared_files`のnullと空の配列は、CSVでは空のフィールドと`[]`で分かれるが、HTMLではどちらも空のセルになる。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`（`kinds`と`members`は1件1行）、見出し`Variables`の付いた変数の`<table id="rows">`、`--base`があれば`<table id="removed">`、`<table id="isr_limits">`の順。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`declared_files`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`macro`、`module`、`path`、`reasons`、`status`、`symbol`、`uncompiled_files`、`volatile`、`writer_files`（配列はJSONテキスト）。`declared_files`のnull（決まらない）は空のフィールド・空のセル、空の配列（宣言がない）は`[]`。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`（`kinds`と`members`は1件1行）、見出し`Variables`の付いた変数の`<table id="rows">`、`--base`があれば`<table id="removed">`、`<table id="isr_limits">`の順。
 
 ## 3. Skill
 

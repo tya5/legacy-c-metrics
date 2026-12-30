@@ -38,7 +38,8 @@ pub(crate) struct Section {
 /// The content of a cell.
 pub(crate) enum Cell {
     Text(String),
-    /// The elements of a list, one on a line (ADR-095).
+    /// The elements of a list, one on a line (ADR-095); an empty one is `[]`,
+    /// as in the CSV, so that it is not read as no value (ADR-105).
     Lines(Vec<String>),
 }
 
@@ -68,6 +69,7 @@ impl Cell {
     fn html(&self) -> String {
         match self {
             Self::Text(text) => escape(text),
+            Self::Lines(lines) if lines.is_empty() => "[]".to_owned(),
             Self::Lines(lines) => {
                 let lines: Vec<String> = lines.iter().map(|line| escape(line)).collect();
                 lines.join("<br>")
@@ -212,8 +214,8 @@ mod tests {
         assert_eq!(escape("plain 日本語"), "plain 日本語");
     }
 
-    /// ADR-095: a list of strings is one element on a line, each escaped; any
-    /// other value is the CSV's cell.
+    /// ADR-095, ADR-105: a list of strings is one element on a line, each
+    /// escaped, and an empty one `[]`; any other value is the CSV's cell.
     #[test]
     fn a_list_of_strings_is_one_element_on_a_line() {
         let row = json!({
@@ -225,7 +227,13 @@ mod tests {
             .collect();
         assert_eq!(
             cells,
-            ["&lt;a&gt;<br>b&amp;c", "", "[{&quot;a&quot;:1}]", "[x]", ""]
+            [
+                "&lt;a&gt;<br>b&amp;c",
+                "[]",
+                "[{&quot;a&quot;:1}]",
+                "[x]",
+                ""
+            ]
         );
     }
 }
