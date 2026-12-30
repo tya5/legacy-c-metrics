@@ -23,6 +23,22 @@ lcm variables --db lcm.sqlite --kind single_file --kind multiple_writer_files --
 
 一つの変数は、どれか一つにだけ入ります。`multiple_writer_files`は早い順に見るので、複数のファイルが書く変数がほかの軽い分類に入ることはありません。
 
+複数の構成を解析したときは、すべての構成の使われ方を合わせて、一つの分類にします。直すソースは一つなので、どれかの構成で使っていれば「使う」と数えます。構成ごとの使われ方は、`lcm impact --variable`の行（`build_profile_id`）で分かります。
+
+`function_count`は、使う関数の数です。ほかの変数の初期化子からの使用は、`files`には入りますが、この数には入りません。
+
+## lwIPで試す
+
+```sh
+git clone https://github.com/lwip-tcpip/lwip && git -C lwip checkout af676ca4
+cp lwip/contrib/examples/example_app/lwipcfg.h.example lwip/contrib/examples/example_app/lwipcfg.h
+cmake -S lwip -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+lcm analyze --root lwip --compile-commands build/compile_commands.json --db lwip.sqlite --summary
+lcm variables --db lwip.sqlite --format html > variables.html
+```
+
+macOSでは、`lcm analyze`に`--system-include "$(xcrun --show-sdk-path)/usr/include"`も付けます。ポート（`contrib/ports`）がOSで変わるので、個数はmacOSの484個と少し違うことがあります。
+
 ## 進め方
 
 1. **全体を見る。** `result.counts`の件数で、軽い作業と重い作業がどれだけあるかをつかみます。

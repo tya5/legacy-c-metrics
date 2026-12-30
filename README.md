@@ -12,17 +12,18 @@
 | 技術的負債の大きい順に並べたい | `lcm report` | [負債の順位を付ける](docs/guides/debt-ranking.md) |
 | 結果を、ほかの人に見せたい | | [結果を見せる](docs/guides/presenting-results.md) |
 
-たとえば、公開されているTCP/IPスタックのlwIP（コミット`af676ca4`、SNMPを有効にした一つの構成）で`lcm variables`を実行すると、265個の変数が、直すのに要る作業で分かれます。
+たとえば、公開されているTCP/IPスタックのlwIP（コミット`af676ca4`）を、付属の例の構成で調べると、`lcm variables`は484個の変数を、直すのに要る作業で分けます（[同じ結果を出す手順](docs/guides/global-variables.md#lwipで試す)）。
 
 | 分類 | 個数 | 要る作業 |
 |---|--:|---|
-| `constant` | 132 | なし（`const`が付いている） |
-| `file_private` | 89 | なし（すでに`static`） |
-| `never_written` | 1 | `const`を付ける |
-| `single_function` | 6 | 関数の中へ移す |
-| `single_file` | 21 | `static`にする |
-| `single_writer_file` | 8 | 読む側を関数経由にする |
-| `multiple_writer_files` | 6 | 持ち主のファイルを決める |
+| `constant` | 196 | なし（`const`が付いている） |
+| `file_private` | 188 | なし（すでに`static`） |
+| `never_written` | 13 | `const`を付ける |
+| `never_read` | 2 | 書き込みごと消す |
+| `single_function` | 32 | 関数の中へ移す |
+| `single_file` | 37 | `static`にする |
+| `single_writer_file` | 7 | 読む側を関数経由にする |
+| `multiple_writer_files` | 7 | 持ち主のファイルを決める |
 | `writer_unknown` | 2 | 誰が書くかを人が確かめる |
 
 ## 使い始める
@@ -44,6 +45,9 @@
    ```
 
    `compile_commands.json`の作り方と、ないときの方法は[解析の準備](docs/guides/build-inputs.md)にあります。
+
+   - `missing_header`が出たら、標準ヘッダーの場所を足します。macOSではほとんどの場合に要ります: `--system-include "$(xcrun --show-sdk-path)/usr/include"`
+   - 2回目を速くするためのキャッシュを、ホームディレクトリの下に作ります。場所を変えるには`--cache-dir DIR`、作らないなら`--no-cache`を付けます。
 
 3. 上の表から、知りたいことのガイドを選びます。
 
