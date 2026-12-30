@@ -157,6 +157,7 @@ fn each_variable_is_of_one_kind() {
         *port,
         json!({
             "base_kind": null,
+            "declared_files": ["api.h"],
             "entity_id": "[\"a.c\",\"port\"]",
             "files": ["a.c", "b.c"],
             "function_count": 2,
@@ -549,12 +550,12 @@ fn the_rows_as_tables() {
     assert_eq!(lines.len(), 4);
     assert_eq!(
         lines[0],
-        "base_kind,entity_id,files,function_count,group,internal_linkage,isr_shared,kind,line,\
-         macro,module,path,reasons,status,symbol,uncompiled_files,volatile,writer_files"
+        "base_kind,declared_files,entity_id,files,function_count,group,internal_linkage,isr_shared,\
+         kind,line,macro,module,path,reasons,status,symbol,uncompiled_files,volatile,writer_files"
     );
     assert_eq!(
         lines[2],
-        ",\"[\"\"change.c\"\",\"\"fresh\"\"]\",[],0,,false,,unreferenced,8,,,change.c,[],new,\
+        ",[],\"[\"\"change.c\"\",\"\"fresh\"\"]\",[],0,,false,,unreferenced,8,,,change.c,[],new,\
          fresh,[],false,[]"
     );
 

@@ -8,6 +8,7 @@
 namespace clang {
 class ASTContext;
 class Decl;
+class VarDecl;
 } // namespace clang
 
 namespace lcm {
@@ -20,14 +21,18 @@ struct IntegerDeclaration {
   bool fixedWidth;
 };
 
-// The declarations in `decl`, its nested declarations and the bodies of its
-// functions: variables (file scope, block scope, `extern`), the parameters of
-// function declarations and definitions, and the members of structs and
-// unions, in traversal order. An array stands for its element type; a type
-// whose canonical form is not a built-in integer type other than `_Bool` (a
-// pointer, an enum, a record) is left out.
-void collectIntegerDeclarations(clang::ASTContext &ctx, clang::Decl &decl,
-                                std::vector<IntegerDeclaration> &out);
+// The integer declarations in `decl`, its nested declarations and the bodies
+// of its functions: variables (file scope, block scope, `extern`), the
+// parameters of function declarations and definitions, and the members of
+// structs and unions, in traversal order. An array stands for its element
+// type; a type whose canonical form is not a built-in integer type other than
+// `_Bool` (a pointer, an enum, a record) is left out.
+//
+// ADR-105: `externs` gets the variable declarations there with external
+// linkage that are no definition, at file scope and in a block.
+void collectDeclarations(clang::ASTContext &ctx, clang::Decl &decl,
+                         std::vector<IntegerDeclaration> &integers,
+                         std::vector<const clang::VarDecl *> &externs);
 
 } // namespace lcm
 

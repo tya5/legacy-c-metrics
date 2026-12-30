@@ -11,7 +11,7 @@ use crate::{
     EngineFunction, HeaderEffects, Include, IncludeTarget, MacroPoints, MacroUses, Measurement,
     ProfileAnalysis, ProfileDependency, ProfileDiagnostic, ProfileDiagnosticCode, ProfileResult,
     ProfileStatus, ReadRecord, RecordEffect, RuleFinding, Severity, SourceEffect, SourceOnlyResult,
-    SymbolReference, TypeDeclarations, VariableDefinition, VariableReference,
+    SymbolReference, TypeDeclarations, VariableDeclaration, VariableDefinition, VariableReference,
 };
 
 /// The Clang warnings the engine enables for every profile (ADR-069), as
@@ -134,6 +134,7 @@ struct FileEffects<'a> {
     macros: Option<&'a MacroUses>,
     includes: Option<&'a [Include]>,
     variable_definitions: Option<&'a [VariableDefinition]>,
+    variable_declarations: Option<&'a [VariableDeclaration]>,
     symbol_references: Option<&'a [SymbolReference]>,
     initializer_references: Option<&'a [VariableReference]>,
     records: Option<&'a [RecordEffect]>,
@@ -153,6 +154,7 @@ macro_rules! file_effects {
             macros: $of.macros.as_ref(),
             includes: $of.includes.as_deref(),
             variable_definitions: $of.variable_definitions.as_deref(),
+            variable_declarations: $of.variable_declarations.as_deref(),
             symbol_references: $of.symbol_references.as_deref(),
             initializer_references: $of.initializer_references.as_deref(),
             records: $of.records.as_deref(),
@@ -209,7 +211,7 @@ pub(crate) fn check_unit(analysis: &ProfileAnalysis) -> Checked {
 }
 
 /// Every item an error withholds, and whether the file has it.
-fn items(file: &FileEffects) -> [(&'static str, bool); 12] {
+fn items(file: &FileEffects) -> [(&'static str, bool); 13] {
     [
         (
             "unresolved_expansion_count",
@@ -221,6 +223,10 @@ fn items(file: &FileEffects) -> [(&'static str, bool); 12] {
         ("macros", file.macros.is_some()),
         ("includes", file.includes.is_some()),
         ("variable_definitions", file.variable_definitions.is_some()),
+        (
+            "variable_declarations",
+            file.variable_declarations.is_some(),
+        ),
         ("symbol_references", file.symbol_references.is_some()),
         (
             "initializer_references",
@@ -353,6 +359,11 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
     let variables = file.variable_definitions.unwrap_or_default();
     let names: Vec<_> = variables.iter().map(|variable| &variable.name).collect();
     distinct("variable_definitions", &names)?;
+    let declarations = file.variable_declarations.unwrap_or_default();
+    distinct("variable_declarations", declarations)?;
+    for definition in declarations.iter().filter_map(|one| one.definition) {
+        known_file(files, definition, "a variable declaration")?;
+    }
     check_variable_references(
         files,
         "initializer_references",
@@ -551,6 +562,7 @@ fn withheld(
             macros: None,
             includes: None,
             variable_definitions: None,
+            variable_declarations: None,
             symbol_references: None,
             initializer_references: None,
             records: None,
@@ -580,6 +592,7 @@ fn withheld(
         macros: None,
         includes: None,
         variable_definitions: None,
+        variable_declarations: None,
         symbol_references: None,
         initializer_references: None,
         records: None,

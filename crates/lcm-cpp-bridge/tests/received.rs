@@ -44,7 +44,8 @@ fn result() -> Value {
          MAKE(made)\n\
          int calls(void) { return made() + a() + shared; }\n\
          int bad(void) { int n; return n; }\n\
-         int *at = &shared;\n",
+         int *at = &shared;\n\
+         extern int shared;\n",
     )
     .unwrap();
     let text = Engine::load()
@@ -120,6 +121,10 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             "variable_definitions gives",
             twice("/profile/variable_definitions"),
         ),
+        (
+            "variable_declarations gives",
+            twice("/profile/variable_declarations"),
+        ),
         ("variable_references gives", twice(&used)),
         (
             "initializer_references gives",
@@ -159,6 +164,10 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
         (
             "a variable reference names no analyzed file",
             to(&format!("{used}/0/definition"), json!(3)),
+        ),
+        (
+            "a variable declaration names no analyzed file",
+            to("/profile/variable_declarations/0/definition", json!(3)),
         ),
         (
             "a macro reference names no analyzed file",

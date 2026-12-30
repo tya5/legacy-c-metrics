@@ -88,6 +88,10 @@ pub struct ProfileResult {
     /// file, sorted by position, then name; each name once. `None` when an
     /// error withheld E.
     pub variable_definitions: Option<Vec<VariableDefinition>>,
+    /// ADR-105: the variables with external linkage that a declaration written
+    /// in the file declares without defining them, sorted and distinct; `None`
+    /// when an error withheld E.
+    pub variable_declarations: Option<Vec<VariableDeclaration>>,
     /// ADR-055: the file's references to functions, sorted and distinct;
     /// `None` when an error withheld E.
     pub symbol_references: Option<Vec<SymbolReference>>,
@@ -216,6 +220,10 @@ pub struct HeaderEffects {
     /// file, sorted by position, then name; each name once. `None` when an
     /// error withheld E.
     pub variable_definitions: Option<Vec<VariableDefinition>>,
+    /// ADR-105: the variables with external linkage that a declaration written
+    /// in the file declares without defining them, sorted and distinct; `None`
+    /// when an error withheld E.
+    pub variable_declarations: Option<Vec<VariableDeclaration>>,
     /// ADR-055: the file's references to functions, sorted and distinct;
     /// `None` when an error withheld E.
     pub symbol_references: Option<Vec<SymbolReference>>,
@@ -343,6 +351,15 @@ pub struct VariableReference {
     pub external_linkage: bool,
     pub name: String,
     pub usage: VariableUsage,
+}
+
+/// ADR-105: one variable a file declares.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VariableDeclaration {
+    /// As for [`VariableReference::definition`].
+    pub definition: Option<u32>,
+    pub name: String,
 }
 
 /// ADR-051, ADR-085: a file-scope variable definition: its name, the

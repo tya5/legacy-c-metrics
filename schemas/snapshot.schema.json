@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 42
+      "const": 43
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -694,6 +694,13 @@
             "$ref": "#/$defs/MetricValue"
           }
         },
+        "variable_declarations": {
+          "description": "ADR-105: 構成ごとの、ファイルに書かれた変数の宣言（定義でなく、外部リンケージのもの。\nファイルスコープと関数の中）。構成ID・名前・定義の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableDeclaration"
+          }
+        },
         "variable_references": {
           "description": "ADR-085: 構成ごとの、ファイルに書かれたコードがファイルスコープの変数を使う参照。\n構成ID・関数ID（初期化子が先）・名前・参照先・使い方の順。",
           "type": "array",
@@ -720,6 +727,7 @@
         "records",
         "includes",
         "variables",
+        "variable_declarations",
         "symbol_references",
         "variable_references",
         "uncompiled",
@@ -1627,6 +1635,34 @@
         "line",
         "function_id",
         "name"
+      ]
+    },
+    "VariableDeclaration": {
+      "description": "ADR-105: ファイルに書かれた宣言が宣言する変数一つ（構成、名前、定義ごとに1つ）。定義は\n`variable_references`の参照先と同じ規則で、翻訳単位ごとに決まる。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "target": {
+          "description": "`file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_kind": {
+          "$ref": "#/$defs/SymbolTargetKind"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "name",
+        "target_kind",
+        "target"
       ]
     },
     "VariableProfile": {

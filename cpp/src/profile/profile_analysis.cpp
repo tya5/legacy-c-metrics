@@ -1965,8 +1965,16 @@ void analyzeTranslationUnit(
       add(*file, *named, FileReferenceUse::Address);
     variablesOf(initializer.references, initializers[*file]);
   }
+  // ADR-105.
+  std::vector<std::set<VariableDeclaration>> declarations(analyzed.size());
+  for (const auto *var : evidence.externs)
+    if (const auto file = fileOf(var))
+      declarations[*file].insert(
+          {var->getNameAsString(), fileOf(variableDefinition(*var, ctx))});
   for (unsigned file = 0; file < references.size(); ++file) {
     auto &into = effects(file);
+    into.declarations.emplace(declarations[file].begin(),
+                              declarations[file].end());
     into.references.emplace(references[file].begin(), references[file].end());
     into.initializers.emplace(initializers[file].begin(),
                               initializers[file].end());

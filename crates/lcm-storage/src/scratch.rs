@@ -393,6 +393,13 @@ const SCHEMA: &str = "
         target_file INTEGER NOT NULL,
         PRIMARY KEY (view, key, name_id, usage, external, target_kind, target_file)
     ) WITHOUT ROWID;
+    CREATE TABLE s_decl (
+        view INTEGER NOT NULL,
+        name_id INTEGER NOT NULL,
+        target_kind INTEGER NOT NULL,
+        target_file INTEGER NOT NULL,
+        PRIMARY KEY (view, name_id, target_kind, target_file)
+    ) WITHOUT ROWID;
     CREATE TABLE s_def (
         view INTEGER NOT NULL,
         symbol INTEGER NOT NULL,

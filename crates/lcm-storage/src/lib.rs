@@ -27,15 +27,15 @@ use lcm_core::{
     FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
     IsrEvidence, LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
     RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
-    TranslationUnitValues, UncompiledName, VariableProfile, VariableReferenceRecord,
-    VariableSnapshot,
+    TranslationUnitValues, UncompiledName, VariableDeclaration, VariableProfile,
+    VariableReferenceRecord, VariableSnapshot,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 31;
+const SCHEMA_VERSION: u32 = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -346,6 +346,7 @@ impl SnapshotWriter {
         insert_includes(connection, file_id, &file.includes)?;
         insert_symbol_references(connection, file_id, &file.symbol_references)?;
         insert_variable_references(connection, file_id, &file.variable_references)?;
+        insert_variable_declarations(connection, file_id, &file.variable_declarations)?;
         insert_uncompiled(connection, file_id, &file.uncompiled)?;
         insert_findings(
             connection,
@@ -553,14 +554,16 @@ impl SnapshotWriter {
         insert_includes(connection, file_id, includes)
     }
 
-    /// 入力順で`ordinal`番目のファイルに、値と、関数と変数の参照を足す。参照先は構成の
-    /// すべての翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-055、ADR-085）。
+    /// 入力順で`ordinal`番目のファイルに、値と、関数と変数の参照と、変数の宣言を足す。参照先は
+    /// 構成のすべての翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-055、ADR-085、
+    /// ADR-105）。
     pub fn write_symbol_references(
         &mut self,
         ordinal: usize,
         values: &[MetricValue],
         references: &[SymbolReferenceRecord],
         variables: &[VariableReferenceRecord],
+        declarations: &[VariableDeclaration],
     ) -> Result<(), Error> {
         let connection = self.connection();
         let file_id: i64 = connection
@@ -568,7 +571,8 @@ impl SnapshotWriter {
             .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
         insert_values(connection, self.snapshot_id, file_id, Owner::File, values)?;
         insert_symbol_references(connection, file_id, references)?;
-        insert_variable_references(connection, file_id, variables)
+        insert_variable_references(connection, file_id, variables)?;
+        insert_variable_declarations(connection, file_id, declarations)
     }
 
     /// 入力順で`ordinal`番目のファイルに、コンパイラが見なかった所に書かれた名前を足す。すべての
@@ -815,6 +819,27 @@ fn insert_symbol_references(
                 tag(&reference.target_kind),
                 reference.target,
             ])?;
+    }
+    Ok(())
+}
+
+fn insert_variable_declarations(
+    connection: &Connection,
+    file_id: i64,
+    declarations: &[VariableDeclaration],
+) -> Result<(), Error> {
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO variable_declaration (source_file_id, build_profile_id, name, target_kind, \
+         target) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for one in declarations {
+        insert.execute(params![
+            file_id,
+            one.build_profile_id,
+            one.name,
+            tag(&one.target_kind),
+            one.target,
+        ])?;
     }
     Ok(())
 }
@@ -1846,6 +1871,20 @@ impl StoredSnapshot {
                 target: row.get(3)?,
             });
         }
+        let mut variable_declarations = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT build_profile_id, name, target_kind, target FROM variable_declaration \
+             WHERE source_file_id = ?1 ORDER BY build_profile_id, name, target_kind, target",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            variable_declarations.push(VariableDeclaration {
+                build_profile_id: row.get(0)?,
+                name: row.get(1)?,
+                target_kind: parse(&row.get::<_, String>(2)?)?,
+                target: row.get(3)?,
+            });
+        }
         let mut variable_references = Vec::new();
         let mut select = connection.prepare_cached(
             "SELECT v.build_profile_id, r.function_id, v.name, v.target_kind, v.target, v.usage \
@@ -1944,6 +1983,7 @@ impl StoredSnapshot {
             records,
             includes,
             variables,
+            variable_declarations,
             symbol_references,
             variable_references,
             uncompiled,

@@ -15,7 +15,7 @@ lcm variables --db lcm.sqlite --kind single_file --kind multiple_writer_files --
 | `never_read` | 書くだけで、誰も読まない | 書き込みごと消す | 軽い |
 | `unreferenced` | 誰も使わない | 消す | 軽い |
 | `single_function` | 一つの関数だけが使う | その関数の中へ移す（値を保つなら`static`のまま） | 軽い |
-| `single_file` | 一つのファイルだけが使う | `static`にして、ヘッダーの`extern`を消す | 軽い |
+| `single_file` | 一つのファイルだけが使う | `static`にして、`extern`の宣言を消す（`declared_files`のファイルにある） | 軽い |
 | `single_writer_file` | 書くのは一つのファイル、読むのは複数 | 読む側を関数経由にする | 中くらい |
 | `multiple_writer_files` | 複数のファイルが書く | 持ち主のファイルを決め、書き込みを集める | 重い |
 | `writer_unknown` | アドレスを渡しているなどで、誰が書くか決まらない | 人が確かめる | 確かめてから |
@@ -49,7 +49,8 @@ macOSでは、`lcm analyze`に`--system-include "$(xcrun --show-sdk-path)/usr/in
 
 ## 間違えやすい所
 
-- **外の人が使う変数。** ライブラリの利用者が読む変数（`h_errno`など）も、解析した範囲で誰も読まなければ`never_read`になります。公開しているヘッダーに宣言がないか、消す前に確かめてください。
+- **外の人が使う変数。** ライブラリの利用者が読む変数（`h_errno`など）も、解析した範囲で誰も読まなければ`never_read`になります。`unreferenced`や`single_file`も同じです。消したり`static`にしたりする前に、行の`declared_files`を見てください。その変数の`extern`宣言が書かれたファイルです。`h_errno`なら`src/include/lwip/netdb.h`が出ます。利用者に公開しているヘッダーがあれば、解析していないプログラムが使っているかもしれません。公開かどうかは、`lcm`には分かりません。
+- **`static`にするときに消す宣言。** `extern`の宣言が残っていると、`static`にした定義とぶつかります。`declared_files`のファイルから宣言を消してください。`.c`に直接書いた`extern`も出ます。無効な`#if`の中の宣言は`uncompiled_files`のほうに出ます。`declared_files`がnullのときは「宣言がない」ではなく「決まらない」です。同じ名前の変数がほかにもあり、どちらのものか分からない宣言があるので、`git grep -n -w 変数名`で探してください。HTMLではnullも空の一覧も空白に見えるので、JSONかCSV（空の一覧は`[]`）で見分けます。
 - **解析していない設定での使用。** `kind`は、渡した構成でコンパイルされるコードだけで決まります。lwIPの`udp_pcbs`は、SNMPを入れない構成では一つのファイルだけの変数ですが、SNMPを入れると別のファイルからも使われます。変える前に、行の`uncompiled_files`を見てください。無効な`#if`の中などに、その変数の名前が書かれているファイルです。場所は`lcm impact`の`uncompiled`に行番号で出ます。どの構成にもないファイルも、[`--source-list`で渡す](build-inputs.md#コンパイルしないファイルも渡す)と入ります。
 - **マクロが作る変数。** `macro`に名前があれば、変数の名前はそのマクロが作っています。直す場所は変数ではなくマクロです。
 - **`static`は「作業なし」です。** この分類は「どこからでも触れる」ことを減らすためのものです。状態そのものを減らしたい（複数のインスタンスを動かしたいなど）ときは、`file_private`も見てください。

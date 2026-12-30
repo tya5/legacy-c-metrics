@@ -641,6 +641,7 @@ impl<'a> Storing<'a> {
                     &file.values,
                     &file.references,
                     &file.variable_references,
+                    &file.variable_declarations,
                 )?;
                 for (variable, values) in &file.variables {
                     self.writer
@@ -2640,6 +2641,7 @@ fn project_source_with(
         includes: Vec::new(),
         symbol_references: Vec::new(),
         variable_references: Vec::new(),
+        variable_declarations: Vec::new(),
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),

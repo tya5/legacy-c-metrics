@@ -282,6 +282,17 @@ CREATE TABLE variable_reference (
 CREATE INDEX variable_reference_owner ON variable_reference (source_file_id);
 CREATE INDEX variable_reference_name ON variable_reference (name);
 
+-- ADR-105: the variables with external linkage a file declares without defining them.
+CREATE TABLE variable_declaration (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    build_profile_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    target TEXT
+);
+CREATE INDEX variable_declaration_owner ON variable_declaration (source_file_id);
+
 -- ADR-102: the names of variables and functions written where no build profile's units
 -- gave them to the compiler; outside a function where there is no function.
 CREATE TABLE uncompiled_name (

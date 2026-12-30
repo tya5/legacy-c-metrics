@@ -97,6 +97,10 @@ pub struct VariableRow {
     pub writer_files: Vec<String>,
     /// 参照のあるファイル（初期化子を含む）。
     pub files: Vec<String>,
+    /// ADR-105: 変数の、定義でない`extern`宣言が書かれたファイル（関数の中の宣言を含む）。どの
+    /// 変数のものか決まらない宣言が、ほかのファイルにあればnull。内部リンケージの変数では空。
+    /// 解析していないファイルの宣言は出ない。`kind`には使わない。
+    pub declared_files: Option<Vec<String>>,
     /// 解析したどの構成でもコンパイラが見なかった所に、変数の名前が書かれたファイル。名前の一致で
     /// あり、使用とは限らないので、`kind`には使わない。解析していないファイルは出ない。
     pub uncompiled_files: Vec<String>,

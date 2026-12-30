@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 42;
+    pub const SCHEMA_VERSION: u32 = 43;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -165,6 +165,9 @@ pub struct FileSnapshot {
     pub includes: Vec<IncludeRecord>,
     /// ADR-085: ファイルに書かれたファイルスコープの変数の定義。位置・名前の順。
     pub variables: Vec<VariableSnapshot>,
+    /// ADR-105: 構成ごとの、ファイルに書かれた変数の宣言（定義でなく、外部リンケージのもの。
+    /// ファイルスコープと関数の中）。構成ID・名前・定義の順。
+    pub variable_declarations: Vec<VariableDeclaration>,
     /// ADR-055: 構成ごとの、ファイルに書かれたコードが関数を直接呼び出し以外で使う参照
     /// （`address`）。構成ID・名前・参照先の順。直接の呼び出しはADR-046の辺にある。
     pub symbol_references: Vec<SymbolReferenceRecord>,
@@ -630,6 +633,17 @@ pub struct VariableSnapshot {
     /// 定義がある構成ごとの性質。構成の順。
     pub profiles: Vec<VariableProfile>,
     pub values: Vec<MetricValue>,
+}
+
+/// ADR-105: ファイルに書かれた宣言が宣言する変数一つ（構成、名前、定義ごとに1つ）。定義は
+/// `variable_references`の参照先と同じ規則で、翻訳単位ごとに決まる。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct VariableDeclaration {
+    pub build_profile_id: String,
+    pub name: String,
+    pub target_kind: SymbolTargetKind,
+    /// `file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。
+    pub target: Option<String>,
 }
 
 /// ADR-085: 一つの構成での、変数の定義の性質。ヘッダーの変数で、読む翻訳単位によって違う

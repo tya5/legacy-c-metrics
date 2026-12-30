@@ -37,7 +37,7 @@ pub use snapshot::{
     ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard,
     SOURCE_PATH_INVALID, Snapshot, SourceRange, Suppression, SymbolReferenceRecord,
     SymbolTargetKind, ToolInfo, TranslationUnitValues, UnavailableReason, UncompiledName,
-    VariableProfile, VariableReferenceRecord, VariableSnapshot, VariableUsage,
+    VariableDeclaration, VariableProfile, VariableReferenceRecord, VariableSnapshot, VariableUsage,
     profiles_with_unusable_entries, unusable_entries,
 };
 pub use summary::{

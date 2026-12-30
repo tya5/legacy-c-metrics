@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 57
+      "const": 58
     },
     "values": {
       "type": "array",
@@ -1085,6 +1085,16 @@
             "minItems": 2
           }
         },
+        "variable_declarations": {
+          "description": "ADR-105: the variables with external linkage that a declaration written\nin the file declares without defining them, sorted and distinct; `None`\nwhen an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableDeclaration"
+          }
+        },
         "variable_definitions": {
           "description": "ADR-051, ADR-085: the file-scope variable definitions written in the\nfile, sorted by position, then name; each name once. `None` when an\nerror withheld E.",
           "type": [
@@ -1797,6 +1807,16 @@
             "minItems": 2
           }
         },
+        "variable_declarations": {
+          "description": "ADR-105: the variables with external linkage that a declaration written\nin the file declares without defining them, sorted and distinct; `None`\nwhen an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/VariableDeclaration"
+          }
+        },
         "variable_definitions": {
           "description": "ADR-051, ADR-085: the file-scope variable definitions written in the\nfile, sorted by position, then name; each name once. `None` when an\nerror withheld E.",
           "type": [
@@ -2245,6 +2265,28 @@
           "type": "string",
           "const": "timestamp"
         }
+      ]
+    },
+    "VariableDeclaration": {
+      "description": "ADR-105: one variable a file declares.",
+      "type": "object",
+      "properties": {
+        "definition": {
+          "description": "As for [`VariableReference::definition`].",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
       ]
     },
     "VariableDefinition": {

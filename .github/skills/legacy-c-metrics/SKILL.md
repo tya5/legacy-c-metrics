@@ -251,7 +251,12 @@ Each variable has one `kind`, the first that applies:
   and are in no group (`group` is null). `lcm` gives no score. When the user wants an order,
   agree on the criteria first and let a script apply them to the CSV (section 9).
 - `never_read` and `unreferenced` mean that no analyzed code reads or uses it. A library may
-  export the variable for its users: look for its declaration in a public header first.
+  export the variable for its users: when `declared_files` has a header, find out whether it
+  is a public one before proposing the removal (`lcm` does not know which headers are).
+- `declared_files` lists the files with an `extern` declaration of the variable, headers and
+  `.c` files. Remove those declarations when making it `static`. Null is not "none": another
+  file has a declaration, and which of the variables of that name it means is not known.
+  Search for the name. In HTML null and an empty list look the same; read the JSON or CSV.
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
   scripts and build profiles that were not analyzed do not count. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.

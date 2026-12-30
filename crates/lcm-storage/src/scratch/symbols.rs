@@ -47,6 +47,10 @@ pub struct SymbolView {
     /// The external-linkage definitions of the file the unit compiled, as
     /// ([`FUNCTION`] or [`VARIABLE`], name).
     pub definitions: Vec<(u8, String)>,
+    /// ADR-105: the external-linkage variables the file declares without
+    /// defining them, each with the analyzed file of the unit that holds its
+    /// definition, or `None`: the profile decides by name.
+    pub declarations: Vec<(String, Option<u32>)>,
 }
 
 /// A reference of a view with how many files of the profile define its name.
@@ -165,6 +169,18 @@ impl Scratch {
         for (symbol, name) in &view.definitions {
             definition.execute(params![id, symbol, self.name(name)?])?;
         }
+        let mut declaration = self.connection.prepare_cached(
+            "INSERT OR IGNORE INTO s_decl (view, name_id, target_kind, target_file) \
+             VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for (name, target) in &view.declarations {
+            declaration.execute(params![
+                id,
+                self.name(name)?,
+                target.is_none(),
+                target.unwrap_or(0)
+            ])?;
+        }
         Ok(id)
     }
 
@@ -279,6 +295,38 @@ impl Scratch {
             })?
             .collect::<Result<_, _>>()?;
         Ok(uses)
+    }
+
+    /// ADR-105: the variables the file `file` declares in `profile`, each with
+    /// its definition decided as a use's is ([`Scratch::symbol_define`]).
+    pub fn variable_declarations(
+        &self,
+        profile: u32,
+        file: u32,
+    ) -> Result<Vec<(String, VariableTarget)>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT DISTINCT n.text, r.target_kind, r.target_file, \
+                    (SELECT COUNT(*) FROM s_defn d WHERE d.profile = ?1 \
+                        AND d.symbol = 1 AND d.name_id = r.name_id), \
+                    (SELECT MIN(d.file) FROM s_defn d WHERE d.profile = ?1 \
+                        AND d.symbol = 1 AND d.name_id = r.name_id) \
+             FROM s_dec v JOIN s_decl r ON r.view = v.view JOIN name n ON n.id = r.name_id \
+             WHERE v.profile = ?1 AND v.file = ?2",
+        )?;
+        let declared = statement
+            .query_map(params![profile, file], |row| {
+                let by_name: bool = row.get(1)?;
+                let defined: u32 = row.get(3)?;
+                let target = match (by_name, defined) {
+                    (false, _) => VariableTarget::File(row.get(2)?),
+                    (true, 0) => VariableTarget::External,
+                    (true, 1) => VariableTarget::File(row.get(4)?),
+                    (true, _) => VariableTarget::Ambiguous,
+                };
+                Ok((row.get(0)?, target))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(declared)
     }
 
     /// The uses in `profile` of the variable `name` defined in the file `file`:

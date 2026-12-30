@@ -131,13 +131,14 @@ AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
   const Points points(sm, conditions);
   AstEvidence result;
   for (auto *decl : ctx.getTranslationUnitDecl()->decls()) {
-    // ADR-059, ADR-064: the definitions and the integer declarations of every
-    // declaration written in an analyzed file, nested ones and those in
-    // function bodies included.
+    // ADR-059, ADR-064, ADR-105: the definitions and the integer and `extern`
+    // declarations of every declaration written in an analyzed file, nested
+    // ones and those in function bodies included.
     if (const auto written = sm.getExpansionLoc(decl->getLocation());
         written.isValid() && analyzed(sm.getFileID(written))) {
       collectRecords(ctx, *decl, result.records);
-      collectIntegerDeclarations(ctx, *decl, result.integerDeclarations);
+      collectDeclarations(ctx, *decl, result.integerDeclarations,
+                          result.externs);
     }
     if (const auto *var = llvm::dyn_cast<VarDecl>(decl)) {
       const auto at = sm.getExpansionLoc(var->getLocation());

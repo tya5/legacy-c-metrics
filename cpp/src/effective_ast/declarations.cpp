@@ -34,13 +34,18 @@ bool fixedWidthChain(QualType type) {
 
 class Declarations : public RecursiveASTVisitor<Declarations> {
 public:
-  Declarations(ASTContext &ctx, std::vector<IntegerDeclaration> &out)
-      : ctx(ctx), out(out) {}
+  Declarations(ASTContext &ctx, std::vector<IntegerDeclaration> &out,
+               std::vector<const VarDecl *> &externs)
+      : ctx(ctx), out(out), externs(externs) {}
 
   bool VisitVarDecl(VarDecl *var) {
     // The parameters are those of function declarations (VisitFunctionDecl).
-    if (!var->isImplicit() && !llvm::isa<ParmVarDecl>(var))
-      note(*var);
+    if (var->isImplicit() || llvm::isa<ParmVarDecl>(var))
+      return true;
+    note(*var);
+    if (var->isThisDeclarationADefinition(ctx) == VarDecl::DeclarationOnly &&
+        var->hasExternalFormalLinkage())
+      externs.push_back(var);
     return true;
   }
 
@@ -71,13 +76,15 @@ private:
 
   ASTContext &ctx;
   std::vector<IntegerDeclaration> &out;
+  std::vector<const VarDecl *> &externs;
 };
 
 } // namespace
 
-void collectIntegerDeclarations(ASTContext &ctx, Decl &decl,
-                                std::vector<IntegerDeclaration> &out) {
-  Declarations(ctx, out).TraverseDecl(&decl);
+void collectDeclarations(ASTContext &ctx, Decl &decl,
+                         std::vector<IntegerDeclaration> &integers,
+                         std::vector<const VarDecl *> &externs) {
+  Declarations(ctx, integers, externs).TraverseDecl(&decl);
 }
 
 } // namespace lcm

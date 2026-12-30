@@ -518,6 +518,16 @@
             }
           ]
         },
+        "declared_files": {
+          "description": "ADR-105: 変数の、定義でない`extern`宣言が書かれたファイル（関数の中の宣言を含む）。どの\n変数のものか決まらない宣言が、ほかのファイルにあればnull。内部リンケージの変数では空。\n解析していないファイルの宣言は出ない。`kind`には使わない。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "entity_id": {
           "description": "変数のID。",
           "type": "string"
@@ -640,6 +650,7 @@
         "group",
         "writer_files",
         "files",
+        "declared_files",
         "uncompiled_files",
         "function_count",
         "status",

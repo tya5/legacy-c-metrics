@@ -118,6 +118,9 @@ struct AstEvidence {
   // ADR-064: the integer declarations written in an analyzed file, in TU
   // order.
   std::vector<IntegerDeclaration> integerDeclarations;
+  // ADR-105: the external-linkage variable declarations that are no
+  // definition, in those same declarations.
+  std::vector<const clang::VarDecl *> externs;
 };
 
 // ADR-051: the declaration that is the variable's definition in this

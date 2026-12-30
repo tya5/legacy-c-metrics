@@ -8,8 +8,9 @@ use std::path::Path;
 use lcm_core::{
     CallTargetKind, FileSnapshot, FunctionSnapshot, GroupLevel, IsrLimit, IsrLimitReason,
     MetricValue, RemovedVariable, SymbolTargetKind, UnavailableReason, VariableCount,
-    VariableGroup, VariableGroupKind, VariableGroupMember, VariableKind, VariableReason,
-    VariableRow, VariableSnapshot, VariableStatus, VariableUsage, Variables, unusable_entries,
+    VariableDeclaration, VariableGroup, VariableGroupKind, VariableGroupMember, VariableKind,
+    VariableReason, VariableRow, VariableSnapshot, VariableStatus, VariableUsage, Variables,
+    unusable_entries,
 };
 use lcm_storage::StoredSnapshot;
 use serde::Serialize;
@@ -153,6 +154,7 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
     let mut external = BTreeSet::new();
     // ADR-102: by name, the files with it where no unit gave it to the compiler.
     let mut uncompiled: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut declared = Declared::default();
     let mut variables = Vec::new();
     for (path, ordinal) in stored.files_by_path().map_err(unread)? {
         let file = stored.read_file(ordinal).map_err(unread)?;
@@ -179,6 +181,9 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
                 None => uses.initializer = true,
             }
             uses.usages.insert(one.usage);
+        }
+        for one in file.variable_declarations {
+            declared.observe(&path, one);
         }
         for one in file.uncompiled {
             uncompiled.entry(one.name).or_default().insert(path.clone());
@@ -239,6 +244,7 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
                     .iter()
                     .find_map(|one| one.macro_name.clone()),
                 module: modules.get(&path).cloned(),
+                declared_files: declared.files(&path, &variable),
                 uncompiled_files: uncompiled_files(&path, &variable.name),
                 path,
                 kind,
@@ -266,6 +272,55 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
         external_names: external.len() as u64,
         isr_limits: isr_limits.into_iter().collect(),
     })
+}
+
+/// ADR-105: the files with a declaration that is no definition, per profile.
+#[derive(Default)]
+struct Declared {
+    /// By profile and variable.
+    of: HashMap<(String, Key), BTreeSet<String>>,
+    /// By profile and name: those that may be of any of several variables.
+    ambiguous: HashMap<(String, String), BTreeSet<String>>,
+}
+
+impl Declared {
+    /// The file `path` has the declaration `one`.
+    fn observe(&mut self, path: &str, one: VariableDeclaration) {
+        let files = match (one.target_kind, one.target) {
+            (SymbolTargetKind::File, Some(target)) => self
+                .of
+                .entry((one.build_profile_id, (target, one.name)))
+                .or_default(),
+            (SymbolTargetKind::Ambiguous, _) => self
+                .ambiguous
+                .entry((one.build_profile_id, one.name))
+                .or_default(),
+            _ => return,
+        };
+        files.insert(path.to_owned());
+    }
+
+    /// The files that declare the variable `variable` of the file `path`;
+    /// `None` when another file has a declaration that may be of it.
+    fn files(&self, path: &str, variable: &VariableSnapshot) -> Option<Vec<String>> {
+        let mut files = BTreeSet::new();
+        for profile in &variable.profiles {
+            if profile.internal_linkage == Some(true) {
+                continue;
+            }
+            let id = &profile.build_profile_id;
+            let variable = (path.to_owned(), variable.name.clone());
+            let ambiguous = self.ambiguous.get(&(id.clone(), variable.1.clone()));
+            let of = self.of.get(&(id.clone(), variable));
+            if let Some(ambiguous) = ambiguous
+                && !of.is_some_and(|of| ambiguous.is_subset(of))
+            {
+                return None;
+            }
+            files.extend(of.into_iter().flatten().cloned());
+        }
+        Some(files.into_iter().collect())
+    }
 }
 
 /// The ID of a group: 12 digits of the SHA-256 of the paths as compact JSON.
@@ -779,6 +834,7 @@ pub(crate) fn each_row<E>(
 pub(crate) fn columns() -> Vec<Column> {
     keys(&[
         &["base_kind"],
+        &["declared_files"],
         &["entity_id"],
         &["files"],
         &["function_count"],

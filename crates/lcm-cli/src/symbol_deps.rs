@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 use lcm_core::{
     Availability, EntityKind, MetricValue, Scope, SymbolReferenceRecord, SymbolTargetKind,
-    UnavailableReason, VariableReferenceRecord, VariableSnapshot, VariableUsage,
+    UnavailableReason, VariableDeclaration, VariableReferenceRecord, VariableSnapshot,
+    VariableUsage,
 };
 use lcm_cpp_bridge::{
     EffectiveOnlyFunction, ProfileResult, ProfileStatus, SourceEffect, SymbolUse,
@@ -59,6 +60,7 @@ pub(crate) struct FileSymbolValues {
     pub(crate) values: Vec<MetricValue>,
     pub(crate) references: Vec<SymbolReferenceRecord>,
     pub(crate) variable_references: Vec<VariableReferenceRecord>,
+    pub(crate) variable_declarations: Vec<VariableDeclaration>,
     /// The values of the variables defined in the file, by position in it.
     pub(crate) variables: Vec<(usize, Vec<MetricValue>)>,
 }
@@ -131,6 +133,7 @@ impl SymbolLedger {
             result.variable_definitions.as_ref(),
             result.symbol_references.as_ref(),
             result.initializer_references.as_ref(),
+            result.variable_declarations.as_ref(),
         ))
         .chain(result.headers.iter().map(|header| {
             (
@@ -139,6 +142,7 @@ impl SymbolLedger {
                 header.variable_definitions.as_ref(),
                 header.symbol_references.as_ref(),
                 header.initializer_references.as_ref(),
+                header.variable_declarations.as_ref(),
             )
         }));
         let profile = u32::try_from(profile).expect("fewer than 2^32 profiles");
@@ -146,7 +150,7 @@ impl SymbolLedger {
         // The file a unit names, by ledger number; none in an excluded file,
         // which is not an analyzed one.
         let target = |definition: Option<u32>| definition.and_then(|at| files[at as usize]);
-        for (at, (functions, effective_only, variables, references, initializers)) in
+        for (at, (functions, effective_only, variables, references, initializers, declarations)) in
             unit_files.enumerate()
         {
             count += 1;
@@ -197,6 +201,11 @@ impl SymbolLedger {
             let view = SymbolView {
                 references,
                 definitions: definitions(functions, effective_only, variables),
+                declarations: declarations
+                    .into_iter()
+                    .flatten()
+                    .map(|one| (one.name.clone(), target(one.definition)))
+                    .collect(),
             };
             let hash = view_hash(&view);
             scratch.symbol_observe(profile, file, at == 0, &hash, || view)?;
@@ -244,6 +253,7 @@ impl SymbolLedger {
             let mut values = Vec::new();
             let mut references = Vec::new();
             let mut variable_references = Vec::new();
+            let mut variable_declarations = Vec::new();
             for (number, profile) in self.profiles.iter().enumerate() {
                 let profile_number = u32::try_from(number).expect("fewer than 2^32 profiles");
                 // The references of each view that decides the file; none where
@@ -270,6 +280,15 @@ impl SymbolLedger {
                     &path_of,
                     &mut variable_references,
                 )?;
+                for (name, target) in scratch.variable_declarations(profile_number, file)? {
+                    let (target_kind, target) = place(target, &path_of)?;
+                    variable_declarations.push(VariableDeclaration {
+                        build_profile_id: profile.clone(),
+                        name,
+                        target_kind,
+                        target,
+                    });
+                }
                 let Some(counted) = counted[number] else {
                     continue;
                 };
@@ -319,6 +338,7 @@ impl SymbolLedger {
                 values,
                 references,
                 variable_references,
+                variable_declarations,
                 variables,
             }) {
                 return Ok(false);
@@ -485,6 +505,12 @@ fn view_hash(view: &SymbolView) -> [u8; 32] {
         hash.update([*symbol]);
         bytes(&mut hash, name.as_bytes());
     }
+    hash.update((view.declarations.len() as u64).to_le_bytes());
+    for (name, target) in &view.declarations {
+        bytes(&mut hash, name.as_bytes());
+        hash.update([u8::from(target.is_some())]);
+        hash.update(target.unwrap_or(0).to_le_bytes());
+    }
     hash.finalize().into()
 }
 
@@ -559,6 +585,18 @@ fn record(
     }))
 }
 
+/// The stored form of where a variable's definition is.
+fn place(
+    target: VariableTarget,
+    path_of: &dyn Fn(u32) -> Result<String, AnalyzeError>,
+) -> Result<(SymbolTargetKind, Option<String>), AnalyzeError> {
+    Ok(match target {
+        VariableTarget::File(file) => (SymbolTargetKind::File, Some(path_of(file)?)),
+        VariableTarget::External => (SymbolTargetKind::External, None),
+        VariableTarget::Ambiguous => (SymbolTargetKind::Ambiguous, None),
+    })
+}
+
 /// ADR-085: add to `records` the uses of variables written in a file (its
 /// number and path) in a profile (its number and ID).
 fn uses(
@@ -587,11 +625,7 @@ fn uses(
             };
             last = Some((one.key, id));
         }
-        let (target_kind, target) = match one.target {
-            VariableTarget::File(file) => (SymbolTargetKind::File, Some(path_of(file)?)),
-            VariableTarget::External => (SymbolTargetKind::External, None),
-            VariableTarget::Ambiguous => (SymbolTargetKind::Ambiguous, None),
-        };
+        let (target_kind, target) = place(one.target, path_of)?;
         records.push(VariableReferenceRecord {
             build_profile_id: profile.to_owned(),
             function_id: last.as_ref().and_then(|(_, id)| id.clone()),

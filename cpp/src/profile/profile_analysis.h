@@ -357,6 +357,16 @@ struct VariableDefinition {
   }
 };
 
+// ADR-105: a variable a file declares: its name and the analyzed file of this
+// unit that holds its definition, as in VariableReferenceRecord.
+struct VariableDeclaration {
+  std::string name;
+  std::optional<unsigned> definition;
+  bool operator<(const VariableDeclaration &other) const {
+    return std::tie(name, definition) < std::tie(other.name, other.definition);
+  }
+};
+
 // ADR-062: a definition a record's member type reaches: the unit's analyzed
 // file (0: the main file, i + 1: the i-th header) where its keyword is
 // spelled, and the keyword's [line, column] there.
@@ -457,6 +467,10 @@ struct FileEffects {
   // ADR-051, ADR-085: the file-scope variable definitions written in the
   // file, sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<VariableDefinition>> variables;
+  // ADR-105: the variables with external linkage that a declaration written
+  // in the file (at the expansion location of the name) declares without
+  // defining them, sorted and distinct. Absent when an error withheld E.
+  std::optional<std::vector<VariableDeclaration>> declarations;
   // ADR-055: the file's references to functions, sorted and distinct. Absent
   // when an error withheld E.
   std::optional<std::vector<FileReference>> references;
