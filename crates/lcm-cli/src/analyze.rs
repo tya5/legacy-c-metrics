@@ -48,6 +48,7 @@ use crate::source_metrics::{self, Reading};
 use crate::stack_usage::{StackEvidence, StackProbe};
 use crate::symbol_deps::{FileSymbolValues, SymbolLedger};
 use crate::type_graph::{FileTypeValues, TypeLedger};
+use crate::uncompiled::{self, FileUncompiled};
 use crate::unseen::UnseenReads;
 use crate::variables::{self, VariableState};
 
@@ -536,6 +537,9 @@ pub(crate) enum Arrived {
     /// `CONTROL_COUPLING` and references, and the values of the variables
     /// defined in it, known once every unit has been analyzed (ADR-055, ADR-085).
     Symbols(FileSymbolValues),
+    /// The names written in a stored file where no unit gave them to the
+    /// compiler, known once every unit has been analyzed (ADR-102).
+    Uncompiled(FileUncompiled),
     /// A stored file's `TYPE_CYCLE_COUNT` and its records' `TYPE_FAN_OUT`
     /// and `TYPE_FAN_IN`, known once every file is stored (ADR-062).
     Types(FileTypeValues),
@@ -649,6 +653,10 @@ impl<'a> Storing<'a> {
                         .iter()
                         .chain(file.variables.iter().flat_map(|(_, values)| values)),
                 );
+                return Ok(());
+            }
+            Arrived::Uncompiled(file) => {
+                self.writer.write_uncompiled(file.ordinal, &file.names)?;
                 return Ok(());
             }
             Arrived::Findings(file) => {
@@ -1484,6 +1492,7 @@ impl<'a> Analyzer<'a> {
             .observe_unit(&self.scratch, profile, &files, result)?;
         self.symbol_deps
             .observe_unit(&self.scratch, profile, &files, result)?;
+        uncompiled::observe_unit(&self.scratch, &files, result)?;
         self.findings
             .observe_unit(&self.scratch, profile, &files, result)?;
         self.type_graph
@@ -1571,10 +1580,11 @@ impl<'a> Analyzer<'a> {
     fn project(
         &mut self,
         relative: String,
-        source: SourceOnlyResult,
+        mut source: SourceOnlyResult,
         runs: Vec<ProfileRun>,
     ) -> Result<FileResult, AnalyzeError> {
         self.record_points(&runs)?;
+        let written = std::mem::take(&mut source.written_identifiers);
         let clang_version = source.clang_version.clone();
         let units = UnitPaths::of(&self.scratch, &runs)?;
         let (mut file, diagnostics, keys, probes, variable_states) = project_source_with(
@@ -1621,6 +1631,7 @@ impl<'a> Analyzer<'a> {
             .stored(&self.scratch, number, &file.functions, &keys)?;
         self.symbol_deps
             .stored(&self.scratch, number, &file.variables, &variable_states)?;
+        uncompiled::stored(&self.scratch, number, &file, &written)?;
         let ids: Vec<String> = file
             .macros
             .iter()
@@ -1910,6 +1921,11 @@ impl<'a> Analyzer<'a> {
                 store(Arrived::Symbols(values))
             })?
         {
+            return Ok(added_excluded);
+        }
+        if !uncompiled::into_values(&self.scratch, &mut |values| {
+            store(Arrived::Uncompiled(values))
+        })? {
             return Ok(added_excluded);
         }
         if !self.findings.into_values(&self.scratch, &mut |values| {
@@ -2624,6 +2640,7 @@ fn project_source_with(
         includes: Vec::new(),
         symbol_references: Vec::new(),
         variable_references: Vec::new(),
+        uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),
     };

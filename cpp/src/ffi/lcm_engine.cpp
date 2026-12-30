@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 56;
+constexpr int64_t kResultVersion = 57;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -728,6 +728,19 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
   else
     j.value(nullptr);
   j.attributeEnd();
+  // ADR-102.
+  j.attributeBegin("unseen_identifiers");
+  if (effects.unseenIdentifiers)
+    j.array([&] {
+      for (const auto &[begin, end] : *effects.unseenIdentifiers)
+        j.array([&] {
+          j.value(static_cast<int64_t>(begin));
+          j.value(static_cast<int64_t>(end));
+        });
+    });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
   // ADR-051.
   j.attributeBegin("variable_definitions");
   if (const auto &variables = effects.variables)
@@ -1135,6 +1148,18 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
       sourceMetricValue(j, "PP_DEPENDENCY_COUNT", "P", pp.dependencies,
                         pp.complexityReason);
       sourceMetricValue(j, "M_DEFINITION_COUNT", "M", pp.definitions);
+    });
+    // ADR-102.
+    j.attributeArray("written_identifiers", [&] {
+      for (const auto &identifier : source.identifiers)
+        j.array([&] {
+          j.value(identifier.name);
+          j.value(static_cast<int64_t>(identifier.line));
+          if (identifier.function)
+            j.value(static_cast<int64_t>(*identifier.function));
+          else
+            j.value(nullptr);
+        });
     });
   });
   out.flush();

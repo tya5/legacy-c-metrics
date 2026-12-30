@@ -391,11 +391,15 @@ private:
   llvm::DenseMap<FileID, llvm::SmallVector<Span, 2>> spans;
 };
 
+// ADR-102: where the identifiers the parser was given, and the names of the
+// expanded macros, are written.
+using SeenIdentifiers = llvm::DenseSet<SourceLocation>;
+
 class ExpansionCallbacks final : public PPCallbacks {
 public:
   ExpansionCallbacks(const Preprocessor &pp, Expansions &unresolved,
-                     ExpansionTree &tree)
-      : pp(pp), unresolved(unresolved), tree(tree) {}
+                     ExpansionTree &tree, SeenIdentifiers &seen)
+      : pp(pp), unresolved(unresolved), tree(tree), seen(seen) {}
 
   // Also called for expansions in #if/#elif expressions; `defined`, #ifdef,
   // #ifndef and #undef do not expand.
@@ -403,6 +407,7 @@ public:
                     clang::SourceRange range, const MacroArgs *args) override {
     const auto *lexer = pp.getCurrentFileLexer();
     const auto &sm = pp.getSourceManager();
+    seen.insert(sm.getSpellingLoc(name.getLocation()));
     const auto begin = range.getBegin();
     const auto end = range.getEnd();
     const bool unmapped =
@@ -419,6 +424,7 @@ private:
   const Preprocessor &pp;
   Expansions &unresolved;
   ExpansionTree &tree;
+  SeenIdentifiers &seen;
 };
 
 // ADR-032: the definitions that replaced a different active definition of
@@ -1172,6 +1178,7 @@ struct Observed {
   // the judgement of a function unknown.
   const std::vector<AttributeWarning> &attributeWarnings;
   DecidingAttributes &decidingAttributes;
+  const SeenIdentifiers &seenIdentifiers;
 };
 
 // ADR-065: the accesses of `fn`, a function of `file` (whose inclusions in the
@@ -1263,6 +1270,25 @@ std::optional<std::string> outermostMacro(const SourceManager &sm,
   return name.str();
 }
 
+// ADR-102: the runs of the file's written identifiers that no inclusion saw.
+std::vector<std::pair<uint32_t, uint32_t>>
+unseenIdentifiers(const SourceManager &sm, const SeenIdentifiers &seen,
+                  const IndexedMain &file, llvm::ArrayRef<FileID> inclusions) {
+  std::vector<std::pair<uint32_t, uint32_t>> runs;
+  const auto &written = file.index().identifiers;
+  for (uint32_t at = 0; at < written.size(); ++at) {
+    if (llvm::any_of(inclusions, [&](FileID id) {
+          return seen.contains(sm.getComposedLoc(id, written[at].offset));
+        }))
+      continue;
+    if (!runs.empty() && runs.back().second == at)
+      ++runs.back().second;
+    else
+      runs.push_back({at, at + 1});
+  }
+  return runs;
+}
+
 // The E of the functions written in one analyzed file, whose inclusions in
 // the translation unit are `inclusions` (none: the unit read the file but did
 // not enter it, so none of its functions is compiled). ADR-046: `placed`
@@ -1292,6 +1318,8 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
         !skippedEverywhere(observed.conditionals, inclusions, arms[arm].body))
       selected.push_back(arm);
   result.selectedArms = std::move(selected);
+  result.unseenIdentifiers =
+      unseenIdentifiers(sm, observed.seenIdentifiers, file, inclusions);
   std::set<std::string> undefined;
   for (const auto id : inclusions)
     if (const auto found = observed.undefined.find(id);
@@ -1688,12 +1716,17 @@ void analyzeTranslationUnit(
       sm, inclusions, includeEvents, includedAt));
   Expansions expansions;
   ExpansionTree tree(sm);
-  pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(pp, expansions, tree));
+  SeenIdentifiers seenIdentifiers;
+  pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(
+      pp, expansions, tree, seenIdentifiers));
   DefinitionEvents definitionEvents;
   pp.addPPCallbacks(
       std::make_unique<DefinitionCallbacks>(pp, definitionEvents));
-  pp.setTokenWatcher(
-      [&tree](const Token &token) { tree.token(token.getLocation()); });
+  pp.setTokenWatcher([&](const Token &token) {
+    tree.token(token.getLocation());
+    if (token.is(tok::identifier))
+      seenIdentifiers.insert(sm.getSpellingLoc(token.getLocation()));
+  });
   mapWarnings(compiler.getDiagnostics(), SourceLocation());
   pp.addPPCallbacks(
       std::make_unique<UndefinedPragmas>(compiler.getDiagnostics()));
@@ -1794,7 +1827,8 @@ void analyzeTranslationUnit(
   DecidingAttributes decidingAttributes;
   const Observed observed{ctx,        evidence,          conditionals,
                           expansions, undefined,         analyzedAt,
-                          includedAt, attributeWarnings, decidingAttributes};
+                          includedAt, attributeWarnings, decidingAttributes,
+                          seenIdentifiers};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions, 0, placed,

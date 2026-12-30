@@ -16,6 +16,7 @@ mod coverage;
 mod findings;
 mod headers;
 mod macros;
+mod names;
 mod sarif;
 mod stack;
 mod symbols;
@@ -33,6 +34,7 @@ pub use macros::{
     Dependence, IncludeEdge, MacroCall, MacroDefinition, MacroFile, MacroPart, MacroPointsAt,
     MacroReference, MacroView,
 };
+pub use names::NameLinkage;
 pub use symbols::{
     FUNCTION, SymbolFound, SymbolRef, SymbolRefs, SymbolView, VARIABLE, VariableTarget,
 };
@@ -439,6 +441,29 @@ const SCHEMA: &str = "
         state BLOB NOT NULL,
         PRIMARY KEY (file, position)
     ) WITHOUT ROWID;
+
+    CREATE TABLE n_written (
+        file INTEGER PRIMARY KEY,
+        written BLOB NOT NULL
+    );
+    CREATE TABLE n_unseen (
+        file INTEGER PRIMARY KEY,
+        runs BLOB NOT NULL
+    );
+    CREATE TABLE n_defn (
+        name_id INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        linkage INTEGER NOT NULL,
+        PRIMARY KEY (name_id, file, linkage)
+    ) WITHOUT ROWID;
+    CREATE TABLE n_read (
+        header INTEGER NOT NULL,
+        unit INTEGER NOT NULL,
+        PRIMARY KEY (header, unit)
+    ) WITHOUT ROWID;
+    CREATE TABLE n_undefined (
+        name_id INTEGER PRIMARY KEY
+    );
 
     CREATE TABLE f_state (
         profile INTEGER NOT NULL,

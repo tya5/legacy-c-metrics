@@ -97,6 +97,9 @@ pub struct VariableRow {
     pub writer_files: Vec<String>,
     /// 参照のあるファイル（初期化子を含む）。
     pub files: Vec<String>,
+    /// 解析したどの構成でもコンパイラが見なかった所に、変数の名前が書かれたファイル。名前の一致で
+    /// あり、使用とは限らないので、`kind`には使わない。解析していないファイルは出ない。
+    pub uncompiled_files: Vec<String>,
     /// 参照する異なる関数の数。
     pub function_count: u64,
     /// `--base`との違い。`--base`がなければnull。

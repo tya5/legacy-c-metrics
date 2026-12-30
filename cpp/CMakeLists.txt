@@ -14,6 +14,7 @@ set(LCM_SOURCE_INDEX_SOURCES
   src/source_index/directives.cpp
   src/source_index/function_boundaries.cpp
   src/source_index/halstead.cpp
+  src/source_index/identifiers.cpp
   src/source_index/records.cpp
   src/source_index/pair_tokens.cpp
   src/source_index/source_complexity.cpp)

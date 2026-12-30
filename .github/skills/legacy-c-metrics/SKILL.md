@@ -207,10 +207,18 @@ lcm impact --db lcm.sqlite --snapshot 2 --function clamp
 `--variable NAME` lists the functions that use a variable and how. Write `FILE:NAME` when
 several files define the name (`ambiguous_entity` lists the candidates). Always report
 `result.limits` with the rows: it says why the list may miss something (an address taken,
-a unit analyzed only in part, a call through a pointer). `limits` does not cover code that no
-analyzed profile compiles: a disabled `#if` arm, an argument that an empty macro drops (an
-assert that is off), a file outside the databases. Search the name in the source as well
-(`git grep -n -w NAME`), and add a profile that compiles what the list lacks.
+a unit analyzed only in part, a call through a pointer).
+
+`result.uncompiled` lists where the name is written and no profile compiles it (`path`,
+`line`, the function): a disabled `#if` arm, an argument that an empty macro drops (an
+assert that is off), a file outside the databases. The compiler never saw these, so each is
+a matching name, not a proven use: open every one and read it, report them apart from
+`rows`, and add a profile that compiles the ones that matter. Files that were not analyzed
+are not searched. Before you answer what a change may reach, give `lcm analyze` every C
+file, not only those of the databases: write the list with `git ls-files '*.c' >
+sources.txt` and add `--source-list sources.txt` to the command with `--compile-commands`.
+Assembly and linker scripts are never read: search them with
+`git grep -n -w NAME -- '*.s' '*.S' '*.ld'`.
 
 `lcm variables` sorts every file-scope variable by the work it takes to have fewer of
 them. Start here when a project has too many global variables to look at one by one:
@@ -245,8 +253,11 @@ Each variable has one `kind`, the first that applies:
 - `never_read` and `unreferenced` mean that no analyzed code reads or uses it. A library may
   export the variable for its users: look for its declaration in a public header first.
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
-  scripts and build profiles that were not analyzed are not seen. Say so, and check the
+  scripts and build profiles that were not analyzed do not count. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.
+  `uncompiled_files` names the files where the variable's name is written and no profile
+  compiles it (as `uncompiled` of `lcm impact`): when it is not empty, read those places
+  first, also for `unreferenced` and `never_read`.
 - `macro` names the macro that makes the variable's name (null: none does). Such a variable
   cannot be made `static`, moved or removed by itself, whatever its `kind`: the place to
   change is the macro and its uses.

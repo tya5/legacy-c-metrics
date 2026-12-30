@@ -4,6 +4,7 @@
 #include "source_index/source_index.h"
 #include "clang/Basic/TokenKinds.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
 #include <optional>
@@ -80,6 +81,18 @@ ArmLines collectArmLines(llvm::ArrayRef<SourceToken> tokens,
 // The `#define` directives with a name, in source order (ADR-026).
 std::vector<SourceMacro>
 collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens);
+
+// A `#define` directive's operands (the name first) without its replacement
+// list, and the parameters' names: `...` alone is `__VA_ARGS__`, `name...` is
+// name.
+struct MacroHead {
+  std::size_t body = 1; // Where the replacement list starts in the operands.
+  bool functionLike = false;
+  // None when the parameter list is not closed.
+  std::optional<int64_t> parameters;
+  llvm::SmallVector<llvm::StringRef, 8> names;
+};
+MacroHead macroHead(llvm::ArrayRef<SourceToken> operands);
 
 // P metrics of the conditional directives physically inside one function
 // (declaration start .. closing brace, ADR-004). `tokens` is the whole file.

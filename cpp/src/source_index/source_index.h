@@ -120,6 +120,8 @@ struct SourceFunction {
   // group is inside the list (ADR-025 R3).
   std::optional<int64_t> parameters;
   DefinitionAnchors anchors;
+  // Where the name is written in each head, as `anchors.name`.
+  std::vector<std::size_t> headNames;
   // Conditional directives inside the range; `directives` is not used here.
   PreprocessorMetrics pp;
   // ADR-052 HALSTEAD_VOLUME: the operator and operand counts of the range.
@@ -216,6 +218,17 @@ struct ConditionalLines {
   bool opensWithGuardShape = false;
 };
 
+// ADR-102: an identifier written in the file where it can name a variable or a
+// function: outside directives or in a `#define`'s replacement list.
+struct WrittenIdentifier {
+  std::string name;
+  uint32_t line;
+  // The byte offset where Clang locates the token.
+  uint32_t offset;
+  // The function (its index in `functions`) whose range holds it.
+  std::optional<uint32_t> function;
+};
+
 struct SourceIndex {
   LineMetrics lines;
   ConditionalLines conditional;
@@ -229,6 +242,7 @@ struct SourceIndex {
   // A definition's body braces do not pair the same way in every arm: it has
   // no record, so the file's record set is not known (ADR-054).
   bool recordsUndetermined = false;
+  std::vector<WrittenIdentifier> identifiers; // in source order
   std::vector<SourceDiagnostic> diagnostics;
 };
 

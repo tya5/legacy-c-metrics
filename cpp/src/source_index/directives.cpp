@@ -289,6 +289,33 @@ int64_t multiplyEvaluated(llvm::ArrayRef<llvm::StringRef> parameters,
 
 } // namespace
 
+MacroHead macroHead(llvm::ArrayRef<SourceToken> operands) {
+  MacroHead head;
+  // C17 6.10.3: function-like when `(` follows the name without whitespace.
+  if (operands.size() < 2 || operands[1].kind != tok::l_paren ||
+      operands[1].leadingSpace)
+    return head;
+  head.functionLike = true;
+  int64_t parameters = 0;
+  for (head.body = 2; head.body < operands.size(); ++head.body) {
+    const auto kind = operands[head.body].kind;
+    if (kind == tok::r_paren) {
+      head.parameters = parameters;
+      ++head.body;
+      break;
+    }
+    // A parameter starts at an identifier or `...` (`name...` is one).
+    if (parameters == 0 || operands[head.body - 1].kind == tok::comma) {
+      parameters += kind != tok::comma;
+      if (kind == tok::raw_identifier)
+        head.names.push_back(operands[head.body].spelling);
+      else if (kind == tok::ellipsis)
+        head.names.push_back("__VA_ARGS__");
+    }
+  }
+  return head;
+}
+
 std::vector<SourceMacro>
 collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens) {
   std::vector<SourceMacro> result;
@@ -313,38 +340,17 @@ collectMacroDefinitions(llvm::ArrayRef<SourceToken> tokens) {
                            0,
                            0,
                            0};
-    // C17 6.10.3: function-like when `(` follows the name without whitespace.
-    size_t body = 1;
-    // The parameters' names: `...` alone is `__VA_ARGS__`, `name...` is name.
-    llvm::SmallVector<llvm::StringRef, 8> names;
-    if (operands.size() > 1 && operands[1].kind == tok::l_paren &&
-        !operands[1].leadingSpace) {
-      definition.functionLike = true;
-      int64_t parameters = 0;
-      for (body = 2; body < operands.size(); ++body) {
-        const auto kind = operands[body].kind;
-        if (kind == tok::r_paren) {
-          definition.parameters = parameters;
-          ++body;
-          break;
-        }
-        // A parameter starts at an identifier or `...` (`name...` is one).
-        if (parameters == 0 || operands[body - 1].kind == tok::comma) {
-          parameters += kind != tok::comma;
-          if (kind == tok::raw_identifier)
-            names.push_back(operands[body].spelling);
-          else if (kind == tok::ellipsis)
-            names.push_back("__VA_ARGS__");
-        }
-      }
-    }
+    const auto head = macroHead(operands);
+    definition.functionLike = head.functionLike;
+    definition.parameters = head.parameters;
+    const auto body = head.body;
     if (body < operands.size()) {
       definition.bodyBegin = operands[body].physicalStart;
       definition.bodyEnd = operands.back().physicalEnd;
     }
     if (definition.parameters)
       definition.multipleEvaluation =
-          multiplyEvaluated(names, operands.drop_front(body));
+          multiplyEvaluated(head.names, operands.drop_front(body));
     result.push_back(std::move(definition));
   }
   return result;

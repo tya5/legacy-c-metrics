@@ -151,6 +151,8 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
     let mut graphs: BTreeMap<String, CallGraph> = BTreeMap::new();
     let mut uses: HashMap<Key, Uses> = HashMap::new();
     let mut external = BTreeSet::new();
+    // ADR-102: by name, the files with it where no unit gave it to the compiler.
+    let mut uncompiled: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut variables = Vec::new();
     for (path, ordinal) in stored.files_by_path().map_err(unread)? {
         let file = stored.read_file(ordinal).map_err(unread)?;
@@ -178,6 +180,9 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
             }
             uses.usages.insert(one.usage);
         }
+        for one in file.uncompiled {
+            uncompiled.entry(one.name).or_default().insert(path.clone());
+        }
         variables.extend(file.variables.into_iter().map(|one| (path.clone(), one)));
     }
     for (profile, path) in stored.partial_units().map_err(unread)? {
@@ -199,6 +204,25 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
             sides.insert(id, found);
         }
     }
+    // Only the names of variables are looked up, each without the files that
+    // define a variable of the name themselves.
+    let mut defining: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for (path, variable) in &variables {
+        if uncompiled.contains_key(&variable.name) {
+            let files = defining.entry(variable.name.clone()).or_default();
+            files.insert(path.clone());
+        }
+    }
+    let uncompiled_files = |path: &String, name: &String| -> Vec<String> {
+        let others = defining.get(name);
+        uncompiled
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|file| *file == path || !others.is_some_and(|others| others.contains(*file)))
+            .cloned()
+            .collect()
+    };
     let mut rows: Vec<VariableRow> = variables
         .into_iter()
         .map(|(path, variable)| {
@@ -215,6 +239,7 @@ fn classify(stored: &StoredSnapshot, db: &Path, modules: &Modules) -> Result<Cla
                     .iter()
                     .find_map(|one| one.macro_name.clone()),
                 module: modules.get(&path).cloned(),
+                uncompiled_files: uncompiled_files(&path, &variable.name),
                 path,
                 kind,
                 reasons,
@@ -768,6 +793,7 @@ pub(crate) fn columns() -> Vec<Column> {
         &["reasons"],
         &["status"],
         &["symbol"],
+        &["uncompiled_files"],
         &["volatile"],
         &["writer_files"],
     ])

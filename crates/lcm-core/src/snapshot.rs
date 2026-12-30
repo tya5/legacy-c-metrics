@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 41;
+    pub const SCHEMA_VERSION: u32 = 42;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -171,6 +171,10 @@ pub struct FileSnapshot {
     /// ADR-085: 構成ごとの、ファイルに書かれたコードがファイルスコープの変数を使う参照。
     /// 構成ID・関数ID（初期化子が先）・名前・参照先・使い方の順。
     pub variable_references: Vec<VariableReferenceRecord>,
+    /// ADR-102: 解析したファイルの変数・関数の名前のうち、どの構成でもコンパイラが見なかった所
+    /// （通らないアーム、マクロが捨てた引数、構成のデータベースにないファイルなど）に書かれた
+    /// もの。名前の一致であり、参照ではない。行・名前の順。構成のない解析では空。
+    pub uncompiled: Vec<UncompiledName>,
     /// ADR-069: 規則の検出。構成ID・位置・規則の順。`findings_availability`が利用可能な
     /// 構成のものだけを持つ。
     pub findings: Vec<FindingRecord>,
@@ -300,6 +304,15 @@ pub struct VariableReferenceRecord {
     /// `file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。
     pub target: Option<String>,
     pub usage: VariableUsage,
+}
+
+/// ADR-102: コンパイラが見なかった所に書かれた名前一つ（行、含む関数、名前ごとに1つ）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UncompiledName {
+    pub line: u32,
+    /// 含む関数のID。関数の外ならnull。
+    pub function_id: Option<String>,
+    pub name: String,
 }
 
 /// ADR-085: 変数の使い方。`address_const`は、`const`の付いた型へのポインタとしてアドレスを

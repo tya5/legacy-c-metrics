@@ -522,6 +522,7 @@ struct Candidate {
   // Set by `describe`, once all the heads are known.
   std::vector<std::string> names; // distinct, in order of appearance
   std::optional<size_t> nameToken;
+  std::vector<size_t> headNames; // Of every head, the name's token.
   std::string signature;
   std::optional<int64_t> parameters;
   bool described = false;
@@ -1001,6 +1002,7 @@ private:
     }
     body.nameToken = found.front().nameToken;
     for (const auto &each : found) {
+      body.headNames.push_back(each.nameToken);
       const auto name = tokens[each.nameToken].spelling.str();
       if (std::find(body.names.begin(), body.names.end(), name) ==
           body.names.end())
@@ -1340,6 +1342,9 @@ private:
                 tokens[close].physicalStart}});
           result.functions.back().condition =
               pairConditions.at({index, close});
+          for (const auto name : body.headNames)
+            result.functions.back().headNames.push_back(
+                tokens[name].physicalStart);
         }
       }
     }

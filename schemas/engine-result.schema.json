@@ -67,12 +67,19 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 56
+      "const": 57
     },
     "values": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/EngineValue"
+      }
+    },
+    "written_identifiers": {
+      "description": "ADR-102: the identifiers of the file that can name a variable or a\nfunction, in source order (all arms).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WrittenIdentifier"
       }
     }
   },
@@ -89,7 +96,8 @@
     "macros",
     "record_count",
     "records",
-    "diagnostics"
+    "diagnostics",
+    "written_identifiers"
   ],
   "$defs": {
     "Access": {
@@ -1060,6 +1068,23 @@
           ],
           "format": "int64"
         },
+        "unseen_identifiers": {
+          "description": "ADR-102: the runs `[begin, end)` of the file's `written_identifiers`\n(a header's: those of its own S/P) this unit never gave the parser, in\norder; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
         "variable_definitions": {
           "description": "ADR-051, ADR-085: the file-scope variable definitions written in the\nfile, sorted by position, then name; each name once. `None` when an\nerror withheld E.",
           "type": [
@@ -1755,6 +1780,23 @@
           ],
           "format": "int64"
         },
+        "unseen_identifiers": {
+          "description": "ADR-102: the runs `[begin, end)` of the file's `written_identifiers`\n(a header's: those of its own S/P) this unit never gave the parser, in\norder; `None` when an error withheld E.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
         "variable_definitions": {
           "description": "ADR-051, ADR-085: the file-scope variable definitions written in the\nfile, sorted by position, then name; each name once. `None` when an\nerror withheld E.",
           "type": [
@@ -2321,6 +2363,30 @@
       "required": [
         "open",
         "close"
+      ]
+    },
+    "WrittenIdentifier": {
+      "description": "ADR-102: an identifier outside directives or in a `#define`'s replacement\nlist, except C's keywords, names after `.` or `->`, the macro's own\nparameters and the names in the functions' heads: its name, its line and the\nfunction (as an index into `functions`) whose range holds it.",
+      "type": "array",
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
       ]
     }
   }

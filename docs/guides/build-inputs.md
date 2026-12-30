@@ -59,4 +59,17 @@ lcm analyze --db lcm.sqlite --summary \
   --compile-commands smp=build-smp/compile_commands.json
 ```
 
-**アサートを有効にした構成も一つ入れてください。** `configASSERT(x)`や`assert(x)`が空に定義される構成では、括弧の中で読んでいる変数は、使われていないことになります。
+**アサートを有効にした構成も一つ入れてください。** `configASSERT(x)`や`assert(x)`が空に定義される構成では、括弧の中で読んでいる変数は、使われていないことになります（名前が書かれた場所だけは、`lcm impact`の`uncompiled`に出ます）。
+
+## コンパイルしないファイルも渡す
+
+変数や関数を変える前に使う所を調べるなら、どの構成もコンパイルしないファイルも渡してください。構成は`compile_commands.json`から、解析するファイルは一覧から取ります。
+
+```sh
+git ls-files '*.c' > sources.txt
+lcm analyze --db lcm.sqlite --summary \
+  --compile-commands build/compile_commands.json --source-list sources.txt
+```
+
+- コンパイルされないファイルには、コンパイラの値（E）がなく、その理由は`missing_build_profile`です。書かれた名前は、`lcm impact`の`uncompiled`と`lcm variables`の`uncompiled_files`に出ます。
+- 解析するのは一覧のファイルと、それが読むヘッダーだけです。ビルドのときに作られる`.c`があれば、一覧に足してください。

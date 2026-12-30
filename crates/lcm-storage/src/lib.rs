@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 mod impact;
 mod scratch;
 
-pub use impact::{ImpactFunction, ImpactUse, ImpactVariable};
+pub use impact::{ImpactFunction, ImpactUncompiled, ImpactUse, ImpactVariable};
 
 pub use scratch::{
     CallContent, CallTarget, Callee, CoverageBranch, CoverageInput, CoverageRecord, Dependence,
     FUNCTION, FindingFound, FindingRow, FunctionAt, HeaderRow, HeaderUnit, IncludeEdge, MacroCall,
-    MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView,
+    MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView, NameLinkage,
     ObservedFunction, SarifInput, SarifResult, Scratch, StackInput, StackLine, StoredFunction,
     StoredRow, SymbolFound, SymbolRef, SymbolRefs, SymbolView, TargetKind, TypeNode, TypePlace,
     TypeRecord, TypeStored, VARIABLE, VariableTarget,
@@ -27,14 +27,15 @@ use lcm_core::{
     FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
     IsrEvidence, LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
     RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
-    TranslationUnitValues, VariableProfile, VariableReferenceRecord, VariableSnapshot,
+    TranslationUnitValues, UncompiledName, VariableProfile, VariableReferenceRecord,
+    VariableSnapshot,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 30;
+const SCHEMA_VERSION: u32 = 31;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -345,6 +346,7 @@ impl SnapshotWriter {
         insert_includes(connection, file_id, &file.includes)?;
         insert_symbol_references(connection, file_id, &file.symbol_references)?;
         insert_variable_references(connection, file_id, &file.variable_references)?;
+        insert_uncompiled(connection, file_id, &file.uncompiled)?;
         insert_findings(
             connection,
             file_id,
@@ -567,6 +569,20 @@ impl SnapshotWriter {
         insert_values(connection, self.snapshot_id, file_id, Owner::File, values)?;
         insert_symbol_references(connection, file_id, references)?;
         insert_variable_references(connection, file_id, variables)
+    }
+
+    /// 入力順で`ordinal`番目のファイルに、コンパイラが見なかった所に書かれた名前を足す。すべての
+    /// 翻訳単位の解析後に決まるので、ファイルより後に書く（ADR-102）。
+    pub fn write_uncompiled(
+        &mut self,
+        ordinal: usize,
+        names: &[UncompiledName],
+    ) -> Result<(), Error> {
+        let connection = self.connection();
+        let file_id: i64 = connection
+            .prepare_cached("SELECT id FROM source_file WHERE snapshot_id = ?1 AND ordinal = ?2")?
+            .query_row(params![self.snapshot_id, int(ordinal)?], |row| row.get(0))?;
+        insert_uncompiled(connection, file_id, names)
     }
 
     /// 入力順で`ordinal`番目のファイルの`variable`番目の変数の定義に、値を足す。参照は全翻訳
@@ -836,6 +852,22 @@ fn insert_variable_references(
             reference.target,
             tag(&reference.usage),
         ])?;
+    }
+    Ok(())
+}
+
+fn insert_uncompiled(
+    connection: &Connection,
+    file_id: i64,
+    names: &[UncompiledName],
+) -> Result<(), Error> {
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO uncompiled_name (source_file_id, function_record_id, line, name) \
+         VALUES (?1, (SELECT id FROM function_record WHERE source_file_id = ?1 \
+                      AND function_id = ?2), ?3, ?4)",
+    )?;
+    for one in names {
+        insert.execute(params![file_id, one.function_id, one.line, one.name])?;
     }
     Ok(())
 }
@@ -1833,6 +1865,20 @@ impl StoredSnapshot {
                 usage: parse(&row.get::<_, String>(5)?)?,
             });
         }
+        let mut uncompiled = Vec::new();
+        let mut select = connection.prepare_cached(
+            "SELECT u.line, r.function_id, u.name FROM uncompiled_name AS u \
+             LEFT JOIN function_record AS r ON r.id = u.function_record_id \
+             WHERE u.source_file_id = ?1 ORDER BY u.id",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            uncompiled.push(UncompiledName {
+                line: row.get(0)?,
+                function_id: row.get(1)?,
+                name: row.get(2)?,
+            });
+        }
         let mut findings = Vec::new();
         let mut select = connection.prepare_cached(
             "SELECT build_profile_id, standard, edition, rule_id, severity, line, column, macro, \
@@ -1900,6 +1946,7 @@ impl StoredSnapshot {
             variables,
             symbol_references,
             variable_references,
+            uncompiled,
             findings,
             findings_availability,
         })

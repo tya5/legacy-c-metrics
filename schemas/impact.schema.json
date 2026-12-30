@@ -29,11 +29,19 @@
       "description": "調べたスナップショットのID。",
       "type": "integer",
       "format": "int64"
+    },
+    "uncompiled": {
+      "description": "解析したどの構成でもコンパイラが見なかった所（通らないアーム、マクロが捨てた引数、構成の\nデータベースにないファイルなど）に書かれた、指定した変数・関数の名前。パス、行の順。名前の\n一致であり、使用とは限らないので、`rows`と`counts`には入れない。解析していないファイルの\n中は、ここにも出ない。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ImpactUncompiled"
+      }
     }
   },
   "required": [
     "snapshot_id",
     "rows",
+    "uncompiled",
     "counts",
     "limits"
   ],
@@ -234,6 +242,49 @@
         "variable_path",
         "usages",
         "changed_usages"
+      ]
+    },
+    "ImpactUncompiled": {
+      "description": "コンパイラが見なかった所に書かれた名前一つ（ADR-102）。",
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "description": "含む関数のID。関数の外と、展開前の走査が見つけられない関数の中ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "module": {
+          "description": "`path`のモジュール（`--config`の`[[modules]]`）。なければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "書かれたファイル（ルート相対パス）。",
+          "type": "string"
+        },
+        "symbol": {
+          "description": "含む関数の名前。関数の外と、名前が決まらない関数ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "entity_id",
+        "symbol",
+        "module"
       ]
     },
     "VariableUsage": {

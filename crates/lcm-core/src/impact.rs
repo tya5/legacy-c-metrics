@@ -12,6 +12,11 @@ pub struct Impact {
     pub snapshot_id: i64,
     /// 構成ID・`relation`・変数・パス・関数の順。
     pub rows: Vec<ImpactRow>,
+    /// 解析したどの構成でもコンパイラが見なかった所（通らないアーム、マクロが捨てた引数、構成の
+    /// データベースにないファイルなど）に書かれた、指定した変数・関数の名前。パス、行の順。名前の
+    /// 一致であり、使用とは限らないので、`rows`と`counts`には入れない。解析していないファイルの
+    /// 中は、ここにも出ない。
+    pub uncompiled: Vec<ImpactUncompiled>,
     /// 構成ごとの、行に現れるものの数。スナップショットの構成すべて。
     pub counts: Vec<ImpactCounts>,
     /// 構成ごとの、行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が
@@ -40,6 +45,20 @@ pub struct ImpactRow {
     pub usages: Option<Vec<VariableUsage>>,
     /// `--function`で指定した関数が変数を使う使い方の一覧。`--variable`と`caller`ではnull。
     pub changed_usages: Option<Vec<VariableUsage>>,
+}
+
+/// コンパイラが見なかった所に書かれた名前一つ（ADR-102）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImpactUncompiled {
+    /// 書かれたファイル（ルート相対パス）。
+    pub path: String,
+    pub line: u32,
+    /// 含む関数のID。関数の外と、展開前の走査が見つけられない関数の中ではnull。
+    pub entity_id: Option<String>,
+    /// 含む関数の名前。関数の外と、名前が決まらない関数ではnull。
+    pub symbol: Option<String>,
+    /// `path`のモジュール（`--config`の`[[modules]]`）。なければnull。
+    pub module: Option<String>,
 }
 
 /// 行のつながり。`caller`は指定した関数を直接呼ぶ関数、`variable`は変数を通したつながり。

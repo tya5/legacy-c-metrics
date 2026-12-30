@@ -78,6 +78,14 @@ pub(crate) fn check_source(result: &SourceOnlyResult) -> Checked {
             )
         })?;
     }
+    ensure(
+        result
+            .written_identifiers
+            .iter()
+            .filter_map(|one| one.2)
+            .all(|function| (function as usize) < result.functions.len()),
+        || "a written identifier is in an unknown function".into(),
+    )?;
     for definition in &result.macros {
         ensure(
             definition.function_like == definition.parameter_count.is_some()
@@ -121,6 +129,7 @@ struct FileEffects<'a> {
     effective_only: &'a [EffectiveOnlyFunction],
     unresolved_expansion_count: Option<i64>,
     selected_arms: Option<&'a [u32]>,
+    unseen_identifiers: Option<&'a [[u32; 2]]>,
     undefined_macros: Option<&'a [String]>,
     macros: Option<&'a MacroUses>,
     includes: Option<&'a [Include]>,
@@ -139,6 +148,7 @@ macro_rules! file_effects {
             effective_only: &$of.effective_only,
             unresolved_expansion_count: $of.unresolved_expansion_count,
             selected_arms: $of.selected_arms.as_deref(),
+            unseen_identifiers: $of.unseen_identifiers.as_deref(),
             undefined_macros: $of.undefined_macros.as_deref(),
             macros: $of.macros.as_ref(),
             includes: $of.includes.as_deref(),
@@ -176,6 +186,11 @@ pub(crate) fn check_unit(analysis: &ProfileAnalysis) -> Checked {
     ensure(profile.functions.len() == source.functions.len(), || {
         "its entries do not align with the source functions".into()
     })?;
+    let unseen = profile.unseen_identifiers.iter().flatten().last();
+    ensure(
+        unseen.is_none_or(|run| run[1] as usize <= source.written_identifiers.len()),
+        || "unseen_identifiers name no written identifier".into(),
+    )?;
     let files: Vec<_> = std::iter::once(file_effects!(profile))
         .chain(profile.headers.iter().map(|header| file_effects!(header)))
         .collect();
@@ -194,13 +209,14 @@ pub(crate) fn check_unit(analysis: &ProfileAnalysis) -> Checked {
 }
 
 /// Every item an error withholds, and whether the file has it.
-fn items(file: &FileEffects) -> [(&'static str, bool); 11] {
+fn items(file: &FileEffects) -> [(&'static str, bool); 12] {
     [
         (
             "unresolved_expansion_count",
             file.unresolved_expansion_count.is_some(),
         ),
         ("selected_arms", file.selected_arms.is_some()),
+        ("unseen_identifiers", file.unseen_identifiers.is_some()),
         ("undefined_macros", file.undefined_macros.is_some()),
         ("macros", file.macros.is_some()),
         ("includes", file.includes.is_some()),
@@ -317,6 +333,12 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
         check_macros(files, uses, macros)?;
     }
     distinct("selected_arms", file.selected_arms.unwrap_or_default())?;
+    let unseen = file.unseen_identifiers.unwrap_or_default();
+    ensure(
+        unseen.iter().all(|run| run[0] < run[1])
+            && unseen.is_sorted_by(|before, after| before[1] < after[0]),
+        || "unseen_identifiers are not runs in order".into(),
+    )?;
     distinct(
         "undefined_macros",
         file.undefined_macros.unwrap_or_default(),
@@ -524,6 +546,7 @@ fn withheld(
             effective_only: Vec::new(),
             unresolved_expansion_count: None,
             selected_arms: None,
+            unseen_identifiers: None,
             undefined_macros: None,
             macros: None,
             includes: None,
@@ -552,6 +575,7 @@ fn withheld(
         effective_only: Vec::new(),
         unresolved_expansion_count: None,
         selected_arms: None,
+        unseen_identifiers: None,
         undefined_macros: None,
         macros: None,
         includes: None,

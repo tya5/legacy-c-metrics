@@ -23,7 +23,7 @@ const PROFILE_REQUEST_VERSION: u32 = 7;
 /// The engine's status code (`lcm_status.code`) for a source file it cannot read.
 pub const UNREADABLE_FILE: i32 = 2;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 56;
+pub const RESULT_VERSION: u32 = 57;
 
 #[repr(C)]
 struct LcmStatus {
@@ -122,6 +122,9 @@ pub struct SourceOnlyResult {
     /// included (all arms), in source order.
     pub records: Vec<EngineRecord>,
     pub diagnostics: Vec<EngineDiagnostic>,
+    /// ADR-102: the identifiers of the file that can name a variable or a
+    /// function, in source order (all arms).
+    pub written_identifiers: Vec<WrittenIdentifier>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub profile: Option<ProfileResult>,
 }
@@ -129,6 +132,13 @@ pub struct SourceOnlyResult {
 fn result_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"type": "integer", "const": RESULT_VERSION})
 }
+
+/// ADR-102: an identifier outside directives or in a `#define`'s replacement
+/// list, except C's keywords, names after `.` or `->`, the macro's own
+/// parameters and the names in the functions' heads: its name, its line and the
+/// function (as an index into `functions`) whose range holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WrittenIdentifier(pub String, pub u32, pub Option<u32>);
 
 /// ADR-026: one `#define` directive of the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

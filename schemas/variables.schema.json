@@ -603,6 +603,13 @@
         "symbol": {
           "type": "string"
         },
+        "uncompiled_files": {
+          "description": "解析したどの構成でもコンパイラが見なかった所に、変数の名前が書かれたファイル。名前の一致で\nあり、使用とは限らないので、`kind`には使わない。解析していないファイルは出ない。",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "volatile": {
           "description": "どれかの構成で`volatile`か。翻訳単位で違うか解析に失敗した構成があり、決まらなければnull。",
           "type": [
@@ -633,6 +640,7 @@
         "group",
         "writer_files",
         "files",
+        "uncompiled_files",
         "function_count",
         "status",
         "base_kind"

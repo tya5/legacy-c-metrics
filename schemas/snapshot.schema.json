@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 41
+      "const": 42
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -681,6 +681,13 @@
             "$ref": "#/$defs/SymbolReferenceRecord"
           }
         },
+        "uncompiled": {
+          "description": "ADR-102: 解析したファイルの変数・関数の名前のうち、どの構成でもコンパイラが見なかった所\n（通らないアーム、マクロが捨てた引数、構成のデータベースにないファイルなど）に書かれた\nもの。名前の一致であり、参照ではない。行・名前の順。構成のない解析では空。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UncompiledName"
+          }
+        },
         "values": {
           "type": "array",
           "items": {
@@ -715,6 +722,7 @@
         "variables",
         "symbol_references",
         "variable_references",
+        "uncompiled",
         "findings",
         "findings_availability"
       ]
@@ -1593,6 +1601,32 @@
         "indirect_call_path",
         "external_call_path",
         "incomplete_stack_evidence"
+      ]
+    },
+    "UncompiledName": {
+      "description": "ADR-102: コンパイラが見なかった所に書かれた名前一つ（行、含む関数、名前ごとに1つ）。",
+      "type": "object",
+      "properties": {
+        "function_id": {
+          "description": "含む関数のID。関数の外ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "function_id",
+        "name"
       ]
     },
     "VariableProfile": {

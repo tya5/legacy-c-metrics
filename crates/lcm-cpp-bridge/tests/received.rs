@@ -168,6 +168,14 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             "its macro uses name no source macro",
             to("/profile/macros/references/0/0", json!(2)),
         ),
+        (
+            "unseen_identifiers name no written identifier",
+            to("/profile/unseen_identifiers", json!([[0, 9999]])),
+        ),
+        (
+            "unseen_identifiers are not runs in order",
+            to("/profile/unseen_identifiers", json!([[1, 2], [0, 1]])),
+        ),
         // An item a complete analysis always has.
         (
             "records is missing from a complete analysis",
@@ -283,7 +291,7 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
 fn a_result_that_cannot_be_contained_is_an_error() {
     let sound = &*SOUND;
     type Break = fn(&mut Value);
-    let cases: [(&str, Break); 6] = [
+    let cases: [(&str, Break); 7] = [
         ("the headers are not sorted by path, each once", |result| {
             repeat(result, "/profile/headers");
         }),
@@ -301,6 +309,9 @@ fn a_result_that_cannot_be_contained_is_an_error() {
         }),
         ("is not the sum of its parts", |result| {
             set(result, "/functions/0/s_complexity/value", json!(9));
+        }),
+        ("a written identifier is in an unknown function", |result| {
+            set(result, "/written_identifiers", json!([["name", 1, 99]]));
         }),
         ("has parameter counts only if function-like", |result| {
             set(result, "/macros/0/function_like", json!(true));

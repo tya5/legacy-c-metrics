@@ -6,7 +6,7 @@ use std::path::Path;
 
 use lcm_core::{
     Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactRelation, ImpactRow,
-    SymbolTargetKind, VariableUsage, unusable_entries,
+    ImpactUncompiled, SymbolTargetKind, VariableUsage, unusable_entries,
 };
 use lcm_storage::{Error, ImpactFunction, ImpactUse, StoredSnapshot};
 use serde_json::{Value, json};
@@ -41,6 +41,7 @@ pub(crate) fn prepare(
         return Err(Failure::build_profile_required(stored.snapshot_id()));
     }
     let mut found = Found::default();
+    let mut uncompiled = Vec::new();
     match changed {
         Changed::Variable(given) => {
             let (path, name) = split(given);
@@ -60,6 +61,7 @@ pub(crate) fn prepare(
             found
                 .variable(&stored, path.map(str::to_owned), name, uses, &files)
                 .map_err(unreadable)?;
+            uncompiled = written(&stored, name, path, &files).map_err(unreadable)?;
         }
         Changed::Function(given) => {
             let (path, name) = split(given);
@@ -72,7 +74,25 @@ pub(crate) fn prepare(
                 let files: Vec<String> = files.into_iter().cloned().collect();
                 return Err(ambiguous("function", name, &files));
             }
+            let path = files.first().map(|path| path.as_str());
             found.function(&stored, &functions).map_err(unreadable)?;
+            let names: BTreeSet<&str> = functions
+                .iter()
+                .flat_map(|one| [&one.name, &one.effective_name])
+                .flatten()
+                .map(String::as_str)
+                .chain([name])
+                .collect();
+            for name in names {
+                let defining: Vec<String> = stored
+                    .functions_named(name, None)
+                    .map_err(unreadable)?
+                    .into_iter()
+                    .map(|one| one.path)
+                    .collect();
+                uncompiled.extend(written(&stored, name, path, &defining).map_err(unreadable)?);
+            }
+            uncompiled.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
         }
     }
     for (profile, path) in stored.partial_units().map_err(unreadable)? {
@@ -97,6 +117,9 @@ pub(crate) fn prepare(
     for row in &mut rows {
         row.module = modules.get(&row.path).cloned();
     }
+    for one in &mut uncompiled {
+        one.module = modules.get(&one.path).cloned();
+    }
     let counts = profiles
         .into_iter()
         .map(|profile| {
@@ -114,9 +137,36 @@ pub(crate) fn prepare(
     Ok(Impact {
         snapshot_id: stored.snapshot_id(),
         rows,
+        uncompiled,
         counts,
         limits: found.limits.into_iter().collect(),
     })
+}
+
+/// ADR-102: where `name` is written and no unit gave it to the compiler. A
+/// record names no target: for the definition in the file `path`, those in the
+/// other files that define the name (`defining`) are left out.
+fn written(
+    stored: &StoredSnapshot,
+    name: &str,
+    path: Option<&str>,
+    defining: &[String],
+) -> Result<Vec<ImpactUncompiled>, Error> {
+    Ok(stored
+        .uncompiled_named(name)?
+        .into_iter()
+        .filter(|one| path.is_none_or(|path| path == one.path) || !defining.contains(&one.path))
+        .map(|one| {
+            let (entity_id, symbol) = one.function.unzip();
+            ImpactUncompiled {
+                path: one.path,
+                line: one.line,
+                entity_id,
+                symbol: symbol.flatten(),
+                module: None,
+            }
+        })
+        .collect())
 }
 
 /// `[FILE:]NAME`; a name has no `:`.
@@ -469,9 +519,22 @@ fn limit_text(limit: &ImpactLimit) -> String {
     text
 }
 
-/// The limits as the warnings of `--format csv`, on stderr.
+/// The limits, and how many names the compiler never saw (ADR-102), as the
+/// warnings of `--format csv`, on stderr.
 pub(crate) fn stderr_warnings(impact: &Impact) -> Vec<String> {
-    impact.limits.iter().map(limit_text).collect()
+    let uncompiled = (!impact.uncompiled.is_empty()).then(|| {
+        format!(
+            "uncompiled: {} places with the name that no build profile compiles \
+             (listed in the JSON and HTML output)",
+            impact.uncompiled.len()
+        )
+    });
+    impact
+        .limits
+        .iter()
+        .map(limit_text)
+        .chain(uncompiled)
+        .collect()
 }
 
 /// The document around the table of `--format html` (ADR-048).
@@ -494,6 +557,24 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
         warnings: Vec::new(),
         before: Vec::new(),
         sections: vec![
+            crate::html::Section {
+                id: "uncompiled",
+                title: "Written where no build profile compiles it",
+                header: vec!["path", "line", "entity_id", "symbol", "module"],
+                rows: impact
+                    .uncompiled
+                    .iter()
+                    .map(|one| {
+                        crate::html::texts([
+                            one.path.clone(),
+                            one.line.to_string(),
+                            cell(&one.entity_id),
+                            cell(&one.symbol),
+                            cell(&one.module),
+                        ])
+                    })
+                    .collect(),
+            },
             crate::html::Section {
                 id: "counts",
                 title: "Counts",

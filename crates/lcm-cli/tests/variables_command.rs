@@ -171,6 +171,7 @@ fn each_variable_is_of_one_kind() {
             "reasons": ["volatile_without_write"],
             "status": null,
             "symbol": "port",
+            "uncompiled_files": [],
             "volatile": true,
             "writer_files": [],
         })
@@ -549,12 +550,12 @@ fn the_rows_as_tables() {
     assert_eq!(
         lines[0],
         "base_kind,entity_id,files,function_count,group,internal_linkage,isr_shared,kind,line,\
-         macro,module,path,reasons,status,symbol,volatile,writer_files"
+         macro,module,path,reasons,status,symbol,uncompiled_files,volatile,writer_files"
     );
     assert_eq!(
         lines[2],
         ",\"[\"\"change.c\"\",\"\"fresh\"\"]\",[],0,,false,,unreferenced,8,,,change.c,[],new,\
-         fresh,false,[]"
+         fresh,[],false,[]"
     );
 
     let out = run(&db, &["--base", "1", "--format", "html"]);

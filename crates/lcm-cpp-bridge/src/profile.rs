@@ -70,6 +70,10 @@ pub struct ProfileResult {
     /// ADR-027: the conditional arms of the file (in source order) the unit
     /// selected in some inclusion; `None` when an error withheld E.
     pub selected_arms: Option<Vec<u32>>,
+    /// ADR-102: the runs `[begin, end)` of the file's `written_identifiers`
+    /// (a header's: those of its own S/P) this unit never gave the parser, in
+    /// order; `None` when an error withheld E.
+    pub unseen_identifiers: Option<Vec<[u32; 2]>>,
     /// ADR-027: the identifiers written in the file's `#if`/`#elif`
     /// expressions that Clang evaluated as 0 (the `-Wundef` set); `None` when
     /// an error withheld E.
@@ -194,6 +198,10 @@ pub struct HeaderEffects {
     /// ADR-027: the conditional arms of the file (in source order) the unit
     /// selected in some inclusion; `None` when an error withheld E.
     pub selected_arms: Option<Vec<u32>>,
+    /// ADR-102: the runs `[begin, end)` of the file's `written_identifiers`
+    /// (a header's: those of its own S/P) this unit never gave the parser, in
+    /// order; `None` when an error withheld E.
+    pub unseen_identifiers: Option<Vec<[u32; 2]>>,
     /// ADR-027: the identifiers written in the file's `#if`/`#elif`
     /// expressions that Clang evaluated as 0 (the `-Wundef` set); `None` when
     /// an error withheld E.

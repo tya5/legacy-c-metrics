@@ -443,6 +443,10 @@ struct FileEffects {
   // ADR-027: the file's conditional arms (indexes into its S index `arms`)
   // this unit selected in some inclusion. Absent when an error withheld E.
   std::optional<std::vector<unsigned>> selectedArms;
+  // ADR-102: the runs [begin, end) of the file's S index `identifiers` that no
+  // inclusion gave the parser, neither as a token nor as the name of an
+  // expanded macro. Absent when an error withheld E.
+  std::optional<std::vector<std::pair<uint32_t, uint32_t>>> unseenIdentifiers;
   // ADR-027: the identifiers written in the file's #if/#elif expressions
   // that Clang evaluated as 0 (the -Wundef set), sorted. Absent when an error
   // withheld E.

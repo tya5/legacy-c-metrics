@@ -37,6 +37,7 @@ mod stack_usage;
 mod summary;
 mod symbol_deps;
 mod type_graph;
+mod uncompiled;
 mod unit_cache;
 mod unseen;
 mod variables;

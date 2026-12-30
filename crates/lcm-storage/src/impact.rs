@@ -30,6 +30,15 @@ pub struct ImpactUse {
     pub usage: VariableUsage,
 }
 
+/// コンパイラが見なかった所に書かれた名前一つ（ADR-102）。
+#[derive(Debug, Clone)]
+pub struct ImpactUncompiled {
+    pub path: String,
+    pub line: u32,
+    /// 含む関数の（ID、名前）。関数の外なら`None`。
+    pub function: Option<(String, Option<String>)>,
+}
+
 /// 一つの構成での変数の定義。`None`は翻訳単位で違うもの。
 #[derive(Debug, Clone, Copy)]
 pub struct ImpactVariable {
@@ -118,6 +127,26 @@ impl StoredSnapshot {
             uses.push(use_of(row)?);
         }
         Ok(uses)
+    }
+
+    /// コンパイラが見なかった所に書かれた名前`name`すべて。パス、行の順（ADR-102）。
+    pub fn uncompiled_named(&self, name: &str) -> Result<Vec<ImpactUncompiled>, Error> {
+        let mut select = self.connection.prepare_cached(
+            "SELECT f.path, u.line, r.function_id, r.name FROM uncompiled_name AS u \
+             JOIN source_file AS f ON f.id = u.source_file_id \
+             LEFT JOIN function_record AS r ON r.id = u.function_record_id \
+             WHERE f.snapshot_id = ?1 AND u.name = ?2 ORDER BY f.path, u.id",
+        )?;
+        let found = select.query_map(params![self.snapshot_id, name], |row| {
+            let id: Option<String> = row.get(2)?;
+            let name: Option<String> = row.get(3)?;
+            Ok(ImpactUncompiled {
+                path: row.get(0)?,
+                line: row.get(1)?,
+                function: id.map(|id| (id, name)),
+            })
+        })?;
+        Ok(found.collect::<Result<_, _>>()?)
     }
 
     /// 関数`id`を直接呼ぶ関数と、その構成。

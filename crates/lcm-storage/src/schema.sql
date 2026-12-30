@@ -282,6 +282,18 @@ CREATE TABLE variable_reference (
 CREATE INDEX variable_reference_owner ON variable_reference (source_file_id);
 CREATE INDEX variable_reference_name ON variable_reference (name);
 
+-- ADR-102: the names of variables and functions written where no build profile's units
+-- gave them to the compiler; outside a function where there is no function.
+CREATE TABLE uncompiled_name (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    function_record_id INTEGER REFERENCES function_record(id),
+    line INTEGER NOT NULL,
+    name TEXT NOT NULL
+);
+CREATE INDEX uncompiled_name_owner ON uncompiled_name (source_file_id);
+CREATE INDEX uncompiled_name_name ON uncompiled_name (name);
+
 -- ADR-058: the units that compiled a function, and the values of those that differ.
 CREATE TABLE function_translation_unit (
     id INTEGER PRIMARY KEY,
