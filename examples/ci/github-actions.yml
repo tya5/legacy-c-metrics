@@ -10,7 +10,7 @@ permissions:
   security-events: write # upload-sarif
 
 env:
-  LCM_VERSION: 0.3.1 # pinned: the release to use
+  LCM_VERSION: 0.4.0 # pinned: the release to use
   LCM_HOST: linux-x86_64 # linux-x86_64, macos-arm64 or macos-x86_64 (match runs-on)
 
 jobs:

@@ -28,7 +28,3 @@ GitHub ActionsとGitLab CIでそのまま使える例が[`examples/ci/`](https:/
 - **上限は、低すぎる値から始めないでください。** 超えている関数は、`lcm report`で先に数えられます。上限は、直すべきものの一覧ではなく「これ以上は増やさない」線です。
 - **どの指標にするか。** 直したい困りごとに合うものを一つか二つ選びます（[負債の順位を付ける](debt-ranking.md)の表）。
 - **例外。** 理由と期限を付けて`[[gate.exceptions]]`に書きます（書き方は[`lcm.toml.example`](https://github.com/tya5/legacy-c-metrics/blob/main/lcm.toml.example)）。
-
-## 0.3.1で知っておくこと
-
-公開関数を`CJSON_PUBLIC(int) f(void)`のようなマクロで包むプロジェクトでは、上の行数が変わっただけの関数を「新しい違反」と数えることがあります（[#101](https://github.com/tya5/legacy-c-metrics/issues/101)）。次の版で直します。
