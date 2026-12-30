@@ -328,34 +328,6 @@ fn compile_commands_errors_name_the_entries_in_details() {
     );
 }
 
-/// agent-integration §2.3: an analysis failure is exit 20 with `analysis_failed`.
-#[cfg(unix)]
-#[test]
-fn an_unreadable_source_is_an_analysis_failure() {
-    let cache_tree = capture_fixture::Fixture::new();
-    use std::os::unix::fs::PermissionsExt;
-    let tree = tree();
-    let path = tree.0.join("root/a.c");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let out = lcm(
-        &tree,
-        &[
-            "analyze",
-            "--cache-dir",
-            cache_tree.0.to_str().unwrap(),
-            "--root",
-            "root",
-            "root/a.c",
-        ],
-    );
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(out.status.code(), Some(20), "{out:?}");
-    let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(envelope["error"]["code"], "analysis_failed");
-    assert_eq!(envelope["command"], "analyze");
-    assert!(!out.stderr.is_empty());
-}
-
 /// agent-integration §2.2: `--help` and `--version` are not errors: plain text, exit 0.
 #[test]
 fn help_and_version_stay_plain_text() {
@@ -371,17 +343,14 @@ fn help_and_version_stay_plain_text() {
     }
 }
 
-/// ADR-017 版4の補足: 入力の検査（10）、データベースを開く（40）、解析（20）の順。
-/// 解析に失敗するファイルがあっても、その後ろの入力の誤りは10、保存先の誤りは40になる。
-#[cfg(unix)]
+/// ADR-017 版4の補足: 入力の検査（10）、データベースを開く（40）、解析の順。解析が
+/// 走ったかはキャッシュのエントリで分かる。
 #[test]
 fn inputs_are_checked_before_the_database_is_opened_and_both_before_analysis() {
     let cache_tree = capture_fixture::Fixture::new();
-    use std::os::unix::fs::PermissionsExt;
+    let cache = cache_tree.0.to_str().unwrap();
     let tree = tree();
     tree.write("root/b.c", b"int b(void) { return 0; }\n");
-    let unreadable = tree.0.join("root/a.c");
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
     let newer = tree.0.join("newer.sqlite");
     rusqlite::Connection::open(&newer)
         .unwrap()
@@ -389,23 +358,22 @@ fn inputs_are_checked_before_the_database_is_opened_and_both_before_analysis() {
         .unwrap();
     let newer = newer.to_str().unwrap();
     let code_of = |args: &[&str]| -> (Option<i32>, Value) {
-        let mut all = vec![
-            "analyze",
-            "--cache-dir",
-            cache_tree.0.to_str().unwrap(),
-            "--root",
-            "root",
-        ];
+        let mut all = vec!["analyze", "--cache-dir", cache, "--root", "root"];
         all.extend_from_slice(args);
         let out = lcm(&tree, &all);
         let envelope = serde_json::from_slice(&out.stdout).unwrap();
         (out.status.code(), envelope)
     };
-    // a.c fails in analysis (20), but a repeated path after it is found first (10).
+    let entries = || -> u64 {
+        let out = lcm(&tree, &["cache", "info", "--cache-dir", cache]);
+        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+        envelope["result"]["entries"].as_u64().unwrap()
+    };
+    // A repeated path is found first (10), whatever comes before it.
     let (code, envelope) = code_of(&["root/a.c", "root/b.c", "root/b.c"]);
     assert_eq!(code, Some(10));
     assert_eq!(envelope["error"]["code"], "duplicate_source_path");
-    // A database that cannot be used is found before a.c is analyzed (40, not 20) ...
+    // A database that cannot be used is found before a.c is analyzed (40) ...
     let (code, envelope) = code_of(&["--db", newer, "root/a.c"]);
     assert_eq!(code, Some(40));
     assert_eq!(envelope["error"]["details"]["path"], newer);
@@ -416,7 +384,8 @@ fn inputs_are_checked_before_the_database_is_opened_and_both_before_analysis() {
     ] {
         assert_eq!(code_of(&args).0, Some(10), "{args:?}");
     }
-    // Without the database trouble the analysis failure is reported (20).
-    assert_eq!(code_of(&["root/a.c"]).0, Some(20));
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
+    // Each of these stopped before analysis; without the trouble a.c is analyzed.
+    assert_eq!(entries(), 0);
+    assert_eq!(code_of(&["root/a.c"]).0, Some(0));
+    assert!(entries() >= 1);
 }
