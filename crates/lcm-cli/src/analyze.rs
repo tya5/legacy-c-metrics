@@ -4401,6 +4401,9 @@ fn usable_path(root: &Path, file: &Path) -> Result<String, Unusable> {
             format!("{} is outside the root {}", file.display(), root.display()),
         )
     })?;
+    // The engine reads the file: one it cannot open fails here, as this entry's.
+    std::fs::File::open(&canonical)
+        .map_err(|err| unusable("io", format!("{}: {err}", file.display())))?;
     relative
         .components()
         .map(|component| {

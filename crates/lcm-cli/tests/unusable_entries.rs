@@ -272,6 +272,53 @@ fn require_complete_refuses_a_profile_with_an_unusable_entry() {
     );
 }
 
+/// Issue #99: a file without read permission is unusable (`io`).
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_is_unusable() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Gives the permission back, also when an assertion fails.
+    struct Unreadable(std::path::PathBuf);
+    impl Drop for Unreadable {
+        fn drop(&mut self) {
+            set_permissions(&self.0, Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+
+    let tree = project(&["a.c", "secret.c"]);
+    tree.write("root/secret.c", b"int h(void) { return 0; }\n");
+    let secret = Unreadable(tree.0.join("root/secret.c"));
+    set_permissions(&secret.0, Permissions::from_mode(0o000)).unwrap();
+
+    let out = analyze(&tree, &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let chosen = envelope(&out);
+    assert_eq!(chosen["status"], "partial");
+    let diagnostics = chosen["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["code"], "source_path_invalid");
+    assert_eq!(diagnostics[0]["path"], "secret.c");
+    let message = diagnostics[0]["message"].as_str().unwrap();
+    assert!(message.starts_with("io: "), "{message}");
+    let result = &chosen["result"];
+    assert_eq!(result["files"].as_array().unwrap().len(), 1);
+    let function = &result["files"][0]["functions"][1];
+    assert_eq!(function["name"], "caller");
+    assert_eq!(value(function, "E_COMPLEXITY", "E"), available(1));
+    assert_eq!(value(function, "FAN_OUT", "I"), available(1));
+
+    let out = analyze(&tree, &["--require-complete"]);
+    assert_eq!(out.status.code(), Some(30), "{out:?}");
+
+    let out = analyze(&tree, &["a.c", "secret.c"]);
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let error = &envelope(&out)["error"];
+    assert_eq!(error["code"], "source_path_invalid");
+    assert_eq!(error["details"]["reason"], "io");
+}
+
 #[test]
 fn a_named_file_or_a_database_without_a_usable_entry_is_refused() {
     let tree = project(&["a.c", "gone.c"]);
