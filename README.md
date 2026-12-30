@@ -9,19 +9,19 @@ MVPの設計目標は、Cソースとヘッダーの100万物理行を1つのス
 
 ## インストール
 
-[GitHub Releases](https://github.com/tya5/legacy-c-metrics/releases) に、ホストごとに 1 つの実行ファイルを置いています（v0.3.0 は技術プレビュー）。
+[GitHub Releases](https://github.com/tya5/legacy-c-metrics/releases) に、ホストごとに 1 つの実行ファイルを置いています（v0.3.1 は技術プレビュー）。
 Linux x86_64（glibc 2.28 以上）、macOS arm64・x86_64（11.0 以上）、Windows x86_64 の 4 つで、ほかのインストールは要りません。
 同じ場所の `SHA256SUMS` で確かめてから使ってください。
 
 ```sh
 shasum -a 256 -c SHA256SUMS --ignore-missing
-chmod +x lcm-0.3.0-macos-arm64
-./lcm-0.3.0-macos-arm64 catalog
+chmod +x lcm-0.3.1-macos-arm64
+./lcm-0.3.1-macos-arm64 catalog
 ```
 
 実行ファイルは署名していません（起動の手順は手引きにあります）。
 入れ方の詳しい手順、上げ方・消し方、困ったときの調べ方と報告の方法は [利用の手引き](docs/user-guide.md) にあります。
-この版の変更は [0.3.0 のリリースノート](release-notes/v0.3.0.md)、使い方と既知の制限は [0.2.0 のリリースノート](release-notes/v0.2.0.md) にあります。ソースからのビルドは [AGENTS.md](AGENTS.md) を参照してください。
+この版の変更は [0.3.1 のリリースノート](release-notes/v0.3.1.md)、使い方と既知の制限は [0.2.0 のリリースノート](release-notes/v0.2.0.md) にあります。ソースからのビルドは [AGENTS.md](AGENTS.md) を参照してください。
 
 ## 主なメトリクス
 

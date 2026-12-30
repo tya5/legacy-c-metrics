@@ -1,6 +1,6 @@
 # lcm 利用の手引き
 
-`lcm` は、C のソースコードのメトリクスを調べるコマンドです。この手引きは、配布されている実行ファイルを使う人に向けて、入れる・使い始める・上げる・消す・困ったときに調べる・報告する方法をまとめます。版は 0.3.0 を例にしています。
+`lcm` は、C のソースコードのメトリクスを調べるコマンドです。この手引きは、配布されている実行ファイルを使う人に向けて、入れる・使い始める・上げる・消す・困ったときに調べる・報告する方法をまとめます。版は 0.3.1 を例にしています。
 
 **0.x は技術プレビューです。** 直した内容は次の版にだけ入ります。不具合の報告は [GitHub Issues](https://github.com/tya5/legacy-c-metrics/issues) へお願いします。
 
@@ -10,10 +10,10 @@
 
 | 環境 | ファイル |
 |---|---|
-| Linux x86_64 | `lcm-0.3.0-linux-x86_64` |
-| macOS arm64（Apple シリコン） | `lcm-0.3.0-macos-arm64` |
-| macOS x86_64（Intel） | `lcm-0.3.0-macos-x86_64` |
-| Windows x86_64 | `lcm-0.3.0-windows-x86_64.exe` |
+| Linux x86_64 | `lcm-0.3.1-linux-x86_64` |
+| macOS arm64（Apple シリコン） | `lcm-0.3.1-macos-arm64` |
+| macOS x86_64（Intel） | `lcm-0.3.1-macos-x86_64` |
+| Windows x86_64 | `lcm-0.3.1-windows-x86_64.exe` |
 
 ### チェックサムを確かめる
 
@@ -32,7 +32,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 Windows（PowerShell）。表示された値を、`SHA256SUMS` の同じファイル名の行と見比べます（大文字・小文字の違いは無視します）:
 
 ```powershell
-Get-FileHash .\lcm-0.3.0-windows-x86_64.exe -Algorithm SHA256
+Get-FileHash .\lcm-0.3.1-windows-x86_64.exe -Algorithm SHA256
 ```
 
 ### 起動できるようにする
@@ -40,9 +40,9 @@ Get-FileHash .\lcm-0.3.0-windows-x86_64.exe -Algorithm SHA256
 macOS と Linux では実行の権限を付け、名前を `lcm` にして、`PATH` の通ったディレクトリへ置きます。次は macOS arm64 で `~/bin` に置く例です。
 
 ```sh
-chmod +x lcm-0.3.0-macos-arm64
+chmod +x lcm-0.3.1-macos-arm64
 mkdir -p ~/bin
-mv lcm-0.3.0-macos-arm64 ~/bin/lcm
+mv lcm-0.3.1-macos-arm64 ~/bin/lcm
 ~/bin/lcm --version
 ```
 
@@ -126,7 +126,7 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 | 30 | `gate`・`findings` の検査に違反した、または `--require-complete` で足りない値があった | 違反を直すか、下の「`partial` のとき」を直します |
 | 31 | `--cache-verify` で、キャッシュと解析し直した結果が違った | 報告してください |
 | 32 | 比べる 2 つの結果の版が合わない | 両方を同じ版の `lcm` で解析し直します |
-| 40 | 保存や出力ができなかった | `--db` の場所と権限、空き容量を確かめます。古い版のファイルなら 3 を見てください。`cache_error` なら `--no-cache` を付けます |
+| 40 | 保存や出力ができなかった、または解析用のプロセスを動かせなかった（`engine_error`） | `--db` の場所と権限、空き容量を確かめます。古い版のファイルなら 3 を見てください。`cache_error` なら `--no-cache` を付けます。`engine_error` は、実行できるプログラムの制限で `lcm` が `lcm` 自身を起動できないときにも出ます。心当たりがなければ、`message` を添えて報告してください |
 
 ### `partial` のとき
 
@@ -177,8 +177,6 @@ exclude = ["vendor/**", "src/io.c"]
 ### 診断に `internal_error` が出る
 
 `lcm` の不具合です。解析に使う Clang が異常終了したときも、`diagnostics` にそのファイルの `internal_error` が出て、ほかのファイルの結果は出ます。入力を直す必要はありません。`message` を添えて報告をお願いします。
-
-0.3.0 では、Clang が異常終了すると、何も出力せずに `lcm` ごと終わります（[#91](https://github.com/tya5/legacy-c-metrics/issues/91)）。`lcm analyze --compile-commands build/compile_commands.json src/app.c` のようにファイルを指定して原因のファイルを絞り、上の `exclude` に入れてください。
 
 ## 6. 不具合を報告する
 
