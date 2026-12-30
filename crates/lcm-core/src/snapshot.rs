@@ -793,13 +793,14 @@ pub enum UnavailableReason {
 /// ADR-091: the diagnostic of a database entry whose file cannot be analyzed.
 pub const SOURCE_PATH_INVALID: &str = "source_path_invalid";
 
-/// ADR-091: the database entries that could not be analyzed, each with its
-/// build profile. Each is a translation unit whose analysis is not complete;
-/// every judgement of that is this one.
+/// ADR-091, ADR-097: the units without a file in the snapshot, among the
+/// `diagnostics` that are of no file: a database entry whose file cannot be
+/// analyzed, and a file on which the engine gave not even S/P. Each comes with
+/// its build profile, and is a translation unit whose analysis is not
+/// complete; every judgement of that is this one.
 pub fn unusable_entries(diagnostics: &[Diagnostic]) -> impl Iterator<Item = (&str, &Diagnostic)> {
     diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == SOURCE_PATH_INVALID)
         .filter_map(|diagnostic| Some((diagnostic.build_profile_id.as_deref()?, diagnostic)))
 }
 
@@ -811,7 +812,7 @@ pub fn profiles_with_unusable_entries(diagnostics: &[Diagnostic]) -> BTreeSet<&s
 }
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルかスナップショット全体
-/// （ADR-091の使えないエントリ）に属し、一緒に保存される（ADR-017 版3）。
+/// （ADR-091の使えないエントリ、ADR-097の値を作れないファイル）に属し、一緒に保存される（ADR-017 版3）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub severity: DiagnosticSeverity,

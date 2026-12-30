@@ -18,7 +18,8 @@
 //! (`unbounded_dynamic_stack`); the value is still output. The envelope
 //! `status` and `--require-complete` both use this. A build profile with a
 //! database entry that could not be analyzed (ADR-091) is incomplete too,
-//! though no file or value shows it.
+//! though no file or value shows it. So is a file the engine gave not even S/P
+//! for (ADR-097), which is not in the result.
 
 use lcm_core::{
     AnalysisStatus, Availability, Diagnostic, FileSnapshot, MetricValue, UnavailableReason,
@@ -35,7 +36,8 @@ pub(crate) struct Completeness {
     /// The input position of each entry of `files`, so that results arriving in
     /// any order still list their files in output order.
     ordinals: Vec<usize>,
-    /// The build profiles with an unusable database entry (ADR-091).
+    /// The build profiles with an unusable database entry (ADR-091) or a file
+    /// without a result (ADR-097), sorted.
     pub(crate) unusable_profiles: Vec<String>,
 }
 
@@ -46,6 +48,31 @@ impl Completeness {
             .into_iter()
             .map(str::to_owned)
             .collect();
+    }
+
+    /// Judge the `ordinal`th file that has no result (ADR-097), by its
+    /// diagnostics.
+    pub(crate) fn observe_lost(&mut self, ordinal: usize, diagnostics: &[Diagnostic]) {
+        for diagnostic in diagnostics {
+            self.list(ordinal, &diagnostic.path);
+        }
+        for profile in profiles_with_unusable_entries(diagnostics) {
+            if let Err(at) = self
+                .unusable_profiles
+                .binary_search_by(|one| one.as_str().cmp(profile))
+            {
+                self.unusable_profiles.insert(at, profile.to_owned());
+            }
+        }
+    }
+
+    /// Name the `ordinal`th file among the incomplete ones, once.
+    fn list(&mut self, ordinal: usize, path: &str) {
+        let at = self.ordinals.partition_point(|&seen| seen < ordinal);
+        if self.ordinals.get(at) != Some(&ordinal) {
+            self.ordinals.insert(at, ordinal);
+            self.files.insert(at, path.to_owned());
+        }
     }
 
     /// Judge the file that is `ordinal`th in the input. Files may arrive in any order.
@@ -63,9 +90,7 @@ impl Completeness {
         if self.not_available + self.unknown > before
             || file.analysis_status != AnalysisStatus::Complete
         {
-            let at = self.ordinals.partition_point(|&seen| seen < ordinal);
-            self.ordinals.insert(at, ordinal);
-            self.files.insert(at, file.path.clone());
+            self.list(ordinal, &file.path);
         }
     }
 
@@ -81,10 +106,8 @@ impl Completeness {
         for value in values {
             self.count(value);
         }
-        let at = self.ordinals.partition_point(|&seen| seen < ordinal);
-        if self.not_available + self.unknown > before && self.ordinals.get(at) != Some(&ordinal) {
-            self.ordinals.insert(at, ordinal);
-            self.files.insert(at, path.to_owned());
+        if self.not_available + self.unknown > before {
+            self.list(ordinal, path);
         }
     }
 

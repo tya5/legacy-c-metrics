@@ -174,9 +174,9 @@ exclude = ["vendor/**", "src/io.c"]
 - `--jobs N` は、同時に解析する数です（既定は 6）。メモリが足りないときは `--jobs 1` や `--jobs 2` に減らします。結果は変わりません。
 - 2 回目からは、変わっていないファイルの結果をキャッシュから使います。キャッシュが原因だと疑うときは `--no-cache`（使わない）か `--cache-verify`（解析し直して比べる）を付けます。
 
-### 何も出力せずに異常終了する
+### 診断に `internal_error` が出る
 
-0.3.0 では、解析に使う Clang が異常終了すると、全ファイルの結果が出ません（[#91](https://github.com/tya5/legacy-c-metrics/issues/91)）。`lcm analyze --compile-commands build/compile_commands.json src/app.c` のようにファイルを指定して原因のファイルを絞り、上の `exclude` に入れてください。原因のファイルが分かったら報告をお願いします。
+`lcm` の不具合です。解析に使う Clang が異常終了したときも、`diagnostics` にそのファイルの `internal_error` が出て、ほかのファイルの結果は出ます。入力を直す必要はありません。`message` を添えて報告をお願いします。
 
 ## 6. 不具合を報告する
 

@@ -53,7 +53,7 @@ impl Failure {
             exit: EXIT_GATE,
             code: "incomplete_result",
             message: format!(
-                "--require-complete: {} values are not_available and {} are unknown, in {} files; {} build profiles have an unusable database entry",
+                "--require-complete: {} values are not_available and {} are unknown, in {} files; {} build profiles have a database entry or a file without a result",
                 found.not_available,
                 found.unknown,
                 found.files.len(),
@@ -101,6 +101,16 @@ impl Failure {
                 "head_snapshot_id": head,
                 "incompatibilities": incompatibilities,
             }),
+        }
+    }
+
+    /// The engine's child process cannot be used, whatever the input (ADR-097).
+    pub(crate) fn engine(message: impl Into<String>) -> Self {
+        Self {
+            exit: EXIT_OUTPUT,
+            code: "engine_error",
+            message: message.into(),
+            details: json!({}),
         }
     }
 

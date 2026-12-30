@@ -14,12 +14,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
-/// A worker runs the engine, whose Clang front end recurses deeply and counts on
-/// the 8 MiB of a main thread; Rust's default thread stack is smaller. The same
-/// size for every number of workers, so that the number never decides whether a
-/// deeply nested input is analyzed.
-const WORKER_STACK_BYTES: usize = 16 << 20;
-
 struct State<I, R> {
     jobs: I,
     /// Jobs handed out so far; the next job's position.
@@ -94,10 +88,7 @@ pub(crate) fn ordered<J: Send, R: Send, E>(
     };
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            std::thread::Builder::new()
-                .stack_size(WORKER_STACK_BYTES)
-                .spawn_scoped(scope, || worker(&shared, &work))
-                .expect("a worker thread starts");
+            scope.spawn(|| worker(&shared, &work));
         }
         let result = take_in_order(&shared, &mut consume);
         // Workers end when no job is left or after the failure, never earlier.

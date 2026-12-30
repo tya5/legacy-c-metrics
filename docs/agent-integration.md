@@ -92,7 +92,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`[[profiles]]`の`sarif`・`--sarif`の規格の名前の誤り（英小文字・数字・`-`・`_`で、先頭は英小文字か数字、`lcm`・`clang`は不可。ADR-076）、`[[rules.exclusions]]`の規格が`lcm`・`clang`でも、その解析のどの構成の`sarif`の規格でもない、`lcm findings`の`rules.fail_on`の規格が`lcm`・`clang`でも、読むスナップショットのどの`sarif`の入力の規格でもない、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
-| `incomplete_result` | 30 | `not_available`, `unknown`, `files`, `unusable_profiles` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイル（ルート相対）。`unusable_profiles`は使えないエントリがある構成（ADR-091）。スナップショットは保存も出力もしない（ADR-006） |
+| `incomplete_result` | 30 | `not_available`, `unknown`, `files`, `unusable_profiles` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイルと、結果のないファイル（§2.5.9）（ルート相対）。`unusable_profiles`は使えないエントリ（ADR-091）か、結果のないファイルがある構成。スナップショットは保存も出力もしない（ADR-006） |
 | `invalid_report_option` | 10 | `option`, `value` | `lcm report`の`--group-by`・`--stats`・`--metric`、`lcm compare`の`--metric`の値が不正（未知の集計単位・統計・metric ID、集計単位がない・複数ある。`--stats ratio`も不正）。`--group-by module`に`--config`がない、またはほかの集計単位に`--config`がある（`option`は`config`、`value`は指定したパスまたは`null`。ADR-040） |
 | `unsupported_aggregation` | 10 | `option`, `value` | 扱わない要求（`--stats count_above_threshold`・`top_n`、未実装のmetric、まとめ方の決まっていないmetric（構成をまたぐ統計、distinct set、グラフから出す値、分子・分母を保存していない比率）を値を持つ単位より粗い単位で求めること。ADR-021、ADR-040、ADR-094） |
 | `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`・`lcm findings`・`lcm impact`・`lcm variables`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`・`lcm findings`・`lcm variables`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
@@ -101,6 +101,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
 | `unknown_entity` | 10 | `entity`, `value` | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない |
 | `ambiguous_entity` | 10 | `entity`, `value`, `candidates` | `lcm impact`の`--variable`・`--function`の名前が2つ以上のファイルにある。`candidates`は指定できる`FILE:NAME`の一覧 |
+| `engine_error` | 40 | なし | エンジンの子プロセスを起動できない、解析の準備ができる前に終わった、または入力によらない理由で終わった（§2.5.9）。`message`が、分かればファイルと、終わり方を示す |
 | `cache_error` | 40 | なし | 翻訳単位のキャッシュ（ADR-056）を開けない、読み書きできない。`--no-cache`で使わずに解析できる |
 | `storage_error` | 40 | `path` | `--db`のSQLiteへ保存・読み戻しできなかった、または`lcm report`・`lcm compare`・`lcm gate`で読めなかった（開けない、このツールと違うスキーマ版など。ADR-017、ADR-081）。`--db`を指定しない解析の一時データベースで起きた場合、`path`はnull |
 
@@ -250,15 +251,17 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - 構成によらず一つで、`--compile-commands`がなくても出る。
 - `lcm report --group-by record`の行の`group.record`にも出る。`lcm compare`・`lcm gate`は、タグがnullのrecordの名前として`aliases`の最初の名前を使う（§2.6、§2.7）。
 
-### 2.5.9 `lcm`の誤り: `internal_error`（ADR-089）
+### 2.5.9 `lcm`の誤り: `internal_error`（ADR-089、ADR-097）
 
-一つの翻訳単位の解析で`lcm`自身の誤り（エンジンの内部エラー、契約に合わないエンジンの結果）が起きても、ほかのファイルの結果は出る。
+エンジン（Clang）は`lcm`が起動する子プロセスで動く。一つの翻訳単位の解析で`lcm`自身の誤り（エンジンの内部エラー、契約に合わないエンジンの結果、エンジンの異常終了）が起きても、ほかのファイルの結果は出る。
 
 - 失敗した翻訳単位の主ファイルと、その単位が読んだヘッダーのEは`not_available`/`internal_error`。範囲は`frontend_error`と同じで、S・P・Mの構成によらない値は出る。`status`と`--require-complete`にも同じく数える。
-- `diagnostics`に、失敗した単位ごとに`severity`が`error`、`code`が`internal_error`の診断が一件出る。`path`が主ファイル、`build_profile_id`が構成、`message`が何が合わなかったか。入力の誤りではないので、`message`を添えて`https://github.com/tya5/legacy-c-metrics/issues`に報告する。
+- `diagnostics`に、失敗した単位ごとに`severity`が`error`、`code`が`internal_error`の診断が一件出る。`path`が主ファイル、`build_profile_id`が構成、`message`が何が合わなかったか、異常終了なら終わり方（シグナルか終了コード）。入力の誤りではないので、`message`を添えて`https://github.com/tya5/legacy-c-metrics/issues`に報告する。
 - 失敗した単位の結果はキャッシュに置かず、次の解析でまた解析する。
 - `compile_commands.json`のエントリの`directory`が無いのは入力の誤りで、`internal_error`ではない。その単位だけが`frontend_error`になり、`message`がディレクトリを示す。
-- その単位が読んだヘッダーが分からない誤り（エンジンの呼び出し全体の失敗、結果として読めない出力）と、単位の結果を集めた後の誤りは、解析全体を止める（終了20または40）。前者の`message`はファイルと構成を示す。
+- エンジンの異常終了のように読める結果がなければ、その単位が読んだヘッダーは分からないので、§2.5.13の単位として扱う。主ファイルのS・Pは、ほかの構成の単位の結果から、なければ展開前だけの解析で別に求める。
+- 展開前だけの解析でも異常終了したファイルは、`result.files`に入らない。`diagnostics`に、そのファイルを解析できなかった構成ごとに`internal_error`の診断が一件出る（対応する構成がなければ`build_profile_id`はnull）。`status`は`partial`・終了0、`--require-complete`では終了30で、`details.files`にそのファイルが入る。構成は、使えないエントリがあるとき（§2.5.11）と同じく完全でない。
+- 次のときは解析全体を止める: 使えるファイルが一つも残らず、その理由に異常終了がある、翻訳単位が読み終えたヘッダーの展開前だけの解析が異常終了した（入力によらない失敗）、子プロセスを使えない（どれも`engine_error`、終了40）、単位の結果を集めた後の誤り（終了40）。
 
 ### 2.5.10 ファイルスコープの変数: `variables`と`variable_references`（ADR-085）
 
@@ -289,7 +292,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 ### 2.5.13 読んだファイルが全部は分からない翻訳単位（ADR-093）
 
-見つからないヘッダー、前処理の誤り、解析を始められない失敗（`directory`が無い、受け付けないコンパイル引数、使えないデータベースのエントリ）があると、その単位がどのヘッダーを読むかは全部は分からない。構成にそのような単位があれば、その構成で自分のエントリを持たないファイル（ヘッダー）の次の値を利用不可にする。
+見つからないヘッダー、前処理の誤り、解析を始められない失敗（`directory`が無い、受け付けないコンパイル引数、使えないデータベースのエントリ）、エンジンの異常終了があると、その単位がどのヘッダーを読むかは全部は分からない。構成にそのような単位があれば、その構成で自分のエントリを持たないファイル（ヘッダー）の次の値を利用不可にする。
 
 - マクロ定義の構成ごとの値と`M_UNUSED_COUNT`: 入力順で最初のその単位の理由（使えないエントリは`frontend_error`）。
 - 内部リンケージの関数の`FAN_IN`は`unknown/incomplete_call_graph`、内部リンケージの変数の`VARIABLE_*`は`unknown/incomplete_symbol_references`。

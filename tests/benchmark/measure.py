@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the three benchmark measurements of testing.md section 8 on the input
-made by generate.py (macOS `/usr/bin/time -l`; one run at a time).
+made by generate.py (one run at a time). The peak RSS is the largest sum over
+lcm and its child processes (ADR-097), sampled with `ps`.
 
     python3 tests/benchmark/measure.py --lcm PATH/lcm --data /tmp/lcm-bench-1m \
         --out /tmp/lcm-bench-1m-run [--runs 1]
@@ -28,7 +29,6 @@ import argparse
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import threading
@@ -64,12 +64,27 @@ def machine():
     }
 
 
+def tree_rss(root):
+    """The RSS of each process of the tree under `root`, in bytes."""
+    rows = [line.split() for line in sh("ps", "-A", "-o", "pid=,ppid=,rss=").splitlines()]
+    children = {}
+    for pid, ppid, rss in rows:
+        children.setdefault(ppid, []).append(pid)
+    rss_of = {pid: int(rss) * 1024 for pid, _, rss in rows}
+    found, todo = [], [str(root)]
+    while todo:
+        pid = todo.pop()
+        if pid in rss_of:
+            found.append(rss_of[pid])
+            todo += children.get(pid, [])
+    return found
+
+
 def run(name, argv, out, tmp_dir, tracked):
     stdout_path = os.path.join(out, name + ".json")
-    time_path = os.path.join(out, name + ".time")
     shutil.rmtree(tmp_dir, ignore_errors=True)
     os.makedirs(tmp_dir)
-    peak = {"tmp": 0}
+    peak = {"tmp": 0, "rss": [0]}
     stop = threading.Event()
 
     def sample():
@@ -78,25 +93,32 @@ def run(name, argv, out, tmp_dir, tracked):
                 os.path.getsize(p) for p in tracked if os.path.exists(p)))
             time.sleep(0.2)
 
-    t = threading.Thread(target=sample)
-    t.start()
+    def sample_rss(root):
+        while not stop.is_set():
+            peak["rss"] = max(peak["rss"], tree_rss(root), key=sum)
+            time.sleep(0.1)
+
     env = dict(os.environ, TMPDIR=tmp_dir)
     start = time.monotonic()
-    with open(stdout_path, "wb") as so, open(time_path, "wb") as se:
-        proc = subprocess.run(["/usr/bin/time", "-l"] + argv, stdout=so, stderr=se, env=env)
+    with open(stdout_path, "wb") as so:
+        proc = subprocess.Popen(argv, stdout=so, env=env)
+        samplers = [threading.Thread(target=sample),
+                    threading.Thread(target=sample_rss, args=(proc.pid,))]
+        for t in samplers:
+            t.start()
+        proc.wait()
     wall = time.monotonic() - start
     stop.set()
-    t.join()
-    err = open(time_path, errors="replace").read()
-    rss = re.search(r"(\d+)\s+maximum resident set size", err)
-    cpu = re.search(r"([\d.]+)\s+real\s+([\d.]+)\s+user\s+([\d.]+)\s+sys", err)
+    for t in samplers:
+        t.join()
     return {
         "name": name,
         "argv": argv,
         "exit_code": proc.returncode,
         "wall_seconds": wall,
-        "time_real_user_sys": [float(x) for x in cpu.groups()] if cpu else None,
-        "peak_rss_bytes": int(rss.group(1)) if rss else None,
+        "peak_rss_bytes": sum(peak["rss"]),
+        # lcm itself first, then its children.
+        "peak_rss_bytes_each": peak["rss"],
         "stdout_bytes": os.path.getsize(stdout_path),
         "temp_bytes_peak_sampled": peak["tmp"],
         "stdout_path": stdout_path,

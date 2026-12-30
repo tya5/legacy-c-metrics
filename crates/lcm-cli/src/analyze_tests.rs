@@ -8,14 +8,14 @@ use lcm_core::{
 };
 
 use super::{
-    AnalyzeError, Arrived, Destination, Engine, FileResult, FunctionOptions, Storing, UnitPaths,
+    AnalyzeError, Arrived, Destination, FileResult, FunctionOptions, Storing, UnitPaths,
     drop_repeated_warnings, project_source_with, run_jobs_with,
 };
 use crate::capture_fixture::Fixture;
 use crate::failure::{EXIT_ANALYSIS, EXIT_GATE, EXIT_OUTPUT};
 use crate::ordered_output;
 use crate::pending::Pending;
-use lcm_cpp_bridge::{ProfileDiagnostic, ProfileDiagnosticCode, Severity};
+use lcm_cpp_bridge::{Engine, ProfileDiagnostic, ProfileDiagnosticCode, Severity};
 use lcm_storage::SnapshotWriter;
 
 /// ADR-001/004/006: the display name keys S/P.
@@ -729,5 +729,185 @@ fn a_result_that_breaks_its_contract_withholds_its_unit_only() {
                 assert!(incomplete || with == without, "{with} {without}");
             }
         }
+    }
+}
+
+/// The engine, except that it gives no result for a file `lost` names, in the
+/// mode it names; the requests are kept.
+struct Failing<'a> {
+    engine: Engine,
+    lost: &'a [(&'a str, &'a str)],
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl crate::engine_process::EngineCalls for Failing<'_> {
+    fn call(&self, request: &str) -> Result<String, crate::engine_process::CallError> {
+        let json: Value = serde_json::from_str(request).unwrap();
+        let mode = json["mode"].as_str().unwrap();
+        let path = std::path::Path::new(json["path"].as_str().unwrap());
+        let file = path.file_name().unwrap().to_str().unwrap();
+        self.asked.lock().unwrap().push(format!("{mode} {file}"));
+        let broken = json["arguments"].to_string().contains("BROKEN");
+        if self.lost.contains(&(mode, file)) && (mode == "source_only" || broken) {
+            return Err(crate::engine_process::CallError::NoResult(
+                "it ended".to_owned(),
+            ));
+        }
+        crate::engine_process::EngineCalls::call(&self.engine, request)
+    }
+}
+
+/// 契約: ADR-097と補足。S/Pは、どの構成の単位からも得られなかったファイルにだけ別に求める。
+/// それも得られないファイルは`files`に入れず、構成ごと（なければ構成なし）の診断を出し、ほかを
+/// 続ける。読んだ単位のあるファイルか、ほかにファイルのないときは、終了40で全体を止める。
+#[test]
+fn a_file_without_source_metrics_is_left_out() {
+    use super::Analyzer;
+    use crate::compile_commands::Input;
+    use crate::config::Excluder;
+
+    let tree = Fixture::new();
+    tree.write("read.h", b"static int read(void) { return 1; }\n");
+    tree.write("alone.h", b"int alone(void);\n");
+    for (name, include) in [("a", ""), ("b", "#include \"read.h\"\n"), ("c", "")] {
+        let text = format!("{include}int {name}(void) {{ return 1; }}\n");
+        tree.write(&format!("{name}.c"), text.as_bytes());
+    }
+    let root = tree.0.canonicalize().unwrap();
+    // Each profile: its units, all compiled with -DBROKEN or none.
+    let run = |profiles: &[(&str, bool, &[&str])], files: &[&str], lost: &[(&str, &str)]| {
+        let specs: Vec<String> = profiles
+            .iter()
+            .map(|(name, broken, units)| {
+                let define = if *broken { "-DBROKEN" } else { "-DFINE" };
+                let entries: Vec<Value> = units
+                    .iter()
+                    .map(|file| {
+                        json!({"directory": root, "file": file,
+                               "arguments": ["clang", define, "-c", file]})
+                    })
+                    .collect();
+                let path = tree.write(
+                    &format!("{name}/compile_commands.json"),
+                    serde_json::to_string(&entries).unwrap().as_bytes(),
+                );
+                format!("{name}={}", path.to_str().unwrap())
+            })
+            .collect();
+        let input = Input::load(&specs, &[], &[], &[], &[], &[]).unwrap();
+        let engine = Failing {
+            engine: Engine::load().unwrap(),
+            lost,
+            asked: std::sync::Mutex::default(),
+        };
+        let analyzer = Analyzer::new(
+            &engine,
+            &input,
+            Some(&root),
+            Excluder::new(&[]),
+            None,
+            lcm_storage::Scratch::open().unwrap(),
+        );
+        let jobs: Vec<_> = files
+            .iter()
+            .map(|file| (root.join(file), (*file).to_owned()))
+            .collect();
+        let stored = run_jobs_with(
+            jobs.into_iter(),
+            input
+                .profiles
+                .iter()
+                .map(|profile| profile.snapshot())
+                .collect(),
+            TEMPORARY,
+            SnapshotWriter::open(None).unwrap(),
+            &Pending::new(2),
+            analyzer,
+        );
+        let asked = engine.asked.into_inner().unwrap();
+        stored.map(|stored| {
+            let json: Value = serde_json::from_slice(&bytes_of(&stored)).unwrap();
+            let files: Vec<String> = json["result"]["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| file["path"].as_str().unwrap().to_owned())
+                .collect();
+            let diagnostics: Vec<String> = json["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|one| {
+                    assert_eq!(one["code"], "internal_error");
+                    assert!(one["message"].as_str().unwrap().contains(": it ended."));
+                    format!(
+                        "{} {}",
+                        one["path"].as_str().unwrap(),
+                        one["build_profile_id"].as_str().unwrap_or("-")
+                    )
+                })
+                .collect();
+            assert_eq!(json["status"], "partial");
+            let incomplete = (
+                stored.completeness.files.clone(),
+                stored.completeness.unusable_profiles.clone(),
+            );
+            (files, diagnostics, incomplete, asked)
+        })
+    };
+    let every = ["a.c", "b.c", "c.c"];
+    let in_unit = ("profile", "b.c");
+    let in_source = ("source_only", "b.c");
+
+    // Another profile's unit gives the S/P: they are not asked for.
+    let (files, diagnostics, _, asked) = run(
+        &[("p", true, &every), ("q", false, &every)],
+        &every,
+        &[in_unit, in_source],
+    )
+    .unwrap();
+    assert_eq!(files, ["a.c", "b.c", "c.c", "read.h"]);
+    assert_eq!(diagnostics, ["b.c p"]);
+    assert!(!asked.contains(&"source_only b.c".to_owned()), "{asked:?}");
+
+    // No unit gives them, and then the scan fails too.
+    let both = [("p", true, &every[..]), ("q", true, &every[..])];
+    let (files, diagnostics, incomplete, _) = run(&both, &every, &[in_unit, in_source]).unwrap();
+    assert_eq!(files, ["a.c", "c.c"]);
+    assert_eq!(diagnostics, ["b.c p", "b.c q"]);
+    assert!(incomplete.0.contains(&"b.c".to_owned()), "{incomplete:?}");
+    assert_eq!(incomplete.1, ["p", "q"]);
+
+    // A file no unit is known to read, and an analysis without profiles.
+    let alone = [("source_only", "alone.h")];
+    let left_out = (vec!["alone.h".to_owned()], Vec::new());
+    let one = [("p", false, &["c.c"][..])];
+    let found = run(&one, &["alone.h", "c.c"], &alone).unwrap();
+    assert_eq!(
+        (&found.0[..], &found.1[..]),
+        (&["c.c".to_owned()][..], &["alone.h -".to_owned()][..])
+    );
+    assert_eq!(found.2, left_out);
+    let found = run(&[], &["alone.h", "a.c"], &alone).unwrap();
+    assert_eq!(
+        (&found.0[..], &found.1[..]),
+        (&["a.c".to_owned()][..], &["alone.h -".to_owned()][..])
+    );
+    assert_eq!(found.2, left_out);
+
+    // A header a unit has read, and no file left.
+    for (profiles, files, lost, named) in [
+        (
+            &[("p", false, &["b.c"][..])][..],
+            &["b.c"][..],
+            &[("source_only", "read.h")][..],
+            "read.h: ",
+        ),
+        (&[], &["a.c"], &[("source_only", "a.c")], "a.c: "),
+    ] {
+        let failure = run(profiles, files, lost).err().unwrap();
+        assert_eq!((failure.exit, failure.code), (EXIT_OUTPUT, "engine_error"));
+        assert!(failure.message.starts_with(named), "{}", failure.message);
+        assert!(failure.message.contains("it ended"), "{}", failure.message);
     }
 }

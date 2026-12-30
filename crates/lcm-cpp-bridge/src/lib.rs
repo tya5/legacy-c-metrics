@@ -20,6 +20,8 @@ pub use profile::*;
 
 const SOURCE_ONLY_REQUEST_VERSION: u32 = 2;
 const PROFILE_REQUEST_VERSION: u32 = 7;
+/// The engine's status code (`lcm_status.code`) for a source file it cannot read.
+pub const UNREADABLE_FILE: i32 = 2;
 /// `result_version` of the engine results this bridge reads.
 pub const RESULT_VERSION: u32 = 56;
 
@@ -278,23 +280,7 @@ impl Engine {
 
     /// Analyzes one source file without a build profile.
     pub fn analyze_source_only(&self, path: &Path) -> Result<SourceOnlyResult, BridgeError> {
-        parse_source_only(&self.analyze_source_only_json(path)?)
-    }
-
-    /// The engine's result of a source-only analysis as it came, after
-    /// checking that it can be read (ADR-056: the cache keeps these bytes).
-    pub fn analyze_source_only_json(&self, path: &Path) -> Result<String, BridgeError> {
-        let text = Self::call_abi(&Self::source_only_request(path)?)?;
-        parse_source_only(&text)?;
-        Ok(text)
-    }
-
-    fn source_only_request(path: &Path) -> Result<String, BridgeError> {
-        Ok(serde_json::to_string(&EngineRequest::SourceOnly {
-            request_version: SOURCE_ONLY_REQUEST_VERSION,
-            path: utf8(path)?,
-        })
-        .expect("request serializes"))
+        parse_source_only(&self.call(&source_only_request(path)?)?)
     }
 
     /// Analyzes one translation unit under one build profile (ADR-016).
@@ -302,34 +288,12 @@ impl Engine {
         &self,
         request: &ProfileRequest,
     ) -> Result<ProfileAnalysis, BridgeError> {
-        receive_profile(&self.analyze_profile_json(request)?)
+        receive_profile(&self.call(&profile_request(request)?)?)
     }
 
-    /// The engine's result for a profile request as it came, for
-    /// [`receive_profile`] (ADR-056: the cache keeps these bytes).
-    pub fn analyze_profile_json(&self, request: &ProfileRequest) -> Result<String, BridgeError> {
-        Self::call_abi(&Self::profile_request(request)?)
-    }
-
-    fn profile_request(request: &ProfileRequest) -> Result<String, BridgeError> {
-        Ok(serde_json::to_string(&EngineRequest::Profile {
-            request_version: PROFILE_REQUEST_VERSION,
-            path: utf8(&request.path)?,
-            directory: utf8(&request.directory)?,
-            arguments: request.arguments.clone(),
-            system_include: request
-                .system_include
-                .iter()
-                .map(|dir| utf8(dir))
-                .collect::<Result<_, _>>()?,
-            root: utf8(&request.root)?,
-            register_types: request.register_types.clone(),
-            register_variables: request.register_variables.clone(),
-        })
-        .expect("request serializes"))
-    }
-
-    fn call_abi(json: &str) -> Result<String, BridgeError> {
+    /// The engine's result of one request as it came, for the functions that
+    /// read it (ADR-056: the cache keeps these bytes).
+    pub fn call(&self, json: &str) -> Result<String, BridgeError> {
         let request =
             CString::new(json).map_err(|err| BridgeError::InvalidResult(err.to_string()))?;
         let mut result_json: *mut c_char = std::ptr::null_mut();
@@ -364,6 +328,34 @@ impl Engine {
     }
 }
 
+/// The request of a source-only analysis of the file.
+pub fn source_only_request(path: &Path) -> Result<String, BridgeError> {
+    Ok(serde_json::to_string(&EngineRequest::SourceOnly {
+        request_version: SOURCE_ONLY_REQUEST_VERSION,
+        path: utf8(path)?,
+    })
+    .expect("request serializes"))
+}
+
+/// The request of one translation unit under one build profile (ADR-016).
+pub fn profile_request(request: &ProfileRequest) -> Result<String, BridgeError> {
+    Ok(serde_json::to_string(&EngineRequest::Profile {
+        request_version: PROFILE_REQUEST_VERSION,
+        path: utf8(&request.path)?,
+        directory: utf8(&request.directory)?,
+        arguments: request.arguments.clone(),
+        system_include: request
+            .system_include
+            .iter()
+            .map(|dir| utf8(dir))
+            .collect::<Result<_, _>>()?,
+        root: utf8(&request.root)?,
+        register_types: request.register_types.clone(),
+        register_variables: request.register_variables.clone(),
+    })
+    .expect("request serializes"))
+}
+
 /// A source-only result as the engine wrote it: the text of a result this
 /// bridge reads, or an error saying why not.
 pub fn parse_source_only(text: &str) -> Result<SourceOnlyResult, BridgeError> {
@@ -381,13 +373,21 @@ pub fn parse_profile(text: &str) -> Result<ProfileAnalysis, BridgeError> {
 /// ADR-089: a profile result the engine just gave. One that breaks its
 /// contract is an error of lcm's own in the unit, whose E is then withheld as
 /// the engine withholds it. It is an error only where the headers the unit
-/// read are not known, or the file's S/P does not hold.
+/// read are not known, or the file's S/P does not hold: nothing of it can be
+/// used, as when the engine gave no result (ADR-097, [`lost_unit`]).
 pub fn receive_profile(text: &str) -> Result<ProfileAnalysis, BridgeError> {
     let analysis = read_profile(text)?;
     Ok(match contract::check_unit(&analysis) {
         Ok(()) => analysis,
         Err(broken) => contract::withhold(analysis, broken),
     })
+}
+
+/// ADR-097: the result of a unit whose engine call gave none, for the reason
+/// `message`: the E of the file's `functions` functions withheld for an error of
+/// lcm's own, and no header, as the unit may have read any.
+pub fn lost_unit(functions: usize, message: String) -> ProfileResult {
+    contract::lost(functions, message)
 }
 
 fn read_profile(text: &str) -> Result<ProfileAnalysis, BridgeError> {
@@ -522,7 +522,7 @@ mod tests {
             assert_eq!(properties["request_version"]["const"], version);
         }
 
-        Engine::load().unwrap();
+        let engine = Engine::load().unwrap();
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .and_then(Path::parent)
@@ -546,7 +546,7 @@ mod tests {
         })
         .unwrap();
         for valid in [&source, &profile] {
-            assert!(Engine::call_abi(&valid.to_string()).is_ok());
+            assert!(engine.call(&valid.to_string()).is_ok());
         }
         for (valid, key, value) in [
             (&source, "directory", json!(utf8(&fixtures).unwrap())),
@@ -567,7 +567,7 @@ mod tests {
             request[key] = value;
             assert!(
                 matches!(
-                    Engine::call_abi(&request.to_string()),
+                    engine.call(&request.to_string()),
                     Err(BridgeError::Engine { code: 1, .. })
                 ),
                 "{key}"
@@ -576,7 +576,7 @@ mod tests {
         let mut missing = profile;
         missing.as_object_mut().unwrap().remove("system_include");
         assert!(matches!(
-            Engine::call_abi(&missing.to_string()),
+            engine.call(&missing.to_string()),
             Err(BridgeError::Engine { code: 1, .. })
         ));
     }

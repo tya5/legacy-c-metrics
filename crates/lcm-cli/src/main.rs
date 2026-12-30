@@ -8,6 +8,7 @@ mod config;
 mod coverage;
 mod csv;
 mod date;
+mod engine_process;
 mod failure;
 mod findings;
 mod findings_command;
@@ -128,6 +129,9 @@ enum CacheAction {
 
 #[derive(Subcommand)]
 enum Command {
+    /// エンジンを動かす子プロセス（ADR-097）。`analyze`が自分で起動する
+    #[command(name = engine_process::COMMAND, hide = true)]
+    EngineProcess,
     /// メトリクスカタログ（実装状態を含む）をJSONで出力する
     Catalog,
     /// 保存済みスナップショットを集計する（解析は再実行しない）
@@ -365,6 +369,7 @@ fn main() -> ExitCode {
         Err(err) => return report(subcommand_in_args().as_deref(), Failure::usage(&err)),
     };
     let command = match cli.command {
+        Command::EngineProcess => engine_process::serve(),
         Command::Catalog => "catalog",
         Command::Analyze { .. } => "analyze",
         Command::Cache { .. } => "cache",
@@ -399,6 +404,7 @@ fn report(command: Option<&str>, failure: Failure) -> ExitCode {
 
 fn run(command: Command) -> Result<ExitCode, Failure> {
     match command {
+        Command::EngineProcess => unreachable!("served by main"),
         Command::Catalog => Ok(print_envelope("catalog", lcm_core::catalog(), &[], true)),
         Command::Report {
             db,

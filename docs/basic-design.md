@@ -272,7 +272,7 @@ ISR判定はコンパイラ属性、ターゲット設定、品質プロファ�
 
 ## 5. Rust/C++ C ABI
 
-C ABIは[設計決定記録](decisions.md) ADR-010に従う。
+C ABIは[設計決定記録](decisions.md) ADR-010に従う。`lcm analyze`は、`lcm`自身を子プロセスとして`--jobs`の数まで起動し、C ABIはその中で呼ぶ。要求と結果は同じJSONを標準入出力で渡す。子が異常終了しても、失うのは解析中の1翻訳単位だけである（ADR-097）。
 
 ```c
 #define LCM_ABI_VERSION 1u

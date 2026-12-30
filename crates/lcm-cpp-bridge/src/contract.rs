@@ -8,10 +8,10 @@ use lcm_core::SourceRange;
 
 use crate::{
     CalleeRecord, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason,
-    EngineFunction, Include, IncludeTarget, MacroPoints, MacroUses, Measurement, ProfileAnalysis,
-    ProfileDiagnostic, ProfileDiagnosticCode, ProfileResult, ProfileStatus, RecordEffect,
-    RuleFinding, Severity, SourceEffect, SourceOnlyResult, SymbolReference, TypeDeclarations,
-    VariableDefinition, VariableReference,
+    EngineFunction, HeaderEffects, Include, IncludeTarget, MacroPoints, MacroUses, Measurement,
+    ProfileAnalysis, ProfileDependency, ProfileDiagnostic, ProfileDiagnosticCode, ProfileResult,
+    ProfileStatus, ReadRecord, RecordEffect, RuleFinding, Severity, SourceEffect, SourceOnlyResult,
+    SymbolReference, TypeDeclarations, VariableDefinition, VariableReference,
 };
 
 /// The Clang warnings the engine enables for every profile (ADR-069), as
@@ -464,6 +464,43 @@ fn distinct<T: Ord + Debug>(what: &str, entries: &[T]) -> Checked {
 /// withheld for an error of lcm's own, as the engine itself withholds it.
 pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAnalysis {
     let ProfileAnalysis { source, profile } = analysis;
+    let profile = withheld(
+        source.functions.len(),
+        profile.reads_complete,
+        profile.dependencies,
+        profile.headers,
+        profile.read_record,
+        message,
+    );
+    ProfileAnalysis { source, profile }
+}
+
+/// ADR-097: a unit whose engine call gave no result: which files it read is
+/// not known.
+pub(crate) fn lost(functions: usize, message: String) -> ProfileResult {
+    let read_record = ReadRecord {
+        probes: Vec::new(),
+        environment: Vec::new(),
+        uncacheable: Vec::new(),
+    };
+    withheld(
+        functions,
+        false,
+        Vec::new(),
+        Vec::new(),
+        read_record,
+        message,
+    )
+}
+
+fn withheld(
+    functions: usize,
+    reads_complete: bool,
+    dependencies: Vec<ProfileDependency>,
+    headers: Vec<HeaderEffects>,
+    read_record: ReadRecord,
+    message: String,
+) -> ProfileResult {
     let entries = |count| {
         vec![
             SourceEffect {
@@ -478,10 +515,9 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
             count
         ]
     };
-    let headers = profile
-        .headers
+    let headers = headers
         .into_iter()
-        .map(|header| crate::HeaderEffects {
+        .map(|header| HeaderEffects {
             path: header.path,
             sha256: header.sha256,
             functions: entries(header.functions.len()),
@@ -499,9 +535,9 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
             findings: None,
         })
         .collect();
-    let profile = ProfileResult {
+    ProfileResult {
         status: ProfileStatus::Partial,
-        reads_complete: profile.reads_complete,
+        reads_complete,
         diagnostics: vec![ProfileDiagnostic {
             code: ProfileDiagnosticCode::InternalError,
             severity: Severity::Error,
@@ -510,9 +546,9 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
             line: None,
             column: None,
         }],
-        dependencies: profile.dependencies,
+        dependencies,
         headers,
-        functions: entries(source.functions.len()),
+        functions: entries(functions),
         effective_only: Vec::new(),
         unresolved_expansion_count: None,
         selected_arms: None,
@@ -525,7 +561,6 @@ pub(crate) fn withhold(analysis: ProfileAnalysis, message: String) -> ProfileAna
         records: None,
         type_declarations: None,
         findings: None,
-        read_record: profile.read_record,
-    };
-    ProfileAnalysis { source, profile }
+        read_record,
+    }
 }

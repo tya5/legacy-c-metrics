@@ -4,7 +4,7 @@
 //! [`SnapshotWriter::publish`]で一度に公開する。公開後は[`StoredSnapshot`]が
 //! 入力順（`ordinal`）にファイルを1件ずつ読み戻す。全件をメモリに持たない。
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 mod impact;
@@ -440,7 +440,29 @@ impl SnapshotWriter {
         insert_calls(connection, function_id, calls)
     }
 
-    /// Write the diagnostics that are of no file (ADR-091).
+    /// 結果のないファイル（ADR-097）の番号`lost`を詰める。ほかの抜けは[`publish`](Self::publish)
+    /// が拒否する。
+    pub fn close_gaps(&mut self, lost: &BTreeSet<usize>) -> Result<(), Error> {
+        let connection = self.connection();
+        // 大きい方から詰めるので、残りの番号は変わらない。負の番号を経て、一意性を保つ。
+        for &ordinal in lost.iter().rev() {
+            connection
+                .prepare_cached(
+                    "UPDATE source_file SET ordinal = -ordinal \
+                     WHERE snapshot_id = ?1 AND ordinal > ?2",
+                )?
+                .execute(params![self.snapshot_id, int(ordinal)?])?;
+            connection
+                .prepare_cached(
+                    "UPDATE source_file SET ordinal = -ordinal - 1 \
+                     WHERE snapshot_id = ?1 AND ordinal < 0",
+                )?
+                .execute([self.snapshot_id])?;
+        }
+        Ok(())
+    }
+
+    /// Write the diagnostics that are of no file (ADR-091, ADR-097).
     pub fn write_snapshot_diagnostics(&mut self, diagnostics: &[Diagnostic]) -> Result<(), Error> {
         insert_diagnostics(self.connection(), self.snapshot_id, None, diagnostics)
     }

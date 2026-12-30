@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::unit_cache::{CacheSettings, UnitCache, profile as cached_profile, source_only};
+use crate::unit_cache::{
+    CacheSettings, NoResult, UnitCache, profile as cached_profile, source_only,
+};
 use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, ArtifactSnapshot, Availability, CatalogStatus,
     ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
@@ -16,10 +18,11 @@ use lcm_core::{
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, ClangDefinition, DiagnosticCode,
-    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, Engine, EngineMacro,
+    EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, EngineMacro,
     EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
     ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
     RecordLayout, RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult, WrittenBraces,
+    lost_unit,
 };
 use lcm_storage::{Dependence, MacroPart, Scratch, SnapshotWriter};
 
@@ -29,6 +32,7 @@ use crate::compile_commands::{Entry, Input, normalize};
 use crate::completeness::Completeness;
 use crate::config::{Excluder, NamePattern};
 use crate::coverage::CoverageEvidence;
+use crate::engine_process::{EngineCalls, EngineProcesses};
 use crate::failure::Failure;
 use crate::findings::{FileFindings, FindingLedger};
 use crate::headers::{
@@ -59,6 +63,9 @@ pub enum AnalyzeError {
     /// 解析エラー（終了コード20）。
     #[error("{0}")]
     Analysis(String),
+    /// 入力によらず、エンジンの子プロセスを使えない（ADR-097。終了コード40）。
+    #[error("{0}")]
+    Engine(String),
     /// 翻訳単位のキャッシュを読み書きできない（終了コード40）。
     #[error("{0}")]
     Cache(String),
@@ -89,6 +96,7 @@ impl From<AnalyzeError> for crate::failure::Failure {
                 details,
             } => Self::input(code, message, details),
             AnalyzeError::Analysis(message) => Self::analysis(message),
+            AnalyzeError::Engine(message) => Self::engine(message),
             AnalyzeError::Cache(message) => Self::cache(message),
             AnalyzeError::Scratch(message) => {
                 Self::storage_at(None, "keep the analysis work tables", &message)
@@ -457,9 +465,9 @@ pub(crate) fn run_jobs(
     };
     let writer = SnapshotWriter::open(destination.db)
         .map_err(|err| storage_failure(destination, "store the snapshot", &err))?;
-    let engine = Engine::load().map_err(|err| AnalyzeError::Analysis(err.to_string()))?;
-    // After the inputs, the database and the engine: a failure of the cache
-    // is the last thing that can stop an analysis before it starts.
+    let engine = EngineProcesses::default();
+    // After the inputs and the database: a failure of the cache is the last
+    // thing that can stop an analysis before it starts.
     let cache = destination.cache.map(UnitCache::open).transpose()?;
     let mut stored = run_jobs_with(
         jobs,
@@ -489,6 +497,9 @@ pub(super) fn run_list_jobs(
     )
 }
 
+/// The code of the diagnostics of an error of lcm's own (ADR-089).
+const INTERNAL_ERROR: &str = "internal_error";
+
 /// How many analyzed results may wait for the storage thread. Analysis stops
 /// producing at this limit, so memory does not grow with the number of files.
 const PENDING_RESULTS: usize = 4;
@@ -507,6 +518,12 @@ pub(crate) enum Arrived {
     File {
         ordinal: usize,
         result: Box<FileResult>,
+    },
+    /// The engine gave not even S/P for the file that is `ordinal`th in the
+    /// input, which has no result (ADR-097): a diagnostic for each unit of it.
+    Lost {
+        ordinal: usize,
+        diagnostics: Vec<Diagnostic>,
     },
     /// The per-profile values of a stored file's macro definitions, its
     /// `M_UNUSED_COUNT`, its include values and edges, known once every unit
@@ -544,8 +561,10 @@ pub(crate) struct Storing<'a> {
     /// version is known only from an analysis.
     started: bool,
     completeness: Completeness,
-    /// The diagnostics of no file (ADR-091), stored with the snapshot.
+    /// The diagnostics of no file (ADR-091, ADR-097), stored with the snapshot.
     unusable: Vec<Diagnostic>,
+    /// The input positions of the files without a result (ADR-097).
+    lost: BTreeSet<usize>,
 }
 
 impl<'a> Storing<'a> {
@@ -561,6 +580,7 @@ impl<'a> Storing<'a> {
             started: false,
             completeness: Completeness::default(),
             unusable: Vec::new(),
+            lost: BTreeSet::new(),
         }
     }
 
@@ -572,6 +592,15 @@ impl<'a> Storing<'a> {
     pub(crate) fn store(&mut self, arrived: Arrived) -> Result<(), lcm_storage::Error> {
         let (ordinal, result) = match arrived {
             Arrived::File { ordinal, result } => (ordinal, *result),
+            Arrived::Lost {
+                ordinal,
+                diagnostics,
+            } => {
+                self.completeness.observe_lost(ordinal, &diagnostics);
+                self.lost.insert(ordinal);
+                self.unusable.extend(diagnostics);
+                return Ok(());
+            }
             Arrived::Macros(file) => {
                 self.writer.write_file_values(file.ordinal, &file.file)?;
                 self.writer.write_includes(file.ordinal, &file.includes)?;
@@ -668,8 +697,18 @@ impl<'a> Storing<'a> {
         if self.destination.require_complete && !self.completeness.is_complete() {
             return Err(Failure::incomplete(&self.completeness));
         }
+        // Without one result there is nothing to publish.
+        if !self.started
+            && let Some(first) = self.unusable.iter().find(|one| one.code == INTERNAL_ERROR)
+        {
+            return Err(Failure::engine(format!(
+                "{}: {}",
+                first.path, first.message
+            )));
+        }
         self.writer
             .write_snapshot_diagnostics(&self.unusable)
+            .and_then(|()| self.writer.close_gaps(&self.lost))
             .map_err(|err| storage_failure(self.destination, "store the snapshot", &err))?;
         let snapshot = self
             .writer
@@ -887,7 +926,7 @@ type Analyzed<'a> = (SourceOnlyResult, Units<'a>);
 /// What the engine calls of an analysis need; shared by every worker.
 #[derive(Clone, Copy)]
 struct Calls<'a> {
-    engine: &'a Engine,
+    engine: &'a dyn EngineCalls,
     input: &'a Input,
     root: Option<&'a Path>,
     cache: Option<&'a UnitCache>,
@@ -923,6 +962,8 @@ enum Step<'a> {
 enum Done {
     Unit(Box<ProfileAnalysis>),
     Source(Box<FileResult>),
+    /// The engine gave no result (ADR-097), and why.
+    Lost(String),
     NoUnit,
 }
 
@@ -974,7 +1015,7 @@ impl<'a> Calls<'a> {
     }
 
     fn engine_call(self, job: &Job<'a>) -> Result<Done, AnalyzeError> {
-        match &job.step {
+        let done = match &job.step {
             Step::Unit { index, entry } => {
                 let root = self
                     .root
@@ -1002,15 +1043,16 @@ impl<'a> Calls<'a> {
                     .map(|result| Done::Source(Box::new(result)))
             }
             Step::NoUnit => Ok(Done::NoUnit),
+        };
+        match done {
+            Ok(done) => Ok(done),
+            Err(NoResult::Lost(what)) => Ok(Done::Lost(what)),
+            Err(NoResult::Stop(err)) => Err(err),
         }
     }
 
     /// The file's S/P from a source-only call.
-    fn source_only(
-        self,
-        absolute: &Path,
-        relative: &str,
-    ) -> Result<SourceOnlyResult, AnalyzeError> {
+    fn source_only(self, absolute: &Path, relative: &str) -> Result<SourceOnlyResult, NoResult> {
         source_only(self.engine, self.cache, absolute, relative)
     }
 }
@@ -1056,6 +1098,9 @@ pub(crate) struct Analyzer<'a> {
     assembling: Assembling<'a>,
     /// ADR-091: the diagnostics of the database entries that are not jobs.
     unusable: Vec<Diagnostic>,
+    /// ADR-097: the waiting files none of whose units gave S/P, by ordinal:
+    /// for each unit its profile's number and why.
+    lost: BTreeMap<usize, Vec<(usize, String)>>,
 }
 
 /// The file's S/P and its units so far, by profile.
@@ -1063,11 +1108,14 @@ pub(crate) struct Analyzer<'a> {
 struct Assembling<'a> {
     source: Option<SourceOnlyResult>,
     units: Units<'a>,
+    /// The units the engine gave no result for (ADR-097): the profile's number
+    /// and why.
+    lost: Vec<(usize, String)>,
 }
 
 impl<'a> Analyzer<'a> {
     pub(crate) fn new(
-        engine: &'a Engine,
+        engine: &'a dyn EngineCalls,
         input: &'a Input,
         root: Option<&'a Path>,
         excluder: Excluder<'a>,
@@ -1132,6 +1180,7 @@ impl<'a> Analyzer<'a> {
             artifacts: ArtifactEvidence::default(),
             assembling: Assembling::default(),
             unusable: Vec::new(),
+            lost: BTreeMap::new(),
         }
     }
 
@@ -1169,8 +1218,9 @@ impl<'a> Analyzer<'a> {
     }
 
     /// Take the result of one engine call, in input order. Gives the file's
-    /// result when this was its last call and it does not wait.
-    fn merge(&mut self, job: Job<'a>, done: Done) -> Result<Option<FileResult>, AnalyzeError> {
+    /// result when this was its last call and it does not wait, or that the
+    /// file has none.
+    fn merge(&mut self, job: Job<'a>, done: Done) -> Result<Option<Arrived>, AnalyzeError> {
         let Job {
             ordinal,
             relative,
@@ -1179,7 +1229,17 @@ impl<'a> Analyzer<'a> {
             ..
         } = job;
         match (step, done) {
-            (Step::Source, Done::Source(result)) => return Ok(Some(*result)),
+            (Step::Source, Done::Source(result)) => {
+                return Ok(Some(Arrived::File { ordinal, result }));
+            }
+            (Step::Source, Done::Lost(what)) => {
+                return Ok(Some(lost_file(ordinal, &relative, vec![(None, what)])));
+            }
+            (Step::Unit { index, .. }, Done::Lost(what)) => {
+                // Nothing the ledgers keep of it depends on the file's S/P.
+                self.observe_result(ordinal, &relative, index, &mut lost_unit(0, what.clone()))?;
+                self.assembling.lost.push((index, what));
+            }
             (Step::Unit { index, entry }, Done::Unit(analysis)) => {
                 self.observe_unit(ordinal, &relative, index, entry, *analysis)?;
             }
@@ -1190,9 +1250,25 @@ impl<'a> Analyzer<'a> {
             return Ok(None);
         }
         self.number_input(&relative, ordinal)?;
-        let Assembling { source, mut units } = std::mem::take(&mut self.assembling);
+        let Assembling {
+            source,
+            mut units,
+            lost,
+        } = std::mem::take(&mut self.assembling);
         units.resize_with(self.input.profiles.len(), || None);
-        let analyzed = source.map(|source| (source, units));
+        let analyzed = match source {
+            Some(source) => {
+                self.add_lost_units(&relative, &source, &mut units, lost)?;
+                Some((source, units))
+            }
+            // The file waits for its S/P, as one without a unit does.
+            None => {
+                if !lost.is_empty() {
+                    self.lost.insert(ordinal, lost);
+                }
+                None
+            }
+        };
         if !analyzed
             .as_ref()
             .is_some_and(|(_, units)| units.iter().all(Option::is_some))
@@ -1217,7 +1293,38 @@ impl<'a> Analyzer<'a> {
         }
         let (source, units) = analyzed.expect("a unit in every profile comes with S/P");
         let runs = self.runs(units, None);
-        self.project(relative, source, runs).map(Some)
+        let result = Box::new(self.project(relative, source, runs)?);
+        Ok(Some(Arrived::File { ordinal, result }))
+    }
+
+    /// ADR-097: among the `units` of a file with S/P `source`, those the engine
+    /// gave no result for: by profile number, why.
+    fn add_lost_units(
+        &self,
+        relative: &str,
+        source: &SourceOnlyResult,
+        units: &mut Units<'a>,
+        lost: Vec<(usize, String)>,
+    ) -> Result<(), AnalyzeError> {
+        for (index, what) in lost {
+            let result = lost_unit(source.functions.len(), what);
+            units[index] = Some((self.entry(index, relative)?, result));
+        }
+        Ok(())
+    }
+
+    /// The entry of profile number `index` for the file, which is a unit of it.
+    fn entry(&self, index: usize, relative: &str) -> Result<&'a Entry, AnalyzeError> {
+        let root = self
+            .root
+            .expect("an analysis with build profiles has a root");
+        self.input.profiles[index]
+            .entry_for(&root.join(relative))
+            .ok_or_else(|| {
+                AnalyzeError::Analysis(format!(
+                    "{relative}: a unit's entry is gone from its profile"
+                ))
+            })
     }
 
     /// The file is the `ordinal`th of the input: its path is found by that
@@ -1238,9 +1345,6 @@ impl<'a> Analyzer<'a> {
     ) -> Result<(), AnalyzeError> {
         let fail =
             |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
-        let root = self
-            .root
-            .expect("an analysis with build profiles has a root");
         // Units are merged in input order, also those whose result waits.
         drop_repeated_warnings(
             &self.scratch,
@@ -1258,9 +1362,28 @@ impl<'a> Analyzer<'a> {
                 ));
             }
         }
-        let unit_withheld = withheld(&analysis.profile);
-        let paths = analysis
-            .profile
+        self.observe_result(ordinal, relative, index, &mut analysis.profile)?;
+        // The profiles between the last unit and this one have no result.
+        self.assembling.units.resize_with(index, || None);
+        self.assembling.units.push(Some((entry, analysis.profile)));
+        Ok(())
+    }
+
+    /// What the ledgers keep of one unit's result, which gives them its headers.
+    fn observe_result(
+        &mut self,
+        ordinal: usize,
+        relative: &str,
+        index: usize,
+        result: &mut ProfileResult,
+    ) -> Result<(), AnalyzeError> {
+        let fail =
+            |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
+        let root = self
+            .root
+            .expect("an analysis with build profiles has a root");
+        let unit_withheld = withheld(result);
+        let paths = result
             .headers
             .iter()
             .map(|header| {
@@ -1272,26 +1395,16 @@ impl<'a> Analyzer<'a> {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.observe_macros(
-            index,
-            relative,
-            &paths,
-            &mut analysis.profile,
-            unit_withheld,
-        )
-        .map_err(|err| fail(&err))?;
-        let headers = std::mem::take(&mut analysis.profile.headers);
+        self.observe_macros(index, relative, &paths, result, unit_withheld)
+            .map_err(|err| fail(&err))?;
+        let headers = std::mem::take(&mut result.headers);
         let unit = headers::Unit {
             ordinal,
-            status: analysis.profile.status,
+            status: result.status,
             withheld: unit_withheld,
         };
         self.headers
-            .observe(&self.scratch, index, &unit, paths.iter().zip(headers))?;
-        // The profiles between the last unit and this one have no entry.
-        self.assembling.units.resize_with(index, || None);
-        self.assembling.units.push(Some((entry, analysis.profile)));
-        Ok(())
+            .observe(&self.scratch, index, &unit, paths.iter().zip(headers))
     }
 
     /// ADR-026: number the unit's analyzed files (the unit's own file, then
@@ -1527,30 +1640,15 @@ impl<'a> Analyzer<'a> {
     fn arrival(&self, relative: &str, bytes: &[u8]) -> Result<Analyzed<'a>, AnalyzeError> {
         let Arrival { source, units } = serde_json::from_slice(bytes)
             .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}")))?;
-        let root = self
-            .root
-            .expect("an analysis with build profiles has a root");
-        let file = root.join(relative);
-        let units = self
-            .input
-            .profiles
-            .iter()
-            .zip(units)
-            .map(|(profile, result)| {
+        let units = units
+            .into_iter()
+            .enumerate()
+            .map(|(index, result)| {
                 result
-                    .map(|result| {
-                        profile
-                            .entry_for(&file)
-                            .map(|entry| (entry, result))
-                            .ok_or_else(|| {
-                                AnalyzeError::Analysis(format!(
-                                    "{relative}: a unit's entry is gone from its profile"
-                                ))
-                            })
-                    })
+                    .map(|result| Ok((self.entry(index, relative)?, result)))
                     .transpose()
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, AnalyzeError>>()?;
         Ok((source, units))
     }
 
@@ -1604,11 +1702,8 @@ impl Analysis for Analyzer<'_> {
             |_, (job, done)| {
                 let ordinal = job.ordinal;
                 files = ordinal + 1;
-                if let Some(result) = self.merge(job, done?)?
-                    && !store(Arrived::File {
-                        ordinal,
-                        result: Box::new(result),
-                    })
+                if let Some(arrived) = self.merge(job, done?)?
+                    && !store(arrived)
                 {
                     return Err(Halt::Stopped);
                 }
@@ -1671,8 +1766,33 @@ impl<'a> Analyzer<'a> {
                         .scratch
                         .waiting_take(waiting.ordinal)
                         .map_err(AnalyzeError::from)?;
+                    let lost = self.lost.remove(&waiting.ordinal).unwrap_or_default();
                     let (source, units) = match (called, stored) {
-                        (Some(source), None) => (source?, (0..profiles).map(|_| None).collect()),
+                        (Some(Ok(source)), None) => {
+                            let mut units = (0..profiles).map(|_| None).collect();
+                            self.add_lost_units(&waiting.relative, &source, &mut units, lost)?;
+                            (source, units)
+                        }
+                        (Some(Err(NoResult::Stop(err))), None) => return Err(err.into()),
+                        (Some(Err(NoResult::Lost(what))), None) => {
+                            if read.is_some() {
+                                return Err(not_the_input(&waiting.relative, &what).into());
+                            }
+                            let mut why: Vec<_> = lost
+                                .into_iter()
+                                .map(|(index, what)| {
+                                    (Some(self.input.profiles[index].id.clone()), what)
+                                })
+                                .collect();
+                            if why.is_empty() {
+                                why.push((None, what));
+                            }
+                            return if store(lost_file(waiting.ordinal, &waiting.relative, why)) {
+                                Ok(())
+                            } else {
+                                Err(Halt::Stopped)
+                            };
+                        }
                         (None, Some(bytes)) => self.arrival(&waiting.relative, &bytes)?,
                         _ => unreachable!("a file's results wait if and only if it has units"),
                     };
@@ -1726,7 +1846,10 @@ impl<'a> Analyzer<'a> {
                 (relative, ordinal, source)
             },
             |_, (relative, ordinal, source)| {
-                let source = source?;
+                let source = source.map_err(|err| match err {
+                    NoResult::Lost(what) => not_the_input(&relative, &what),
+                    NoResult::Stop(err) => err,
+                })?;
                 let header = self
                     .headers
                     .take(&self.scratch, &relative)?
@@ -1832,11 +1955,11 @@ type ProjectedFile = (
 
 /// A file's result without build profiles (source-only analysis).
 pub(crate) fn analyze_source(
-    engine: &Engine,
+    engine: &dyn EngineCalls,
     cache: Option<&UnitCache>,
     absolute: &Path,
     relative: String,
-) -> Result<FileResult, AnalyzeError> {
+) -> Result<FileResult, NoResult> {
     let source = source_only(engine, cache, absolute, &relative)?;
     let clang_version = source.clang_version.clone();
     let (file, diagnostics, ..) = project_source_with(
@@ -3804,13 +3927,49 @@ fn inconsistent_names(relative: &str, range: SourceRange, names: &[(&str, &str)]
     }
 }
 
+const PLEASE_REPORT: &str = "This is an error of lcm; please report it at \
+                             https://github.com/tya5/legacy-c-metrics/issues";
+
 /// ADR-089: the message of a unit that failed for `what`, an error of lcm's own.
 fn internal_error(what: &str) -> String {
     format!(
         "lcm failed to analyze this translation unit, so it and the headers it reads have no \
-         effective values: {what}. This is an error of lcm; please report it at \
-         https://github.com/tya5/legacy-c-metrics/issues"
+         effective values: {what}. {PLEASE_REPORT}"
     )
+}
+
+/// ADR-097: the file without a result: the engine gave not even its S/P. `why`:
+/// for each unit of the file its profile and what happened, or what happened to
+/// the file without a unit.
+fn lost_file(ordinal: usize, relative: &str, why: Vec<(Option<String>, String)>) -> Arrived {
+    let diagnostics = why
+        .into_iter()
+        .map(|(build_profile_id, what)| Diagnostic {
+            severity: DiagnosticSeverity::Error,
+            code: INTERNAL_ERROR.to_owned(),
+            message: format!(
+                "lcm failed to analyze this file, so it is not in the result: {what}. \
+                 {PLEASE_REPORT}"
+            ),
+            path: relative.to_owned(),
+            build_profile_id,
+            source_range: None,
+            location: None,
+        })
+        .collect();
+    Arrived::Lost {
+        ordinal,
+        diagnostics,
+    }
+}
+
+/// ADR-097: the engine gave no S/P of a file it had already scanned in a unit
+/// of this analysis: a failure that is not the input's.
+fn not_the_input(relative: &str, what: &str) -> AnalyzeError {
+    AnalyzeError::Engine(format!(
+        "{relative}: the engine scanned this file in one translation unit and failed on it later: \
+         {what}"
+    ))
 }
 
 /// Why an error withheld E for the whole translation unit in this profile, or

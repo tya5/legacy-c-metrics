@@ -21,13 +21,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lcm_cache::{Cache, Key, Lookup, Miss};
 use lcm_core::{CacheReport, MissCounts, StageReport};
 use lcm_cpp_bridge::{
-    BridgeError, Engine, ProfileAnalysis, ProfileRequest, ProfileResult, RESULT_VERSION,
-    ReadRecord, SourceOnlyResult, engine_version, parse_profile, parse_source_only,
-    receive_profile,
+    BridgeError, ProfileAnalysis, ProfileRequest, ProfileResult, RESULT_VERSION, ReadRecord,
+    SourceOnlyResult, engine_version, parse_profile, parse_source_only, profile_request,
+    receive_profile, source_only_request,
 };
 use sha2::{Digest, Sha256};
 
 use crate::analyze::AnalyzeError;
+use crate::engine_process::{CallError, EngineCalls};
 use crate::probes::Probes;
 
 /// Where the cache is and how large it may grow, as the command line gives it.
@@ -101,10 +102,39 @@ fn cacheable(profile: &ProfileResult) -> bool {
     profile.read_record.uncacheable.is_empty() && !profile.internal_error()
 }
 
-/// An engine call that gave nothing for a unit: what it read is not known, so
-/// the whole analysis stops (ADR-089).
-fn unit_error(relative: &str, profile_id: &str, err: &BridgeError) -> AnalyzeError {
-    AnalyzeError::Analysis(format!("{relative} ({profile_id}): {err}"))
+/// Why there is no result.
+#[derive(Debug)]
+pub(crate) enum NoResult {
+    /// The engine gave none for this input (ADR-097), and why.
+    Lost(String),
+    /// The whole analysis stops.
+    Stop(AnalyzeError),
+}
+
+impl From<AnalyzeError> for NoResult {
+    fn from(err: AnalyzeError) -> Self {
+        Self::Stop(err)
+    }
+}
+
+/// The engine's result of a request for the file `relative`: its text and
+/// what `read` makes of it.
+fn analyze<T>(
+    engine: &dyn EngineCalls,
+    relative: &str,
+    request: Result<String, BridgeError>,
+    read: fn(&str) -> Result<T, BridgeError>,
+) -> Result<(String, T), NoResult> {
+    let analysis_failed =
+        |err: &dyn std::fmt::Display| AnalyzeError::Analysis(format!("{relative}: {err}"));
+    let request = request.map_err(|err| analysis_failed(&err))?;
+    let text = engine.call(&request).map_err(|err| match err {
+        CallError::Unusable(message) => NoResult::Stop(AnalyzeError::Engine(message)),
+        CallError::Unreadable(message) => NoResult::Stop(analysis_failed(&message)),
+        CallError::NoResult(message) => NoResult::Lost(message),
+    })?;
+    let result = read(&text).map_err(|err| NoResult::Lost(err.to_string()))?;
+    Ok((text, result))
 }
 
 /// The content of a file as the engine reports it.
@@ -185,14 +215,21 @@ impl UnitCache {
     /// this content, else the engine's, which the cache then keeps.
     fn analyze_source(
         &self,
-        engine: &Engine,
+        engine: &dyn EngineCalls,
         absolute: &Path,
         relative: &str,
-    ) -> Result<SourceOnlyResult, AnalyzeError> {
-        let engine_error = |err| AnalyzeError::Analysis(format!("{relative}: {err}"));
+    ) -> Result<SourceOnlyResult, NoResult> {
+        let analyze = || {
+            analyze(
+                engine,
+                relative,
+                source_only_request(absolute),
+                parse_source_only,
+            )
+        };
         // A file that cannot be read has no key: the engine reports it.
         let Ok(content) = fs::read(absolute) else {
-            return engine.analyze_source_only(absolute).map_err(engine_error);
+            return Ok(analyze()?.1);
         };
         let content = content_hash(content);
         let key = self.source_key(relative, content.clone());
@@ -218,10 +255,9 @@ impl UnitCache {
             self.source.reused.fetch_add(1, Ordering::Relaxed);
             return Ok(cached.clone());
         }
-        let text = engine
-            .analyze_source_only_json(absolute)
-            .map_err(engine_error)?;
-        let result = parse_source_only(&text).map_err(engine_error)?;
+        let (text, result) = analyze().inspect_err(|_| {
+            self.source.uncacheable.fetch_add(1, Ordering::Relaxed);
+        })?;
         // The key is the content the engine read, which is the file's unless
         // it changed since it was hashed.
         let fresh_key = self.source_key(relative, result.input_hash.clone());
@@ -239,7 +275,8 @@ impl UnitCache {
                     stage: "source",
                     path: relative.to_owned(),
                     build_profile_id: None,
-                })
+                }
+                .into())
             }
             Served::Miss(miss) => {
                 self.source.miss(miss);
@@ -257,15 +294,15 @@ impl UnitCache {
     /// (unless the unit depends on the date or time).
     fn analyze_profile(
         &self,
-        engine: &Engine,
+        engine: &dyn EngineCalls,
         request: &ProfileRequest,
         relative: &str,
         profile_id: &str,
-    ) -> Result<ProfileAnalysis, AnalyzeError> {
-        let engine_error = |err| unit_error(relative, profile_id, &err);
+    ) -> Result<ProfileAnalysis, NoResult> {
+        let analyze = || analyze(engine, relative, profile_request(request), receive_profile);
         // A file that cannot be read has no key: the engine reports it.
         let Ok(content) = fs::read(&request.path) else {
-            return engine.analyze_profile(request).map_err(engine_error);
+            return Ok(analyze()?.1);
         };
         let content = content_hash(content);
         let key = self.effective_key(relative, content.clone(), request);
@@ -301,8 +338,9 @@ impl UnitCache {
             self.effective.reused.fetch_add(1, Ordering::Relaxed);
             return Ok(cached.clone());
         }
-        let text = engine.analyze_profile_json(request).map_err(engine_error)?;
-        let result = receive_profile(&text).map_err(engine_error)?;
+        let (text, result) = analyze().inspect_err(|_| {
+            self.effective.uncacheable.fetch_add(1, Ordering::Relaxed);
+        })?;
         let record = &result.profile.read_record;
         let cacheable = cacheable(&result.profile);
         let keep = |this: &Self| -> Result<(), AnalyzeError> {
@@ -329,7 +367,8 @@ impl UnitCache {
                     stage: "effective",
                     path: relative.to_owned(),
                     build_profile_id: Some(profile_id.to_owned()),
-                })
+                }
+                .into())
             }
             Served::Miss(miss) => {
                 if cacheable {
@@ -353,33 +392,36 @@ impl UnitCache {
 
 /// The source-only result of a file, from the cache when there is one.
 pub(crate) fn source_only(
-    engine: &Engine,
+    engine: &dyn EngineCalls,
     cache: Option<&UnitCache>,
     absolute: &Path,
     relative: &str,
-) -> Result<SourceOnlyResult, AnalyzeError> {
+) -> Result<SourceOnlyResult, NoResult> {
     match cache {
         Some(cache) => cache.analyze_source(engine, absolute, relative),
-        None => engine
-            .analyze_source_only(absolute)
-            .map_err(|err| AnalyzeError::Analysis(format!("{relative}: {err}"))),
+        None => analyze(
+            engine,
+            relative,
+            source_only_request(absolute),
+            parse_source_only,
+        )
+        .map(|(_, result)| result),
     }
 }
 
 /// The result of a translation unit under a build profile, from the cache
 /// when there is one.
 pub(crate) fn profile(
-    engine: &Engine,
+    engine: &dyn EngineCalls,
     cache: Option<&UnitCache>,
     request: &ProfileRequest,
     relative: &str,
     profile_id: &str,
-) -> Result<ProfileAnalysis, AnalyzeError> {
+) -> Result<ProfileAnalysis, NoResult> {
     match cache {
         Some(cache) => cache.analyze_profile(engine, request, relative, profile_id),
-        None => engine
-            .analyze_profile(request)
-            .map_err(|err| unit_error(relative, profile_id, &err)),
+        None => analyze(engine, relative, profile_request(request), receive_profile)
+            .map(|(_, result)| result),
     }
 }
 
@@ -387,6 +429,7 @@ pub(crate) fn profile(
 mod tests {
     use super::*;
     use crate::capture_fixture::Fixture;
+    use lcm_cpp_bridge::Engine;
 
     /// 契約: ADR-009。ハッシュは合っているが、そのファイルの内容の結果として読めない
     /// artifact（結果でない、別のファイルの結果）は、ミス（cache_corrupt）として解析し直し、
@@ -405,7 +448,7 @@ mod tests {
         .unwrap();
         let key = cache.source_key("a.c", content_hash(fs::read(&file).unwrap()));
         let fresh = engine.analyze_source_only(&file).unwrap();
-        let others = engine.analyze_source_only_json(&other).unwrap();
+        let others = engine.call(&source_only_request(&other).unwrap()).unwrap();
 
         for artifact in [b"not a result".to_vec(), others.into_bytes()] {
             cache.cache.put(&key, &artifact).unwrap();
@@ -451,7 +494,8 @@ mod tests {
         };
         let fresh = engine.analyze_profile(&request).unwrap();
         let mut broken: serde_json::Value =
-            serde_json::from_str(&engine.analyze_profile_json(&request).unwrap()).unwrap();
+            serde_json::from_str(&engine.call(&profile_request(&request).unwrap()).unwrap())
+                .unwrap();
         broken["profile"]["records"] = serde_json::Value::Null;
         let key = cache.effective_key("a.c", content_hash(fs::read(&file).unwrap()), &request);
         let record = serde_json::to_vec(&fresh.profile.read_record).unwrap();

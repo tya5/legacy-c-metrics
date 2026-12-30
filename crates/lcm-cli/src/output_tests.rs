@@ -254,7 +254,7 @@ fn run(jobs: Vec<(std::path::PathBuf, String)>) -> Run {
         lcm_storage::SnapshotWriter::open(None).unwrap(),
         &Pending::new(2),
         analyze::EachFile(|absolute: &std::path::Path, relative| {
-            let result = analyze::analyze_source(&engine, None, absolute, relative)?;
+            let result = analyze::analyze_source(&engine, None, absolute, relative).unwrap();
             captured.lock().unwrap().push(result.clone());
             Ok(result)
         }),

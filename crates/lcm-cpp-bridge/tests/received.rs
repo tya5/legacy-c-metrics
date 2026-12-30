@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use lcm_cpp_bridge::{
     BridgeError, EffectiveMeasurement, EffectiveUnavailableReason, Engine, ProfileDiagnosticCode,
-    ProfileRequest, ProfileStatus, Severity, parse_profile, receive_profile,
+    ProfileRequest, ProfileStatus, Severity, parse_profile, profile_request, receive_profile,
 };
 use serde_json::{Value, json};
 
@@ -49,15 +49,18 @@ fn result() -> Value {
     .unwrap();
     let text = Engine::load()
         .unwrap()
-        .analyze_profile_json(&ProfileRequest {
-            path: root.join("unit.c"),
-            directory: root.clone(),
-            arguments: ["clang", "-c", "unit.c"].map(String::from).to_vec(),
-            system_include: vec![],
-            root: root.clone(),
-            register_types: vec![],
-            register_variables: vec![],
-        })
+        .call(
+            &profile_request(&ProfileRequest {
+                path: root.join("unit.c"),
+                directory: root.clone(),
+                arguments: ["clang", "-c", "unit.c"].map(String::from).to_vec(),
+                system_include: vec![],
+                root: root.clone(),
+                register_types: vec![],
+                register_variables: vec![],
+            })
+            .unwrap(),
+        )
         .unwrap();
     serde_json::from_str(&text).unwrap()
 }
