@@ -10,7 +10,7 @@
 | `#if`が多く、構成ごとに動きが違う関数はどれか | `lcm report` | [`#if`の多いコードを読む](docs/guides/conditional-code.md) |
 | 今より悪くなる変更を、CIで止めたい | `lcm gate` | [悪化をCIで止める](docs/guides/ci-gate.md) |
 | 技術的負債の大きい順に並べたい | `lcm report` | [負債の順位を付ける](docs/guides/debt-ranking.md) |
-| 結果を、ほかの人に見せたい | | [結果を見せる](docs/guides/presenting-results.md) |
+| 結果を、ほかの人に見せたい | | [結果を見せる](docs/guides/presenting-results.md)、[分析ギャラリー](docs/gallery/README.md) |
 
 たとえば、公開されているTCP/IPスタックのlwIP（コミット`af676ca4`）を、付属の例の構成で調べると、`lcm variables`は484個の変数を、直すのに要る作業で分けます（[同じ結果を出す手順](docs/guides/global-variables.md#lwipで試す)）。
 
