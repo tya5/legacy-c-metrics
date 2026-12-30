@@ -691,8 +691,8 @@ fn one_of_two_functions_that_share_a_head_is_edited() {
     );
 }
 
-/// 契約: ADR-033。マクロが生成した関数（`effective_only`）には署名がないので、名前の違う関数と
-/// 対応させない。
+/// 契約: ADR-100。マクロが生成した関数（`effective_only`）はClangの名前で対応するので、
+/// 名前の違う関数とは対応させない。
 #[test]
 fn generated_functions_of_different_names_are_not_matched() {
     let tree = Fixture::new();

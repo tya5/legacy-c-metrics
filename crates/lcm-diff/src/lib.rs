@@ -141,9 +141,9 @@ enum EntityKind2 {
 /// One function or macro definition of a side, for pairing.
 struct Candidate<'a> {
     id: &'a str,
-    /// What makes two IDs the same entity: the ID for a function (it holds the
-    /// signature), the ID and the name for a macro definition (the ID is only a
-    /// position, which another definition can take).
+    /// What makes two IDs the same entity: the ID for a `source` function (it
+    /// holds the signature), the ID and the name for an `effective_only` function
+    /// or a macro definition (the ID is only positions, which another can take).
     same: String,
     /// What makes it the same entity under another ID, the strictest key first.
     keys: Vec<String>,
@@ -214,23 +214,46 @@ fn by_key<'a, 'b>(
 /// The parts of a source function's ID, `["path",[line,column] of the head,
 /// "signature",[condition path],[[line,column] of `{`, [line,column] of `}`]]`
 /// (ADR-025), that match it under another ID: all but the braces, which an edit of
-/// the body moves, then the signature alone, which an inserted line leaves. An
-/// `effective_only` function has no signature and is matched by its ID only.
+/// the body moves, then the signature alone, which an inserted line leaves.
+///
+/// An `effective_only` function has no signature: it is matched by its Clang name
+/// (ADR-100). Its ID is `["effective_only","path",braces]` for the one record of all
+/// profiles, or `["effective_only","profile",...]` when a macro writes the braces
+/// (ADR-022); the latter is only the same name within its profile.
 fn function_candidate(function: &FunctionSnapshot) -> Candidate<'_> {
-    let parts: Vec<serde_json::Value> = match function.origin {
-        FunctionOrigin::Source => serde_json::from_str(&function.id).unwrap_or_default(),
-        FunctionOrigin::EffectiveOnly => Vec::new(),
+    let parts: Vec<serde_json::Value> = serde_json::from_str(&function.id).unwrap_or_default();
+    let (same, keys) = match function.origin {
+        FunctionOrigin::Source => (
+            function.id.clone(),
+            match parts.as_slice() {
+                [_, _, signature, _, ..] => vec![
+                    serde_json::Value::from(&parts[..4]).to_string(),
+                    signature.to_string(),
+                ],
+                _ => Vec::new(),
+            },
+        ),
+        FunctionOrigin::EffectiveOnly => {
+            let name = function.name.as_deref().unwrap_or_default();
+            let key = match parts.as_slice() {
+                [_, _, _] => name.to_owned(),
+                [_, profile, ..] => serde_json::json!([profile, name]).to_string(),
+                _ => String::new(),
+            };
+            (
+                format!("{}\0{name}", function.id),
+                if key.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![key]
+                },
+            )
+        }
     };
     Candidate {
         id: &function.id,
-        same: function.id.clone(),
-        keys: match parts.as_slice() {
-            [_, _, signature, _, ..] => vec![
-                serde_json::Value::from(&parts[..4]).to_string(),
-                signature.to_string(),
-            ],
-            _ => Vec::new(),
-        },
+        same,
+        keys,
         range: function.source_range,
     }
 }
@@ -338,18 +361,6 @@ impl Matches {
     fn under_other_id(&self, kind: EntityKind, head_id: &str) -> Option<&Match> {
         self.by_head.get(&Self::kind_of(kind)?)?.get(head_id)
     }
-
-    fn is_matched_base(&self, base_id: &str) -> bool {
-        self.head_id_of
-            .get(&EntityKind2::Function)
-            .is_some_and(|ids| ids.contains_key(base_id))
-    }
-
-    fn is_matched_head(&self, head_id: &str) -> bool {
-        self.by_head
-            .get(&EntityKind2::Function)
-            .is_some_and(|ids| ids.contains_key(head_id))
-    }
 }
 
 /// The values of one file, in key order, restricted to `metrics` when it is not
@@ -441,109 +452,59 @@ fn items<'a>(
     items
 }
 
-/// The functions that only one side has, by ID and not matched under another ID, with the
-/// IDs of the other side's such functions of the same name (ADR-033: a rename is
-/// not guessed).
-fn ambiguous_candidates(
-    base: Option<&FileSnapshot>,
-    head: Option<&FileSnapshot>,
-    matches: &Matches,
-) -> BTreeMap<String, Vec<String>> {
-    let ids = |file: Option<&FileSnapshot>| -> BTreeSet<String> {
-        file.map(|f| f.functions.iter().map(|x| x.id.clone()).collect())
-            .unwrap_or_default()
-    };
-    let (base_ids, head_ids) = (ids(base), ids(head));
-    // name -> IDs, for the functions the other side does not have.
-    let only =
-        |file: Option<&FileSnapshot>, other: &BTreeSet<String>, matched: &dyn Fn(&str) -> bool| {
-            let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-            for function in file.map(|f| f.functions.as_slice()).unwrap_or_default() {
-                // A function without a name (ADR-025 R3) has no same-named other.
-                if let Some(name) = &function.name
-                    && !other.contains(&function.id)
-                    && !matched(&function.id)
-                {
-                    by_name
-                        .entry(name.clone())
-                        .or_default()
-                        .insert(function.id.clone());
-                }
-            }
-            by_name
-        };
-    let removed = only(base, &head_ids, &|id| matches.is_matched_base(id));
-    let added = only(head, &base_ids, &|id| matches.is_matched_head(id));
-    let mut candidates = BTreeMap::new();
-    for (name, removed_ids) in &removed {
-        if let Some(added_ids) = added.get(name) {
-            for id in removed_ids {
-                candidates.insert(id.clone(), added_ids.iter().cloned().collect());
-            }
-            for id in added_ids {
-                candidates.insert(id.clone(), removed_ids.iter().cloned().collect());
-            }
-        }
-    }
-    candidates
-}
-
-/// The records that only one side has, by ID, kind and name, and not matched under another
-/// ID, with the IDs of the other side's such records of the same kind and name (ADR-054
-/// supplement: no rename guessing; a record without a name has no same-named other).
+/// The entities of one kind that only one side has and that are not matched under
+/// another ID, with the IDs of the other side's such entities of the same name
+/// (ADR-033, ADR-054 supplement: a rename is not guessed).
 #[derive(Default)]
-struct RecordAmbiguity {
-    /// (base ID, whether the head gives that ID to another record) -> head IDs.
+struct Ambiguity {
+    /// (base ID, whether the head gives that ID to another entity) -> head IDs.
     removed: BTreeMap<(String, bool), Vec<String>>,
     /// head ID -> base IDs.
     added: BTreeMap<String, Vec<String>>,
 }
 
-fn record_ambiguity(
-    base: Option<&FileSnapshot>,
-    head: Option<&FileSnapshot>,
+/// Each side's entities of `kind` with the name they have in common with others;
+/// one without a name has no same-named other.
+fn ambiguity(
+    kind: EntityKind2,
+    base: &[(Candidate, Option<String>)],
+    head: &[(Candidate, Option<String>)],
     matches: &Matches,
-) -> RecordAmbiguity {
-    let (Some(base), Some(head)) = (base, head) else {
-        return RecordAmbiguity::default();
-    };
-    let sames = |file: &FileSnapshot| -> BTreeSet<String> {
-        file.records
-            .iter()
-            .map(|r| record_candidate(r).same)
-            .collect()
+) -> Ambiguity {
+    let sames = |side: &[(Candidate, Option<String>)]| -> BTreeSet<String> {
+        side.iter().map(|(c, _)| c.same.clone()).collect()
     };
     let (base_sames, head_sames) = (sames(base), sames(head));
-    fn matched<V>(ids: Option<&BTreeMap<String, V>>, id: &str) -> bool {
-        ids.is_some_and(|m| m.contains_key(id))
-    }
-    let head_id_of = matches.head_id_of.get(&EntityKind2::Record);
-    let by_head = matches.by_head.get(&EntityKind2::Record);
-    // (kind, name) -> IDs.
-    let only = |file: &FileSnapshot,
+    let head_id_of = matches.head_id_of.get(&kind);
+    let by_head = matches.by_head.get(&kind);
+    // name -> IDs.
+    let only = |side: &[(Candidate, Option<String>)],
                 other: &BTreeSet<String>,
                 is_matched: &dyn Fn(&str) -> bool|
      -> BTreeMap<String, BTreeSet<String>> {
         let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for record in &file.records {
-            let candidate = record_candidate(record);
-            if let Some(key) = candidate.keys.first()
+        for (candidate, name) in side {
+            if let Some(name) = name
                 && !other.contains(&candidate.same)
-                && !is_matched(&record.id)
+                && !is_matched(candidate.id)
             {
                 by_name
-                    .entry(key.clone())
+                    .entry(name.clone())
                     .or_default()
-                    .insert(record.id.clone());
+                    .insert(candidate.id.to_owned());
             }
         }
         by_name
     };
-    let removed = only(base, &head_sames, &|id| matched(head_id_of, id));
-    let added = only(head, &base_sames, &|id| matched(by_head, id));
-    let mut found = RecordAmbiguity::default();
-    for (key, removed_ids) in &removed {
-        if let Some(added_ids) = added.get(key) {
+    let removed = only(base, &head_sames, &|id| {
+        head_id_of.is_some_and(|ids| ids.contains_key(id))
+    });
+    let added = only(head, &base_sames, &|id| {
+        by_head.is_some_and(|ids| ids.contains_key(id))
+    });
+    let mut found = Ambiguity::default();
+    for (name, removed_ids) in &removed {
+        if let Some(added_ids) = added.get(name) {
             for id in removed_ids {
                 found.removed.insert(
                     (id.clone(), matches.reused_ids.contains(id)),
@@ -558,6 +519,28 @@ fn record_ambiguity(
         }
     }
     found
+}
+
+fn named_functions(file: Option<&FileSnapshot>) -> Vec<(Candidate<'_>, Option<String>)> {
+    file.map(|f| f.functions.as_slice())
+        .unwrap_or_default()
+        .iter()
+        // A function without a name (ADR-025 R3) has no same-named other.
+        .map(|function| (function_candidate(function), function.name.clone()))
+        .collect()
+}
+
+/// A record's name is its key, the kind and the tag or else the first alias.
+fn named_records(file: Option<&FileSnapshot>) -> Vec<(Candidate<'_>, Option<String>)> {
+    file.map(|f| f.records.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|record| {
+            let candidate = record_candidate(record);
+            let name = candidate.keys.first().cloned();
+            (candidate, name)
+        })
+        .collect()
 }
 
 /// Walk the values of both sides in key order and hand each pair to `visit`: both
@@ -595,8 +578,18 @@ pub fn compare_file(
         .map(|file| file.path.as_str())
         .unwrap_or_default();
     let matches = matches_of(base, head);
-    let candidates = ambiguous_candidates(base, head, &matches);
-    let record_candidates = record_ambiguity(base, head, &matches);
+    let functions = ambiguity(
+        EntityKind2::Function,
+        &named_functions(base),
+        &named_functions(head),
+        &matches,
+    );
+    let records = ambiguity(
+        EntityKind2::Record,
+        &named_records(base),
+        &named_records(head),
+        &matches,
+    );
     let base_items = base
         .map(|file| items(file, metrics, Some(&matches)))
         .unwrap_or_default();
@@ -607,27 +600,21 @@ pub fn compare_file(
     let mut rows = Vec::new();
     merge(&base_items, &head_items, |base, head| {
         if let Some(mut row) = row(path, &matches, base, head) {
-            if row.entity == EntityKind::Function
-                && let Some(ids) = candidates.get(&row.entity_id)
-                && matches!(row.delta_type, DeltaType::Added | DeltaType::Removed)
-            {
+            let found = match row.entity {
+                EntityKind::Function => Some(&functions),
+                EntityKind::Record => Some(&records),
+                _ => None,
+            };
+            let ids = found.and_then(|found| match row.delta_type {
+                DeltaType::Removed => {
+                    base.and_then(|item| found.removed.get(&(item.id.to_owned(), item.reused_id)))
+                }
+                DeltaType::Added => head.and_then(|item| found.added.get(item.id)),
+                _ => None,
+            });
+            if let Some(ids) = ids {
                 row.ambiguous = true;
                 row.candidates = ids.clone();
-            }
-            if row.entity == EntityKind::Record {
-                let ids = match row.delta_type {
-                    DeltaType::Removed => base.and_then(|item| {
-                        record_candidates
-                            .removed
-                            .get(&(item.id.to_owned(), item.reused_id))
-                    }),
-                    DeltaType::Added => head.and_then(|item| record_candidates.added.get(item.id)),
-                    _ => None,
-                };
-                if let Some(ids) = ids {
-                    row.ambiguous = true;
-                    row.candidates = ids.clone();
-                }
             }
             rows.push(row);
         }
