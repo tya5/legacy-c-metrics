@@ -387,7 +387,7 @@ import sys
 DB, SNAPSHOT = "lcm.sqlite", "2"
 PROFILE = "build"  # used by the metrics that have a value per build profile
 METRICS = [("COGNITIVE_COMPLEXITY", "S"), ("NESTING_DEPTH", "S"), ("FUNCTION_LOC", "S")]
-EXCLUDE = ("third_party/", "tests/")  # path prefixes the user ruled out
+EXCLUDE = ("third_party/", "tests/")  # starts of the paths as `lcm` prints them
 TOP = 10
 
 lcm = sys.argv[1] if len(sys.argv) > 1 else "lcm"

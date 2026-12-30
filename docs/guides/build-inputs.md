@@ -34,6 +34,12 @@ lcm analyze --db lcm.sqlite --summary src/app.c src/util.c
 
 **ライブラリだけのリポジトリ**は、利用者が書く設定ヘッダーを別に求めることがあります（lwIPの`lwipopts.h`と`arch/cc.h`、FreeRTOSの`FreeRTOSConfig.h`と`portmacro.h`など）。自分の製品のものを使うのがいちばん確かです。なければ、同梱の例やテンプレートのディレクトリを`-I`に足します。このときの結果は「その例の設定での結果」です。
 
+**組み込み向けのコードをPCで解析する**ときは、macOSやLinuxの標準ヘッダーではなく、クロスコンパイラのものを使います。PC向けの設定のままだと、`section`などの属性やヘッダーがエラーになることがあります。
+
+- `compile_commands.json`に、製品のCPUの`--target`を入れます（例: `--target=arm-none-eabi`）。
+- `--system-include`に、クロスコンパイラのヘッダーの場所を渡します（[調べ方](../user-guide.md#partial-のとき)）。
+- 設定ヘッダーが`#define`し直すマクロは、`-D`では変えられません。ヘッダーの写しを直して、そちらを`-I`に入れます。
+
 ## 解析して、足りないものを直す
 
 ```sh
@@ -43,7 +49,8 @@ lcm analyze --compile-commands build/compile_commands.json --db lcm.sqlite --sum
 1. `result.missing_headers`に、見つからなかったヘッダーの名前と、困った翻訳単位の数が、多い順に出ます。すべてのファイルで失敗していても、足りないのは一つのヘッダーだけということがよくあります。上から直して、解析し直してください。
    - 標準ヘッダー（`stdio.h`など）なら、`--system-include DIR`を足します（[場所の調べ方](../user-guide.md#partial-のとき)）。
    - プロジェクトのヘッダーなら、`compile_commands.json`の`-I`を直します。
-2. `status`が`partial`なら、`result.incomplete`に理由と件数が出ます。[手引きの表](../user-guide.md#partial-のとき)にある理由は直せます。ほかはコードの書き方で決まる理由で、`partial`のままで構いません。
+2. `status`が`partial`なら、`result.incomplete`に理由と件数が出ます。[手引きの表](../user-guide.md#partial-のとき)にある理由は直せます。ほかはコードの書き方で決まる理由で、`partial`のままで構いません。`partial`は「出せなかった値が一つでもある」という意味です。変数の調査に響くときは、`lcm variables`の分類が`undetermined`になり、`lcm impact`の`limits`に`incomplete_translation_unit`が出ます。どちらもなければ、響いていません。
+3. `frontend_error`が出たら、`--summary`を外して一つのファイルだけを解析すると、`diagnostics`にエラーの文が出ます。
 
 ファイルを引数で指定するときのパスは、今いるディレクトリから見たものです。`--root`は、出力に書くパスの基準を変えるだけです。
 

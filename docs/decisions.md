@@ -2309,3 +2309,14 @@ int f(int a, int b) {
 - 補足（2026-12-30、E48の報告から）: HTMLの空の配列（ADR-048・ADR-095）
   - ADR-095はHTMLの空の配列を空のセルとしたので、`declared_files`のnull（決まらない）と空の配列（宣言がない）が同じに見える。値がないことを、ないという事実と同じに見せてはいけない。
   - HTMLの空の配列のセルは、CSVと同じ`[]`とする。要素のある文字列の配列は、今のとおり1行ずつ並べる。nullと利用不可の値は、ほかの列と同じく空のセルのままとする。すべてのコマンドのHTMLに当てる。
+
+## ADR-106: 件数の隣に、数えられなかった翻訳単位の数を出す（ADR-085・ADR-088・ADR-103の次）
+
+### 決定（2026-12-31。0.4.0を使った、前提知識のない利用者役の試用で見つかった）
+
+- 背景: FreeRTOSの試用で、設定の誤りで解析に失敗した構成が、`lcm impact`の`counts`では`functions: 0`と出た。理由は`limits`の`incomplete_translation_unit`にあるが、件数だけを読むと「使う関数はない」と読める。また、`lcm analyze --summary`は`frontend_error`の件数だけを出すので、何のエラーかを知るには、要約なしで解析し直す必要があった。
+- `lcm impact`の`result.counts`の各行に、`incomplete_translation_units`（その構成の`limits`にある`incomplete_translation_unit`の数）を足す。0でなければ、`functions`・`files`・`modules`は「見つかった分」で、全部とは限らない。HTMLの件数の表にも列を足す。
+  - `functions`などをnullにはしない。1つのファイルの失敗のために、読めたファイルから分かったことまで隠すことになるため。
+- `lcm analyze --summary`の`result.diagnostics`の各行に、`first`（その種類の最初の診断そのもの。封筒の`diagnostics`の要素と同じ形で、スナップショットの順）を足す。全部の文は出さない（要約を短く保つ。ADR-088）。残りは保存したスナップショットにある。
+- 行の表、`limits`、`status`、終了コード、指標の値は変えない。スナップショットとSQLiteの形も変えない。
+- 作らないもの: `lcm gate`の`--snapshot`と`lcm compare`の`--head`の名前の統一（一つのスナップショットを読むコマンドは`--snapshot`、二つを比べるだけの`compare`は`--base`と`--head`で、決まりは揃っている）、変数の順位（ADR-086）。

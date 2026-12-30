@@ -31,7 +31,7 @@ lcm report --db lcm.sqlite --group-by function --format csv \
   --metric COGNITIVE_COMPLEXITY,NESTING_DEPTH,FUNCTION_LOC > functions.csv
 ```
 
-並べるスクリプトの例は、[エージェント用の説明書 §9](https://github.com/tya5/legacy-c-metrics/blob/main/.github/skills/legacy-c-metrics/SKILL.md#9-ranking-technical-debt)にあります。最初の数行を書き換えて使います。スクリプトをプロジェクトに置いておけば、次も同じ基準で並びます。
+並べるスクリプトの例は、[エージェント用の説明書 §9](https://github.com/tya5/legacy-c-metrics/blob/main/.github/skills/legacy-c-metrics/SKILL.md#9-ranking-technical-debt)にあります。最初の数行を書き換えて使います。除くコード（`EXCLUDE`）は、`lcm`の出力にあるパスの始まりで書きます。クローンの外から解析すると、パスは`cjson/tests/`のようになり、`tests/`では当たりません。`lcm analyze --root cjson`のように、プロジェクトの場所を`--root`で渡すと、どこから解析しても`tests/`になります。スクリプトをプロジェクトに置いておけば、次も同じ基準で並びます。
 
 ## 4. 確かめる
 

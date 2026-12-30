@@ -41,11 +41,12 @@ macOSでは、`lcm analyze`に`--system-include "$(xcrun --show-sdk-path)/usr/in
 
 ## 進め方
 
-1. **全体を見る。** `result.counts`の件数で、軽い作業と重い作業がどれだけあるかをつかみます。
-2. **組で見る。** `result.groups`は、同じファイルたちが使う変数の集まりです。一つずつ直すより、組でまとめて直すほうが早く済みます。
-3. **最初の数件を決める。** 軽いものから始めて手順に慣れるか、`multiple_writer_files`のように効果の大きいものから始めるかは、プロジェクトで決めます。`lcm`は順位を付けません。
-4. **一つずつ、使う所を確かめる。** `lcm impact --variable src/net.c:net_state --db lcm.sqlite`（[変更の影響を調べる](change-impact.md)）。
-5. **直したら、もう一度解析して比べる。** `lcm variables --db lcm.sqlite --base 1`で、分類の変わった変数と、なくなった変数が分かります（`1`は直す前の解析の`snapshot_id`）。
+1. **テストなど、ビルドに入らないファイルも渡して解析する。** `compile_commands.json`にないファイルが変数を使っていても、何も出ません。`--source-list`で渡すと、名前の書かれた場所が`uncompiled_files`に出ます（[渡し方](build-inputs.md#コンパイルしないファイルも渡す)）。
+2. **全体を見る。** `result.counts`の件数で、軽い作業と重い作業がどれだけあるかをつかみます。マクロが作る変数（`macro`に名前がある）は、いくつあっても直す場所は一つです。
+3. **組で見る。** `result.groups`は、同じファイルたちが使う変数の集まりです。一つずつ直すより、組でまとめて直すほうが早く済みます。
+4. **最初の数件を決める。** 軽いものから始めて手順に慣れるか、`multiple_writer_files`のように効果の大きいものから始めるかは、プロジェクトで決めます。`lcm`は順位を付けません。
+5. **一つずつ、使う所を確かめる。** `lcm impact --variable src/net.c:net_state --db lcm.sqlite`（[変更の影響を調べる](change-impact.md)）。
+6. **直したら、もう一度解析して比べる。** `lcm variables --db lcm.sqlite --base 1`で、分類の変わった変数と、なくなった変数が分かります（`1`は直す前の解析の`snapshot_id`）。
 
 ## 間違えやすい所
 
