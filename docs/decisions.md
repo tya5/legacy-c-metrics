@@ -2320,3 +2320,62 @@ int f(int a, int b) {
 - `lcm analyze --summary`の`result.diagnostics`の各行に、`first`（その種類の最初の診断そのもの。封筒の`diagnostics`の要素と同じ形で、スナップショットの順）を足す。全部の文は出さない（要約を短く保つ。ADR-088）。残りは保存したスナップショットにある。
 - 行の表、`limits`、`status`、終了コード、指標の値は変えない。スナップショットとSQLiteの形も変えない。
 - 作らないもの: `lcm gate`の`--snapshot`と`lcm compare`の`--head`の名前の統一（一つのスナップショットを読むコマンドは`--snapshot`、二つを比べるだけの`compare`は`--base`と`--head`で、決まりは揃っている）、変数の順位（ADR-086）。
+
+## ADR-107: 保存するデータの配置が、版の間で変わったことを見つける（`lcm layout`、ADR-080の次）
+
+### 決定（2026-12-31、利用者の要望。ファームウェアが不揮発メモリーに書いたデータを、次の版が読めなくなる問題を、出す前に見つける）
+
+- 背景: 構造体をそのままフラッシュやEEPROMに書くファームウェアでは、メンバーの追加・並べ替え、配列の長さを決めるマクロ、中に含む構造体、`enum`の途中への値の追加が、前の版の書いたデータを読めなくする。`sizeof`の検査は、大きさの変わらない変化を見つけない。ADR-080は配置を保存するが、比べる出力を作らず、メンバーの型と`enum`の値を持たない。
+- 進め方: 型の事実を保存し、比較は保存した事実だけから求める。解析は再実行しない。どの型が保存されるかはコードから決まらないので、利用者が名前で指定する。推測しない。
+
+**1. 保存する事実（エンジンとスナップショット）**
+
+- `clang_record_layout`の`members`の各要素に`type`を足す。typedefと修飾子を除いた型で、配列は要素まで外す。
+  - `kind`: `signed_integer`・`unsigned_integer`・`boolean`・`floating`・`pointer`・`enum`・`struct`・`union`・`other`。`char`はターゲットの符号に従う。`_Atomic`・`_BitInt`・`_Complex`・ベクターなどは`other`。
+  - `element_bits`: 要素の大きさ。`dimensions`: 配列の長さを外側から並べたもの（配列でなければ空、長さのない末尾の配列はnull）。
+  - `spelling`: Clangの正準型の綴り（表示用。`other`どうしの比較にだけ使う）。
+  - `target`: `enum`・`struct`・`union`なら、定義のエンティティのID。解析したファイルの中に書かれた定義でなければnull。
+- `clang_record_layout`に`byte_order`（`little`・`big`）を足す。
+- ファイルに`enums`を足す: そのファイルに書かれた`enum`の定義で、どれかの構成のClangが読んだもの。`id`は（ルート相対パス、`enum`キーワードの[行,列]）、`name`はタグ（なければ、その定義に付いた最初のtypedefの名前、それもなければnull）。構成ごとに`availability`・`unavailable_reason`・`size_bits`・`signed`・`constants`（宣言の順の`name`と`value`。64ビットに収まる値を落とさないよう、`value`は10進の文字列）。可用性はrecordのE（ADR-059・ADR-080）と同じ規則。展開前の走査は足さない。
+- 指標ではないので、カタログ、`status`、`--require-complete`には入れない（ADR-080と同じ）。
+
+**2. `lcm layout --db PATH --base ID --head ID [--type [FILE:]NAME]... [--config PATH] [--format json|csv|html]`**
+
+- 調べる型: `--type`があればそれ、なければ設定の`[persistent]`の`types`、それもなければ、名前のある全部のrecord。名前はタグか`aliases`のどちらか。同じ構成で当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。baseとheadの対応は名前で決める（定義のファイルや行が変わってよい）。
+- 比べるもの: 中に値で含むrecordをたどって平らにした、メンバー（末端）の並び。末端は、名前の道筋（`in.x`、配列は`items[].x`。匿名の入れ子は道筋に入れない）、先頭からのビット位置、ビット幅、配列の長さと間隔、`kind`を持つ。名前のないビットフィールドは比べない。ポインタの先はたどらない。
+  - 同じ末端とは、道筋・位置・幅・配列・`kind`が同じこと（`other`は`spelling`も）。`int`と`long`、typedefの名前の違いは、幅と符号が同じなら違いにしない。データの読み方が変わらないため。
+  - headに同じ道筋がなく、同じ位置・幅・配列・`kind`の末端が、baseにない道筋で一つだけあれば、改名とみなす。
+  - 末端の`enum`は、定数の名前と値も比べる。改名は、値が同じで名前だけ違う一組とする。
+- 型・構成ごとの`status`:
+  - `same`: 違いがない。
+  - `renamed`: 改名だけ。
+  - `extended`: baseの末端と定数が全部そのままか改名で残り、足されたものがある、または全体の大きさだけが違う。
+  - `changed`: baseの末端か定数に、なくなったもの、位置・幅・配列・`kind`・値の変わったものがある。`byte_order`の違いもこれ。
+  - `added`・`removed`: 片方のスナップショットのその構成にだけある。
+  - `undecided`: 上の違いが見つからず、配置が利用不可か、たどる型の`target`がnullで中を確かめられない。理由を付ける。確かめられないことを`same`と言わない。
+- 出力: 型ごとに、`status`、両側の大きさと定義の場所、違いの一覧（道筋、`change`の種類`added`・`removed`・`moved`・`resized`・`retyped`・`array`・`renamed`・`value`、両側の値）。型を指定しないときは、`same`は件数だけを出す。スナップショットの版の照合は`lcm compare`（ADR-033）と同じ。
+- 「互換である」とは言わない。`renamed`でも意味が変わることはあり、`extended`では、前の版の書いたデータの足された所（詰め物を含む）に何が入っているかは決まらない。
+
+**3. CIで止める**
+
+```toml
+[persistent]
+types = ["nv_config_t", "src/calib.h:calib"]
+
+[[persistent.exceptions]]
+type = "nv_config_t"
+reason = "版番号を3に上げ、migrate_v2()で読み替える。#123"  # 必須、空不可
+expires = "2027-03-31"  # 必須。この日（UTC）を過ぎたら適用しない
+```
+
+- `[persistent]`の`types`に当たる型のどれかが`extended`・`changed`・`removed`・`undecided`で、除外が当たらなければ、終了30。`lcm findings`の`fail_on`と同じく、このコマンド自身が判定する。`lcm gate`は数値の指標と上限の検査なので、混ぜない。`--type`だけなら判定しない（終了0）。
+- `extended`も止める。後ろに足しただけでも、前の版の短いデータを読む処理や、並べて書いたデータの間隔に響くため、人が見て決める。
+- 除外の期限切れと、使われなかった除外は、`lcm gate`と同じ規則で警告する。
+- 比べる相手は、直前のコミットではなく、**製品に入っている版**（リリースのタグ）とする。文書にそう書く。直前とだけ比べると、一度通した変更が次から見えなくなる。
+
+**限界（文書に書く）**: 配置はClangの計算で、実際のコンパイラとの一致は確かめない（ADR-080）。`-fshort-enums`・`-fpack-struct`・`--target`は製品と揃える。値の意味（単位など）、`#define`の定数、手で組み立てたバイト列、圧縮や暗号化は見えない。
+
+**作らないもの**: 保存される型の推測（書き込み関数の追跡）、互換かどうかの判定や点数、移行コードの生成、構成の間の比較、DWARFとの照合、`lcm gate`・`lcm compare`への組み込み。
+
+- 版: エンジンの結果、スナップショット、SQLiteのスキーマを上げる。ADR-080の「比べる出力は作らない」は、構成の間についてだけ残す。
+- 実装の順: (1) 保存する事実、(2) `lcm layout`（`--type`と全部）、(3) 設定・除外・終了30と、CIのガイド。
