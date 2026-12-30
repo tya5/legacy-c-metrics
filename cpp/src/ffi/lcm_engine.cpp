@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 58;
+constexpr int64_t kResultVersion = 59;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -532,6 +532,33 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
         j.attributeEnd();
       });
   });
+  // ADR-107.
+  j.attributeBegin("enums");
+  if (const auto &enums = effects.enums)
+    j.array([&] {
+      for (const auto &one : *enums)
+        j.object([&] {
+          j.attributeArray("constants", [&] {
+            for (const auto &constant : one.constants)
+              j.object([&] {
+                j.attribute("name", constant.name);
+                j.attribute("value", constant.value);
+              });
+          });
+          j.attributeBegin("name");
+          if (one.name)
+            j.value(*one.name);
+          else
+            j.value(nullptr);
+          j.attributeEnd();
+          positionAttribute(j, "position", one.position);
+          j.attribute("signed", one.isSigned);
+          j.attribute("size_bits", one.sizeBits);
+        });
+    });
+  else
+    j.value(nullptr);
+  j.attributeEnd();
   // ADR-069.
   j.attributeBegin("findings");
   if (const auto &findings = effects.findings)
@@ -619,6 +646,54 @@ void effectRecord(OStream &j, const lcm::FileEffects &effects, Before before,
   j.attributeEnd();
 }
 
+// ADR-107.
+void memberType(OStream &j, const lcm::MemberType &type) {
+  const auto kind = [&] {
+    switch (type.kind) {
+    case lcm::TypeKind::SignedInteger:
+      return "signed_integer";
+    case lcm::TypeKind::UnsignedInteger:
+      return "unsigned_integer";
+    case lcm::TypeKind::Boolean:
+      return "boolean";
+    case lcm::TypeKind::Floating:
+      return "floating";
+    case lcm::TypeKind::Pointer:
+      return "pointer";
+    case lcm::TypeKind::Enum:
+      return "enum";
+    case lcm::TypeKind::Struct:
+      return "struct";
+    case lcm::TypeKind::Union:
+      return "union";
+    case lcm::TypeKind::Other:
+      return "other";
+    }
+    llvm_unreachable("a kind of a type");
+  };
+  j.object([&] {
+    j.attributeArray("dimensions", [&] {
+      for (const auto length : type.dimensions)
+        if (length)
+          j.value(*length);
+        else
+          j.value(nullptr);
+    });
+    j.attribute("element_bits", type.elementBits);
+    j.attribute("kind", kind());
+    j.attribute("spelling", type.spelling);
+    j.attributeBegin("target");
+    if (const auto &target = type.target)
+      j.array([&] {
+        for (const auto part : *target)
+          j.value(static_cast<int64_t>(part));
+      });
+    else
+      j.value(nullptr);
+    j.attributeEnd();
+  });
+}
+
 // The fields of FileEffects that sort after "macros".
 template <typename Between>
 void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
@@ -634,6 +709,8 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
           // ADR-080.
           j.attributeObject("layout", [&] {
             j.attribute("alignment_bytes", record.layout.alignmentBytes);
+            j.attribute("byte_order",
+                        record.layout.bigEndian ? "big" : "little");
             j.attributeArray("members", [&] {
               for (const auto &member : record.layout.members)
                 j.object([&] {
@@ -646,6 +723,9 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
                   j.attributeEnd();
                   j.attribute("offset_bits", member.offsetBits);
                   j.attribute("size_bits", member.sizeBits);
+                  j.attributeBegin("type");
+                  memberType(j, member.type);
+                  j.attributeEnd();
                 });
             });
             j.attribute("size_bytes", record.layout.sizeBytes);

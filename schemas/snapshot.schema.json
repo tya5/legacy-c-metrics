@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 43
+      "const": 44
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -281,6 +281,14 @@
         "not_applicable"
       ]
     },
+    "ByteOrder": {
+      "description": "ADR-107: ターゲットのバイトの順。",
+      "type": "string",
+      "enum": [
+        "little",
+        "big"
+      ]
+    },
     "CacheReport": {
       "description": "キャッシュの使われ方（ADR-056）。stageごとの件数。",
       "type": "object",
@@ -371,6 +379,17 @@
         "build_profile_id": {
           "type": "string"
         },
+        "byte_order": {
+          "description": "ADR-107: ターゲットのバイトの順。利用不可ならnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ByteOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "members": {
           "description": "宣言の順。名前のないビットフィールドを含む。",
           "type": [
@@ -406,6 +425,7 @@
         "unavailable_reason",
         "size_bytes",
         "alignment_bytes",
+        "byte_order",
         "members"
       ]
     },
@@ -457,6 +477,107 @@
           "type": "string",
           "const": "artifact"
         }
+      ]
+    },
+    "EnumConstant": {
+      "description": "ADR-107: `enum`の定数一つ。",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "description": "10進の文字列。",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "EnumProfile": {
+      "description": "ADR-107: 一つの構成の`enum`。利用不可なら`size_bits`・`signed`・`constants`はnull。",
+      "type": "object",
+      "properties": {
+        "availability": {
+          "$ref": "#/$defs/Availability"
+        },
+        "build_profile_id": {
+          "type": "string"
+        },
+        "constants": {
+          "description": "宣言の順。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/EnumConstant"
+          }
+        },
+        "signed": {
+          "description": "Clangが選んだ整数型の符号。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "size_bits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "availability",
+        "unavailable_reason",
+        "size_bits",
+        "signed",
+        "constants"
+      ]
+    },
+    "EnumSnapshot": {
+      "description": "ADR-107: ファイルに書かれた`enum`の定義で、どれかの構成のClangが読んだもの。証跡であって\n指標ではない。",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "（ルート相対パス、`enum`キーワードの[行,列]）の圧縮JSON配列。",
+          "type": "string"
+        },
+        "name": {
+          "description": "タグ、なければ定義と同じ宣言の最初のtypedefの名前、それもなければnull。構成や翻訳単位で\n違えば、最初の構成の最初の翻訳単位のもの。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profiles": {
+          "description": "構成ごとの値。構成の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnumProfile"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "profiles"
       ]
     },
     "EvidenceInput": {
@@ -618,6 +739,13 @@
         "analysis_status": {
           "$ref": "#/$defs/AnalysisStatus"
         },
+        "enums": {
+          "description": "`enum`の定義（ADR-107）。書かれた順。どの構成のClangも読まなかったものはない。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnumSnapshot"
+          }
+        },
         "findings": {
           "description": "ADR-069: 規則の検出。構成ID・位置・規則の順。`findings_availability`が利用可能な\n構成のものだけを持つ。",
           "type": "array",
@@ -725,6 +853,7 @@
         "functions",
         "macros",
         "records",
+        "enums",
         "includes",
         "variables",
         "variable_declarations",
@@ -1060,7 +1189,7 @@
       ]
     },
     "LayoutMember": {
-      "description": "ADR-080: member一つの位置。",
+      "description": "ADR-080: member一つの位置と、ADR-107の型。",
       "type": "object",
       "properties": {
         "bit_field": {
@@ -1082,14 +1211,17 @@
           "description": "ビットフィールドは宣言した幅、ほかは型の大きさ。可変長の末尾配列は0。",
           "type": "integer",
           "format": "int64"
+        },
+        "type": {
+          "$ref": "#/$defs/MemberType"
         }
       },
-      "additionalProperties": false,
       "required": [
         "bit_field",
         "name",
         "offset_bits",
-        "size_bits"
+        "size_bits",
+        "type"
       ]
     },
     "MacroKind": {
@@ -1130,6 +1262,49 @@
         "kind",
         "source_range",
         "values"
+      ]
+    },
+    "MemberType": {
+      "description": "ADR-107: memberの型。typedefと修飾子（`_Atomic`を含む）を除き、配列は要素まで外したもの。",
+      "type": "object",
+      "properties": {
+        "dimensions": {
+          "description": "配列の長さを外側から並べたもの。配列でなければ空。長さのない配列はnull。",
+          "type": "array",
+          "items": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "element_bits": {
+          "description": "配列の要素（配列でなければその型）の大きさ。`_Atomic`の型は、`_Atomic`の付いた型の\n大きさ。ビットフィールドは宣言した型の大きさ。",
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "$ref": "#/$defs/TypeKind"
+        },
+        "spelling": {
+          "description": "要素の、Clangの正準型の綴り。表示用で、名前のない定義の場所は出さない。",
+          "type": "string"
+        },
+        "target": {
+          "description": "`enum`・`struct`・`union`の定義のID。定義がエンティティでなければ（解析したファイルの\n外、マクロの置換リストの中、`exclude`で除いたファイル）null。ほかの`kind`もnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "element_bits",
+        "dimensions",
+        "spelling",
+        "target"
       ]
     },
     "MetricValue": {
@@ -1574,6 +1749,21 @@
       "required": [
         "translation_unit",
         "values"
+      ]
+    },
+    "TypeKind": {
+      "description": "ADR-107: memberの型の種類。`char`はターゲットの符号に従う。`_BitInt`・`_Complex`・\nベクターなどは`other`。",
+      "type": "string",
+      "enum": [
+        "signed_integer",
+        "unsigned_integer",
+        "boolean",
+        "floating",
+        "pointer",
+        "enum",
+        "struct",
+        "union",
+        "other"
       ]
     },
     "UnavailableReason": {

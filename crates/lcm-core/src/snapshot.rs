@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 43;
+    pub const SCHEMA_VERSION: u32 = 44;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -160,6 +160,8 @@ pub struct FileSnapshot {
     /// ファイルに書かれた本体を持つ`struct`/`union`の定義。全条件アームを含み、入れ子も含む。
     /// キーワードの書かれた順（ADR-054）。
     pub records: Vec<RecordSnapshot>,
+    /// `enum`の定義（ADR-107）。書かれた順。どの構成のClangも読まなかったものはない。
+    pub enums: Vec<EnumSnapshot>,
     /// ADR-035: 構成で処理された、ファイルに書かれた`#include`・`#include_next`の辺。
     /// 構成ID・位置・解決先の順。
     pub includes: Vec<IncludeRecord>,
@@ -603,13 +605,24 @@ pub struct ClangRecordLayout {
     /// 利用不可なら、`alignment_bytes`・`members`とともにnull。
     pub size_bytes: Option<i64>,
     pub alignment_bytes: Option<i64>,
+    /// ADR-107: ターゲットのバイトの順。利用不可ならnull。
+    pub byte_order: Option<ByteOrder>,
     /// 宣言の順。名前のないビットフィールドを含む。
     pub members: Option<Vec<LayoutMember>>,
 }
 
-/// ADR-080: member一つの位置。
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+/// ADR-107: ターゲットのバイトの順。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ByteOrder {
+    Little,
+    Big,
+}
+
+/// ADR-080: member一つの位置と、ADR-107の型。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct LayoutMember {
     pub bit_field: bool,
     /// 匿名の入れ子と名前のないビットフィールドはnull。
@@ -618,6 +631,77 @@ pub struct LayoutMember {
     pub offset_bits: i64,
     /// ビットフィールドは宣言した幅、ほかは型の大きさ。可変長の末尾配列は0。
     pub size_bits: i64,
+    #[serde(rename = "type")]
+    pub member_type: MemberType,
+}
+
+/// ADR-107: memberの型。typedefと修飾子（`_Atomic`を含む）を除き、配列は要素まで外したもの。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct MemberType {
+    pub kind: TypeKind,
+    /// 配列の要素（配列でなければその型）の大きさ。`_Atomic`の型は、`_Atomic`の付いた型の
+    /// 大きさ。ビットフィールドは宣言した型の大きさ。
+    pub element_bits: i64,
+    /// 配列の長さを外側から並べたもの。配列でなければ空。長さのない配列はnull。
+    pub dimensions: Vec<Option<i64>>,
+    /// 要素の、Clangの正準型の綴り。表示用で、名前のない定義の場所は出さない。
+    pub spelling: String,
+    /// `enum`・`struct`・`union`の定義のID。定義がエンティティでなければ（解析したファイルの
+    /// 外、マクロの置換リストの中、`exclude`で除いたファイル）null。ほかの`kind`もnull。
+    pub target: Option<String>,
+}
+
+/// ADR-107: memberの型の種類。`char`はターゲットの符号に従う。`_BitInt`・`_Complex`・
+/// ベクターなどは`other`。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TypeKind {
+    SignedInteger,
+    UnsignedInteger,
+    Boolean,
+    Floating,
+    Pointer,
+    Enum,
+    Struct,
+    Union,
+    Other,
+}
+
+/// ADR-107: ファイルに書かれた`enum`の定義で、どれかの構成のClangが読んだもの。証跡であって
+/// 指標ではない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct EnumSnapshot {
+    /// （ルート相対パス、`enum`キーワードの[行,列]）の圧縮JSON配列。
+    pub id: String,
+    /// タグ、なければ定義と同じ宣言の最初のtypedefの名前、それもなければnull。構成や翻訳単位で
+    /// 違えば、最初の構成の最初の翻訳単位のもの。
+    pub name: Option<String>,
+    /// 構成ごとの値。構成の順。
+    pub profiles: Vec<EnumProfile>,
+}
+
+/// ADR-107: 一つの構成の`enum`。利用不可なら`size_bits`・`signed`・`constants`はnull。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct EnumProfile {
+    pub build_profile_id: String,
+    pub availability: Availability,
+    pub unavailable_reason: Option<UnavailableReason>,
+    pub size_bits: Option<i64>,
+    /// Clangが選んだ整数型の符号。
+    pub signed: Option<bool>,
+    /// 宣言の順。
+    pub constants: Option<Vec<EnumConstant>>,
+}
+
+/// ADR-107: `enum`の定数一つ。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnumConstant {
+    pub name: String,
+    /// 10進の文字列。
+    pub value: String,
 }
 
 /// ファイルスコープの変数の定義（仮定義を含む。ADR-085）。同じファイルの同じ名前の定義は、

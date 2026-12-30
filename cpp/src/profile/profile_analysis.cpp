@@ -1171,7 +1171,7 @@ struct Observed {
   const UndefinedNames &undefined;
   // ADR-062: where a file location is among the unit's analyzed files; none
   // outside them.
-  std::function<std::optional<RecordTarget>(SourceLocation)> analyzedAt;
+  std::function<std::optional<FilePlace>(SourceLocation)> analyzedAt;
   const IncludedAt &includedAt;
   // ADR-068: where the unit's -Wunknown-attributes and -Wignored-attributes
   // diagnostics are (without ADR-092's attributes), and those of them that made
@@ -1496,6 +1496,18 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                     std::vector<MemberTarget>(targets.begin(), targets.end())});
   }
   result.records.emplace(records.begin(), records.end());
+  // ADR-107.
+  std::set<EnumEvidence> enums;
+  for (const auto &definition : evidence.enums)
+    if (definition.at[0] == fileNumber)
+      enums.insert(definition);
+  result.enums.emplace();
+  for (const auto &one : enums)
+    result.enums->push_back({{one.at[1], one.at[2]},
+                             one.name,
+                             one.sizeBits,
+                             one.isSigned,
+                             one.constants});
   // ADR-064: the integer declarations written in this file. One written
   // where the unit read the file several times counts once per distinct
   // (position, fixed width) entry, as often as the reading with the most
@@ -1794,9 +1806,33 @@ void analyzeTranslationUnit(
   const auto atInnermost = [&](SourceLocation loc) {
     return macros.innermost(loc);
   };
+  const auto analyzedAt =
+      [&](SourceLocation at) -> std::optional<FilePlace> {
+    const auto found = analyzedIds.find(sm.getFileID(at));
+    if (found == analyzedIds.end())
+      return std::nullopt;
+    const auto placed =
+        position(indexes[found->second]->bytes(), sm.getFileOffset(at));
+    return FilePlace{found->second, placed[0], placed[1]};
+  };
+  // ADR-107: a struct or a union is the entity of the S index at its keyword;
+  // an enum is one where its keyword is not in a macro's replacement list.
+  std::set<FilePlace> records;
+  for (unsigned file = 0; file < indexes.size(); ++file)
+    for (const auto &record : indexes[file]->index().records)
+      records.insert({file, record.position[0], record.position[1]});
+  const auto entityAt =
+      [&](const TagDecl &definition) -> std::optional<FilePlace> {
+    const auto keyword = sm.getSpellingLoc(definition.getBeginLoc());
+    const auto at = analyzedAt(keyword);
+    if (!at || (isa<EnumDecl>(definition) ? macros.body(keyword).has_value()
+                                          : !records.count(*at)))
+      return std::nullopt;
+    return at;
+  };
   const auto evidence =
       collectAstEvidence(ctx, isAnalyzed, std::move(groups),
-                         {atBody, atInnermost}, input.registers);
+                         {atBody, atInnermost}, input.registers, entityAt);
   for (const auto loc : evidence.unresolved) {
     ProfileDiagnostic diagnostic{
         ProfileDiagnosticCode::UnresolvedOrigin, false,
@@ -1815,15 +1851,6 @@ void analyzeTranslationUnit(
     targets.try_emplace(header.file, target++);
   auto includes =
       includesOf(sm, includeEvents, analyzedIds, targets, indexes, root);
-  const auto analyzedAt =
-      [&](SourceLocation at) -> std::optional<RecordTarget> {
-    const auto found = analyzedIds.find(sm.getFileID(at));
-    if (found == analyzedIds.end())
-      return std::nullopt;
-    const auto placed =
-        position(indexes[found->second]->bytes(), sm.getFileOffset(at));
-    return RecordTarget{found->second, placed[0], placed[1]};
-  };
   DecidingAttributes decidingAttributes;
   const Observed observed{ctx,        evidence,          conditionals,
                           expansions, undefined,         analyzedAt,

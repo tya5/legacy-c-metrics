@@ -5,8 +5,10 @@
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TargetInfo.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
 
@@ -70,11 +72,63 @@ const RecordDecl *reachedRecord(QualType type) {
   return nullptr;
 }
 
+TypeKind kindOf(const Type &type) {
+  if (type.isEnumeralType())
+    return TypeKind::Enum;
+  if (const auto *record = dyn_cast<RecordType>(&type))
+    return record->getDecl()->isUnion() ? TypeKind::Union : TypeKind::Struct;
+  if (type.isPointerType())
+    return TypeKind::Pointer;
+  if (const auto *builtin = dyn_cast<BuiltinType>(&type)) {
+    if (builtin->getKind() == BuiltinType::Bool)
+      return TypeKind::Boolean;
+    if (builtin->isSignedInteger())
+      return TypeKind::SignedInteger;
+    if (builtin->isUnsignedInteger())
+      return TypeKind::UnsignedInteger;
+    if (builtin->isFloatingPoint())
+      return TypeKind::Floating;
+  }
+  return TypeKind::Other;
+}
+
+// ADR-107: the type of a member of a complete definition.
+MemberType memberType(const ASTContext &ctx, QualType type, EntityAt entityAt) {
+  MemberType result{TypeKind::Other, 0, {}, {}, std::nullopt};
+  type = type.getCanonicalType();
+  while (const auto *array = dyn_cast<ArrayType>(type.getTypePtr())) {
+    if (const auto *constant = dyn_cast<ConstantArrayType>(array))
+      result.dimensions.push_back(
+          static_cast<int64_t>(constant->getSize().getZExtValue()));
+    else
+      result.dimensions.push_back(std::nullopt);
+    type = array->getElementType().getCanonicalType();
+  }
+  type = type.getUnqualifiedType();
+  result.elementBits = static_cast<int64_t>(ctx.getTypeSize(type));
+  // A spelling with the place of an unnamed definition would differ between
+  // checkouts and between versions of the file.
+  auto policy = ctx.getPrintingPolicy();
+  policy.AnonymousTagLocations = false;
+  // C has no scopes of a struct; Clang would write `outer::(unnamed)`.
+  policy.SuppressScope = true;
+  result.spelling = type.getAsString(policy);
+  if (const auto *atomic = dyn_cast<AtomicType>(type.getTypePtr()))
+    type = atomic->getValueType().getCanonicalType();
+  result.kind = kindOf(*type.getTypePtr());
+  if (const auto *tag = type->getAsTagDecl())
+    if (const auto *definition = tag->getDefinition())
+      result.target = entityAt(*definition);
+  return result;
+}
+
 // ADR-080. The unit had no error, so the definition is complete and valid.
-RecordLayout layoutOf(const ASTContext &ctx, const RecordDecl *record) {
+RecordLayout layoutOf(const ASTContext &ctx, const RecordDecl *record,
+                      EntityAt entityAt) {
   const auto &layout = ctx.getASTRecordLayout(record);
   RecordLayout result{layout.getSize().getQuantity(),
                       layout.getAlignment().getQuantity(),
+                      ctx.getTargetInfo().isBigEndian(),
                       {}};
   for (const auto *field : record->fields()) {
     std::optional<std::string> name;
@@ -86,15 +140,41 @@ RecordLayout layoutOf(const ASTContext &ctx, const RecordDecl *record) {
     result.members.push_back(
         {std::move(name),
          static_cast<int64_t>(layout.getFieldOffset(field->getFieldIndex())),
-         static_cast<int64_t>(size), field->isBitField()});
+         static_cast<int64_t>(size), field->isBitField(),
+         memberType(ctx, field->getType(), entityAt)});
   }
   return result;
 }
 
 class Shapes : public RecursiveASTVisitor<Shapes> {
 public:
-  Shapes(ASTContext &ctx, std::vector<RecordEvidence> &out)
-      : ctx(ctx), out(out) {}
+  Shapes(ASTContext &ctx, EntityAt entityAt, std::vector<RecordEvidence> &out,
+         std::vector<EnumEvidence> &enums)
+      : ctx(ctx), entityAt(entityAt), out(out), enums(enums) {}
+
+  bool VisitEnumDecl(EnumDecl *definition) {
+    if (!definition->isCompleteDefinition())
+      return true;
+    const auto at = entityAt(*definition);
+    if (!at)
+      return true;
+    std::optional<std::string> name;
+    if (definition->getIdentifier())
+      name = definition->getName().str();
+    else if (const auto *alias = definition->getTypedefNameForAnonDecl())
+      name = alias->getName().str();
+    const auto type = definition->getIntegerType();
+    EnumEvidence evidence{*at,
+                          std::move(name),
+                          static_cast<int64_t>(ctx.getTypeSize(type)),
+                          type->isSignedIntegerType(),
+                          {}};
+    for (const auto *constant : definition->enumerators())
+      evidence.constants.push_back({constant->getName().str(),
+                                    llvm::toString(constant->getInitVal(), 10)});
+    enums.push_back(std::move(evidence));
+    return true;
+  }
 
   bool VisitRecordDecl(RecordDecl *record) {
     if (record->isImplicit() || !record->isCompleteDefinition() ||
@@ -107,7 +187,7 @@ public:
         0,
         nesting(record),
         0,
-        layoutOf(ctx, record),
+        layoutOf(ctx, record, entityAt),
         {}};
     for (const auto *field : record->fields()) {
       if (!field->isUnnamedBitfield())
@@ -143,15 +223,18 @@ private:
   }
 
   ASTContext &ctx;
+  EntityAt entityAt;
   std::vector<RecordEvidence> &out;
+  std::vector<EnumEvidence> &enums;
   llvm::DenseMap<const RecordDecl *, int64_t> depths;
 };
 
 } // namespace
 
-void collectRecords(ASTContext &ctx, Decl &decl,
-                    std::vector<RecordEvidence> &out) {
-  Shapes(ctx, out).TraverseDecl(&decl);
+void collectTypes(ASTContext &ctx, Decl &decl, EntityAt entityAt,
+                  std::vector<RecordEvidence> &records,
+                  std::vector<EnumEvidence> &enums) {
+  Shapes(ctx, entityAt, records, enums).TraverseDecl(&decl);
 }
 
 } // namespace lcm

@@ -8,8 +8,8 @@ use lcm_core::{
 };
 
 use super::{
-    AnalyzeError, Arrived, Destination, FileResult, FunctionOptions, Storing, UnitPaths,
-    drop_repeated_warnings, project_source_with, run_jobs_with,
+    AnalyzeError, Arrived, Destination, FileResult, FunctionOptions, Storing, TargetPaths,
+    UnitPaths, drop_repeated_warnings, project_source_with, run_jobs_with,
 };
 use crate::capture_fixture::Fixture;
 use crate::failure::{EXIT_ANALYSIS, EXIT_GATE, EXIT_OUTPUT};
@@ -34,6 +34,7 @@ fn source_projection_of_bom_crlf_arms() {
         engine.analyze_source_only(&file).unwrap(),
         Vec::new(),
         &UnitPaths::default(),
+        &TargetPaths::default(),
         None,
         FunctionOptions {
             profile_stats: false,
@@ -185,6 +186,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             symbol_references: Vec::new(),
             variable_references: Vec::new(),
             variable_declarations: Vec::new(),
+            enums: Vec::new(),
             uncompiled: Vec::new(),
             findings: Vec::new(),
             findings_availability: Vec::new(),

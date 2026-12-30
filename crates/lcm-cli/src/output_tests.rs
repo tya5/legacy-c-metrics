@@ -476,6 +476,7 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
         symbol_references: Vec::new(),
         variable_references: Vec::new(),
         variable_declarations: Vec::new(),
+        enums: Vec::new(),
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),

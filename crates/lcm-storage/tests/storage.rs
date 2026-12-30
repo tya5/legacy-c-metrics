@@ -3,13 +3,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, ArtifactSection, ArtifactSectionClass,
-    ArtifactSnapshot, Availability, CallRecord, CallTargetKind, ClangRecordLayout, ConfigSnapshot,
-    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput, EvidenceKind,
-    FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
-    FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind,
-    IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot, MetricValue,
-    ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope,
-    Snapshot, SourceRange, Suppression, ToolInfo, UnavailableReason,
+    ArtifactSnapshot, Availability, ByteOrder, CallRecord, CallTargetKind, ClangRecordLayout,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EnumConstant,
+    EnumProfile, EnumSnapshot, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot,
+    FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
+    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind,
+    LayoutMember, MacroKind, MacroSnapshot, MemberType, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope, Snapshot, SourceRange, Suppression,
+    ToolInfo, TypeKind, UnavailableReason,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -124,6 +125,7 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         symbol_references: Vec::new(),
         variable_references: Vec::new(),
         variable_declarations: Vec::new(),
+        enums: Vec::new(),
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),
@@ -406,7 +408,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -490,7 +492,7 @@ fn another_schema_version_is_refused_and_left_untouched() {
             match result {
                 Err(Error::OtherSchema {
                     found,
-                    supported: 32,
+                    supported: 33,
                 }) if found == version => {}
                 other => panic!("{version}: {other:?}"),
             }
@@ -846,9 +848,9 @@ fn macro_definitions_and_their_later_values_read_back_with_the_file() {
     assert_eq!(stored.read_file(1).unwrap().macros, []);
 }
 
-/// ADR-054、ADR-080: struct/unionの定義（匿名も）は値・構成ごとの配置（memberのない
-/// ものは空の配列、利用不可ならnull）と一緒に書かれた順に読み戻り、同じIDの二つの定義は
-/// 拒まれる。
+/// ADR-054、ADR-080、ADR-107: struct/unionの定義（匿名も）は値・構成ごとの配置（memberのない
+/// ものは空の配列、利用不可ならnull）とmemberの型（配列でないものは空の`dimensions`）と一緒に
+/// 書かれた順に読み戻り、同じIDの二つの定義は拒まれる。
 #[test]
 fn records_read_back_with_the_file_and_their_ids_are_unique() {
     let temp = TempDb::new();
@@ -865,6 +867,7 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
         },
         size_bytes: members.as_ref().map(|_| 12),
         alignment_bytes: members.as_ref().map(|_| 4),
+        byte_order: members.as_ref().map(|_| ByteOrder::Big),
         members,
     };
     let record = |id: &str, name: Option<&str>, aliases, kind, line| RecordSnapshot {
@@ -901,12 +904,26 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
                         name: None,
                         offset_bits: 0,
                         size_bits: 3,
+                        member_type: MemberType {
+                            kind: TypeKind::UnsignedInteger,
+                            element_bits: 32,
+                            dimensions: vec![],
+                            spelling: "unsigned int".into(),
+                            target: None,
+                        },
                     },
                     LayoutMember {
                         bit_field: false,
                         name: Some("x".into()),
                         offset_bits: 32,
                         size_bits: 64,
+                        member_type: MemberType {
+                            kind: TypeKind::Struct,
+                            element_bits: 16,
+                            dimensions: vec![None, Some(4)],
+                            spelling: "struct point".into(),
+                            target: Some("r-1".into()),
+                        },
                     },
                 ]),
             ),
@@ -941,6 +958,54 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
         Err(Error::DuplicateEntity { id, .. }) => assert_eq!(id, "r-1"),
         other => panic!("{other:?}"),
     }
+}
+
+/// ADR-107: enumの定義は構成ごとの値（利用不可ならnull）と一緒に書かれた順に読み戻る。定数は
+/// 宣言の順で、値は64ビットの符号付き整数を超えても落ちない。
+#[test]
+fn enums_read_back_with_the_file() {
+    let temp = TempDb::new();
+    let mut snapshot = snapshot();
+    let constant = |name: &str, value: &str| EnumConstant {
+        name: name.into(),
+        value: value.into(),
+    };
+    let known = |profile: &str, constants| EnumProfile {
+        build_profile_id: profile.into(),
+        availability: Availability::Available,
+        unavailable_reason: None,
+        size_bits: Some(64),
+        signed: Some(false),
+        constants: Some(constants),
+    };
+    snapshot.files[0].enums = vec![
+        EnumSnapshot {
+            id: "e-1".into(),
+            name: Some("mode".into()),
+            profiles: vec![
+                known(
+                    "debug",
+                    vec![constant("Z", "18446744073709551615"), constant("A", "0")],
+                ),
+                EnumProfile {
+                    build_profile_id: "release".into(),
+                    availability: Availability::Unknown,
+                    unavailable_reason: Some(UnavailableReason::TranslationUnitDependent),
+                    size_bits: None,
+                    signed: None,
+                    constants: None,
+                },
+            ],
+        },
+        EnumSnapshot {
+            id: "e-0".into(),
+            name: None,
+            profiles: vec![known("debug", vec![constant("B", "1")])],
+        },
+    ];
+    save_snapshot(&temp.0, &snapshot).unwrap();
+    let (_, read) = load_snapshot(&temp.0, None).unwrap();
+    assert_eq!(read.files, snapshot.files);
 }
 
 /// ADR-035 版8: includeの辺はファイルと一緒にも、あとからも書け、読み戻しは構成ID・位置・

@@ -154,6 +154,7 @@ fn file(
         symbol_references: Vec::new(),
         variable_references: Vec::new(),
         variable_declarations: Vec::new(),
+        enums: Vec::new(),
         uncompiled: Vec::new(),
         findings,
         findings_availability,

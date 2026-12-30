@@ -1,0 +1,1 @@
+struct excluded { int a; };

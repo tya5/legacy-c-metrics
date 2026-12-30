@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use lcm_core::{LayoutMember, SourceRange, VariableUsage};
+use lcm_core::{ByteOrder, EnumConstant, SourceRange, TypeKind, VariableUsage};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +103,10 @@ pub struct ProfileResult {
     /// spelled in the file, sorted and distinct; `None` when an error withheld
     /// E.
     pub records: Option<Vec<RecordEffect>>,
+    /// ADR-107: the `enum` definitions Clang read whose keyword is written in
+    /// the file, sorted by position and distinct; `None` when an error withheld
+    /// E.
+    pub enums: Option<Vec<EnumEffect>>,
     /// ADR-064: the integer declarations written in the file; `None` when an
     /// error withheld E.
     pub type_declarations: Option<TypeDeclarations>,
@@ -235,6 +239,10 @@ pub struct HeaderEffects {
     /// spelled in the file, sorted and distinct; `None` when an error withheld
     /// E.
     pub records: Option<Vec<RecordEffect>>,
+    /// ADR-107: the `enum` definitions Clang read whose keyword is written in
+    /// the file, sorted by position and distinct; `None` when an error withheld
+    /// E.
+    pub enums: Option<Vec<EnumEffect>>,
     /// ADR-064: the integer declarations written in the file; `None` when an
     /// error withheld E.
     pub type_declarations: Option<TypeDeclarations>,
@@ -286,8 +294,48 @@ pub struct RecordEffect {
 #[serde(deny_unknown_fields)]
 pub struct RecordLayout {
     pub alignment_bytes: i64,
-    pub members: Vec<LayoutMember>,
+    pub byte_order: ByteOrder,
+    pub members: Vec<MemberLayout>,
     pub size_bytes: i64,
+}
+
+/// [`lcm_core::LayoutMember`] as the engine gives it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemberLayout {
+    pub bit_field: bool,
+    pub name: Option<String>,
+    pub offset_bits: i64,
+    pub size_bits: i64,
+    #[serde(rename = "type")]
+    pub member_type: MemberTypeEffect,
+}
+
+/// [`lcm_core::MemberType`] as the engine gives it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemberTypeEffect {
+    pub dimensions: Vec<Option<i64>>,
+    pub element_bits: i64,
+    pub kind: TypeKind,
+    pub spelling: String,
+    /// The definition of an enum, a struct or a union that is an entity, as in
+    /// [`MemberTarget`].
+    pub target: Option<[u32; 3]>,
+}
+
+/// ADR-107: an `enum` definition: where its keyword is written
+/// (`[line, column]`), and what Clang makes of it for the profile's target.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnumEffect {
+    /// In declaration order.
+    pub constants: Vec<EnumConstant>,
+    /// Its tag, else the first typedef name of its declaration.
+    pub name: Option<String>,
+    pub position: [u32; 2],
+    pub signed: bool,
+    pub size_bits: i64,
 }
 
 /// ADR-062: a member and the definition its type reaches, each as (the

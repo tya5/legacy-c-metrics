@@ -29,15 +29,16 @@ pub use report::{
 };
 pub use snapshot::{
     AccessKind, AccessRecord, AnalysisStatus, ArtifactSection, ArtifactSectionClass,
-    ArtifactSnapshot, Availability, CallRecord, CallTargetKind, ClangRecordLayout, ConfigSnapshot,
-    Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EvidenceInput, EvidenceKind,
-    FileProfile, FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability,
-    FunctionOrigin, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind,
-    IsrEvidence, IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot, MetricValue,
-    ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard,
-    SOURCE_PATH_INVALID, Snapshot, SourceRange, Suppression, SymbolReferenceRecord,
-    SymbolTargetKind, ToolInfo, TranslationUnitValues, UnavailableReason, UncompiledName,
-    VariableDeclaration, VariableProfile, VariableReferenceRecord, VariableSnapshot, VariableUsage,
+    ArtifactSnapshot, Availability, ByteOrder, CallRecord, CallTargetKind, ClangRecordLayout,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EnumConstant,
+    EnumProfile, EnumSnapshot, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot,
+    FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
+    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind,
+    LayoutMember, MacroKind, MacroSnapshot, MemberType, MetricValue, ProfileSnapshot, RecordKind,
+    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, SOURCE_PATH_INVALID, Snapshot,
+    SourceRange, Suppression, SymbolReferenceRecord, SymbolTargetKind, ToolInfo,
+    TranslationUnitValues, TypeKind, UnavailableReason, UncompiledName, VariableDeclaration,
+    VariableProfile, VariableReferenceRecord, VariableSnapshot, VariableUsage,
     profiles_with_unusable_entries, unusable_entries,
 };
 pub use summary::{

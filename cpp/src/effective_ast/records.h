@@ -3,6 +3,9 @@
 
 #include "clang/Basic/SourceLocation.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -13,6 +16,7 @@ namespace clang {
 class ASTContext;
 class Decl;
 class RecordDecl;
+class TagDecl;
 } // namespace clang
 
 namespace lcm {
@@ -26,6 +30,48 @@ struct ReachingMember {
   const clang::RecordDecl *target;
 };
 
+// ADR-062: a place in the unit's analyzed files: the file (0: the main file,
+// i + 1: the i-th header) and the [line, column] there.
+using FilePlace = std::array<uint32_t, 3>;
+
+// ADR-107: where the keyword of a definition is written, if the definition is
+// an entity of an analyzed file.
+using EntityAt =
+    llvm::function_ref<std::optional<FilePlace>(const clang::TagDecl &)>;
+
+// ADR-107: what a member's type is, by its canonical type without qualifiers
+// and `_Atomic`, an array by its elements.
+enum class TypeKind {
+  SignedInteger,
+  UnsignedInteger,
+  Boolean,
+  Floating,
+  Pointer,
+  Enum,
+  Struct,
+  Union,
+  Other,
+};
+
+struct MemberType {
+  TypeKind kind;
+  // An element's size; with `_Atomic`, that of the atomic type.
+  int64_t elementBits;
+  // The array lengths from the outside; none for an array without a length.
+  std::vector<std::optional<int64_t>> dimensions;
+  // Clang's spelling of the element's canonical type, `_Atomic` included.
+  std::string spelling;
+  // The definition of an enum, a struct or a union, as EntityAt has it.
+  std::optional<FilePlace> target;
+  auto key() const {
+    return std::tie(kind, elementBits, dimensions, spelling, target);
+  }
+  bool operator<(const MemberType &other) const { return key() < other.key(); }
+  bool operator==(const MemberType &other) const {
+    return key() == other.key();
+  }
+};
+
 // ADR-080: where Clang places one FieldDecl, in bits from the start of its
 // record. `name` is absent for an anonymous member and an unnamed bit-field.
 struct MemberLayout {
@@ -35,7 +81,10 @@ struct MemberLayout {
   // array member).
   int64_t sizeBits;
   bool bitField;
-  auto key() const { return std::tie(name, offsetBits, sizeBits, bitField); }
+  MemberType type;
+  auto key() const {
+    return std::tie(name, offsetBits, sizeBits, bitField, type);
+  }
   bool operator<(const MemberLayout &other) const {
     return key() < other.key();
   }
@@ -49,8 +98,11 @@ struct MemberLayout {
 struct RecordLayout {
   int64_t sizeBytes;
   int64_t alignmentBytes;
+  bool bigEndian; // ADR-107: of the target.
   std::vector<MemberLayout> members;
-  auto key() const { return std::tie(sizeBytes, alignmentBytes, members); }
+  auto key() const {
+    return std::tie(sizeBytes, alignmentBytes, bigEndian, members);
+  }
   bool operator<(const RecordLayout &other) const {
     return key() < other.key();
   }
@@ -83,10 +135,36 @@ struct RecordEvidence {
   std::vector<ReachingMember> targets;
 };
 
+struct EnumConstant {
+  std::string name;
+  std::string value; // Decimal.
+  auto key() const { return std::tie(name, value); }
+  bool operator<(const EnumConstant &other) const {
+    return key() < other.key();
+  }
+};
+
+// ADR-107: one `enum` definition Clang read that is an entity of an analyzed
+// file.
+struct EnumEvidence {
+  FilePlace at;
+  // The tag, else the first typedef name of the definition's declaration.
+  std::optional<std::string> name;
+  // Of the integer type Clang chose.
+  int64_t sizeBits;
+  bool isSigned;
+  std::vector<EnumConstant> constants; // In declaration order.
+  auto key() const {
+    return std::tie(at, name, sizeBits, isSigned, constants);
+  }
+  bool operator<(const EnumEvidence &other) const { return key() < other.key(); }
+};
+
 // The definitions in `decl`, its nested declarations and the bodies of its
 // functions, in traversal order.
-void collectRecords(clang::ASTContext &ctx, clang::Decl &decl,
-                    std::vector<RecordEvidence> &out);
+void collectTypes(clang::ASTContext &ctx, clang::Decl &decl, EntityAt entityAt,
+                  std::vector<RecordEvidence> &records,
+                  std::vector<EnumEvidence> &enums);
 
 } // namespace lcm
 

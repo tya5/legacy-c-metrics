@@ -10,9 +10,9 @@ use std::path::Path;
 
 use lcm_core::SourceRange;
 use lcm_cpp_bridge::{
-    ClangDefinition, EffectiveMeasurement, EffectiveUnavailableReason, HeaderEffects, Interrupt,
-    MacroPoints, ProfileStatus, RecordEffect, RecordLayout, TypeDeclarations, VariableDefinition,
-    WrittenBraces,
+    ClangDefinition, EffectiveMeasurement, EffectiveUnavailableReason, EnumEffect, HeaderEffects,
+    Interrupt, MacroPoints, ProfileStatus, RecordEffect, RecordLayout, TypeDeclarations,
+    VariableDefinition, WrittenBraces,
 };
 
 use lcm_storage::{HeaderUnit, Scratch};
@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::analyze::AnalyzeError;
+use crate::layouts::EnumUse;
 use crate::macros::{reason_code, reason_from_code};
 use crate::variables::VariableUse;
 
@@ -108,6 +109,11 @@ impl<T: PartialEq> Agreement<T> {
             Some((_, units)) => units.push(unit),
             None => self.values.push((value, vec![unit])),
         }
+    }
+
+    /// Each distinct value, in first-seen order.
+    pub(crate) fn distinct(&self) -> impl Iterator<Item = &T> {
+        self.values.iter().map(|(value, _)| value)
     }
 
     /// How many units gave a value.
@@ -276,6 +282,9 @@ pub(crate) struct HeaderProfile {
     /// definition the units read in the header, by where its keyword is spelled; a definition no unit read
     /// has no entry.
     pub(crate) records: BTreeMap<[u32; 2], RecordUse>,
+    /// ADR-107: each `enum` definition the units read in the header, by where
+    /// its keyword is written.
+    pub(crate) enums: BTreeMap<[u32; 2], EnumUse>,
     /// ADR-064: the integer declarations written in the header, by unit.
     pub(crate) type_declarations: Agreement<TypeDeclarations>,
     /// ADR-027: the arms any unit selected (a union, not an agreement).
@@ -342,6 +351,7 @@ struct View {
     redefined: Vec<u32>,
     variable_definitions: Option<Vec<VariableDefinition>>,
     records: Option<Vec<([u32; 2], RecordShape, RecordLayout)>>,
+    enums: Option<Vec<EnumEffect>>,
     type_declarations: Option<TypeDeclarations>,
 }
 
@@ -383,6 +393,7 @@ impl View {
                     .map(|record| (record.position, (&record).into(), record.layout))
                     .collect()
             }),
+            enums: header.enums,
             type_declarations: header.type_declarations,
         }
     }
@@ -522,6 +533,7 @@ fn replay(
             variables: Agreement::default(),
             variable_uses: BTreeMap::new(),
             records: BTreeMap::new(),
+            enums: BTreeMap::new(),
             type_declarations: Agreement::default(),
             selected_arms: BTreeSet::new(),
             arm_sets: BTreeSet::new(),
@@ -619,6 +631,11 @@ fn merge(
         }
         (None, Some(_)) => {}
         (None, None) => return Err(unobserved("records")),
+    }
+    match (&view.enums, withheld) {
+        (Some(enums), _) => EnumUse::observe(&mut merged.enums, ordinal, enums),
+        (None, Some(_)) => {}
+        (None, None) => return Err(unobserved("enums")),
     }
     match (view.type_declarations, withheld) {
         (Some(types), _) => merged.type_declarations.value(ordinal, types),

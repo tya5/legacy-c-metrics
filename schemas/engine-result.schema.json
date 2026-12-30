@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 58
+      "const": 59
     },
     "values": {
       "type": "array",
@@ -184,6 +184,14 @@
           "type": "string",
           "const": "read_write"
         }
+      ]
+    },
+    "ByteOrder": {
+      "description": "ADR-107: ターゲットのバイトの順。",
+      "type": "string",
+      "enum": [
+        "little",
+        "big"
       ]
     },
     "CallSite": {
@@ -891,6 +899,68 @@
         "measurement"
       ]
     },
+    "EnumConstant": {
+      "description": "ADR-107: `enum`の定数一つ。",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "description": "10進の文字列。",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "EnumEffect": {
+      "description": "ADR-107: an `enum` definition: where its keyword is written\n(`[line, column]`), and what Clang makes of it for the profile's target.",
+      "type": "object",
+      "properties": {
+        "constants": {
+          "description": "In declaration order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnumConstant"
+          }
+        },
+        "name": {
+          "description": "Its tag, else the first typedef name of its declaration.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "size_bits": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "constants",
+        "position",
+        "signed",
+        "size_bits"
+      ]
+    },
     "EnvironmentValue": {
       "type": "object",
       "properties": {
@@ -949,6 +1019,16 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/EffectiveOnlyFunction"
+          }
+        },
+        "enums": {
+          "description": "ADR-107: the `enum` definitions Clang read whose keyword is written in\nthe file, sorted by position and distinct; `None` when an error withheld\nE.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/EnumEffect"
           }
         },
         "findings": {
@@ -1193,38 +1273,6 @@
         "ignored_attribute"
       ]
     },
-    "LayoutMember": {
-      "description": "ADR-080: member一つの位置。",
-      "type": "object",
-      "properties": {
-        "bit_field": {
-          "type": "boolean"
-        },
-        "name": {
-          "description": "匿名の入れ子と名前のないビットフィールドはnull。",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "offset_bits": {
-          "description": "memberを持つrecordの先頭からのビット位置。",
-          "type": "integer",
-          "format": "int64"
-        },
-        "size_bits": {
-          "description": "ビットフィールドは宣言した幅、ほかは型の大きさ。可変長の末尾配列は0。",
-          "type": "integer",
-          "format": "int64"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "bit_field",
-        "offset_bits",
-        "size_bits"
-      ]
-    },
     "MacroPoints": {
       "description": "ADR-026: a function's points attributed to one macro definition, which is\nthe `definition`th of the file `file` (as in [`MacroUses`]).",
       "type": "object",
@@ -1430,6 +1478,39 @@
         }
       ]
     },
+    "MemberLayout": {
+      "description": "[`lcm_core::LayoutMember`] as the engine gives it.",
+      "type": "object",
+      "properties": {
+        "bit_field": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offset_bits": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "size_bits": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "type": {
+          "$ref": "#/$defs/MemberTypeEffect"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bit_field",
+        "offset_bits",
+        "size_bits",
+        "type"
+      ]
+    },
     "MemberTarget": {
       "description": "ADR-062: a member and the definition its type reaches, each as (the\nanalysed file of this unit, 0: the main file, `i + 1`: `headers[i]`;\nline; column). The member is where its name is spelled (an anonymous\nmember: its nested record's keyword; a name from a macro of a file that is\nnot analysed: where the macro is expanded); the definition is its keyword.",
       "type": "object",
@@ -1459,6 +1540,53 @@
       "required": [
         "member",
         "target"
+      ]
+    },
+    "MemberTypeEffect": {
+      "description": "[`lcm_core::MemberType`] as the engine gives it.",
+      "type": "object",
+      "properties": {
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "element_bits": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "$ref": "#/$defs/TypeKind"
+        },
+        "spelling": {
+          "type": "string"
+        },
+        "target": {
+          "description": "The definition of an enum, a struct or a union that is an entity, as in\n[`MemberTarget`].",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dimensions",
+        "element_bits",
+        "kind",
+        "spelling"
       ]
     },
     "Probe": {
@@ -1660,6 +1788,16 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/EffectiveOnlyFunction"
+          }
+        },
+        "enums": {
+          "description": "ADR-107: the `enum` definitions Clang read whose keyword is written in\nthe file, sorted by position and distinct; `None` when an error withheld\nE.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/EnumEffect"
           }
         },
         "findings": {
@@ -1965,10 +2103,13 @@
           "type": "integer",
           "format": "int64"
         },
+        "byte_order": {
+          "$ref": "#/$defs/ByteOrder"
+        },
         "members": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/LayoutMember"
+            "$ref": "#/$defs/MemberLayout"
           }
         },
         "size_bytes": {
@@ -1979,6 +2120,7 @@
       "additionalProperties": false,
       "required": [
         "alignment_bytes",
+        "byte_order",
         "members",
         "size_bytes"
       ]
@@ -2211,6 +2353,21 @@
       "required": [
         "fixed_width",
         "integers"
+      ]
+    },
+    "TypeKind": {
+      "description": "ADR-107: memberの型の種類。`char`はターゲットの符号に従う。`_BitInt`・`_Complex`・\nベクターなどは`other`。",
+      "type": "string",
+      "enum": [
+        "signed_integer",
+        "unsigned_integer",
+        "boolean",
+        "floating",
+        "pointer",
+        "enum",
+        "struct",
+        "union",
+        "other"
       ]
     },
     "UnavailableReason": {

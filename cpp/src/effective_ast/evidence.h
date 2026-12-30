@@ -115,6 +115,8 @@ struct AstEvidence {
   // ADR-059: the struct/union definitions of the declarations written in an
   // analyzed file, in TU order.
   std::vector<RecordEvidence> records;
+  // ADR-107: the enum definitions of those declarations, in TU order.
+  std::vector<EnumEvidence> enums;
   // ADR-064: the integer declarations written in an analyzed file, in TU
   // order.
   std::vector<IntegerDeclaration> integerDeclarations;
@@ -132,7 +134,8 @@ const clang::VarDecl *variableDefinition(const clang::VarDecl &var,
 AstEvidence collectAstEvidence(clang::ASTContext &ctx, AnalyzedFile analyzed,
                                FileConditions conditions,
                                const MacroAttribution &attribution,
-                               const RegisterPatterns &registers);
+                               const RegisterPatterns &registers,
+                               EntityAt entityAt);
 
 } // namespace lcm
 #endif

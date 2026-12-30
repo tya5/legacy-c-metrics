@@ -124,19 +124,20 @@ const VarDecl *variableDefinition(const VarDecl &var, ASTContext &ctx) {
 AstEvidence collectAstEvidence(ASTContext &ctx, AnalyzedFile analyzed,
                                FileConditions conditions,
                                const MacroAttribution &attribution,
-                               const RegisterPatterns &registers) {
+                               const RegisterPatterns &registers,
+                               EntityAt entityAt) {
   const auto &sm = ctx.getSourceManager();
   for (auto &[id, ranges] : conditions)
     ranges = outerRanges(std::move(ranges));
   const Points points(sm, conditions);
   AstEvidence result;
   for (auto *decl : ctx.getTranslationUnitDecl()->decls()) {
-    // ADR-059, ADR-064, ADR-105: the definitions and the integer and `extern`
+    // ADR-059, ADR-064, ADR-105, ADR-107: the definitions and the integer and `extern`
     // declarations of every declaration written in an analyzed file, nested
     // ones and those in function bodies included.
     if (const auto written = sm.getExpansionLoc(decl->getLocation());
         written.isValid() && analyzed(sm.getFileID(written))) {
-      collectRecords(ctx, *decl, result.records);
+      collectTypes(ctx, *decl, entityAt, result.records, result.enums);
       collectDeclarations(ctx, *decl, result.integerDeclarations,
                           result.externs);
     }

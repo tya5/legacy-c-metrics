@@ -45,7 +45,8 @@ fn result() -> Value {
          int calls(void) { return made() + a() + shared; }\n\
          int bad(void) { int n; return n; }\n\
          int *at = &shared;\n\
-         extern int shared;\n",
+         extern int shared;\n\
+         enum mode { ONE };\n",
     )
     .unwrap();
     let text = Engine::load()
@@ -131,6 +132,7 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             twice("/profile/initializer_references"),
         ),
         ("findings gives", twice("/profile/findings")),
+        ("enums gives", twice("/profile/enums")),
         ("b.h: records gives", twice("/profile/headers/1/records")),
         // A number that names nothing: there are three files.
         (
@@ -156,6 +158,13 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
         (
             "a record member's type names no analyzed file",
             to("/profile/records/0/targets/0/target/0", json!(3)),
+        ),
+        (
+            "a laid out member's type names no analyzed file",
+            to(
+                "/profile/records/0/layout/members/0/type/target",
+                json!([3, 1, 1]),
+            ),
         ),
         (
             "a symbol reference names no analyzed file",
@@ -190,6 +199,7 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             "records is missing from a complete analysis",
             null("records"),
         ),
+        ("enums is missing from a complete analysis", null("enums")),
         ("macros is missing from a complete analysis", null("macros")),
         (
             "a.h: findings is missing from a complete analysis",

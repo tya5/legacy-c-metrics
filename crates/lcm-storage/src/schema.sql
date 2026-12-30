@@ -136,8 +136,8 @@ CREATE TABLE record_definition (
     UNIQUE (source_file_id, record_id)
 );
 
--- ADR-080: a record's layout in a profile. The numbers are NULL, and there are no
--- members, where it is not available.
+-- ADR-080: a record's layout in a profile. The numbers and (ADR-107) the byte order
+-- are NULL, and there are no members, where it is not available.
 CREATE TABLE record_layout (
     id INTEGER PRIMARY KEY,
     record_definition_id INTEGER NOT NULL REFERENCES record_definition(id),
@@ -146,9 +146,11 @@ CREATE TABLE record_layout (
     unavailable_reason TEXT,
     size_bytes INTEGER,
     alignment_bytes INTEGER,
+    byte_order TEXT,
     UNIQUE (record_definition_id, build_profile_id)
 );
 
+-- ADR-107: `dimensions` is a JSON array of the array lengths; NULL for no array.
 CREATE TABLE record_layout_member (
     record_layout_id INTEGER NOT NULL REFERENCES record_layout(id),
     ordinal INTEGER NOT NULL,
@@ -156,7 +158,42 @@ CREATE TABLE record_layout_member (
     offset_bits INTEGER NOT NULL,
     size_bits INTEGER NOT NULL,
     bit_field INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    element_bits INTEGER NOT NULL,
+    dimensions TEXT,
+    spelling TEXT NOT NULL,
+    target TEXT,
     PRIMARY KEY (record_layout_id, ordinal)
+) WITHOUT ROWID;
+
+-- ADR-107: an enum definition some profile read, and what each profile makes of it.
+-- The size and the sign are NULL, and there are no constants, where it is not
+-- available. A constant's value is decimal text: it can exceed an INTEGER.
+CREATE TABLE enum_definition (
+    id INTEGER PRIMARY KEY,
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    ordinal INTEGER NOT NULL,
+    enum_id TEXT NOT NULL,
+    name TEXT,
+    UNIQUE (source_file_id, ordinal),
+    UNIQUE (source_file_id, enum_id)
+);
+CREATE TABLE enum_profile (
+    id INTEGER PRIMARY KEY,
+    enum_definition_id INTEGER NOT NULL REFERENCES enum_definition(id),
+    build_profile_id TEXT NOT NULL,
+    availability TEXT NOT NULL,
+    unavailable_reason TEXT,
+    size_bits INTEGER,
+    signed INTEGER,
+    UNIQUE (enum_definition_id, build_profile_id)
+);
+CREATE TABLE enum_constant (
+    enum_profile_id INTEGER NOT NULL REFERENCES enum_profile(id),
+    ordinal INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (enum_profile_id, ordinal)
 ) WITHOUT ROWID;
 
 -- ADR-085: a file-scope variable's definition, and what each profile that has it says;

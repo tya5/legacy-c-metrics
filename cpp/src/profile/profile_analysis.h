@@ -367,17 +367,12 @@ struct VariableDeclaration {
   }
 };
 
-// ADR-062: a definition a record's member type reaches: the unit's analyzed
-// file (0: the main file, i + 1: the i-th header) where its keyword is
-// spelled, and the keyword's [line, column] there.
-using RecordTarget = std::array<uint32_t, 3>;
-
 // ADR-062: a member (where its name is spelled, or the nested record's
-// keyword for an anonymous member, as a RecordTarget) and the definition its
-// type reaches.
+// keyword for an anonymous member) and the definition its type reaches (where
+// its keyword is spelled).
 struct MemberTarget {
-  RecordTarget member;
-  RecordTarget target;
+  FilePlace member;
+  FilePlace target;
   auto key() const { return std::tie(member, target); }
   bool operator<(const MemberTarget &other) const {
     return key() < other.key();
@@ -415,6 +410,16 @@ struct RecordEffect {
   bool operator==(const RecordEffect &other) const {
     return key() == other.key();
   }
+};
+
+// ADR-107: an enum definition Clang read in an analyzed file: where its
+// keyword is written, and what it is.
+struct EnumEffect {
+  Position position;
+  std::optional<std::string> name;
+  int64_t sizeBits;
+  bool isSigned;
+  std::vector<EnumConstant> constants;
 };
 
 // ADR-055: one distinct reference of the code written in an analyzed file
@@ -480,6 +485,9 @@ struct FileEffects {
   // ADR-059: the definitions Clang read whose keyword is spelled in the file,
   // sorted and distinct. Absent when an error withheld E.
   std::optional<std::vector<RecordEffect>> records;
+  // ADR-107: the enum definitions Clang read whose keyword is written in the
+  // file, sorted and distinct. Absent when an error withheld E.
+  std::optional<std::vector<EnumEffect>> enums;
   // ADR-064. Absent when an error withheld E.
   std::optional<TypeDeclarations> typeDeclarations;
   // ADR-069: the Clang warnings of the rules' set reported in the file,

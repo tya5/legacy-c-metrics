@@ -9,20 +9,20 @@ use crate::unit_cache::{
     CacheSettings, NoResult, UnitCache, profile as cached_profile, source_only,
 };
 use lcm_core::{
-    AccessKind, AccessRecord, AnalysisStatus, ArtifactSnapshot, Availability, CatalogStatus,
-    ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
-    EntityKind, EvidenceInput, FileProfile, FileSnapshot, FunctionOrigin, FunctionSnapshot,
-    FunctionTranslationUnits, MacroKind, MacroSnapshot, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, RegisterRule, SOURCE_PATH_INVALID, Scope, SourceRange, ToolInfo,
-    TranslationUnitValues, UnavailableReason, profiles_with_unusable_entries,
+    AccessKind, AccessRecord, AnalysisStatus, ArtifactSnapshot, Availability, ByteOrder,
+    CatalogStatus, ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation,
+    DiagnosticSeverity, EntityKind, EvidenceInput, FileProfile, FileSnapshot, FunctionOrigin,
+    FunctionSnapshot, FunctionTranslationUnits, LayoutMember, MacroKind, MacroSnapshot,
+    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, SOURCE_PATH_INVALID,
+    Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
+    profiles_with_unusable_entries,
 };
 use lcm_cpp_bridge::{
     ABI_VERSION, AccessKind as EngineAccessKind, ClangDefinition, DiagnosticCode,
     EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason, EngineMacro,
     EngineRecord, EngineRecordKind, Interrupt, MacroPoints, Measurement, ProfileAnalysis,
     ProfileDiagnostic, ProfileDiagnosticCode, ProfileRequest, ProfileResult, ProfileStatus,
-    RecordLayout, RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult, WrittenBraces,
-    lost_unit,
+    RegisterRule as EngineRegisterRule, Severity, SourceOnlyResult, WrittenBraces, lost_unit,
 };
 use lcm_storage::{Dependence, MacroPart, Scratch, SnapshotWriter};
 
@@ -39,6 +39,7 @@ use crate::headers::{
     self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, RecordShape, RecordUse, Verdict,
 };
 use crate::isr;
+use crate::layouts::{self, TargetPaths};
 use crate::macros::{FileMacroValues, MacroLedger, agreed_points};
 use crate::parallel::ordered;
 use crate::pending::{Pending, pipelined};
@@ -895,7 +896,7 @@ pub(crate) struct UnitPaths(BTreeMap<u32, String>);
 
 impl UnitPaths {
     /// A unit's own file as the unit with ordinal 0.
-    fn own(relative: &str) -> Self {
+    pub(crate) fn own(relative: &str) -> Self {
         Self(BTreeMap::from([(0, relative.to_owned())]))
     }
 
@@ -1417,9 +1418,10 @@ impl<'a> Analyzer<'a> {
     }
 
     /// ADR-026: number the unit's analyzed files (the unit's own file, then
-    /// the headers it read; an excluded one has none), renumber its points by
-    /// them, and record its macro uses and (ADR-035) include directives.
-    /// `headers` are the headers' paths from the root.
+    /// the headers it read; an excluded one has none), renumber its points and
+    /// (ADR-107) the definitions of its members' types by them, and record its
+    /// macro uses and (ADR-035) include directives. `headers` are the headers'
+    /// paths from the root.
     fn observe_macros(
         &mut self,
         profile: usize,
@@ -1466,6 +1468,16 @@ impl<'a> Analyzer<'a> {
             }
             for function in &mut header.effective_only {
                 renumber(&mut function.macro_points);
+            }
+        }
+        let records = std::iter::once(&mut result.records)
+            .chain(result.headers.iter_mut().map(|header| &mut header.records));
+        for record in records.flatten().flatten() {
+            for member in &mut record.layout.members {
+                let target = &mut member.member_type.target;
+                *target = target.and_then(|[file, line, column]| {
+                    files[file as usize].map(|file| [file, line, column])
+                });
             }
         }
         let uses: Vec<_> = std::iter::once(result.macros.as_ref())
@@ -1588,11 +1600,13 @@ impl<'a> Analyzer<'a> {
         let written = std::mem::take(&mut source.written_identifiers);
         let clang_version = source.clang_version.clone();
         let units = UnitPaths::of(&self.scratch, &runs)?;
+        let targets = TargetPaths::of(&self.scratch, &runs)?;
         let (mut file, diagnostics, keys, probes, variable_states) = project_source_with(
             relative,
             source,
             runs,
             &units,
+            &targets,
             self.root,
             FunctionOptions {
                 profile_stats: self.input.profile_stats,
@@ -1984,6 +1998,7 @@ pub(crate) fn analyze_source(
         source,
         Vec::new(),
         &UnitPaths::default(),
+        &TargetPaths::default(),
         None,
         FunctionOptions {
             profile_stats: false,
@@ -2022,6 +2037,7 @@ fn project_source_with(
     result: SourceOnlyResult,
     runs: Vec<ProfileRun>,
     units: &UnitPaths,
+    targets: &TargetPaths,
     root: Option<&Path>,
     options: FunctionOptions,
 ) -> Result<ProjectedFile, AnalyzeError> {
@@ -2401,11 +2417,13 @@ fn project_source_with(
                 run,
                 &relative,
                 units,
+                targets,
                 &result.records,
                 &mut dependent_diagnostics,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let enums = layouts::enums(&relative, &runs, units, &mut dependent_diagnostics)?;
     let mut functions = functions;
     // ADR-046: how each function is identified in the units' results.
     let mut keys: Vec<FunctionKey> = (0..functions.len())
@@ -2636,6 +2654,7 @@ fn project_source_with(
         functions,
         macros,
         records,
+        enums,
         variables,
         // The edges are known once every unit has been analyzed (ADR-035).
         includes: Vec::new(),
@@ -3688,7 +3707,7 @@ enum RecordReading {
         shape: RecordShape,
         /// ADR-080; `None`: the units that read the header lay it out
         /// differently.
-        layout: Option<RecordLayout>,
+        layout: Option<Layout>,
     },
     /// No unit that read the file defined it: its arm is skipped.
     NotApplicable,
@@ -3696,8 +3715,16 @@ enum RecordReading {
     Dependent,
 }
 
+/// ADR-080, ADR-107: what [`ClangRecordLayout`] has where it is available.
+struct Layout {
+    size_bytes: i64,
+    alignment_bytes: i64,
+    byte_order: ByteOrder,
+    members: Vec<LayoutMember>,
+}
+
 /// The units that read the file give a definition differently (ADR-024).
-const UNITS_DIFFER: (Availability, UnavailableReason) = (
+pub(crate) const UNITS_DIFFER: (Availability, UnavailableReason) = (
     Availability::Unknown,
     UnavailableReason::TranslationUnitDependent,
 );
@@ -3717,7 +3744,7 @@ impl RecordRun {
     fn read(
         &self,
         index: usize,
-    ) -> Result<(&RecordShape, Option<&RecordLayout>), (Availability, UnavailableReason)> {
+    ) -> Result<(&RecordShape, Option<&Layout>), (Availability, UnavailableReason)> {
         if let Some(whole) = self.whole {
             return Err(whole);
         }
@@ -3745,6 +3772,7 @@ impl RecordRun {
             unavailable_reason: unavailable.map(|(_, reason)| reason),
             size_bytes: known.map(|layout| layout.size_bytes),
             alignment_bytes: known.map(|layout| layout.alignment_bytes),
+            byte_order: known.map(|layout| layout.byte_order),
             members: known.map(|layout| layout.members.clone()),
         }
     }
@@ -3800,6 +3828,7 @@ fn record_run(
     run: &ProfileRun,
     relative: &str,
     units: &UnitPaths,
+    targets: &TargetPaths,
     records: &[EngineRecord],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<RecordRun, AnalyzeError> {
@@ -3866,11 +3895,16 @@ fn record_run(
             }
         };
         let layout = match agreement.layout.verdict(None) {
-            Verdict::Agreed(layout) => Some(layout.clone()),
+            Verdict::Agreed(layout) => Some(Layout {
+                size_bytes: layout.size_bytes,
+                alignment_bytes: layout.alignment_bytes,
+                byte_order: layout.byte_order,
+                members: targets.members(layout)?,
+            }),
             // The units that gave the shape gave the layout.
             Verdict::Unavailable(_) | Verdict::NotApplicable => return Err(no_shape(relative)),
             Verdict::Dependent(values) => {
-                diagnostics.push(dependent(at(), values, layout_text));
+                diagnostics.push(dependent(at(), &targets.differing(values), String::clone));
                 None
             }
         };
@@ -3893,20 +3927,6 @@ fn record_text(shape: &RecordShape) -> String {
         "TYPE_MEMBER_COUNT {}, TYPE_POINTER_INDIRECTION_MAX {}, TYPE_ARRAY_DIMENSION_MAX {}, \
          TYPE_NESTING_DEPTH {}, BIT_FIELD_COUNT {}",
         shape.members, shape.pointers, shape.dimensions, shape.nesting, shape.bit_fields
-    )
-}
-
-fn layout_text(layout: &RecordLayout) -> String {
-    let offsets: Vec<String> = layout
-        .members
-        .iter()
-        .map(|member| member.offset_bits.to_string())
-        .collect();
-    format!(
-        "clang_record_layout size_bytes {}, alignment_bytes {}, offset_bits [{}]",
-        layout.size_bytes,
-        layout.alignment_bytes,
-        offsets.join(", ")
     )
 }
 

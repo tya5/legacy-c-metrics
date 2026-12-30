@@ -23,19 +23,20 @@ pub use scratch::{
 
 use lcm_core::{
     AccessRecord, ArtifactSection, ArtifactSnapshot, Availability, CallRecord, ClangRecordLayout,
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, EvidenceInput, FileProfile, FileSnapshot,
-    FindingRecord, FindingsAvailability, FunctionSnapshot, FunctionTranslationUnits, IncludeRecord,
-    IsrEvidence, LayoutMember, MacroSnapshot, MetricValue, ProfileSnapshot, RecordSnapshot,
-    RuleRef, Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo,
-    TranslationUnitValues, UncompiledName, VariableDeclaration, VariableProfile,
-    VariableReferenceRecord, VariableSnapshot,
+    ConfigSnapshot, Diagnostic, DiagnosticLocation, EnumConstant, EnumProfile, EnumSnapshot,
+    EvidenceInput, FileProfile, FileSnapshot, FindingRecord, FindingsAvailability,
+    FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence, LayoutMember,
+    MacroSnapshot, MemberType, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
+    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    UncompiledName, VariableDeclaration, VariableProfile, VariableReferenceRecord,
+    VariableSnapshot,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 32;
+const SCHEMA_VERSION: u32 = 33;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -300,6 +301,7 @@ impl SnapshotWriter {
             )?;
             insert_layouts(connection, record_id, &record.clang_record_layout)?;
         }
+        insert_enums(connection, file_id, file)?;
         for (position, variable) in file.variables.iter().enumerate() {
             connection
                 .prepare_cached(
@@ -1081,8 +1083,8 @@ fn insert_layouts(
         connection
             .prepare_cached(
                 "INSERT INTO record_layout (record_definition_id, build_profile_id, \
-                 availability, unavailable_reason, size_bytes, alignment_bytes) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 availability, unavailable_reason, size_bytes, alignment_bytes, byte_order) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?
             .execute(params![
                 record_id,
@@ -1091,13 +1093,15 @@ fn insert_layouts(
                 layout.unavailable_reason.as_ref().map(tag),
                 layout.size_bytes,
                 layout.alignment_bytes,
+                layout.byte_order.as_ref().map(tag),
             ])?;
         let layout_id = connection.last_insert_rowid();
         for (position, member) in layout.members.iter().flatten().enumerate() {
             connection
                 .prepare_cached(
                     "INSERT INTO record_layout_member (record_layout_id, ordinal, name, \
-                     offset_bits, size_bits, bit_field) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                     offset_bits, size_bits, bit_field, kind, element_bits, dimensions, \
+                     spelling, target) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 )?
                 .execute(params![
                     layout_id,
@@ -1106,7 +1110,67 @@ fn insert_layouts(
                     member.offset_bits,
                     member.size_bits,
                     member.bit_field,
+                    tag(&member.member_type.kind),
+                    member.member_type.element_bits,
+                    dimensions_text(&member.member_type.dimensions),
+                    member.member_type.spelling,
+                    member.member_type.target,
                 ])?;
+        }
+    }
+    Ok(())
+}
+
+fn dimensions_text(dimensions: &[Option<i64>]) -> Option<String> {
+    (!dimensions.is_empty())
+        .then(|| serde_json::to_string(dimensions).expect("array lengths serialize"))
+}
+
+/// ADR-107.
+fn insert_enums(connection: &Connection, file_id: i64, file: &FileSnapshot) -> Result<(), Error> {
+    for (position, definition) in file.enums.iter().enumerate() {
+        connection
+            .prepare_cached(
+                "INSERT INTO enum_definition (source_file_id, ordinal, enum_id, name) \
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![
+                file_id,
+                int(position)?,
+                definition.id,
+                definition.name
+            ])
+            .map_err(|err| duplicate(err, &file.path, &definition.id))?;
+        let definition_id = connection.last_insert_rowid();
+        for profile in &definition.profiles {
+            connection
+                .prepare_cached(
+                    "INSERT INTO enum_profile (enum_definition_id, build_profile_id, \
+                     availability, unavailable_reason, size_bits, signed) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute(params![
+                    definition_id,
+                    profile.build_profile_id,
+                    tag(&profile.availability),
+                    profile.unavailable_reason.as_ref().map(tag),
+                    profile.size_bits,
+                    profile.signed,
+                ])?;
+            let profile_id = connection.last_insert_rowid();
+            for (position, constant) in profile.constants.iter().flatten().enumerate() {
+                connection
+                    .prepare_cached(
+                        "INSERT INTO enum_constant (enum_profile_id, ordinal, name, value) \
+                         VALUES (?1, ?2, ?3, ?4)",
+                    )?
+                    .execute(params![
+                        profile_id,
+                        int(position)?,
+                        constant.name,
+                        constant.value
+                    ])?;
+            }
         }
     }
     Ok(())
@@ -1715,12 +1779,13 @@ impl StoredSnapshot {
         // ADR-080: in the order they were written, the profiles'.
         let mut select = connection.prepare_cached(
             "SELECT l.id, l.record_definition_id, l.build_profile_id, l.availability, \
-             l.unavailable_reason, l.size_bytes, l.alignment_bytes FROM record_layout AS l \
+             l.unavailable_reason, l.size_bytes, l.alignment_bytes, l.byte_order FROM record_layout AS l \
              JOIN record_definition AS r ON r.id = l.record_definition_id \
              WHERE r.source_file_id = ?1 ORDER BY l.id",
         )?;
         let mut members = connection.prepare_cached(
-            "SELECT name, offset_bits, size_bits, bit_field FROM record_layout_member \
+            "SELECT name, offset_bits, size_bits, bit_field, kind, element_bits, dimensions, \
+             spelling, target FROM record_layout_member \
              WHERE record_layout_id = ?1 ORDER BY ordinal",
         )?;
         let mut rows = select.query([file_id])?;
@@ -1730,16 +1795,30 @@ impl StoredSnapshot {
             })?;
             let availability = parse(&row.get::<_, String>(3)?)?;
             let members = if availability == Availability::Available {
-                let found = members
-                    .query_map([row.get::<_, i64>(0)?], |row| {
-                        Ok(LayoutMember {
-                            name: row.get(0)?,
-                            offset_bits: row.get(1)?,
-                            size_bits: row.get(2)?,
-                            bit_field: row.get(3)?,
-                        })
-                    })?
-                    .collect::<Result<_, _>>()?;
+                let mut found = Vec::new();
+                let mut rows = members.query([row.get::<_, i64>(0)?])?;
+                while let Some(row) = rows.next()? {
+                    found.push(LayoutMember {
+                        name: row.get(0)?,
+                        offset_bits: row.get(1)?,
+                        size_bits: row.get(2)?,
+                        bit_field: row.get(3)?,
+                        member_type: MemberType {
+                            kind: parse(&row.get::<_, String>(4)?)?,
+                            element_bits: row.get(5)?,
+                            dimensions: row
+                                .get::<_, Option<String>>(6)?
+                                .map(|text| serde_json::from_str(&text))
+                                .transpose()
+                                .map_err(|err| {
+                                    Error::Corrupt(format!("dimensions of a member: {err}"))
+                                })?
+                                .unwrap_or_default(),
+                            spelling: row.get(7)?,
+                            target: row.get(8)?,
+                        },
+                    });
+                }
                 Some(found)
             } else {
                 None
@@ -1753,9 +1832,14 @@ impl StoredSnapshot {
                     .transpose()?,
                 size_bytes: row.get(5)?,
                 alignment_bytes: row.get(6)?,
+                byte_order: row
+                    .get::<_, Option<String>>(7)?
+                    .map(|order| parse(&order))
+                    .transpose()?,
                 members,
             });
         }
+        let enums = read_enums(connection, file_id)?;
         let mut variables = Vec::new();
         let mut variable_rows = HashMap::new();
         let mut select = connection.prepare_cached(
@@ -1981,6 +2065,7 @@ impl StoredSnapshot {
             functions,
             macros,
             records,
+            enums,
             includes,
             variables,
             variable_declarations,
@@ -1991,6 +2076,59 @@ impl StoredSnapshot {
             findings_availability,
         })
     }
+}
+
+/// ADR-107: the enums of a file in the order they were written.
+fn read_enums(connection: &Connection, file_id: i64) -> Result<Vec<EnumSnapshot>, Error> {
+    let mut definitions = connection.prepare_cached(
+        "SELECT id, enum_id, name FROM enum_definition WHERE source_file_id = ?1 ORDER BY ordinal",
+    )?;
+    let mut profiles = connection.prepare_cached(
+        "SELECT id, build_profile_id, availability, unavailable_reason, size_bits, signed \
+         FROM enum_profile WHERE enum_definition_id = ?1 ORDER BY id",
+    )?;
+    let mut constants = connection.prepare_cached(
+        "SELECT name, value FROM enum_constant WHERE enum_profile_id = ?1 ORDER BY ordinal",
+    )?;
+    let mut found = Vec::new();
+    let mut rows = definitions.query([file_id])?;
+    while let Some(row) = rows.next()? {
+        let mut read = Vec::new();
+        let mut rows = profiles.query([row.get::<_, i64>(0)?])?;
+        while let Some(row) = rows.next()? {
+            let availability = parse(&row.get::<_, String>(2)?)?;
+            let constants = if availability == Availability::Available {
+                let constants = constants
+                    .query_map([row.get::<_, i64>(0)?], |row| {
+                        Ok(EnumConstant {
+                            name: row.get(0)?,
+                            value: row.get(1)?,
+                        })
+                    })?
+                    .collect::<Result<_, _>>()?;
+                Some(constants)
+            } else {
+                None
+            };
+            read.push(EnumProfile {
+                build_profile_id: row.get(1)?,
+                availability,
+                unavailable_reason: row
+                    .get::<_, Option<String>>(3)?
+                    .map(|reason| parse(&reason))
+                    .transpose()?,
+                size_bits: row.get(4)?,
+                signed: row.get(5)?,
+                constants,
+            });
+        }
+        found.push(EnumSnapshot {
+            id: row.get(1)?,
+            name: row.get(2)?,
+            profiles: read,
+        });
+    }
+    Ok(found)
 }
 
 /// A value with what only the values of an owner state: the columns of

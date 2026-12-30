@@ -8,10 +8,11 @@ use lcm_core::SourceRange;
 
 use crate::{
     CalleeRecord, EffectiveMeasurement, EffectiveOnlyFunction, EffectiveUnavailableReason,
-    EngineFunction, HeaderEffects, Include, IncludeTarget, MacroPoints, MacroUses, Measurement,
-    ProfileAnalysis, ProfileDependency, ProfileDiagnostic, ProfileDiagnosticCode, ProfileResult,
-    ProfileStatus, ReadRecord, RecordEffect, RuleFinding, Severity, SourceEffect, SourceOnlyResult,
-    SymbolReference, TypeDeclarations, VariableDeclaration, VariableDefinition, VariableReference,
+    EngineFunction, EnumEffect, HeaderEffects, Include, IncludeTarget, MacroPoints, MacroUses,
+    Measurement, ProfileAnalysis, ProfileDependency, ProfileDiagnostic, ProfileDiagnosticCode,
+    ProfileResult, ProfileStatus, ReadRecord, RecordEffect, RuleFinding, Severity, SourceEffect,
+    SourceOnlyResult, SymbolReference, TypeDeclarations, VariableDeclaration, VariableDefinition,
+    VariableReference,
 };
 
 /// The Clang warnings the engine enables for every profile (ADR-069), as
@@ -138,6 +139,7 @@ struct FileEffects<'a> {
     symbol_references: Option<&'a [SymbolReference]>,
     initializer_references: Option<&'a [VariableReference]>,
     records: Option<&'a [RecordEffect]>,
+    enums: Option<&'a [EnumEffect]>,
     type_declarations: Option<TypeDeclarations>,
     findings: Option<&'a [RuleFinding]>,
 }
@@ -158,6 +160,7 @@ macro_rules! file_effects {
             symbol_references: $of.symbol_references.as_deref(),
             initializer_references: $of.initializer_references.as_deref(),
             records: $of.records.as_deref(),
+            enums: $of.enums.as_deref(),
             type_declarations: $of.type_declarations,
             findings: $of.findings.as_deref(),
         }
@@ -211,7 +214,7 @@ pub(crate) fn check_unit(analysis: &ProfileAnalysis) -> Checked {
 }
 
 /// Every item an error withholds, and whether the file has it.
-fn items(file: &FileEffects) -> [(&'static str, bool); 13] {
+fn items(file: &FileEffects) -> [(&'static str, bool); 14] {
     [
         (
             "unresolved_expansion_count",
@@ -233,6 +236,7 @@ fn items(file: &FileEffects) -> [(&'static str, bool); 13] {
             file.initializer_references.is_some(),
         ),
         ("records", file.records.is_some()),
+        ("enums", file.enums.is_some()),
         ("type_declarations", file.type_declarations.is_some()),
         ("findings", file.findings.is_some()),
     ]
@@ -382,6 +386,14 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
         known_file(files, target.member[0], "a record member")?;
         known_file(files, target.target[0], "a record member's type")?;
     }
+    for target in records
+        .iter()
+        .flat_map(|record| &record.layout.members)
+        .filter_map(|member| member.member_type.target)
+    {
+        known_file(files, target[0], "a laid out member's type")?;
+    }
+    distinct("enums", file.enums.unwrap_or_default())?;
     let findings = file.findings.unwrap_or_default();
     distinct("findings", findings)?;
     for finding in findings {
@@ -566,6 +578,7 @@ fn withheld(
             symbol_references: None,
             initializer_references: None,
             records: None,
+            enums: None,
             type_declarations: None,
             findings: None,
         })
@@ -596,6 +609,7 @@ fn withheld(
         symbol_references: None,
         initializer_references: None,
         records: None,
+        enums: None,
         type_declarations: None,
         findings: None,
         read_record,

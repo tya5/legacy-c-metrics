@@ -76,6 +76,7 @@ fn database(dir: &Dir, name: Option<&str>) -> PathBuf {
         symbol_references: Vec::new(),
         variable_references: Vec::new(),
         variable_declarations: Vec::new(),
+        enums: Vec::new(),
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),

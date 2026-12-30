@@ -198,13 +198,28 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - 可用性（最初に当たったもの）: 関数はE_COMPLEXITY、ファイルは`FUNCTION_COUNT`のEが利用できなければ同じ可用性と理由。`coverage`がないか範囲に`DA`がなければ`not_available`/`missing_evidence`（`--require-complete`の未完了に数えない）。`COVERAGE_BRANCHES`は、範囲に枝がなければ、そのファイルに`BRDA`が一つもないとき`not_available`/`missing_evidence`、あるとき`not_applicable`。
 - 利用できる値は`measured: true`と`evidence_inputs`を持つ。`kind`は`coverage`、`tool`・`tool_version`・`standard`・`run`・`other_kinds`はnull。
 
-### 2.5.4 struct/unionの配置の証跡: `clang_record_layout`（ADR-080）
+### 2.5.4 配置の証跡: `clang_record_layout`と`enums`（ADR-080、ADR-107）
 
 `--compile-commands`で解析すると、`result.files[].records[]`の各定義が、構成ごとの配置の配列`clang_record_layout`（構成の順）を持つ。Clangがその構成のターゲットについて計算したもので、指標ではない。**商用コンパイラやGCCの配置と一致するとは主張しない**。
 
-- 要素は`build_profile_id`、`availability`、`unavailable_reason`、`size_bytes`、`alignment_bytes`、`members`。`packed`・`aligned`、`#pragma pack`、`-fpack-struct`などを反映する。利用不可なら`size_bytes`・`alignment_bytes`・`members`はnull（0や推定値では埋めない）。
-- `members`は宣言の順で、各要素は`name`、`offset_bits`（そのrecordの先頭から）、`size_bits`（ビットフィールドは宣言した幅、ほかは型の大きさ、可変長の末尾配列は0）、`bit_field`。`TYPE_MEMBER_COUNT`が数えない名前のないビットフィールドも含み、それと匿名の入れ子の`name`はnull。匿名の入れ子の中のmemberは、入れ子のrecordの`members`にある。
-- 可用性は同じrecord・構成の`TYPE_MEMBER_COUNT`（E）と同じ。加えて、読んだ翻訳単位によって配置だけが違えば（同じヘッダーを違う`#pragma pack`の下で読んだ場合など）`unknown`/`translation_unit_dependent`で、違いを`diagnostics`の警告に出す。`status`と`--require-complete`には数えない。
+- 要素は`build_profile_id`、`availability`、`unavailable_reason`、`size_bytes`、`alignment_bytes`、`byte_order`（ターゲットのバイトの順。`little`・`big`）、`members`。`packed`・`aligned`、`#pragma pack`、`-fpack-struct`などを反映する。利用不可なら`size_bytes`・`alignment_bytes`・`byte_order`・`members`はnull（0や推定値では埋めない）。
+- `members`は宣言の順で、各要素は`name`、`offset_bits`（そのrecordの先頭から）、`size_bits`（ビットフィールドは宣言した幅、ほかは型の大きさ、可変長の末尾配列は0）、`bit_field`、`type`。`TYPE_MEMBER_COUNT`が数えない名前のないビットフィールドも含み、それと匿名の入れ子の`name`はnull。匿名の入れ子の中のmemberは、入れ子のrecordの`members`にある。
+- 可用性は同じrecord・構成の`TYPE_MEMBER_COUNT`（E）と同じ。加えて、読んだ翻訳単位によって配置か`type`だけが違えば（同じヘッダーを違う`#pragma pack`の下で読んだ場合など）`unknown`/`translation_unit_dependent`で、違いを`diagnostics`の警告に出す。`status`と`--require-complete`には数えない。
+- `type`は、memberの型からtypedefと修飾子（`_Atomic`を含む）を除き、配列を要素まで外したもの。
+  - `kind`: `signed_integer`・`unsigned_integer`・`boolean`・`floating`・`pointer`・`enum`・`struct`・`union`・`other`。`char`はターゲットの符号に従う。`_BitInt`・`_Complex`・ベクターなどは`other`。
+  - `element_bits`: 要素の大きさ。`_Atomic`の型は`_Atomic`の付いた型の大きさ、ビットフィールドは宣言した型の大きさ（幅は`size_bits`）。
+  - `dimensions`: 配列の長さを外側から並べた配列。配列でなければ空。長さのない配列はその段だけがnullで、`int t[][4]`は`[null, 4]`、`int a[0]`は`[0]`。
+  - `spelling`: 要素の、Clangの正準型の綴り。`_Atomic(…)`は残る。名前のない定義には、場所を出さない。
+  - `target`: `enum`・`struct`・`union`の定義のID（`records[].id`か`enums[].id`）。定義が解析したファイルの外、マクロの置換リストの中、`exclude`で除いたファイルにあればnull。`enum`のIDは、`enums`にないことがある（ヘッダー自身も翻訳単位で、その翻訳単位の解析が失敗した場合など）。
+
+`result.files[].enums[]`は、そのファイルに書かれた`enum`の定義で、どれかの構成のClangが読んだもの。書かれた順で、これも指標ではない。
+
+- `id`は（ルート相対パス、`enum`キーワードの[行,列]）の圧縮JSON配列。`name`はタグ、なければ定義と同じ宣言の最初のtypedefの名前、それもなければnull。
+- `profiles`は構成の順で、要素は`build_profile_id`、`availability`、`unavailable_reason`、`size_bits`、`signed`（Clangが選んだ整数型の符号）、`constants`（宣言の順の`name`と`value`。`value`は10進の文字列）。利用不可なら後の3つはnull。可用性の規則は`clang_record_layout`と同じ。
+- **`enums`にないことは、定義がないことの証明ではない。** どの構成でも条件コンパイルの選ばれない側にある定義と、解析に失敗した翻訳単位だけが読んだ定義は出ない。`enum`キーワードがマクロの置換リストに書かれた定義も出ない（定数だけをマクロで並べたものは出る）。
+
+どちらにも共通:
+
 - `analyze`のJSONと`--db`だけに出る。`compare`・`gate`・`report`・CSV・HTMLは扱わず、異なる構成の配置を比べたり集計したりしない。
 
 ### 2.5.5 GCCのコンパイルコマンド: enumの大きさ（ADR-084）

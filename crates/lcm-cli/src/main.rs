@@ -21,6 +21,7 @@ mod html;
 mod impact;
 mod includes;
 mod isr;
+mod layouts;
 mod macros;
 mod ordered_output;
 mod parallel;
