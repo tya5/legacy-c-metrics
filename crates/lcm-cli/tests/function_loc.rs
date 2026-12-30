@@ -206,6 +206,14 @@ fn partial_results_preserve_independent_functions_and_files() {
             "missing {path}:{start_line}–{end_line}: {diagnostics:?}"
         );
     }
+    // ADR-103: the warning says what the function lacks.
+    assert!(diagnostics.iter().all(|d| {
+        d["code"] != "unsupported_source_function_declarator"
+            || d["message"]
+                .as_str()
+                .unwrap()
+                .ends_with("this function has no source (S, P) values")
+    }));
 }
 
 /// ADR-025 (Issue #72), derived by hand in `functions/README.md`: the functions of one

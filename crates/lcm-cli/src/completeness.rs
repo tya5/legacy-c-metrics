@@ -21,10 +21,24 @@
 //! though no file or value shows it. So is a file the engine gave not even S/P
 //! for (ADR-097), which is not in the result.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use lcm_core::{
-    AnalysisStatus, Availability, Diagnostic, FileSnapshot, MetricValue, UnavailableReason,
-    profiles_with_unusable_entries,
+    AnalysisStatus, Availability, Diagnostic, FileSnapshot, IncompleteCount, MetricValue,
+    UnavailableReason, profiles_with_unusable_entries, unusable_entries,
 };
+
+/// The reason of a file whose `analysis_status` is not `complete` while none
+/// of its values says why.
+const ANALYSIS_STATUS: &str = "analysis_status";
+
+/// What one reason of an incomplete result took (ADR-103).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Cause {
+    values: u64,
+    /// The input positions of its files.
+    files: BTreeSet<usize>,
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Completeness {
@@ -39,6 +53,11 @@ pub(crate) struct Completeness {
     /// The build profiles with an unusable database entry (ADR-091) or a file
     /// without a result (ADR-097), sorted.
     pub(crate) unusable_profiles: Vec<String>,
+    /// Everything above by why it is incomplete.
+    causes: BTreeMap<String, Cause>,
+    /// The `file` of each unusable database entry (ADR-091): not among the
+    /// analyzed files.
+    unusable_files: BTreeSet<String>,
 }
 
 impl Completeness {
@@ -48,6 +67,9 @@ impl Completeness {
             .into_iter()
             .map(str::to_owned)
             .collect();
+        self.unusable_files = unusable_entries(diagnostics)
+            .map(|(_, entry)| entry.path.clone())
+            .collect();
     }
 
     /// Judge the `ordinal`th file that has no result (ADR-097), by its
@@ -55,6 +77,7 @@ impl Completeness {
     pub(crate) fn observe_lost(&mut self, ordinal: usize, diagnostics: &[Diagnostic]) {
         for diagnostic in diagnostics {
             self.list(ordinal, &diagnostic.path);
+            self.cause(&diagnostic.code, ordinal);
         }
         for profile in profiles_with_unusable_entries(diagnostics) {
             if let Err(at) = self
@@ -75,6 +98,12 @@ impl Completeness {
         }
     }
 
+    fn cause(&mut self, reason: &str, ordinal: usize) -> &mut Cause {
+        let cause = self.causes.entry(reason.to_owned()).or_default();
+        cause.files.insert(ordinal);
+        cause
+    }
+
     /// Judge the file that is `ordinal`th in the input. Files may arrive in any order.
     pub(crate) fn observe(&mut self, ordinal: usize, file: &FileSnapshot) {
         let before = self.not_available + self.unknown;
@@ -85,11 +114,14 @@ impl Completeness {
             .chain(file.macros.iter().flat_map(|m| &m.values))
             .chain(file.records.iter().flat_map(|r| &r.values));
         for value in values {
-            self.count(value);
+            self.count(ordinal, value);
         }
-        if self.not_available + self.unknown > before
-            || file.analysis_status != AnalysisStatus::Complete
-        {
+        let lost_values = self.not_available + self.unknown > before;
+        let partial = file.analysis_status != AnalysisStatus::Complete;
+        if partial && !lost_values {
+            self.cause(ANALYSIS_STATUS, ordinal);
+        }
+        if partial || lost_values {
             self.list(ordinal, &file.path);
         }
     }
@@ -104,14 +136,14 @@ impl Completeness {
     ) {
         let before = self.not_available + self.unknown;
         for value in values {
-            self.count(value);
+            self.count(ordinal, value);
         }
         if self.not_available + self.unknown > before {
             self.list(ordinal, path);
         }
     }
 
-    fn count(&mut self, value: &MetricValue) {
+    fn count(&mut self, ordinal: usize, value: &MetricValue) {
         if matches!(
             value.unavailable_reason,
             Some(
@@ -129,8 +161,33 @@ impl Completeness {
         match value.availability {
             Availability::NotAvailable => self.not_available += 1,
             Availability::Unknown => self.unknown += 1,
-            Availability::Available | Availability::NotApplicable => {}
+            Availability::Available | Availability::NotApplicable => return,
         }
+        if let Some(reason) = value.unavailable_reason {
+            self.cause(&crate::analyze::code_tag(&reason), ordinal)
+                .values += 1;
+        }
+    }
+
+    /// `incomplete` of `analyze --summary` (ADR-103), by reason; empty exactly
+    /// when the result is complete.
+    pub(crate) fn reasons(&self) -> Vec<IncompleteCount> {
+        let mut all: BTreeMap<&str, (u64, u64)> = self
+            .causes
+            .iter()
+            .map(|(reason, cause)| (reason.as_str(), (cause.values, cause.files.len() as u64)))
+            .collect();
+        if !self.unusable_files.is_empty() {
+            all.entry(lcm_core::SOURCE_PATH_INVALID).or_default().1 +=
+                self.unusable_files.len() as u64;
+        }
+        all.into_iter()
+            .map(|(reason, (values, files))| IncompleteCount {
+                reason: reason.to_owned(),
+                values,
+                files,
+            })
+            .collect()
     }
 
     pub(crate) fn is_complete(&self) -> bool {

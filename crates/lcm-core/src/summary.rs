@@ -21,6 +21,28 @@ pub struct AnalyzeSummary {
     pub unavailable: Vec<UnavailableCount>,
     /// 診断の件数。構成ID、`severity`、`code`の順。
     pub diagnostics: Vec<DiagnosticCount>,
+    /// 診断`missing_header`のヘッダーの名前ごとに、当たった翻訳単位の数。数の多い順、次に名前（ADR-103）。
+    pub missing_headers: Vec<MissingHeaderCount>,
+    /// `status`を`partial`にしたものの理由ごとの数（`--require-complete`と同じ規則）。理由の順。
+    /// 空なら`complete`（ADR-103）。
+    pub incomplete: Vec<IncompleteCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct MissingHeaderCount {
+    /// `#include`に書かれたヘッダーの名前。
+    pub header: String,
+    pub translation_units: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct IncompleteCount {
+    /// 値の`unavailable_reason`。使えないデータベースのエントリと結果のないファイルは診断の`code`、
+    /// 値に理由が出ないのに`analysis_status`がcompleteでないファイルは`analysis_status`。
+    pub reason: String,
+    /// 理由がこれの`not_available`と`unknown`の値の数。値を持たないものは0。
+    pub values: u64,
+    pub files: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]

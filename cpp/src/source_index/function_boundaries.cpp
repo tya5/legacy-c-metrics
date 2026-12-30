@@ -1308,7 +1308,8 @@ private:
           noteLoss(body.start, BoundaryLoss::Unsupported);
           result.diagnostics.push_back(
               {"unsupported_source_function_declarator",
-               "Unsupported source function declarator",
+               "Unsupported source function declarator: this function has no "
+               "source (S, P) values",
                range(body.start, close)});
         } else {
           std::vector<Position> conditionPath;

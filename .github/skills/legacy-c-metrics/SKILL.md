@@ -60,7 +60,9 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
 
 `--summary` (with `--db` only) prints counts instead of every value: the numbers of files
 and values, the unavailable values per profile and reason, and the numbers of
-diagnostics. Use it when your shell cuts long output, and read the values from the
+diagnostics. `missing_headers` names each header that was not found, with the number of
+translation units it stopped, and `incomplete` says by reason what made `status`
+`partial`. Use it when your shell cuts long output, and read the values from the
 database with `lcm report`. The stored snapshot, `status` and the exit code are the same
 without it.
 

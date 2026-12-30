@@ -134,13 +134,13 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 
 ### `partial` のとき
 
-`partial` は、一部の値を出せなかったという意味です。出せた値はそのまま使えます。出せなかった値は 0 にはならず、理由（`unavailable_reason`）が付きます。理由ごとの件数は `--summary` の `unavailable` で分かります。
+`partial` は、一部の値を出せなかったという意味です。出せた値はそのまま使えます。出せなかった値は 0 にはならず、理由（`unavailable_reason`）が付きます。何が `partial` にしたかは `--summary` の `incomplete`（理由ごとの件数）で、見つからなかったヘッダーの名前は `missing_headers` で分かります。
 
 直せる理由と、することは次のとおりです。
 
 | 理由 | 意味 | すること |
 |---|---|---|
-| `missing_header` | `#include` したヘッダーが見つからない | `diagnostics` の `message` にヘッダー名が出ます。`compile_commands.json` の `-I` を確かめるか、`--system-include DIR` を足します（下を参照） |
+| `missing_header` | `#include` したヘッダーが見つからない | `--summary` の `missing_headers` にヘッダー名が出ます。`compile_commands.json` の `-I` を確かめるか、`--system-include DIR` を足します（下を参照） |
 | `missing_build_profile` | そのファイルのコンパイルの指定がない | `compile_commands.json` を作り直すか、`--compile-commands` を指定します。どの構成でもビルドしないファイルなら、そのままで構いません（これだけでは `partial` になりません） |
 | `unsupported_compiler_flag` | Clang が知らないコンパイルオプションがある | `message` に出たオプションを除いた `compile_commands.json` を作ります |
 | `frontend_error` | Clang が解析に失敗した | `diagnostics` のエラーを直します。多くはヘッダーやマクロの指定の不足です |

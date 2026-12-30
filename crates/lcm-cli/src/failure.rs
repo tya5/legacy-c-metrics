@@ -68,6 +68,19 @@ impl Failure {
         }
     }
 
+    /// `lcm impact` and `lcm variables` read what the build profiles saw; a
+    /// snapshot without one has no answer (ADR-103).
+    pub(crate) fn build_profile_required(snapshot: i64) -> Self {
+        Self::input(
+            "build_profile_required",
+            format!(
+                "snapshot {snapshot} has no build profile, and variable uses and calls are facts \
+                 of a build profile: analyze again with --compile-commands"
+            ),
+            json!({"snapshot": snapshot}),
+        )
+    }
+
     /// A configuration file that cannot be used (ADR-023). `key` is the offending
     /// key, e.g. `analysis.exclude` or `profiles[0].name`; null for the whole file.
     pub(crate) fn invalid_config(

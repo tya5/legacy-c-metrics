@@ -37,7 +37,10 @@ pub use snapshot::{
     VariableReferenceRecord, VariableSnapshot, VariableUsage, profiles_with_unusable_entries,
     unusable_entries,
 };
-pub use summary::{AnalyzeSummary, DiagnosticCount, UnavailableCount, ValueCounts};
+pub use summary::{
+    AnalyzeSummary, DiagnosticCount, IncompleteCount, MissingHeaderCount, UnavailableCount,
+    ValueCounts,
+};
 pub use variables::{
     IsrLimit, IsrLimitReason, RemovedVariable, VariableCount, VariableGroup, VariableGroupKind,
     VariableGroupMember, VariableKind, VariableReason, VariableRow, VariableStatus, Variables,

@@ -28,6 +28,20 @@
       "format": "uint64",
       "minimum": 0
     },
+    "incomplete": {
+      "description": "`status`を`partial`にしたものの理由ごとの数（`--require-complete`と同じ規則）。理由の順。\n空なら`complete`（ADR-103）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IncompleteCount"
+      }
+    },
+    "missing_headers": {
+      "description": "診断`missing_header`のヘッダーの名前ごとに、当たった翻訳単位の数。数の多い順、次に名前（ADR-103）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MissingHeaderCount"
+      }
+    },
     "profiles": {
       "type": "array",
       "items": {
@@ -61,7 +75,9 @@
     "files",
     "values",
     "unavailable",
-    "diagnostics"
+    "diagnostics",
+    "missing_headers",
+    "incomplete"
   ],
   "$defs": {
     "CacheReport": {
@@ -117,6 +133,31 @@
         "warning"
       ]
     },
+    "IncompleteCount": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reason": {
+          "description": "値の`unavailable_reason`。使えないデータベースのエントリと結果のないファイルは診断の`code`、\n値に理由が出ないのに`analysis_status`がcompleteでないファイルは`analysis_status`。",
+          "type": "string"
+        },
+        "values": {
+          "description": "理由がこれの`not_available`と`unknown`の値の数。値を持たないものは0。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "reason",
+        "values",
+        "files"
+      ]
+    },
     "MissCounts": {
       "description": "解析し直した理由（ADR-056）。`cache_corrupt`と`cache_stale`はキャッシュ運用の事情で、解析診断ではない。",
       "type": "object",
@@ -158,6 +199,24 @@
         "not_found",
         "probe_changed",
         "uncacheable"
+      ]
+    },
+    "MissingHeaderCount": {
+      "type": "object",
+      "properties": {
+        "header": {
+          "description": "`#include`に書かれたヘッダーの名前。",
+          "type": "string"
+        },
+        "translation_units": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "header",
+        "translation_units"
       ]
     },
     "ProfileSnapshot": {

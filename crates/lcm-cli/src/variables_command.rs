@@ -52,6 +52,11 @@ pub(crate) fn prepare(
         .map(|id| StoredSnapshot::open(db, Some(id)))
         .transpose()
         .map_err(unread)?;
+    for stored in base.iter().chain([&head]) {
+        if stored.profiles().map_err(unread)?.is_empty() {
+            return Err(Failure::build_profile_required(stored.snapshot_id()));
+        }
+    }
     let incompatibilities = match &base {
         Some(base) => lcm_diff::incompatibilities(
             (

@@ -1,13 +1,16 @@
 //! `lcm analyze --summary` (ADR-088): counts over the stored snapshot, one file
 //! at a time.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
     AnalyzeSummary, Availability, CacheReport, Diagnostic, DiagnosticCount, DiagnosticSeverity,
-    MetricValue, UnavailableCount, UnavailableReason, ValueCounts,
+    MetricValue, MissingHeaderCount, UnavailableCount, UnavailableReason, ValueCounts,
 };
 use lcm_storage::{Error, StoredSnapshot};
+
+use crate::completeness::Completeness;
 
 /// The name a value of these enums is written with, the order of the lists.
 fn name(value: impl serde::Serialize) -> String {
@@ -69,9 +72,12 @@ fn count(diagnostics: &mut DiagnosticCounts, diagnostic: Diagnostic) {
 pub(crate) fn read(
     stored: &StoredSnapshot,
     cache: Option<CacheReport>,
+    completeness: &Completeness,
 ) -> Result<AnalyzeSummary, Error> {
     let mut counts = Counts::default();
     let mut diagnostics = DiagnosticCounts::new();
+    // Per header name: the units (profile, file) that did not find it.
+    let mut missing: BTreeMap<String, BTreeSet<(Option<String>, String)>> = BTreeMap::new();
     for ordinal in 0..stored.file_count() {
         let file = stored.read_file(ordinal)?;
         // The values of the completeness judgement (ADR-006).
@@ -88,6 +94,12 @@ pub(crate) fn read(
             }
         }
         for diagnostic in stored.diagnostics_of(ordinal)? {
+            if diagnostic.code == MISSING_HEADER {
+                missing
+                    .entry(header_name(&diagnostic.message).to_owned())
+                    .or_default()
+                    .insert((diagnostic.build_profile_id.clone(), diagnostic.path.clone()));
+            }
             count(&mut diagnostics, diagnostic);
         }
     }
@@ -102,6 +114,15 @@ pub(crate) fn read(
         values,
         unavailable,
     } = counts;
+    let mut missing_headers: Vec<MissingHeaderCount> = missing
+        .into_iter()
+        .map(|(header, units)| MissingHeaderCount {
+            header,
+            translation_units: units.len() as u64,
+        })
+        .collect();
+    // By name already; the sort is stable.
+    missing_headers.sort_by_key(|missing| Reverse(missing.translation_units));
     Ok(AnalyzeSummary {
         snapshot_id: Some(stored.snapshot_id()),
         profiles: stored.profiles()?,
@@ -130,5 +151,19 @@ pub(crate) fn read(
                 },
             )
             .collect(),
+        missing_headers,
+        incomplete: completeness.reasons(),
     })
+}
+
+const MISSING_HEADER: &str = "missing_header";
+
+/// The header a `missing_header` diagnostic names. Its message is Clang's, and
+/// each of the three of them begins `'NAME' file not found`.
+fn header_name(message: &str) -> &str {
+    message
+        .strip_prefix('\'')
+        .and_then(|rest| rest.split_once("' file not found"))
+        .map(|(name, _)| name)
+        .expect("Clang 18.1.8 names the header it did not find")
 }

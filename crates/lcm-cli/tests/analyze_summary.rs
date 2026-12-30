@@ -176,6 +176,21 @@ fn a_summary_counts_the_snapshot_it_stores() {
         result["diagnostics"],
         json!([{"build_profile_id": "p", "severity": "error", "code": "missing_header", "count": 1}])
     );
+    // ADR-103: the header of missing.c, and what made the result partial:
+    // `unavailable` without the values no input would give (the missing list
+    // and evidence).
+    assert_eq!(
+        result["missing_headers"],
+        json!([{"header": "nothere.h", "translation_units": 1}])
+    );
+    assert_eq!(
+        result["incomplete"],
+        json!([
+            {"reason": "incomplete_call_graph", "values": 4, "files": 2},
+            {"reason": "incomplete_symbol_references", "values": 6, "files": 1},
+            {"reason": "missing_header", "values": 63, "files": 2},
+        ])
+    );
 
     // --require-complete refuses the same input, with or without the summary.
     let refused_db = tree.0.join("refused.sqlite");
@@ -242,4 +257,93 @@ fn the_values_of_linked_artifacts_are_counted() {
     assert_eq!(with["values"], expected["values"]);
     assert_eq!(with["files"], 1);
     assert_eq!(with["unavailable"], without["unavailable"]);
+}
+
+/// `analyze --summary` of files written under `tree`, which is the root.
+fn summarize_tree(tree: &Fixture, args: &[&str]) -> Value {
+    let db = tree.0.join("out.sqlite");
+    let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+        .args(["analyze", "--no-cache", "--summary", "--root"])
+        .arg(&tree.0)
+        .arg("--db")
+        .arg(&db)
+        .args(args)
+        .current_dir(&tree.0)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn missing_headers_are_counted_by_units_most_first() {
+    let tree = Fixture::new();
+    tree.write("a.c", b"#include \"zeta.h\"\n");
+    tree.write("b.c", b"#include \"zeta.h\"\n");
+    tree.write("c.c", b"#include <alpha.h>\n");
+    let entries: Vec<Value> = ["a.c", "b.c", "c.c"]
+        .iter()
+        .map(|file| {
+            json!({
+                "directory": tree.0.to_str().unwrap(),
+                "file": file,
+                "arguments": ["clang", "-c", file],
+            })
+        })
+        .collect();
+    let database = tree.write(
+        "p.json",
+        serde_json::to_string(&entries).unwrap().as_bytes(),
+    );
+    let p = format!("p={}", database.display());
+    let q = format!("q={}", database.display());
+    let envelope = summarize_tree(&tree, &["--compile-commands", &p, "--compile-commands", &q]);
+    // Each file is one unit in each of the two profiles.
+    assert_eq!(
+        envelope["result"]["missing_headers"],
+        json!([
+            {"header": "zeta.h", "translation_units": 4},
+            {"header": "alpha.h", "translation_units": 2},
+        ])
+    );
+}
+
+/// The reasons of an incomplete result that are not a value of an entity.
+#[test]
+fn what_is_lost_is_counted_by_its_reason() {
+    let tree = Fixture::new();
+    tree.write("a.c", b"int (parenthesized)(void) { return 0; }\n");
+    let envelope = summarize_tree(&tree, &["a.c"]);
+    assert_eq!(envelope["status"], "partial");
+    // The function has no source values, and the six of the file that count
+    // functions are unknown for it.
+    assert_eq!(
+        envelope["result"]["incomplete"],
+        json!([{"reason": "unproven_source_structure", "values": 6, "files": 1}])
+    );
+
+    // ADR-091: a database entry without its file is one too.
+    let tree = Fixture::new();
+    tree.write("a.c", b"int one;\n");
+    let entries: Vec<Value> = ["a.c", "gone.c"]
+        .iter()
+        .map(|file| {
+            json!({
+                "directory": tree.0.to_str().unwrap(),
+                "file": file,
+                "arguments": ["clang", "-c", file],
+            })
+        })
+        .collect();
+    let database = tree.write(
+        "p.json",
+        serde_json::to_string(&entries).unwrap().as_bytes(),
+    );
+    let p = format!("p={}", database.display());
+    let envelope = summarize_tree(&tree, &["--compile-commands", &p]);
+    let incomplete = envelope["result"]["incomplete"].as_array().unwrap();
+    assert!(
+        incomplete.contains(&json!({"reason": "source_path_invalid", "values": 0, "files": 1})),
+        "{incomplete:?}"
+    );
 }

@@ -468,13 +468,23 @@ fn impact_of_a_change() {
         json["error"]["details"]["candidates"],
         json!(["one.c:twin", "two.c:twin"])
     );
-    for unknown in [
-        ["--variable", "nothing"],
-        ["--variable", "two.c:total"],
-        ["--function", "one.c:run"],
+    // ADR-103: what was looked for and in how many files.
+    for (unknown, looked_for) in [
+        (["--variable", "nothing"], "variable `nothing` ("),
+        (
+            ["--variable", "two.c:total"],
+            "variable `total` in `two.c` (",
+        ),
+        (["--function", "one.c:run"], "function `run` in `one.c` ("),
     ] {
         let json = impact(db, &unknown);
         assert_eq!(json["error"]["code"], "unknown_entity", "{unknown:?}");
+        let message = json["error"]["message"].as_str().unwrap();
+        assert!(message.contains(looked_for), "{message}");
+        assert!(
+            message.ends_with("no build profile compiles it"),
+            "{message}"
+        );
     }
 
     // The same rows as a table; the limits are warnings.
@@ -554,4 +564,40 @@ fn the_macro_that_makes_a_name() {
             "made.h shared_name: - ALPHA",
         ]
     );
+}
+
+/// ADR-103: without a build profile there are no uses or calls to read, so
+/// neither command answers with nothing.
+#[test]
+fn a_snapshot_without_a_build_profile_is_refused() {
+    let tree = Fixture::new();
+    let db = tree.0.join("source.sqlite");
+    let db = db.to_str().unwrap();
+    analyze_sources(&tree, db);
+    for args in [
+        vec!["impact", "--db", db, "--variable", "total"],
+        vec!["variables", "--db", db],
+    ] {
+        let out = lcm(&args);
+        assert_eq!(out.status.code(), Some(10), "{out:?}");
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["error"]["code"], "build_profile_required");
+        assert_eq!(json["error"]["details"], json!({"snapshot": 1}));
+        let message = json["error"]["message"].as_str().unwrap();
+        assert!(message.contains("--compile-commands"), "{message}");
+    }
+}
+
+fn analyze_sources(tree: &Fixture, db: &str) {
+    let source = tree.write("one.c", b"int total;\n");
+    let out = lcm(&[
+        "analyze",
+        "--no-cache",
+        "--root",
+        tree.0.to_str().unwrap(),
+        "--db",
+        db,
+        source.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
 }

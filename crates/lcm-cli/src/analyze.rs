@@ -2631,7 +2631,7 @@ fn project_source_with(
 }
 
 /// The envelope's snake_case spelling of a diagnostic code.
-fn code_tag(code: &impl Serialize) -> String {
+pub(crate) fn code_tag(code: &impl Serialize) -> String {
     match serde_json::to_value(code) {
         Ok(serde_json::Value::String(tag)) => tag,
         other => unreachable!("diagnostic codes serialize as strings: {other:?}"),

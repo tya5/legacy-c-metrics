@@ -36,6 +36,10 @@ pub(crate) fn prepare(
     let unreadable = |err| crate::report::unreadable(db, err);
     let modules = Modules::load(config)?;
     let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
+    let profiles = stored.profiles().map_err(unreadable)?;
+    if profiles.is_empty() {
+        return Err(Failure::build_profile_required(stored.snapshot_id()));
+    }
     let mut found = Found::default();
     match changed {
         Changed::Variable(given) => {
@@ -48,7 +52,7 @@ pub(crate) fn prepare(
                 None => !files.is_empty() || !uses.is_empty(),
             };
             if !known {
-                return Err(unknown("variable", given));
+                return Err(unknown("variable", given, stored.file_count()));
             }
             if path.is_none() && files.len() > 1 {
                 return Err(ambiguous("variable", name, &files));
@@ -62,7 +66,7 @@ pub(crate) fn prepare(
             let functions = stored.functions_named(name, path).map_err(unreadable)?;
             let files: BTreeSet<&String> = functions.iter().map(|one| &one.path).collect();
             if files.is_empty() {
-                return Err(unknown("function", given));
+                return Err(unknown("function", given, stored.file_count()));
             }
             if files.len() > 1 {
                 let files: Vec<String> = files.into_iter().cloned().collect();
@@ -93,7 +97,6 @@ pub(crate) fn prepare(
     for row in &mut rows {
         row.module = modules.get(&row.path).cloned();
     }
-    let profiles = stored.profiles().map_err(unreadable)?;
     let counts = profiles
         .into_iter()
         .map(|profile| {
@@ -124,10 +127,16 @@ fn split(given: &str) -> (Option<&str>, &str) {
     }
 }
 
-fn unknown(kind: &str, given: &str) -> Failure {
+/// ADR-103: what was looked for, where, and why it may not be there.
+fn unknown(kind: &str, given: &str, analyzed: usize) -> Failure {
+    let (path, name) = split(given);
+    let within = path.map_or_else(String::new, |path| format!(" in `{path}`"));
     Failure::input(
         "unknown_entity",
-        format!("the snapshot has no {kind} `{given}`"),
+        format!(
+            "the snapshot has no {kind} `{name}`{within} ({analyzed} files analyzed): it is not \
+             in the analyzed files, or no build profile compiles it"
+        ),
         json!({"entity": kind, "value": given}),
     )
 }

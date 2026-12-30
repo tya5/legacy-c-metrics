@@ -99,7 +99,8 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、`lcm gate --base`、`lcm variables --base`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric、`lcm variables`では`VARIABLE_*`の3指標）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`lcm findings --base`では、スキーマ版か、両方にfindingのある規則の`edition`が違う（ADR-070）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`・`rule_edition`）、`metric_id`（式の版のとき。それ以外は`null`）、`rule`（`rule_edition`のときだけ出す。`standard/rule_id`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
-| `unknown_entity` | 10 | `entity`, `value` | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない |
+| `unknown_entity` | 10 | `entity`, `value` | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない。`message`は探した名前、`FILE:`があればそのファイル、解析したファイルの数を示す。解析したファイルにないか、どの構成もコンパイルしていない（ADR-103） |
+| `build_profile_required` | 10 | `snapshot` | 構成のないスナップショット（`--base`も含む）に`lcm impact`・`lcm variables`を使った。変数の使われ方と呼び出しは構成の中の事実なので、`--compile-commands`を付けて解析し直す（ADR-103） |
 | `ambiguous_entity` | 10 | `entity`, `value`, `candidates` | `lcm impact`の`--variable`・`--function`の名前が2つ以上のファイルにある。`candidates`は指定できる`FILE:NAME`の一覧 |
 | `engine_error` | 40 | なし | エンジンの子プロセスを起動できない、解析の準備ができる前に終わった、または入力によらない理由で終わった（§2.5.9）。`message`が、分かればファイルと、終わり方を示す |
 | `cache_error` | 40 | なし | 翻訳単位のキャッシュ（ADR-056）を開けない、読み書きできない。`--no-cache`で使わずに解析できる |
@@ -120,6 +121,8 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
   - `values`: 可用性（`available`・`not_applicable`・`not_available`・`unknown`）ごとの、ファイル・関数・マクロ定義・record・成果物（ADR-079）の値の数。
   - `unavailable`: `not_available`と`unknown`の値の、（`build_profile_id`、`unavailable_reason`）ごとの`values`と`files`（成果物は解析したファイルに数えない）。構成ID（構成のない値はnullで先頭）、理由の順。
   - `diagnostics`: （`build_profile_id`、`severity`、`code`）ごとの`count`。同じ順。
+  - `missing_headers`: 診断`missing_header`のヘッダーの名前（`header`）ごとの、当たった翻訳単位（構成とファイルの組）の数`translation_units`。数の多い順、次に名前。件数は切らない（ADR-103）。
+  - `incomplete`: `status`を`partial`にしたもの（`--require-complete`と同じ規則。§2.2）の、理由`reason`ごとの`values`と`files`。理由の順で、空なら`complete`。`unavailable`との違いは、§2.2で`partial`に数えない理由がないことと、値を持たないものがあること: 使えないデータベースのエントリと結果のないファイルは診断の`code`（`values`は0のことがある）、値に理由が出ないのに`analysis_status`がcompleteでないファイルは`analysis_status`（ADR-103）。
 - 封筒の`diagnostics`は空（内容は保存したスナップショットにある）。
 - 変わった値だけを見るのは`lcm compare`、指標を選ぶのは`lcm report --metric`・`lcm compare --metric`。
 
@@ -423,7 +426,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 - `--variable`: その変数を参照する関数・初期化子。解析したファイルに定義のない変数も、`FILE:`なしの名前で引ける。
 - `--function`: その関数を直接呼ぶ関数（`relation`が`caller`）と、その関数が`write`・`read_write`・`address`で使う変数を、`write`以外で使うほかの関数・初期化子（`relation`が`variable`）。名前は、アームごとの名前（`arm_names`）とClangの名前（`effective_name`）にも当たる。
-- `FILE`はルート相対のパス。名前が2つ以上のファイルにあれば`ambiguous_entity`、どこにもなければ`unknown_entity`（どちらも終了10）。
+- `FILE`はルート相対のパス。名前が2つ以上のファイルにあれば`ambiguous_entity`、どこにもなければ`unknown_entity`（どちらも終了10）。構成のないスナップショットは`build_profile_required`（終了10。`variables`も同じ。ADR-103）。
 - `rows`の各行: `relation`、`build_profile_id`、`path`、`entity_id`・`symbol`（初期化子ならnull）、`module`（`--config`の`[[modules]]`。なければnull）、`variable`・`variable_path`（定義のあるファイル。解析したファイルになければnull）、`usages`（この行の関数・初期化子の使い方）、`changed_usages`（指定した関数の使い方）。`caller`の行の後ろの4つと、`--variable`の行の`changed_usages`はnull。順は構成ID、`relation`、変数、パス、関数。
 - `counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数。
 - `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う）。

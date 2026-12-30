@@ -83,7 +83,8 @@ struct Cli {
 #[derive(clap::Args)]
 struct CacheArgs {
     /// キャッシュのディレクトリ（既定: OSのユーザーキャッシュディレクトリの`lcm`。
-    /// macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`、Windows `%LOCALAPPDATA%\lcm\cache`）
+    /// macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`、Windows `%LOCALAPPDATA%\lcm\cache`）。
+    /// `lcm analyze`は`--no-cache`でキャッシュを作らない
     #[arg(long, value_name = "DIR")]
     cache_dir: Option<PathBuf>,
     /// キャッシュの上限。整数に`KiB`・`MiB`・`GiB`・`TiB`（省略でバイト）を付ける（既定: 2GiB）。
@@ -175,7 +176,7 @@ enum Command {
         /// ファイルスコープの変数。それを参照する関数と初期化子を出す
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         variable: Option<String>,
-        /// 関数。直接呼ぶ関数と、この関数が書く変数を参照するほかの関数・初期化子を出す
+        /// 関数。その関数を呼ぶ関数と、この関数が書く変数を参照するほかの関数・初期化子を出す
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         function: Option<String>,
         /// `[[modules]]`を持つlcm.toml（行にモジュールを付ける）
@@ -287,7 +288,8 @@ enum Command {
     },
     /// ソースファイルを解析し、スナップショットをJSONで出力する
     Analyze {
-        /// パスの基準ディレクトリ（既定: カレントディレクトリ）
+        /// 出力のパスの基準ディレクトリ（既定: カレントディレクトリ）。引数のファイルは、この指定に
+        /// よらず現在のディレクトリからたどる
         #[arg(long)]
         root: Option<PathBuf>,
         /// UTF-8の入力文書（1行につきroot相対ファイル名1件）
@@ -1084,7 +1086,7 @@ fn print_analysis(
     summary: bool,
 ) -> Result<ExitCode, Failure> {
     if summary {
-        let result = summary::read(&stored.snapshot, stored.cache)
+        let result = summary::read(&stored.snapshot, stored.cache, &stored.completeness)
             .map_err(|err| Failure::storage_at(db, "read the stored snapshot", &err))?;
         return Ok(print_envelope(
             "analyze",
