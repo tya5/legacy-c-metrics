@@ -1,70 +1,83 @@
-# legacy-c-metrics
+# legacy-c-metrics（`lcm`）
 
-組み込みレガシーCコード向けの、プリプロセッサ対応メトリクス解析ツール。
+`#if`とマクロの多いCコードを調べ、**どこから直すか、変えると何に響くか、前より悪くなっていないか**を答えるコマンドです。
+書かれたままのコードと、ビルド構成ごとに実際にコンパイルされるコードを、分けて数えます。
 
-展開前ソース、プリプロセッサ構造、ビルド構成ごとの展開後ソースを分離して計測し、コードの変化を追跡します。
-Linux・Windows・macOS向けのCLIで、有償ビルドツールがなくても計算可能な指標を部分解析できる設計です。
-MVPの設計目標は、Cソースとヘッダーの100万物理行を1つのスナップショットとして解析することです。
-対応済みという意味ではなく、性能は[専用ベンチマーク](docs/testing.md#8-大規模ベンチマーク)で検証します。
+| 知りたいこと | コマンド | ガイド |
+|---|---|---|
+| グローバル変数が多すぎる。どこから減らすか | `lcm variables` | [グローバル変数を減らす](docs/guides/global-variables.md) |
+| この変数や関数を変えると、どこに響くか | `lcm impact` | [変更の影響を調べる](docs/guides/change-impact.md) |
+| `#if`が多く、構成ごとに動きが違う関数はどれか | `lcm report` | [`#if`の多いコードを読む](docs/guides/conditional-code.md) |
+| 今より悪くなる変更を、CIで止めたい | `lcm gate` | [悪化をCIで止める](docs/guides/ci-gate.md) |
+| 技術的負債の大きい順に並べたい | `lcm report` | [負債の順位を付ける](docs/guides/debt-ranking.md) |
+| 結果を、ほかの人に見せたい | | [結果を見せる](docs/guides/presenting-results.md) |
 
-## インストール
+たとえば、公開されているTCP/IPスタックのlwIP（コミット`af676ca4`、SNMPを有効にした一つの構成）で`lcm variables`を実行すると、265個の変数が、直すのに要る作業で分かれます。
 
-[GitHub Releases](https://github.com/tya5/legacy-c-metrics/releases) に、ホストごとに 1 つの実行ファイルを置いています（v0.3.1 は技術プレビュー）。
-Linux x86_64（glibc 2.28 以上）、macOS arm64・x86_64（11.0 以上）、Windows x86_64 の 4 つで、ほかのインストールは要りません。
-同じ場所の `SHA256SUMS` で確かめてから使ってください。
+| 分類 | 個数 | 要る作業 |
+|---|--:|---|
+| `constant` | 132 | なし（`const`が付いている） |
+| `file_private` | 89 | なし（すでに`static`） |
+| `never_written` | 1 | `const`を付ける |
+| `single_function` | 6 | 関数の中へ移す |
+| `single_file` | 21 | `static`にする |
+| `single_writer_file` | 8 | 読む側を関数経由にする |
+| `multiple_writer_files` | 6 | 持ち主のファイルを決める |
+| `writer_unknown` | 2 | 誰が書くかを人が確かめる |
 
-```sh
-shasum -a 256 -c SHA256SUMS --ignore-missing
-chmod +x lcm-0.3.1-macos-arm64
-./lcm-0.3.1-macos-arm64 catalog
-```
+## 使い始める
 
-実行ファイルは署名していません（起動の手順は手引きにあります）。
-入れ方の詳しい手順、上げ方・消し方、困ったときの調べ方と報告の方法は [利用の手引き](docs/user-guide.md) にあります。
-この版の変更は [0.3.1 のリリースノート](release-notes/v0.3.1.md)、使い方と既知の制限は [0.2.0 のリリースノート](release-notes/v0.2.0.md) にあります。ソースからのビルドは [AGENTS.md](AGENTS.md) を参照してください。
+1. [GitHub Releases](https://github.com/tya5/legacy-c-metrics/releases)から、使う環境の実行ファイルと`SHA256SUMS`を取ります。Linux x86_64（glibc 2.28以上）、macOS arm64・x86_64（11.0以上）、Windows x86_64があります。ほかのインストールは要りません。
 
-## 主なメトリクス
+   ```sh
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   chmod +x lcm-0.3.1-macos-arm64
+   mv lcm-0.3.1-macos-arm64 lcm
+   ```
 
-- `S-complexity`: 条件分岐の全アームを含む展開前ソース分岐複雑度
-- `P-complexity`: `#if` 系プリプロセッサ分岐の複雑度
-- `E-complexity`: 指定ビルド構成で展開後に実効となる分岐複雑度
-- `D-complexity`: 展開前後の差分
-- `TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`・`BINARY_SIZE`: リンク後のELFから読む、構成ごとのサイズ
+   実行ファイルは署名していません。起動を止められたときの手順、上げ方、消し方は[利用の手引き](docs/user-guide.md)にあります。
 
-詳細は [仕様書](docs/requirements.md) と [基本設計書](docs/basic-design.md) を参照してください。
-全メトリクスの定義・優先度・依存関係は [メトリクスカタログ](docs/metric-catalog.md) を参照してください。
-フェーズ別の実装順序は [実装ロードマップ](docs/roadmap.md) を参照してください。
-Rust/C++パッケージ境界は [パッケージ構成](docs/package-architecture.md)、
-製品化までのマイルストーンは [製品化ロードマップ](docs/product-milestones.md) を参照してください。
-競合製品との比較・差別化方針は [競合比較と差別化](docs/competitive-analysis.md) を参照してください。公開ファームウェアで実際に解析した記録（`lcm`に不利な結果を含む）は [Betaflightの実例](docs/case-study-betaflight.md) にあります。
-Git diff、パッチファイル、PR差分からメトリクス変化を高速導出する方式は [差分解析仕様](docs/diff-analysis.md) を参照してください。
-関数・ファイル・フォルダ・ビルド構成をまたぐ集計は [グルーピング・集計仕様](docs/aggregation.md) を参照してください。
-採択した設計判断・MVP範囲は [設計決定記録](docs/decisions.md) を参照してください。
-AIエージェント・CIからのCLI利用契約は [AIエージェント連携仕様](docs/agent-integration.md) を参照してください。
-テストの方針は [テスト戦略](docs/testing.md) を参照してください。
-開発規則の入口は [AGENTS.md](AGENTS.md) です。
+2. 解析して、保存します。
 
-## 想定構成
+   ```sh
+   ./lcm analyze --compile-commands build/compile_commands.json --db lcm.sqlite --summary
+   ```
 
-```text
-Rust
-  CLI / スキーマ / SQLite / レポート
-       |
-  子プロセス（同じ実行ファイル）
-       |
-      C ABI
-       |
-C++
-  Clang AST / プリプロセッサ / ソース位置対応
-```
+   `compile_commands.json`の作り方と、ないときの方法は[解析の準備](docs/guides/build-inputs.md)にあります。
 
-## 証跡と計測の原則
+3. 上の表から、知りたいことのガイドを選びます。
 
-1. メトリクス算出は決定的なパーサー・AST処理で行う
-2. 展開前、プリプロセッサ、展開後の結果を別フィールドで保持する
-3. ビルド構成ごとにメトリクスを分離する
-4. マクロ展開元と展開先の対応をソース位置で保持する
-5. AIは要約・説明・閾値提案にのみ使用する
+v0.3.1は技術プレビューです。変更は[リリースノート](release-notes/v0.3.1.md)、公開ファームウェアを実際に解析した記録（`lcm`に不利な結果も含みます）は[Betaflightの実例](docs/case-study-betaflight.md)にあります。
+
+## AIエージェントに任せる
+
+エージェント用の説明書[`SKILL.md`](.github/skills/legacy-c-metrics/SKILL.md)があります。スキルに対応したエージェントには、`legacy-c-metrics`のディレクトリごと、エージェントがスキルを読む場所に置きます（Claude Codeなら、プロジェクトの`.claude/skills/`）。対応していなければ、「このファイルを読んでから始めて」と渡します。
+
+頼むときは、次を伝えると手戻りが減ります。
+
+- 何を決めたいか（「最初に直す変数を5つ選びたい」など）と、結果を誰が見るか
+- どの製品のどの構成か（`compile_commands.json`の場所）と、除いてよいコード
+
+数えるのは`lcm`、質問と説明と見せ方はエージェントの仕事です。何を負債と考えるかは、エージェントと相談して人が決めてください。
+
+## 数え方の原則
+
+1. 値は決定的なパーサーとASTの処理で求めます。同じ入力なら、いつも同じ値です。AIは値を作りません
+2. 展開前、プリプロセッサ、展開後の値を、別のものとして持ちます
+3. ビルド構成ごとに値を分けます
+4. マクロの展開元と展開先を、ソースの位置で対応させます
+5. 出せなかった値は、0にせず、理由を付けて「ない」と言います
+
+おもな指標は、書かれたままの分岐の複雑さ`S_COMPLEXITY`、`#if`の複雑さ`P_COMPLEXITY`、構成ごとに実際にコンパイルされる分岐の複雑さ`E_COMPLEXITY`、その差`D_COMPLEXITY`です。すべての定義は`lcm catalog`か[メトリクスカタログ](docs/metric-catalog.md)で読めます。
+
+## 詳しい資料
+
+- 使う人: [ガイドの一覧](docs/guides/README.md)、[利用の手引き](docs/user-guide.md)、[設定ファイルの例](lcm.toml.example)、[CIの例](examples/ci)
+- 出力を読むプログラムを書く人: [出力・終了コード・JSONの仕様](docs/agent-integration.md)、[JSONスキーマ](schemas)、[集計](docs/aggregation.md)、[差分](docs/diff-analysis.md)
+- 選ぶ人: [ほかのツールとの比較](docs/competitive-analysis.md)、[ライセンスの監査](docs/license-audit.md)
+- 開発する人: 入口は[AGENTS.md](AGENTS.md)（ビルド、規則、設計文書の一覧）
+
+不具合の報告は[GitHub Issues](https://github.com/tya5/legacy-c-metrics/issues)へお願いします。公開の場なので、会社のコードや名前を貼らないでください（[報告の書き方](docs/user-guide.md#6-不具合を報告する)）。
 
 ## ライセンス
 

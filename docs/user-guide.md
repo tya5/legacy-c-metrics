@@ -71,6 +71,10 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 
 `--db` は結果を保存するファイルです。`--summary` は画面の出力を件数だけにします（`--db` と一緒にだけ使えます）。`compile_commands.json` がなくても、`lcm analyze src/app.c` のようにファイルを指定すれば解析できます。この場合は、書かれたままのソースから分かる値だけになります。
 
+次に何を調べるかは、[困りごとから選ぶガイド](guides/README.md)で選べます。`compile_commands.json` の作り方と、足りないヘッダーの直し方は [解析の準備](guides/build-inputs.md) にあります。
+
+解析を速くするために、結果の一部をホームの下のキャッシュに保存します（場所は [4](#4-消す)）。作りたくなければ `--no-cache`、場所を変えるなら `--cache-dir DIR` を付けます。
+
 出る指標の一覧は `lcm catalog`、ほかのコマンドは `lcm --help` で確かめられます。出力の形式は [`agent-integration.md`](agent-integration.md) にあります。
 
 ## 3. 上げる

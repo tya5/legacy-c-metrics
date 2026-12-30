@@ -1,0 +1,62 @@
+# 解析の準備
+
+## まず、ビルドの指定なしで試す
+
+ファイルを指定するだけで、書かれたままのソースから分かる値（分岐、ネスト、`#if`の数など）が出ます。
+
+```sh
+lcm analyze --db lcm.sqlite --summary src/app.c src/util.c
+```
+
+変数の使われ方（`variables`）、変更の影響（`impact`）、展開後の値（`E_COMPLEXITY`など）には、どのオプションでコンパイルするかを書いた`compile_commands.json`が要ります。
+
+## `compile_commands.json`を作る
+
+- **CMake**: `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`。`build/compile_commands.json`ができます。
+- **Make**など: `bear -- make`のように、ビルドを[Bear](https://github.com/rizsotto/Bear)で包みます。途中までビルド済みなら、先に`make clean`をします。
+- **どちらも使えない**（組み込みのIDE、ほかのOS向けのビルドなど）: 自分で書きます。リンクはしないので、要るのは、ファイルの一覧、`-I`、`-D`、`-std`だけです。
+
+  ```python
+  import json, pathlib
+
+  root = pathlib.Path(".").resolve()
+  include = ["include", "port/include", "config"]  # 設定ヘッダーのある場所も入れる
+  define = ["TARGET_BOARD=1"]
+  args = ["cc", "-std=gnu11"]
+  args += [f"-I{root / d}" for d in include] + [f"-D{d}" for d in define]
+  files = sorted(root.glob("src/**/*.c"))
+  entries = [{"directory": str(root), "file": str(f), "arguments": args + ["-c", str(f)]} for f in files]
+  pathlib.Path("compile_commands.json").write_text(json.dumps(entries, indent=2))
+  print(len(entries), "files")
+  ```
+
+  `-I`と`-D`は、IDEのプロジェクトの設定か、ビルドのログにあるものを写します。推測で書くと、有効になる`#if`が製品と変わり、答えも変わります。
+
+**ライブラリだけのリポジトリ**は、利用者が書く設定ヘッダーを別に求めることがあります（lwIPの`lwipopts.h`と`arch/cc.h`、FreeRTOSの`FreeRTOSConfig.h`と`portmacro.h`など）。自分の製品のものを使うのがいちばん確かです。なければ、同梱の例やテンプレートのディレクトリを`-I`に足します。このときの結果は「その例の設定での結果」です。
+
+## 解析して、足りないものを直す
+
+```sh
+lcm analyze --compile-commands build/compile_commands.json --db lcm.sqlite --summary
+```
+
+1. `result.diagnostics`に`missing_header`があれば、ヘッダーが見つかっていません。`--summary`を外すと、`message`にヘッダーの名前が出ます。すべてのファイルで失敗していても、足りないのは一つのヘッダーだけということがよくあります。
+   - 標準ヘッダー（`stdio.h`など）なら、`--system-include DIR`を足します（[場所の調べ方](../user-guide.md#partial-のとき)）。
+   - プロジェクトのヘッダーなら、`compile_commands.json`の`-I`を直します。
+2. `status`は`partial`のままで構いません。コードの書き方で決まる理由も含むためです。直すべき理由は[手引きの表](../user-guide.md#partial-のとき)にあります。
+
+ファイルを引数で指定するときのパスは、今いるディレクトリから見たものです。`--root`は、出力に書くパスの基準を変えるだけです。
+
+結果を速くするためのキャッシュは、ホームの下に作られます。作りたくなければ`--no-cache`、場所を変えるなら`--cache-dir DIR`を付けます。
+
+## 構成が複数あるとき
+
+`#if`の多いコードは、一つの構成だけでは一部しか見えません。製品の種類、コア数、デバッグ版など、動きの変わる構成を名前を付けて並べます。
+
+```sh
+lcm analyze --db lcm.sqlite --summary \
+  --compile-commands single=build-single/compile_commands.json \
+  --compile-commands smp=build-smp/compile_commands.json
+```
+
+**アサートを有効にした構成も一つ入れてください。** `configASSERT(x)`や`assert(x)`が空に定義される構成では、括弧の中で読んでいる変数は、使われていないことになります。

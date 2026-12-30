@@ -205,7 +205,10 @@ lcm impact --db lcm.sqlite --snapshot 2 --function clamp
 `--variable NAME` lists the functions that use a variable and how. Write `FILE:NAME` when
 several files define the name (`ambiguous_entity` lists the candidates). Always report
 `result.limits` with the rows: it says why the list may miss something (an address taken,
-a unit analyzed only in part, a call through a pointer).
+a unit analyzed only in part, a call through a pointer). `limits` does not cover code that no
+analyzed profile compiles: a disabled `#if` arm, an argument that an empty macro drops (an
+assert that is off), a file outside the databases. Search the name in the source as well
+(`git grep -n -w NAME`), and add a profile that compiles what the list lacks.
 
 `lcm variables` sorts every file-scope variable by the work it takes to have fewer of
 them. Start here when a project has too many global variables to look at one by one:
@@ -237,6 +240,8 @@ Each variable has one `kind`, the first that applies:
   `lcm impact --variable PATH:NAME`. `constant` and `file_private` variables need no change
   and are in no group (`group` is null). `lcm` gives no score. When the user wants an order,
   agree on the criteria first and let a script apply them to the CSV (section 9).
+- `never_read` and `unreferenced` mean that no analyzed code reads or uses it. A library may
+  export the variable for its users: look for its declaration in a public header first.
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
   scripts and build profiles that were not analyzed are not seen. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.
@@ -410,3 +415,23 @@ for rank, (numbers, path, name, _) in enumerate(ranked[:TOP], start=1):
    criteria and run the script again; do not move entries by hand.
 5. Present the list as the result of the project's criteria, not as an `lcm` metric: name the
    snapshot and the criteria, and say how many functions were not ranked and why.
+
+## 10. Showing results to the user
+
+The `--format html` pages are tables for checking. People who do not know `lcm` need a view
+made for their decision. The form is yours to choose: text, table, chart, diagram,
+interactive page or slides, with any tool the user's environment has.
+
+First ask who will read it and what they decide with it. Then, whatever the form:
+
+- Show a missing value as missing, with its reason; never as 0 or a blank that looks like 0.
+- Name the build profile of the values, and never add or silently mix profiles.
+- Keep what a metric counts recognizable when you give it a friendlier name.
+- Separate the facts from `lcm` from judgments (order, thresholds, "risky"), and say who
+  judged and by which criteria.
+- Say what was not seen: the analyzed profiles, the files left out, `limits`.
+- Give the file and line or the name, so that a reader can go to the source.
+- Record the `lcm` version, the commit and the commands, so that the view can be made again.
+
+The data is in `lcm report`, `lcm variables`, `lcm impact` and `lcm compare` (JSON or CSV). The
+results hold file and function names: ask before publishing or sending them anywhere.
