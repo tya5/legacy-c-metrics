@@ -5,8 +5,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
-    AnalyzeSummary, Availability, CacheReport, Diagnostic, DiagnosticCount, DiagnosticSeverity,
-    MetricValue, MissingHeaderCount, UnavailableCount, UnavailableReason, ValueCounts,
+    AnalyzeSummary, Availability, CacheReport, Diagnostic, DiagnosticCount, MetricValue,
+    MissingHeaderCount, UnavailableCount, UnavailableReason, ValueCounts,
 };
 use lcm_storage::{Error, StoredSnapshot};
 
@@ -58,15 +58,16 @@ impl Counts {
     }
 }
 
-type DiagnosticCounts = BTreeMap<(Option<String>, String, String), (DiagnosticSeverity, u64)>;
+/// Per profile, severity and code: the number and the first of the diagnostics.
+type DiagnosticCounts = BTreeMap<(Option<String>, String, String), (u64, Diagnostic)>;
 
 fn count(diagnostics: &mut DiagnosticCounts, diagnostic: Diagnostic) {
     let key = (
-        diagnostic.build_profile_id,
+        diagnostic.build_profile_id.clone(),
         name(diagnostic.severity),
-        diagnostic.code,
+        diagnostic.code.clone(),
     );
-    diagnostics.entry(key).or_insert((diagnostic.severity, 0)).1 += 1;
+    diagnostics.entry(key).or_insert((0, diagnostic)).0 += 1;
 }
 
 pub(crate) fn read(
@@ -78,6 +79,10 @@ pub(crate) fn read(
     let mut diagnostics = DiagnosticCounts::new();
     // Per header name: the units (profile, file) that did not find it.
     let mut missing: BTreeMap<String, BTreeSet<(Option<String>, String)>> = BTreeMap::new();
+    // The order of the envelope's `diagnostics`: those of no file first.
+    for diagnostic in stored.snapshot_diagnostics()? {
+        count(&mut diagnostics, diagnostic);
+    }
     for ordinal in 0..stored.file_count() {
         let file = stored.read_file(ordinal)?;
         // The values of the completeness judgement (ADR-006).
@@ -102,9 +107,6 @@ pub(crate) fn read(
             }
             count(&mut diagnostics, diagnostic);
         }
-    }
-    for diagnostic in stored.snapshot_diagnostics()? {
-        count(&mut diagnostics, diagnostic);
     }
     // The linked artifacts (ADR-079) are not analyzed files.
     for artifact in stored.artifacts()? {
@@ -141,15 +143,14 @@ pub(crate) fn read(
             )
             .collect(),
         diagnostics: diagnostics
-            .into_iter()
-            .map(
-                |((build_profile_id, _, code), (severity, count))| DiagnosticCount {
-                    build_profile_id,
-                    severity,
-                    code,
-                    count,
-                },
-            )
+            .into_values()
+            .map(|(count, first)| DiagnosticCount {
+                build_profile_id: first.build_profile_id.clone(),
+                severity: first.severity,
+                code: first.code.clone(),
+                count,
+                first,
+            })
             .collect(),
         missing_headers,
         incomplete: completeness.reasons(),

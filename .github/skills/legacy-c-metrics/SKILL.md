@@ -62,7 +62,8 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
 and values, the unavailable values per profile and reason, and the numbers of
 diagnostics. `missing_headers` names each header that was not found, with the number of
 translation units it stopped, and `incomplete` says by reason what made `status`
-`partial`. Use it when your shell cuts long output, and read the values from the
+`partial`. Each entry of `diagnostics` has the `first` diagnostic of its kind, with its
+`path` and `message`. Use it when your shell cuts long output, and read the values from the
 database with `lcm report`. The stored snapshot, `status` and the exit code are the same
 without it.
 
@@ -207,7 +208,9 @@ lcm impact --db lcm.sqlite --snapshot 2 --function clamp
 `--variable NAME` lists the functions that use a variable and how. Write `FILE:NAME` when
 several files define the name (`ambiguous_entity` lists the candidates). Always report
 `result.limits` with the rows: it says why the list may miss something (an address taken,
-a unit analyzed only in part, a call through a pointer).
+a unit analyzed only in part, a call through a pointer). Where the `counts` of a profile
+have `incomplete_translation_units` other than 0, its numbers are what was found: do not
+read 0 functions as "nothing uses it".
 
 `result.uncompiled` lists where the name is written and no profile compiles it (`path`,
 `line`, the function): a disabled `#if` arm, an argument that an empty macro drops (an

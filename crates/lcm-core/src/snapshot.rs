@@ -840,7 +840,7 @@ pub fn profiles_with_unusable_entries(diagnostics: &[Diagnostic]) -> BTreeSet<&s
 
 /// 封筒の`diagnostics`の1件（ADR-007）。解析したファイルかスナップショット全体
 /// （ADR-091の使えないエントリ、ADR-097の値を作れないファイル）に属し、一緒に保存される（ADR-017 版3）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Diagnostic {
     pub severity: DiagnosticSeverity,
     /// 診断コード（snake_case）。入力ソースの警告とビルド構成の診断で語彙が違う。
@@ -864,7 +864,7 @@ pub enum DiagnosticSeverity {
 }
 
 /// `path`はルート配下ならルートからの相対パス（POSIX区切り）、そうでなければ絶対パス。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DiagnosticLocation {
     pub path: String,
     pub line: u32,

@@ -116,7 +116,7 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 
 - **終了コード**（直前のコマンドの結果。macOS・Linux は `echo $?`、PowerShell は `$LASTEXITCODE`）
 - **`status`**: `complete`、`partial`、`error` のどれか
-- **`diagnostics`** と **`error`** の `code` と `message`。`--summary` を付けると件数だけになるので、内容は付けずに実行して確かめます。
+- **`diagnostics`** と **`error`** の `code` と `message`。`--summary` を付けると、`diagnostics` は種類ごとの件数と最初の一つ（`first`）になります。全部の内容は、付けずに実行して確かめます。
 
 ### 終了コード
 

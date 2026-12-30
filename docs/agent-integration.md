@@ -120,7 +120,7 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
   - `files`: 解析したファイルの数。
   - `values`: 可用性（`available`・`not_applicable`・`not_available`・`unknown`）ごとの、ファイル・関数・マクロ定義・record・成果物（ADR-079）の値の数。
   - `unavailable`: `not_available`と`unknown`の値の、（`build_profile_id`、`unavailable_reason`）ごとの`values`と`files`（成果物は解析したファイルに数えない）。構成ID（構成のない値はnullで先頭）、理由の順。
-  - `diagnostics`: （`build_profile_id`、`severity`、`code`）ごとの`count`。同じ順。
+  - `diagnostics`: （`build_profile_id`、`severity`、`code`）ごとの`count`と、その最初の診断`first`（封筒の`diagnostics`の要素と同じ形で、スナップショットの順。残りは保存したスナップショットにある。ADR-106）。同じ順。
   - `missing_headers`: 診断`missing_header`のヘッダーの名前（`header`）ごとの、当たった翻訳単位（構成とファイルの組）の数`translation_units`。数の多い順、次に名前。件数は切らない（ADR-103）。
   - `incomplete`: `status`を`partial`にしたもの（`--require-complete`と同じ規則。§2.2）の、理由`reason`ごとの`values`と`files`。理由の順で、空なら`complete`。`unavailable`との違いは、§2.2で`partial`に数えない理由がないことと、値を持たないものがあること: 使えないデータベースのエントリと結果のないファイルは診断の`code`（`values`は0のことがある）、値に理由が出ないのに`analysis_status`がcompleteでないファイルは`analysis_status`（ADR-103）。
 - 封筒の`diagnostics`は空（内容は保存したスナップショットにある）。
@@ -435,7 +435,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `FILE`はルート相対のパス。名前が2つ以上のファイルにあれば`ambiguous_entity`、どこにもなければ`unknown_entity`（どちらも終了10）。構成のないスナップショットは`build_profile_required`（終了10。`variables`も同じ。ADR-103）。
 - `rows`の各行: `relation`、`build_profile_id`、`path`、`entity_id`・`symbol`（初期化子ならnull）、`module`（`--config`の`[[modules]]`。なければnull）、`variable`・`variable_path`（定義のあるファイル。解析したファイルになければnull）、`usages`（この行の関数・初期化子の使い方）、`changed_usages`（指定した関数の使い方）。`caller`の行の後ろの4つと、`--variable`の行の`changed_usages`はnull。順は構成ID、`relation`、変数、パス、関数。
 - `uncompiled`: 指定した名前が、どの構成でもコンパイラが見なかった所に書かれた場所（§2.5.10の`result.files[].uncompiled`。ADR-102）。`path`、`line`、`entity_id`・`symbol`（含む関数。関数の外ならnull）、`module`を持ち、パス、行の順。名前の一致で、使用とは限らないので、`rows`・`counts`に入れない。同じ名前の定義（変数なら変数、関数なら関数）を自分で持つほかのファイルの記録は除く。解析していないファイルの中は出ないので、変更の影響を調べるときは、`analyze`に`--source-list`で`git ls-files '*.c'`の一覧を渡す（§2.5）。
-- `counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数。
+- `counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数と、`incomplete_translation_units`（その構成の`limits`の`incomplete_translation_unit`の数）。これが0でなければ、ほかの数は見つかった分で、全部とは限らない（ADR-106）。
 - `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う）。
 - たどるのは1段だけ。次の段は、行の関数を指定してもう一度調べる。
 - `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`variable`、`variable_path`（配列はJSONテキスト）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`、`counts`はHTMLの`<table id="counts">`だけに出す。

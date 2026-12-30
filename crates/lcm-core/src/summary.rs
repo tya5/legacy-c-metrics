@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::{CacheReport, DiagnosticSeverity, ProfileSnapshot, UnavailableReason};
+use crate::{CacheReport, Diagnostic, DiagnosticSeverity, ProfileSnapshot, UnavailableReason};
 
 /// `lcm analyze --summary` の封筒の `result`。数は保存したスナップショットから求める。
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -68,4 +68,7 @@ pub struct DiagnosticCount {
     pub severity: DiagnosticSeverity,
     pub code: String,
     pub count: u64,
+    /// その構成・`severity`・`code`の最初の診断（スナップショットの順）。封筒の`diagnostics`の
+    /// 要素と同じ形（ADR-106）。
+    pub first: Diagnostic,
 }

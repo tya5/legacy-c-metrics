@@ -50,7 +50,7 @@ lcm analyze --compile-commands build/compile_commands.json --db lcm.sqlite --sum
    - 標準ヘッダー（`stdio.h`など）なら、`--system-include DIR`を足します（[場所の調べ方](../user-guide.md#partial-のとき)）。
    - プロジェクトのヘッダーなら、`compile_commands.json`の`-I`を直します。
 2. `status`が`partial`なら、`result.incomplete`に理由と件数が出ます。[手引きの表](../user-guide.md#partial-のとき)にある理由は直せます。ほかはコードの書き方で決まる理由で、`partial`のままで構いません。`partial`は「出せなかった値が一つでもある」という意味です。変数の調査に響くときは、`lcm variables`の分類が`undetermined`になり、`lcm impact`の`limits`に`incomplete_translation_unit`が出ます。どちらもなければ、響いていません。
-3. `frontend_error`が出たら、`--summary`を外して一つのファイルだけを解析すると、`diagnostics`にエラーの文が出ます。
+3. `frontend_error`が出たら、`result.diagnostics`の`first`に、最初の一つのファイル（`path`）とエラーの文（`message`）が出ます。直して解析し直してください。
 
 ファイルを引数で指定するときのパスは、今いるディレクトリから見たものです。`--root`は、出力に書くパスの基準を変えるだけです。
 

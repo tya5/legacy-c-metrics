@@ -47,7 +47,7 @@
   ],
   "$defs": {
     "ImpactCounts": {
-      "description": "一つの構成の行に現れる、異なる関数・ファイル・モジュールの数。",
+      "description": "一つの構成の行に現れる、異なる関数・ファイル・モジュールの数と、解析が完全でない翻訳単位の数。",
       "type": "object",
       "properties": {
         "build_profile_id": {
@@ -63,6 +63,12 @@
           "format": "uint64",
           "minimum": 0
         },
+        "incomplete_translation_units": {
+          "description": "この構成の`limits`にある`incomplete_translation_unit`の数。0でなければ、ほかの数は\n見つかった分で、全部とは限らない（ADR-106）。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
         "modules": {
           "type": "integer",
           "format": "uint64",
@@ -73,7 +79,8 @@
         "build_profile_id",
         "functions",
         "files",
-        "modules"
+        "modules",
+        "incomplete_translation_units"
       ]
     },
     "ImpactLimit": {

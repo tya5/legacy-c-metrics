@@ -211,9 +211,13 @@ fn an_unusable_entry_fails_only_itself() {
     assert_eq!(summary.status.code(), Some(0), "{summary:?}");
     let summary = self::envelope(&summary);
     assert_eq!(summary["status"], "partial");
+    // ADR-106: the first is the one the envelope without the summary begins with.
     assert_eq!(
         summary["result"]["diagnostics"],
-        json!([{"build_profile_id": "p", "severity": "error", "code": "source_path_invalid", "count": 2}])
+        json!([{
+            "build_profile_id": "p", "severity": "error", "code": "source_path_invalid",
+            "count": 2, "first": envelope["diagnostics"][0],
+        }])
     );
 }
 

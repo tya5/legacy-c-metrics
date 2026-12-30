@@ -69,13 +69,16 @@ pub enum ImpactRelation {
     Variable,
 }
 
-/// 一つの構成の行に現れる、異なる関数・ファイル・モジュールの数。
+/// 一つの構成の行に現れる、異なる関数・ファイル・モジュールの数と、解析が完全でない翻訳単位の数。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ImpactCounts {
     pub build_profile_id: String,
     pub functions: u64,
     pub files: u64,
     pub modules: u64,
+    /// この構成の`limits`にある`incomplete_translation_unit`の数。0でなければ、ほかの数は
+    /// 見つかった分で、全部とは限らない（ADR-106）。
+    pub incomplete_translation_units: u64,
 }
 
 /// 見落としがあり得る理由と、それに当たるもの一つ。

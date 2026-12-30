@@ -174,7 +174,18 @@ fn a_summary_counts_the_snapshot_it_stores() {
     assert_eq!(total, values_of(&full["result"]["files"]));
     assert_eq!(
         result["diagnostics"],
-        json!([{"build_profile_id": "p", "severity": "error", "code": "missing_header", "count": 1}])
+        json!([{
+            "build_profile_id": "p", "severity": "error", "code": "missing_header", "count": 1,
+            "first": {
+                "severity": "error",
+                "code": "missing_header",
+                "message": "'nothere.h' file not found",
+                "path": "missing.c",
+                "build_profile_id": "p",
+                "source_range": {"start": [1, 10], "end": [1, 10]},
+                "location": {"path": "missing.c", "line": 1, "column": 10},
+            },
+        }])
     );
     // ADR-103: the header of missing.c, and what made the result partial:
     // `unavailable` without the values no input would give (the missing list
@@ -306,6 +317,10 @@ fn missing_headers_are_counted_by_units_most_first() {
             {"header": "alpha.h", "translation_units": 2},
         ])
     );
+    // ADR-106: the first of each kind, in the order of the files.
+    let diagnostics = &envelope["result"]["diagnostics"];
+    assert_eq!(diagnostics[0]["count"], 3);
+    assert_eq!(diagnostics[0]["first"]["path"], "a.c");
 }
 
 /// The reasons of an incomplete result that are not a value of an entity.
@@ -345,5 +360,56 @@ fn what_is_lost_is_counted_by_its_reason() {
     assert!(
         incomplete.contains(&json!({"reason": "source_path_invalid", "values": 0, "files": 1})),
         "{incomplete:?}"
+    );
+}
+
+/// ADR-106: beside a count of nothing, how many units were not counted, and in
+/// the summary what one of them said.
+#[test]
+fn a_failed_unit_is_said_beside_the_counts() {
+    let tree = Fixture::new();
+    tree.write(
+        "a.c",
+        b"int total;\n#ifdef BAD\n#error broken configuration\n#endif\nint get(void) { return total; }\n",
+    );
+    let database = |name: &str, extra: &[&str]| {
+        let mut arguments = vec!["clang", "-c", "a.c"];
+        arguments.extend_from_slice(extra);
+        let entries =
+            json!([{"directory": tree.0.to_str().unwrap(), "file": "a.c", "arguments": arguments}]);
+        let path = tree.write(&format!("{name}.json"), entries.to_string().as_bytes());
+        format!("{name}={}", path.display())
+    };
+    let p = database("p", &[]);
+    let q = database("q", &["-DBAD"]);
+    let envelope = summarize_tree(&tree, &["--compile-commands", &p, "--compile-commands", &q]);
+    let diagnostics = envelope["result"]["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(diagnostics[0]["build_profile_id"], "q");
+    assert_eq!(diagnostics[0]["code"], "frontend_error");
+    assert_eq!(diagnostics[0]["first"]["message"], "broken configuration");
+
+    let db = tree.0.join("out.sqlite");
+    let impact = |format: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_lcm"))
+            .args(["impact", "--variable", "total", "--format", format, "--db"])
+            .arg(&db)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        out.stdout
+    };
+    let json: Value = serde_json::from_slice(&impact("json")).unwrap();
+    assert_eq!(
+        json["result"]["counts"],
+        json!([
+            {"build_profile_id": "p", "functions": 1, "files": 1, "modules": 0, "incomplete_translation_units": 0},
+            {"build_profile_id": "q", "functions": 0, "files": 0, "modules": 0, "incomplete_translation_units": 1},
+        ])
+    );
+    let html = String::from_utf8(impact("html")).unwrap();
+    assert!(
+        html.contains("<tr><td>q</td><td>0</td><td>0</td><td>0</td><td>1</td></tr>"),
+        "{html}"
     );
 }

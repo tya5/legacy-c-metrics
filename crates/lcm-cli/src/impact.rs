@@ -130,6 +130,14 @@ pub(crate) fn prepare(
                 functions: count(rows().filter_map(|row| row.entity_id.as_ref()).collect()),
                 files: count(rows().map(|row| &row.path).collect()),
                 modules: count(rows().filter_map(|row| row.module.as_ref()).collect()),
+                incomplete_translation_units: found
+                    .limits
+                    .iter()
+                    .filter(|limit| {
+                        limit.build_profile_id == id
+                            && limit.reason == ImpactLimitReason::IncompleteTranslationUnit
+                    })
+                    .count() as u64,
                 build_profile_id: id,
             }
         })
@@ -578,7 +586,13 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
             crate::html::Section {
                 id: "counts",
                 title: "Counts",
-                header: vec!["build_profile_id", "functions", "files", "modules"],
+                header: vec![
+                    "build_profile_id",
+                    "functions",
+                    "files",
+                    "modules",
+                    "incomplete_translation_units",
+                ],
                 rows: impact
                     .counts
                     .iter()
@@ -588,6 +602,7 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
                             one.functions.to_string(),
                             one.files.to_string(),
                             one.modules.to_string(),
+                            one.incomplete_translation_units.to_string(),
                         ])
                     })
                     .collect(),

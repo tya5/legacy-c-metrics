@@ -98,6 +98,63 @@
         "effective"
       ]
     },
+    "Diagnostic": {
+      "description": "封筒の`diagnostics`の1件（ADR-007）。解析したファイルかスナップショット全体\n（ADR-091の使えないエントリ、ADR-097の値を作れないファイル）に属し、一緒に保存される（ADR-017 版3）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "description": "診断コード（snake_case）。入力ソースの警告とビルド構成の診断で語彙が違う。",
+          "type": "string"
+        },
+        "location": {
+          "description": "Clangが報告した位置（読んだヘッダーを含む）。入力ソースの警告ではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiagnosticLocation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "description": "解析したファイル（ルートからの相対パス）。ビルド構成の診断も同じ。\n使えないエントリ（`source_path_invalid`）ではデータベースの`file`の文字列。",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/DiagnosticSeverity"
+        },
+        "source_range": {
+          "description": "解析したファイル自身の中を指さない診断ではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "severity",
+        "code",
+        "message",
+        "path",
+        "build_profile_id",
+        "source_range",
+        "location"
+      ]
+    },
     "DiagnosticCount": {
       "type": "object",
       "properties": {
@@ -115,6 +172,10 @@
           "format": "uint64",
           "minimum": 0
         },
+        "first": {
+          "description": "その構成・`severity`・`code`の最初の診断（スナップショットの順）。封筒の`diagnostics`の\n要素と同じ形（ADR-106）。",
+          "$ref": "#/$defs/Diagnostic"
+        },
         "severity": {
           "$ref": "#/$defs/DiagnosticSeverity"
         }
@@ -123,7 +184,32 @@
         "build_profile_id",
         "severity",
         "code",
-        "count"
+        "count",
+        "first"
+      ]
+    },
+    "DiagnosticLocation": {
+      "description": "`path`はルート配下ならルートからの相対パス（POSIX区切り）、そうでなければ絶対パス。",
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column"
       ]
     },
     "DiagnosticSeverity": {
@@ -242,6 +328,37 @@
         "build_profile_id",
         "compile_commands",
         "entry_count"
+      ]
+    },
+    "SourceRange": {
+      "description": "1始まりの物理行・バイト位置（列）。両端を含む（ADR-004）。",
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
       ]
     },
     "StageReport": {
