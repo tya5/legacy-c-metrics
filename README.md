@@ -17,10 +17,9 @@ Linux x86_64（glibc 2.28 以上）、macOS arm64・x86_64（11.0 以上）、Wi
 shasum -a 256 -c SHA256SUMS --ignore-missing
 chmod +x lcm-0.3.0-macos-arm64
 ./lcm-0.3.0-macos-arm64 catalog
-./lcm-0.3.0-macos-arm64 analyze --compile-commands build/compile_commands.json --db lcm.sqlite
 ```
 
-実行ファイルは署名していません。macOS では初回の起動時に、システム設定で実行を許可してください。
+入れ方の詳しい手順、上げ方・消し方、困ったときの調べ方と報告の方法は [利用の手引き](docs/user-guide.md) にあります。
 この版の変更は [0.3.0 のリリースノート](release-notes/v0.3.0.md)、使い方と既知の制限は [0.2.0 のリリースノート](release-notes/v0.2.0.md) にあります。ソースからのビルドは [AGENTS.md](AGENTS.md) を参照してください。
 
 ## 主なメトリクス
