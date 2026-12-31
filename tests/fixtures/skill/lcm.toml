@@ -9,6 +9,10 @@ max = 3
 banned_apis = ["clamp"]
 fail_on = ["lcm:banned-api"]
 
+# The type whose stored data `lcm layout --config` protects.
+[persistent]
+types = ["settings_t"]
+
 [embedded]
 isr_names = ["*_Handler"]
 

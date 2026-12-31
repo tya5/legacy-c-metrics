@@ -10,6 +10,8 @@ copies this directory to a temporary one, so `lcm.sqlite` never appears here.
   `classify`; `CHECK_POSITIVE` (`src/util.h`) is a macro that moves control out of its caller
   and is the one macro candidate of the advice rules.
 - `src/util.c`: `clamp` is `S_COMPLEXITY` 3, within the rule.
+- `src/util.h`: `settings_t` is the stored type of `[persistent]` in `lcm.toml`. Its layout does
+  not change between the snapshots, so `lcm layout --config` passes.
 - `out/su`, `out/coverage`, `out/cppcheck`: the stack usage, the LCOV tracefile and
   the SARIF log of the examples that pass inputs.
 - `build/compile_commands.json`, `build/firmware.elf`: written by the checker, because a

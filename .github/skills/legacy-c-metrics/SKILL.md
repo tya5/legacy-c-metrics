@@ -1,6 +1,6 @@
 ---
 name: legacy-c-metrics
-description: Measure legacy C code with the `lcm` command (complexity before and after preprocessing, preprocessor and macro metrics, include dependencies, stack, coverage, ELF sizes, interrupts, rule findings), store snapshots, compare them, gate them in CI, and explain the results without recomputing them.
+description: Measure legacy C code with the `lcm` command (complexity before and after preprocessing, preprocessor and macro metrics, include dependencies, stack, coverage, ELF sizes, interrupts, rule findings), store snapshots, compare them (also the layouts of stored data types), gate them in CI, and explain the results without recomputing them.
 ---
 
 # legacy-c-metrics (`lcm`)
@@ -98,6 +98,7 @@ adds values. The names are `compile_commands`, `stack_usage`, `coverage`, `artif
 | Interrupt handlers and their depth | `compile_commands`, optional `isr_names` | Handler attributes of the target are found by themselves; name the others in `[embedded] isr_names` | `lcm report --metric ISR_COUNT,ISR_COMPLEXITY,REALTIME_PATH_DEPTH` |
 | Findings of the rules (banned calls, Clang warnings) | `compile_commands`, `[rules]` | `banned_apis` and `fail_on` in `lcm.toml` | `lcm analyze`, then `lcm findings` |
 | Findings of other tools | `compile_commands`, SARIF logs | A SARIF 2.1.0 log with `tool.driver.version`; GCC 13 or later writes one with `-fdiagnostics-format=sarif-file` | `lcm analyze --sarif NAME=STANDARD=DIR`, then `lcm findings` |
+| Whether a new version still reads the data an old one stored (flash, EEPROM, files) | `compile_commands` of both versions, with the same profile NAME | Analyze the version in the products and the new one into one database | `lcm layout --base ID --head ID --type NAME` |
 | Dependencies between modules | `compile_commands`, `modules` | One `[[modules]]` table per module in `lcm.toml` | `lcm report --group-by module --config lcm.toml` |
 
 When `ISR_COUNT` or `ISR_COMPLEXITY` is `unknown` with `unsupported_language_extension`, read
@@ -206,7 +207,10 @@ lcm impact --db lcm.sqlite --snapshot 2 --function clamp
 ```
 
 `--variable NAME` lists the functions that use a variable and how. Write `FILE:NAME` when
-several files define the name (`ambiguous_entity` lists the candidates). Always report
+several files define the name (`ambiguous_entity` lists the candidates). `uses` of a row are
+the places in that function: `path`, `line`, `usage` and `macro`, the macro to look for on
+that line when the variable's name is not written there (null: the name is). Name these lines
+when you report, so that the user can open them. Always report
 `result.limits` with the rows: it says why the list may miss something (an address taken,
 a unit analyzed only in part, a call through a pointer). Where the `counts` of a profile
 have `incomplete_translation_units` other than 0, its numbers are what was found: do not
@@ -284,6 +288,38 @@ Each variable has one `kind`, the first that applies:
   uses are in no row.
 - With `--base ID`, `status` is `new`, `changed` (with `base_kind`) or `existing`, and
   `removed` lists the variables that are gone.
+
+`lcm layout` compares the memory layout of `struct` and `union` types between two snapshots:
+use it when firmware writes a structure as it is to flash, EEPROM or a file, and the next
+version has to read it. `--type` names a tag or a `typedef`; without it every named type is
+compared and the unchanged ones are only counted in `same`:
+
+```sh
+lcm layout --db lcm.sqlite --base 2 --head 3
+lcm layout --db lcm.sqlite --base 2 --head 3 --type settings_t --format csv
+```
+
+- `--base` is the version that is in the products (a release), not the last commit: against
+  the last commit, a change is seen once and never again.
+- Ask the user which types are stored. `lcm` does not know, and neither do you: code that
+  writes a structure is a hint to ask about, not the answer.
+- `status` is `same`, `renamed`, `extended` (all of the old data is where it was, and
+  something was added or the type grew), `changed`, `added`, `removed` or `undecided` (see
+  `reason`). `differences` has the member paths with both sides. Never call a type
+  compatible: `same` does not see a changed unit or meaning, and what an old version left in
+  the place of a member added to an `extended` type is not known.
+- Only the build profiles of both snapshots are compared. The warning
+  `build_profile_not_compared` names the others: analyze again with the same
+  `--compile-commands NAME=PATH` names, and do not report their types as removed.
+- The layout is the one Clang computes: `--target`, `-fshort-enums` and `-fpack-struct` must
+  be those of the product's build. Say so when the compile commands lack them.
+- To stop CI, write the types in `[persistent]` of `lcm.toml` and pass `--config`: an
+  `extended`, `changed`, `removed` or `undecided` type without a dated
+  `[[persistent.exceptions]]` entry exits 30. The reason of an exception is the user's.
+
+```sh
+lcm layout --db lcm.sqlite --base 2 --head 3 --config lcm.toml
+```
 
 ## 5. Gate
 
