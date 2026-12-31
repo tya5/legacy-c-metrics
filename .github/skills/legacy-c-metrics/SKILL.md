@@ -393,6 +393,35 @@ counts the files that were not checked: do not report them as having no findings
 `lcm` has no debt score and no weights: what counts as debt depends on the project. Agree on
 criteria with the user, then let a script rank. Do not sort by eye.
 
+When the user asks you to "analyze" without a goal, or cannot say what hurts, do not hand
+over a ranking. Give a first look, one kind of debt at a time, and let the user choose
+(`docs/guides/first-look.md` is the same for people):
+
+- First what could not be seen: `status`, `incomplete` and `missing_headers` of
+  `lcm analyze --summary`. Fix what can be fixed before reading the rest.
+- Then each kind in plain words, with what it costs the team, its values and the first few
+  examples (file, line, name) that you opened and read:
+
+| Kind | What it costs | Values |
+|---|---|---|
+| Long, tangled functions | Misread, hard to test, break when changed | `COGNITIVE_COMPLEXITY`, `NESTING_DEPTH`, `FUNCTION_LOC` |
+| Logic hidden in macros | The code that runs is not the code that is written | `D_COMPLEXITY`; macros: `M_CONTINUATION_CONTRIBUTION`, `M_SIDE_EFFECT_COUNT` |
+| Code that differs per configuration | Every `#if` combination is other code to test | `P_COMPLEXITY`, `PP_DEPTH` (files) |
+| Global variables | Who changes a value cannot be followed | `counts` of `lcm variables` |
+| Files tangled together | One header reaches many files; cycles cannot be split | `INCLUDE_FAN_IN`, `CIRCULAR_INCLUDE_COUNT` (files) |
+
+```sh
+lcm report --db lcm.sqlite --group-by file --metric P_COMPLEXITY,PP_DEPTH,INCLUDE_FAN_IN,CIRCULAR_INCLUDE_COUNT --format csv
+```
+
+- Say which files changed most in the last year (`git log --name-only`) and where they meet
+  the examples: that is where work pays first. Recommend one or two kinds with that reason;
+  the user decides.
+- Never add kinds into one score, call the project good or bad, or call a value bad without
+  reading the code: a macro that shares error handling may make the code easier to read.
+
+Once the user has chosen, rank within that kind:
+
 1. Ask the user what hurts, which code they change often (`git log` shows it) and which code
    is out of scope (third-party, generated, tests).
 2. Pick the metrics of that one complaint. Make a separate list per complaint: do not add or

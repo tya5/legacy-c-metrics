@@ -5,6 +5,7 @@
 
 | 知りたいこと | コマンド | ガイド |
 |---|---|---|
+| 古くて手を入れにくい。何から見ればよいか分からない | `lcm report`、`lcm variables` | [何から見ればよいか分からないとき](docs/guides/first-look.md) |
 | グローバル変数が多すぎる。どれを、どう減らせるか | `lcm variables` | [グローバル変数を減らす](docs/guides/global-variables.md) |
 | この変数や関数を変えると、どこに響くか | `lcm impact` | [変更の影響を調べる](docs/guides/change-impact.md) |
 | `#if`が多く、構成ごとに動きが違う関数はどれか | `lcm report` | [`#if`の多いコードを読む](docs/guides/conditional-code.md) |

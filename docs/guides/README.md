@@ -5,6 +5,7 @@
 | 知りたいこと | 使うコマンド | ガイド |
 |---|---|---|
 | 解析の準備。`compile_commands.json`がない | `lcm analyze` | [解析の準備](build-inputs.md) |
+| 古くて手を入れにくい。何から見ればよいか分からない | `lcm report`、`lcm variables` | [何から見ればよいか分からないとき](first-look.md) |
 | グローバル変数が多すぎる。どこから減らすか | `lcm variables` | [グローバル変数を減らす](global-variables.md) |
 | この変数や関数を変えると、どこに響くか | `lcm impact` | [変更の影響を調べる](change-impact.md) |
 | `#if`が多く、構成ごとに動きが違う関数はどれか | `lcm report` | [`#if`の多いコードを読む](conditional-code.md) |
