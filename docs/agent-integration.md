@@ -547,6 +547,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `types`の1件は`exception`（適用した除外の`reason`と`expires`。なければnull）も持つ。
 - `same`は、`types`に出したかにかかわらず、`same`の（型、構成）の数。`--type`も`--config`もなければ`same`の型は`types`に出さず、あれば行にも出る。比べる構成のどれもコンパイルしていない型は**報告しない**。`--type`か`types`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。片側だけの構成でコンパイルされていれば、`reason`は`missing_build_profile`。
 - 名前のない定義（その構成でタグも`aliases`も`typedef_names`もない定義）は、それを値で含む型の中でだけ比べる。名前のある型に値で含まれない名前のない定義が、比べる構成のどれかでコンパイルされていれば、警告`unnamed_record_not_compared`を出す。一つの定義につき1件で、baseとheadは**別々に数え**、`message`に両方の件数を書く（`diagnostics`の形は固定で`details`を持たない）。`--type`・`--config`で型を指定したときは出さない。
+- 名前が「分からない」定義は、タグがなく、`aliases`がnullで、その構成の配置が利用不可（`typedef_names`がnull）の定義。片方の版だけヘッダーが足りないときに起こる（ADR-112）。片側にしかない型が`aliases`か`typedef_names`の名前を持ち、もう片側のその構成に名前が分からない定義があれば、`added`・`removed`ではなく`undecided`にする（その定義がその型かもしれない）。`reason`は、名前が分からない定義の配置の`unavailable_reason`（同じファイルのもの、なければパスと位置の順で最初のもの）。タグだけの型は`added`・`removed`のまま。全部を比べるときは、名前が分からない定義の件数も`unnamed_record_not_compared`の`message`に、名前のない定義とは分けてbaseとheadで別々に書き、一つでもあれば封筒の`status`は`partial`。
 - スキーマ版が違えば`base_snapshot_mismatch`（終了32）。`--allow-incompatible`で、`diagnostics`の警告`incompatible_base`を付けて比べる（§2.6と同じ。metricは比べないので、式の版は見ない）。構成のないスナップショットは`build_profile_required`（終了10）。
 - `--config`がなければ、違いがあっても終了コードは0で、`evaluated_on`と`failing`はnull。
 

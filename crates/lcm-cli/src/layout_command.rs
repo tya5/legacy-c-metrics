@@ -73,6 +73,29 @@ impl Record {
             .unwrap_or_default()
     }
 
+    /// Whether a `typedef` names the definition in the profile.
+    fn has_typedef_name(&self, profile: &str) -> bool {
+        self.record
+            .aliases
+            .iter()
+            .flatten()
+            .chain(self.typedef_names(Some(profile)))
+            .next()
+            .is_some()
+    }
+
+    /// The layout of a definition whose name is not known in the profile
+    /// (ADR-112): it has no tag, its `aliases` could not be told before
+    /// expansion, and its layout, which holds the names Clang read, is not
+    /// available. It may be any type a `typedef` names.
+    fn name_unknown(&self, profile: &str) -> Option<&ClangRecordLayout> {
+        if self.record.name.is_some() || self.record.aliases.is_some() {
+            return None;
+        }
+        self.layout(profile)
+            .filter(|layout| layout.typedef_names.is_none())
+    }
+
     /// The layout in a profile that compiles the definition; None where the
     /// profile does not have it.
     fn layout(&self, profile: &str) -> Option<&ClangRecordLayout> {
@@ -148,6 +171,19 @@ impl Definitions {
                 names: self.records[at].names(profile),
             })
             .collect()
+    }
+
+    /// The definitions whose name is not known in the profile, in the order of
+    /// their paths and positions.
+    fn unknown_names(&self, profile: &str) -> Vec<usize> {
+        let mut found: Vec<usize> = (0..self.records.len())
+            .filter(|&at| self.records[at].name_unknown(profile).is_some())
+            .collect();
+        found.sort_by_key(|&at| {
+            let record = &self.records[at];
+            (&record.path, record.record.source_range.start)
+        });
+        found
     }
 
     /// The definitions in the profile that no named definition in it contains
@@ -369,6 +405,28 @@ fn side(record: &Record, layout: Option<&ClangRecordLayout>) -> LayoutSide {
     }
 }
 
+/// A type found on one side only is `added` or `removed`, unless a `typedef`
+/// names it and the other side has definitions whose name is not known, any of
+/// which may be the type (ADR-112): then nothing is said of it but why one of
+/// them, in the same file if there is one, has no layout.
+fn doubt(row: &mut LayoutType, found: &Record, other: &Definitions, unknown: &[usize]) {
+    let Some(profile) = row.build_profile_id.as_deref() else {
+        return;
+    };
+    if !found.has_typedef_name(profile) {
+        return;
+    }
+    let hidden = unknown
+        .iter()
+        .find(|&&at| other.records[at].path == found.path)
+        .or_else(|| unknown.first())
+        .and_then(|&at| other.records[at].name_unknown(profile));
+    if let Some(layout) = hidden {
+        row.status = LayoutStatus::Undecided;
+        row.reason = Some(reason(layout.unavailable_reason));
+    }
+}
+
 /// The row of one type in one profile.
 fn row(
     (base, base_record): (&Definitions, Option<&Record>),
@@ -446,15 +504,26 @@ fn paired(
     mut add: impl FnMut(Option<usize>, Option<usize>, LayoutType),
 ) {
     let pairs = pair(&base.named(before, profile), &head.named(after, profile));
+    let (base_unknown, head_unknown) = match profile {
+        Some(profile) => (base.unknown_names(profile), head.unknown_names(profile)),
+        None => Default::default(),
+    };
     let mut one = |b: Option<usize>, h: Option<usize>, ambiguous: bool| {
         let b = b.map(|b| before[b]);
         let h = h.map(|h| after[h]);
-        let row = row(
+        let mut row = row(
             (base, b.map(|b| &base.records[b])),
             (head, h.map(|h| &head.records[h])),
             profile,
             ambiguous,
         );
+        if !ambiguous {
+            match (b, h) {
+                (Some(b), None) => doubt(&mut row, &base.records[b], head, &head_unknown),
+                (None, Some(h)) => doubt(&mut row, &head.records[h], base, &base_unknown),
+                _ => {}
+            }
+        }
         add(b, h, row);
     };
     for (b, h) in pairs.both {
@@ -478,9 +547,18 @@ fn paired(
 pub(crate) struct Prepared {
     pub(crate) layout: Layout,
     judge: Option<Judge>,
-    /// ADR-112: the unnamed definitions no named type contains, in the base and
-    /// in the head; none unless every type was compared.
-    unnamed: Option<(usize, usize)>,
+    /// ADR-112: the definitions that have no name to be compared under; none
+    /// unless every type was compared.
+    uncompared: Option<Uncompared>,
+}
+
+/// Numbers of definitions, in the base and in the head.
+#[derive(Clone, Copy)]
+struct Uncompared {
+    /// Those with no name that no named type contains.
+    unnamed: (usize, usize),
+    /// Those whose name is not known.
+    unknown_name: (usize, usize),
 }
 
 impl Prepared {
@@ -488,15 +566,20 @@ impl Prepared {
     /// `undecided` row whose reason is a fact that was not available or a
     /// definition not read leaves the result `partial`. `ambiguous_name` is how
     /// the code is written, and `not_applicable` and `missing_build_profile`
-    /// are not a lack of the analysis.
+    /// are not a lack of the analysis. A definition whose name is not known is
+    /// one.
     pub(crate) fn complete(&self) -> bool {
-        !self.layout.types.iter().any(|row| {
-            row.status == LayoutStatus::Undecided
-                && !matches!(
-                    row.reason.as_deref(),
-                    Some(AMBIGUOUS_NAME | "not_applicable" | "missing_build_profile")
-                )
-        })
+        let named = self
+            .uncompared
+            .is_none_or(|uncompared| uncompared.unknown_name == (0, 0));
+        named
+            && !self.layout.types.iter().any(|row| {
+                row.status == LayoutStatus::Undecided
+                    && !matches!(
+                        row.reason.as_deref(),
+                        Some(AMBIGUOUS_NAME | "not_applicable" | "missing_build_profile")
+                    )
+            })
     }
 
     /// 30 when a row counts as failing, else 0.
@@ -512,17 +595,30 @@ impl Prepared {
         self.judge.as_ref().map_or_else(Vec::new, Judge::warnings)
     }
 
-    /// The warning that unnamed definitions were not compared, with their
-    /// numbers in the base and in the head.
+    /// The warning that definitions with no name to compare them under were
+    /// not compared, with their numbers in the base and in the head.
     fn unnamed_warning(&self) -> Option<(&'static str, String)> {
-        let (base, head) = self.unnamed.filter(|&(base, head)| base + head > 0)?;
-        Some((
-            "unnamed_record_not_compared",
-            format!(
-                "struct and union definitions with no name that no named type contains were not \
-                 compared: {base} in the base snapshot, {head} in the head snapshot"
+        let uncompared = self.uncompared?;
+        let said: Vec<String> = [
+            (
+                "with no name that no named type contains",
+                uncompared.unnamed,
             ),
-        ))
+            (
+                "whose name is not known, as their layout is not available,",
+                uncompared.unknown_name,
+            ),
+        ]
+        .into_iter()
+        .filter(|&(_, counts)| counts != (0, 0))
+        .map(|(which, (base, head))| {
+            format!(
+                "struct and union definitions {which} were not compared: {base} in the base \
+                 snapshot, {head} in the head snapshot"
+            )
+        })
+        .collect();
+        (!said.is_empty()).then(|| ("unnamed_record_not_compared", said.join("; ")))
     }
 }
 
@@ -647,16 +743,24 @@ pub(crate) fn prepare(
         (&a.name, place(a), &a.build_profile_id).cmp(&(&b.name, place(b), &b.build_profile_id))
     });
     // Only when every type was compared: with names given, the unnamed are not asked for.
-    let unnamed = types.is_empty().then(|| {
-        let count = |side: &Definitions| {
+    let uncompared = types.is_empty().then(|| {
+        // Each definition once, whatever number of profiles has it.
+        let count = |found: &dyn Fn(&str) -> Vec<usize>| {
             before
                 .profiles
                 .intersection(&after.profiles)
-                .flat_map(|profile| side.unnamed_not_compared(profile))
+                .flat_map(|profile| found(profile))
                 .collect::<BTreeSet<usize>>()
                 .len()
         };
-        (count(&before), count(&after))
+        let unnamed = |side: &Definitions| {
+            count(&|profile| side.unnamed_not_compared(profile).into_iter().collect())
+        };
+        let unknown_name = |side: &Definitions| count(&|profile| side.unknown_names(profile));
+        Uncompared {
+            unnamed: (unnamed(&before), unnamed(&after)),
+            unknown_name: (unknown_name(&before), unknown_name(&after)),
+        }
     });
     Ok(Prepared {
         layout: Layout {
@@ -679,7 +783,7 @@ pub(crate) fn prepare(
             types: rows,
         },
         judge,
-        unnamed,
+        uncompared,
     })
 }
 

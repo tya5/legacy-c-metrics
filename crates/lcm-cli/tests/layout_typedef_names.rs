@@ -281,3 +281,82 @@ fn a_persistent_type_named_by_clang_fails_the_check() {
         .collect();
     assert_eq!(statuses, [("config_t", "extended"), ("pair_t", "same")]);
 }
+
+const WITH_HEADER: &str = "#include \"h.h\"\n\
+    #define PG_PACKED __attribute__((packed))\n\
+    typedef struct { word_t a; } PG_PACKED x_t;\n";
+
+/// A definition whose header is missing on one side has no name that can be told there:
+/// the type that a `typedef` names on the other side is not said to be gone or new, a
+/// type that only has a tag is, and the unnamed count and the status say what happened.
+#[test]
+fn a_type_whose_name_is_not_known_on_one_side_is_neither_removed_nor_added() {
+    let tree = Fixture::new();
+    let full = format!("{WITH_HEADER}struct gone {{ int b; }};\n");
+    analyze(
+        &tree,
+        "base",
+        &[("h.h", "typedef int word_t;\n"), ("c.c", &full)],
+    );
+    let head = analyze(&tree, "head", &[("c.c", WITH_HEADER)]);
+    // `PG_PACKED x_t` cannot be told before expansion, and Clang read no layout.
+    let (_, aliases, names) = definitions(&head, "c.c").remove(0);
+    assert_eq!((aliases, names), (Value::Null, Value::Null));
+    let file = &head["result"]["files"][0];
+    let why = file["records"][0]["clang_record_layout"][0]["unavailable_reason"].clone();
+    assert!(why.is_string(), "{why}");
+
+    let statuses = |found: &Value| -> Vec<(String, String, Value)> {
+        found["result"]["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["name"].as_str().unwrap().to_owned(),
+                    row["status"].as_str().unwrap().to_owned(),
+                    row["reason"].clone(),
+                )
+            })
+            .collect()
+    };
+    let undecided = ("x_t".to_owned(), "undecided".to_owned(), why.clone());
+    let only = |name: &str, status: &str| (name.to_owned(), status.to_owned(), Value::Null);
+
+    let found = envelope(&layout(&tree, &[]), 0);
+    assert_eq!(
+        statuses(&found),
+        [only("gone", "removed"), undecided.clone()]
+    );
+    assert_eq!(found["status"], "partial");
+    let message = found["diagnostics"][0]["message"].as_str().unwrap();
+    assert_eq!(
+        found["diagnostics"][0]["code"],
+        "unnamed_record_not_compared"
+    );
+    assert!(
+        message.contains(
+            "whose name is not known, as their layout is not available, were not compared: \
+             0 in the base snapshot, 1 in the head snapshot"
+        ),
+        "{message}"
+    );
+    assert!(!message.contains("no named type contains"), "{message}");
+
+    // Selected by name, the rows are the same and nothing is counted.
+    let selected = envelope(&layout(&tree, &["--type", "x_t", "--type", "gone"]), 0);
+    assert_eq!(
+        statuses(&selected),
+        [only("gone", "removed"), undecided.clone()]
+    );
+    assert_eq!(selected["status"], "partial");
+    assert_eq!(selected["diagnostics"], json!([]));
+
+    // The other way round the type would be `added`.
+    let path = db(&tree);
+    let reversed = envelope(
+        &lcm(&["layout", "--db", &path, "--base", "2", "--head", "1"]),
+        0,
+    );
+    assert_eq!(statuses(&reversed), [only("gone", "added"), undecided]);
+}
