@@ -100,8 +100,14 @@ struct RecordLayout {
   int64_t alignmentBytes;
   bool bigEndian; // ADR-107: of the target.
   std::vector<MemberLayout> members;
+  // ADR-112: the names of the declarators that only name the definition (not
+  // a pointer, an array or a function) in the `typedef` declaration whose
+  // specifiers define it, in reading order, once each, as this unit's Clang
+  // read them after macro expansion.
+  std::vector<std::string> typedefNames;
   auto key() const {
-    return std::tie(sizeBytes, alignmentBytes, bigEndian, members);
+    return std::tie(sizeBytes, alignmentBytes, bigEndian, members,
+                    typedefNames);
   }
   bool operator<(const RecordLayout &other) const {
     return key() < other.key();

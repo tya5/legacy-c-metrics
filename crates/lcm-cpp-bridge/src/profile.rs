@@ -297,6 +297,9 @@ pub struct RecordLayout {
     pub byte_order: ByteOrder,
     pub members: Vec<MemberLayout>,
     pub size_bytes: i64,
+    /// ADR-112: the declarators that only name the definition in the `typedef`
+    /// declaration whose specifiers define it, in reading order, once each.
+    pub typedef_names: Vec<String>,
 }
 
 /// [`lcm_core::LayoutMember`] as the engine gives it.

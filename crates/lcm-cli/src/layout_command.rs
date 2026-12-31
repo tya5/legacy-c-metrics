@@ -35,25 +35,42 @@ struct Record {
 }
 
 impl Record {
-    /// The tag and the `typedef` names. A definition without any is compared
-    /// only inside another.
-    fn names(&self) -> BTreeSet<&str> {
+    /// The `typedef` names Clang read in the profile (ADR-112); in every
+    /// profile without one.
+    fn typedef_names(&self, profile: Option<&str>) -> impl Iterator<Item = &String> {
+        self.record
+            .clang_record_layout
+            .iter()
+            .filter(move |layout| profile.is_none_or(|profile| layout.build_profile_id == profile))
+            .flat_map(|layout| layout.typedef_names.iter().flatten())
+    }
+
+    /// The tag, the `typedef` names written with the definition (ADR-082) and
+    /// those Clang read in the profile (ADR-112). A definition without any is
+    /// compared only inside another.
+    fn names(&self, profile: Option<&str>) -> BTreeSet<&str> {
         self.record
             .name
             .iter()
             .chain(self.record.aliases.iter().flatten())
+            .chain(self.typedef_names(profile))
             .map(String::as_str)
             .collect()
     }
 
     /// Whether `[FILE:]NAME`, as `--type` takes it, names the definition.
-    fn is_named_by(&self, given: &str) -> bool {
+    fn is_named_by(&self, given: &str, profile: Option<&str>) -> bool {
         let (file, name) = split(given);
-        file.is_none_or(|file| self.path == file) && self.names().contains(name)
+        file.is_none_or(|file| self.path == file) && self.names(profile).contains(name)
     }
 
-    fn known_as(&self) -> &str {
-        self.record.known_as().unwrap_or_default()
+    /// The tag, else the first `typedef` name written with it, else the first
+    /// Clang read in the profile (ADR-112).
+    fn known_as(&self, profile: Option<&str>) -> &str {
+        self.record
+            .known_as()
+            .or_else(|| self.typedef_names(profile).next().map(String::as_str))
+            .unwrap_or_default()
     }
 
     /// The layout in a profile that compiles the definition; None where the
@@ -117,16 +134,52 @@ impl Definitions {
         (0..self.records.len())
             .filter(|&at| {
                 let record = &self.records[at];
-                !record.names().is_empty() && record.layout(profile).is_some()
+                !record.names(Some(profile)).is_empty() && record.layout(profile).is_some()
             })
             .collect()
     }
 
-    fn named(&self, at: &[usize]) -> Vec<Named<'_>> {
+    /// The names of the definitions at these positions in the profile, or in
+    /// every profile.
+    fn named(&self, at: &[usize], profile: Option<&str>) -> Vec<Named<'_>> {
         at.iter()
             .map(|&at| Named {
                 path: &self.records[at].path,
-                names: self.records[at].names(),
+                names: self.records[at].names(profile),
+            })
+            .collect()
+    }
+
+    /// The definitions in the profile that no named definition in it contains
+    /// by value, and that therefore have no place to be compared (ADR-112).
+    /// A definition whose layout is not available is not known to be unnamed.
+    fn unnamed_not_compared(&self, profile: &str) -> BTreeSet<usize> {
+        let mut reached: BTreeSet<usize> = self.in_profile(profile).into_iter().collect();
+        let mut pending: Vec<usize> = reached.iter().copied().collect();
+        while let Some(at) = pending.pop() {
+            let members = self.records[at]
+                .layout(profile)
+                .and_then(|layout| layout.members.as_deref())
+                .unwrap_or_default();
+            for member in members {
+                let inside = matches!(member.member_type.kind, TypeKind::Struct | TypeKind::Union)
+                    .then(|| member.member_type.target.as_ref())
+                    .flatten()
+                    .and_then(|id| self.by_id.get(id));
+                if let Some(&inside) = inside
+                    && reached.insert(inside)
+                {
+                    pending.push(inside);
+                }
+            }
+        }
+        (0..self.records.len())
+            .filter(|at| {
+                !reached.contains(at)
+                    && self.records[*at].names(Some(profile)).is_empty()
+                    && self.records[*at]
+                        .layout(profile)
+                        .is_some_and(|layout| layout.availability == Availability::Available)
             })
             .collect()
     }
@@ -268,7 +321,7 @@ fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selecte
     let (_, name) = split(given);
     let matching = |side: &Definitions| -> BTreeSet<usize> {
         (0..side.records.len())
-            .filter(|&at| side.records[at].is_named_by(given))
+            .filter(|&at| side.records[at].is_named_by(given, None))
             .collect()
     };
     let selected = Selected {
@@ -280,7 +333,9 @@ fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selecte
             let in_profile: Vec<&Record> = found
                 .iter()
                 .map(|&at| &side.records[at])
-                .filter(|record| record.layout(profile).is_some())
+                .filter(|record| {
+                    record.layout(profile).is_some() && record.is_named_by(given, Some(profile))
+                })
                 .collect();
             if in_profile.len() > 1 {
                 let candidates: BTreeSet<String> = in_profile
@@ -310,6 +365,7 @@ fn side(record: &Record, layout: Option<&ClangRecordLayout>) -> LayoutSide {
         line: record.record.source_range.start[0],
         size_bytes: layout.and_then(|layout| layout.size_bytes),
         byte_order: layout.and_then(|layout| layout.byte_order),
+        typedef_names: layout.and_then(|layout| layout.typedef_names.clone()),
     }
 }
 
@@ -363,9 +419,11 @@ fn row(
         (Some(_), Some(_), None) => (LayoutStatus::Removed, None),
     };
     LayoutType {
-        name: head_record
-            .or(base_record)
-            .map(Record::known_as)
+        name: [head_record, base_record]
+            .into_iter()
+            .flatten()
+            .map(|record| record.known_as(profile))
+            .find(|name| !name.is_empty())
             .unwrap_or_default()
             .to_owned(),
         build_profile_id: profile.map(str::to_owned),
@@ -387,7 +445,7 @@ fn paired(
     profile: Option<&str>,
     mut add: impl FnMut(Option<usize>, Option<usize>, LayoutType),
 ) {
-    let pairs = pair(&base.named(before), &head.named(after));
+    let pairs = pair(&base.named(before, profile), &head.named(after, profile));
     let mut one = |b: Option<usize>, h: Option<usize>, ambiguous: bool| {
         let b = b.map(|b| before[b]);
         let h = h.map(|h| after[h]);
@@ -420,6 +478,9 @@ fn paired(
 pub(crate) struct Prepared {
     pub(crate) layout: Layout,
     judge: Option<Judge>,
+    /// ADR-112: the unnamed definitions no named type contains, in the base and
+    /// in the head; none unless every type was compared.
+    unnamed: Option<(usize, usize)>,
 }
 
 impl Prepared {
@@ -449,6 +510,19 @@ impl Prepared {
     /// The warnings of the exceptions, in the configuration's order.
     fn lapses(&self) -> Vec<(&'static str, String)> {
         self.judge.as_ref().map_or_else(Vec::new, Judge::warnings)
+    }
+
+    /// The warning that unnamed definitions were not compared, with their
+    /// numbers in the base and in the head.
+    fn unnamed_warning(&self) -> Option<(&'static str, String)> {
+        let (base, head) = self.unnamed.filter(|&(base, head)| base + head > 0)?;
+        Some((
+            "unnamed_record_not_compared",
+            format!(
+                "struct and union definitions with no name that no named type contains were not \
+                 compared: {base} in the base snapshot, {head} in the head snapshot"
+            ),
+        ))
     }
 }
 
@@ -572,6 +646,18 @@ pub(crate) fn prepare(
         };
         (&a.name, place(a), &a.build_profile_id).cmp(&(&b.name, place(b), &b.build_profile_id))
     });
+    // Only when every type was compared: with names given, the unnamed are not asked for.
+    let unnamed = types.is_empty().then(|| {
+        let count = |side: &Definitions| {
+            before
+                .profiles
+                .intersection(&after.profiles)
+                .flat_map(|profile| side.unnamed_not_compared(profile))
+                .collect::<BTreeSet<usize>>()
+                .len()
+        };
+        (count(&before), count(&after))
+    });
     Ok(Prepared {
         layout: Layout {
             base_snapshot_id: base,
@@ -593,6 +679,7 @@ pub(crate) fn prepare(
             types: rows,
         },
         judge,
+        unnamed,
     })
 }
 
@@ -612,7 +699,7 @@ fn judged(
         definitions
             .iter()
             .flatten()
-            .any(|record| record.is_named_by(given))
+            .any(|record| record.is_named_by(given, None))
     });
 }
 
@@ -623,7 +710,9 @@ fn unknown_types(names: &[&String]) -> Failure {
     Failure::input(
         "unknown_entity",
         format!(
-            "neither snapshot has a struct or union {}: not in the analyzed files",
+            "no struct or union of either snapshot has the tag, or a typedef name written in \
+             its definition's declaration, {}; a typedef made by another declaration \
+             (`typedef struct foo foo_t;`) is not followed: give the tag",
             list.join(", ")
         ),
         json!({"entity": "type", "names": names}),
@@ -672,6 +761,7 @@ pub(crate) fn warnings(prepared: &Prepared) -> Vec<Value> {
     version_warnings(&prepared.layout.incompatibilities)
         .into_iter()
         .chain(not_compared(&prepared.layout))
+        .chain(prepared.unnamed_warning())
         .chain(prepared.lapses())
         .map(|(code, message)| warning(code, &message))
         .collect()
@@ -685,6 +775,7 @@ fn read_warnings(prepared: &Prepared) -> Vec<(&'static str, String)> {
         .into_iter()
         .map(|(code, _)| (code, describe(incompatibilities)))
         .chain(not_compared(&prepared.layout))
+        .chain(prepared.unnamed_warning())
         .chain(prepared.lapses())
         .collect()
 }
@@ -709,7 +800,7 @@ pub(crate) fn columns() -> Vec<Column> {
         vec!["status"],
     ];
     for side in ["base", "head"] {
-        for key in ["byte_order", "line", "path", "size_bytes"] {
+        for key in ["byte_order", "line", "path", "size_bytes", "typedef_names"] {
             paths.push(vec![side, key]);
         }
         for key in [

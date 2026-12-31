@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 45;
+    pub const SCHEMA_VERSION: u32 = 46;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -626,6 +626,10 @@ pub struct ClangRecordLayout {
     pub byte_order: Option<ByteOrder>,
     /// 宣言の順。名前のないビットフィールドを含む。
     pub members: Option<Vec<LayoutMember>>,
+    /// ADR-112: この構成のClangが読んだ、定義を宣言指定子に含む`typedef`の宣言の、名前だけの
+    /// 宣言子（ポインタ・配列・関数の宣言子と、別の宣言で付けた別名は含まない）の名前。マクロの
+    /// 展開後に読み、読む順で、同じ名前は一度。なければ空の配列、利用不可ならnull。
+    pub typedef_names: Option<Vec<String>>,
 }
 
 /// ADR-107: ターゲットのバイトの順。

@@ -56,6 +56,9 @@ pub struct LayoutSide {
     /// 配置が利用不可ならnull。
     pub size_bytes: Option<i64>,
     pub byte_order: Option<ByteOrder>,
+    /// ADR-112: この構成のClangが、定義と同じ宣言で付けた`typedef`の名前（`clang_record_layout`
+    /// の`typedef_names`）。配置が利用不可、またはこの側にこの構成の定義がなければnull。
+    pub typedef_names: Option<Vec<String>>,
 }
 
 /// 型の配置が版の間でどう変わったか。「互換である」とは言わない。

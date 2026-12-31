@@ -86,7 +86,8 @@ impl TargetPaths {
     }
 
     /// The layouts of a record the units give differently, as the warning shows
-    /// them: the numbers, then the types and the byte order that differ.
+    /// them: the numbers, then the types, the byte order and the typedef names that
+    /// differ.
     pub(crate) fn differing(&self, values: &[(RecordLayout, Vec<u32>)]) -> Vec<(String, Vec<u32>)> {
         let layouts = || values.iter().map(|(layout, _)| layout);
         let types = differing(
@@ -94,6 +95,7 @@ impl TargetPaths {
             |member| &member.member_type,
         );
         let byte_order = layouts().any(|layout| layout.byte_order != values[0].0.byte_order);
+        let names = layouts().any(|layout| layout.typedef_names != values[0].0.typedef_names);
         values
             .iter()
             .map(|(layout, units)| {
@@ -110,6 +112,9 @@ impl TargetPaths {
                 );
                 if byte_order {
                     text += &format!(", byte_order {:?}", layout.byte_order).to_lowercase();
+                }
+                if names {
+                    text += &format!(", typedef_names [{}]", layout.typedef_names.join(", "));
                 }
                 for member in types.iter().filter_map(|&index| layout.members.get(index)) {
                     text += &self.type_text(member);

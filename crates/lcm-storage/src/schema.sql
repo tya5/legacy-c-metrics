@@ -136,8 +136,9 @@ CREATE TABLE record_definition (
     UNIQUE (source_file_id, record_id)
 );
 
--- ADR-080: a record's layout in a profile. The numbers and (ADR-107) the byte order
--- are NULL, and there are no members, where it is not available.
+-- ADR-080: a record's layout in a profile. The numbers, (ADR-107) the byte order and
+-- (ADR-112) `typedef_names`, a JSON array of names, are NULL, and there are no members,
+-- where it is not available.
 CREATE TABLE record_layout (
     id INTEGER PRIMARY KEY,
     record_definition_id INTEGER NOT NULL REFERENCES record_definition(id),
@@ -147,6 +148,7 @@ CREATE TABLE record_layout (
     size_bytes INTEGER,
     alignment_bytes INTEGER,
     byte_order TEXT,
+    typedef_names TEXT,
     UNIQUE (record_definition_id, build_profile_id)
 );
 

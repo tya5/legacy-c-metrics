@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 60;
+constexpr int64_t kResultVersion = 61;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -743,6 +743,11 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
                 });
             });
             j.attribute("size_bytes", record.layout.sizeBytes);
+            // ADR-112.
+            j.attributeArray("typedef_names", [&] {
+              for (const auto &name : record.layout.typedefNames)
+                j.value(name);
+            });
           });
           j.attribute("member_count", record.members);
           j.attribute("nesting_depth", record.nesting);

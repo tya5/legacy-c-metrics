@@ -3721,6 +3721,7 @@ struct Layout {
     alignment_bytes: i64,
     byte_order: ByteOrder,
     members: Vec<LayoutMember>,
+    typedef_names: Vec<String>,
 }
 
 /// The units that read the file give a definition differently (ADR-024).
@@ -3774,6 +3775,7 @@ impl RecordRun {
             alignment_bytes: known.map(|layout| layout.alignment_bytes),
             byte_order: known.map(|layout| layout.byte_order),
             members: known.map(|layout| layout.members.clone()),
+            typedef_names: known.map(|layout| layout.typedef_names.clone()),
         }
     }
 
@@ -3900,6 +3902,7 @@ fn record_run(
                 alignment_bytes: layout.alignment_bytes,
                 byte_order: layout.byte_order,
                 members: targets.members(layout)?,
+                typedef_names: layout.typedef_names.clone(),
             }),
             // The units that gave the shape gave the layout.
             Verdict::Unavailable(_) | Verdict::NotApplicable => return Err(no_shape(relative)),

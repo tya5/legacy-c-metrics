@@ -848,8 +848,8 @@ fn macro_definitions_and_their_later_values_read_back_with_the_file() {
     assert_eq!(stored.read_file(1).unwrap().macros, []);
 }
 
-/// ADR-054、ADR-080、ADR-107: struct/unionの定義（匿名も）は値・構成ごとの配置（memberのない
-/// ものは空の配列、利用不可ならnull）とmemberの型（配列でないものは空の`dimensions`）と一緒に
+/// ADR-054、ADR-080、ADR-107、ADR-112: struct/unionの定義（匿名も）は値・構成ごとの配置
+/// （memberのないものは空の配列、利用不可ならnull）、`typedef_names`（利用不可ならnull）とmemberの型（配列でないものは空の`dimensions`）と一緒に
 /// 書かれた順に読み戻り、同じIDの二つの定義は拒まれる。
 #[test]
 fn records_read_back_with_the_file_and_their_ids_are_unique() {
@@ -868,6 +868,9 @@ fn records_read_back_with_the_file_and_their_ids_are_unique() {
         size_bytes: members.as_ref().map(|_| 12),
         alignment_bytes: members.as_ref().map(|_| 4),
         byte_order: members.as_ref().map(|_| ByteOrder::Big),
+        typedef_names: members
+            .as_ref()
+            .map(|_| vec!["t_t".to_owned(), "u_t".to_owned()]),
         members,
     };
     let record = |id: &str, name: Option<&str>, aliases, kind, line| RecordSnapshot {

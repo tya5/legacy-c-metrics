@@ -122,6 +122,57 @@ MemberType memberType(const ASTContext &ctx, QualType type, EntityAt entityAt) {
   return result;
 }
 
+// ADR-112: the definition a `typedef` declaration's specifiers define, seen
+// through the declarators that make the type a pointer, an array or a
+// function (`*p_t`, `a_t[2]`), parentheses and attributes; null when the
+// specifiers only refer to a type declared elsewhere.
+const TagDecl *definedBySpecifiers(QualType type, bool nameOnly) {
+  for (;;) {
+    const Type *ptr = type.getTypePtr();
+    if (const auto *paren = dyn_cast<ParenType>(ptr))
+      type = paren->getInnerType();
+    else if (const auto *attributed = dyn_cast<AttributedType>(ptr))
+      type = attributed->getModifiedType();
+    else if (const auto *macro = dyn_cast<MacroQualifiedType>(ptr))
+      type = macro->getUnderlyingType();
+    else if (const auto *elaborated = dyn_cast<ElaboratedType>(ptr))
+      return elaborated->getOwnedTagDecl();
+    else if (nameOnly)
+      return nullptr;
+    else if (const auto *pointer = dyn_cast<PointerType>(ptr))
+      type = pointer->getPointeeType();
+    else if (const auto *array = dyn_cast<ArrayType>(ptr))
+      type = array->getElementType();
+    else if (const auto *function = dyn_cast<FunctionType>(ptr))
+      type = function->getReturnType();
+    else
+      return nullptr;
+  }
+}
+
+// ADR-112: the declarators of the `typedef` declaration that defines `record`
+// follow it in its context, one declaration each; the names of those that
+// only name it, in order, once each.
+std::vector<std::string> typedefNamesOf(const RecordDecl *record) {
+  std::vector<std::string> names;
+  const auto defines = [&](const TypedefDecl &alias, bool nameOnly) {
+    const auto *tag = definedBySpecifiers(alias.getUnderlyingType(), nameOnly);
+    return tag && tag->getCanonicalDecl() == record->getCanonicalDecl();
+  };
+  for (const Decl *next = record->getNextDeclInContext(); next;
+       next = next->getNextDeclInContext()) {
+    const auto *alias = dyn_cast<TypedefDecl>(next);
+    if (!alias || !defines(*alias, false))
+      break;
+    if (!defines(*alias, true))
+      continue;
+    const auto name = alias->getName().str();
+    if (std::find(names.begin(), names.end(), name) == names.end())
+      names.push_back(name);
+  }
+  return names;
+}
+
 // ADR-080. The unit had no error, so the definition is complete and valid.
 RecordLayout layoutOf(const ASTContext &ctx, const RecordDecl *record,
                       EntityAt entityAt) {
@@ -129,7 +180,8 @@ RecordLayout layoutOf(const ASTContext &ctx, const RecordDecl *record,
   RecordLayout result{layout.getSize().getQuantity(),
                       layout.getAlignment().getQuantity(),
                       ctx.getTargetInfo().isBigEndian(),
-                      {}};
+                      {},
+                      typedefNamesOf(record)};
   for (const auto *field : record->fields()) {
     std::optional<std::string> name;
     if (field->getIdentifier())

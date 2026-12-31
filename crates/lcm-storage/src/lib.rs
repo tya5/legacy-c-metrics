@@ -36,7 +36,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 34;
+const SCHEMA_VERSION: u32 = 35;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -1110,8 +1110,8 @@ fn insert_layouts(
         connection
             .prepare_cached(
                 "INSERT INTO record_layout (record_definition_id, build_profile_id, \
-                 availability, unavailable_reason, size_bytes, alignment_bytes, byte_order) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 availability, unavailable_reason, size_bytes, alignment_bytes, byte_order, \
+                 typedef_names) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?
             .execute(params![
                 record_id,
@@ -1121,6 +1121,10 @@ fn insert_layouts(
                 layout.size_bytes,
                 layout.alignment_bytes,
                 layout.byte_order.as_ref().map(tag),
+                layout
+                    .typedef_names
+                    .as_ref()
+                    .map(|names| serde_json::to_string(names).expect("names serialize")),
             ])?;
         let layout_id = connection.last_insert_rowid();
         for (position, member) in layout.members.iter().flatten().enumerate() {
@@ -1806,7 +1810,8 @@ impl StoredSnapshot {
         // ADR-080: in the order they were written, the profiles'.
         let mut select = connection.prepare_cached(
             "SELECT l.id, l.record_definition_id, l.build_profile_id, l.availability, \
-             l.unavailable_reason, l.size_bytes, l.alignment_bytes, l.byte_order FROM record_layout AS l \
+             l.unavailable_reason, l.size_bytes, l.alignment_bytes, l.byte_order, l.typedef_names \
+             FROM record_layout AS l \
              JOIN record_definition AS r ON r.id = l.record_definition_id \
              WHERE r.source_file_id = ?1 ORDER BY l.id",
         )?;
@@ -1864,6 +1869,11 @@ impl StoredSnapshot {
                     .map(|order| parse(&order))
                     .transpose()?,
                 members,
+                typedef_names: row
+                    .get::<_, Option<String>>(8)?
+                    .map(|text| serde_json::from_str(&text))
+                    .transpose()
+                    .map_err(|err| Error::Corrupt(format!("typedef names of a layout: {err}")))?,
             });
         }
         let enums = read_enums(connection, file_id)?;
