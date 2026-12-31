@@ -6,6 +6,7 @@ mod compare;
 mod findings;
 mod gate;
 mod impact;
+mod layout;
 mod report;
 mod snapshot;
 mod summary;
@@ -22,6 +23,10 @@ pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
 pub use impact::{
     Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactPosition, ImpactRelation,
     ImpactRow, ImpactUncompiled,
+};
+pub use layout::{
+    ArrayLevel, Layout, LayoutChange, LayoutDifference, LayoutSide, LayoutStatus, LayoutType,
+    LayoutValue,
 };
 pub use report::{
     DependencyKind, Evidence, Group, GroupFunction, GroupLevel, GroupMacro, GroupRecord,

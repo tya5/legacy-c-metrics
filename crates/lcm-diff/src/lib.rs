@@ -10,6 +10,8 @@
 //! リンク後のELF（ADR-079の`artifact`）はパスごとに[`compare_artifacts`]へ渡し、値は
 //! （パス、metric、ビルド構成）で対応させる。
 
+pub mod layout;
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 

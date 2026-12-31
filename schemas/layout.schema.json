@@ -1,0 +1,391 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Layout",
+  "description": "二つのスナップショットの型の配置の比較。封筒の`result`。",
+  "type": "object",
+  "properties": {
+    "base_snapshot_id": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "head_snapshot_id": {
+      "type": "integer",
+      "format": "int64"
+    },
+    "incompatibilities": {
+      "description": "スキーマの版の違い。`--allow-incompatible`で実行したときだけ空でなくなる。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Incompatibility"
+      }
+    },
+    "same": {
+      "description": "`--type`がないときの、`same`の（型、構成）の数。`types`には出さない。`--type`があれば0。",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "types": {
+      "description": "型の名前、ファイル、構成IDの順。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LayoutType"
+      }
+    }
+  },
+  "required": [
+    "base_snapshot_id",
+    "head_snapshot_id",
+    "incompatibilities",
+    "same",
+    "types"
+  ],
+  "$defs": {
+    "ArrayLevel": {
+      "description": "配列の一段。",
+      "type": "object",
+      "properties": {
+        "length": {
+          "description": "長さ。長さのない配列はnull。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "stride_bits": {
+          "description": "要素の間隔（ビット）。",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "length",
+        "stride_bits"
+      ]
+    },
+    "ByteOrder": {
+      "description": "ADR-107: ターゲットのバイトの順。",
+      "type": "string",
+      "enum": [
+        "little",
+        "big"
+      ]
+    },
+    "Incompatibility": {
+      "description": "二つのスナップショットで違った版（FR-024）。",
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/IncompatibilityKind"
+        },
+        "metric_id": {
+          "description": "`formula_version`のとき、その式のmetric。ほかではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "description": "`rule_edition`のとき、その規則（`standard/rule_id`。`lcm findings`だけ）。ほかでは出さない\n（`lcm compare`・`lcm gate`の出力は変わらない）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "metric_id",
+        "base",
+        "head"
+      ]
+    },
+    "IncompatibilityKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "snapshot_schema_version",
+            "formula_version"
+          ]
+        },
+        {
+          "description": "ADR-070: 両方のスナップショットにfindingのある規則の`edition`が違う。",
+          "type": "string",
+          "const": "rule_edition"
+        }
+      ]
+    },
+    "LayoutChange": {
+      "type": "string",
+      "enum": [
+        "added",
+        "removed",
+        "moved",
+        "resized",
+        "retyped",
+        "array",
+        "renamed",
+        "value"
+      ]
+    },
+    "LayoutDifference": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "`added`ではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "$ref": "#/$defs/LayoutChange"
+        },
+        "head": {
+          "description": "`removed`ではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "description": "メンバーの名前の道筋（`in.x`、配列は`items[].x`。匿名の入れ子は含めない）。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "change",
+        "base",
+        "head"
+      ]
+    },
+    "LayoutSide": {
+      "description": "型の片側の定義の場所と大きさ。",
+      "type": "object",
+      "properties": {
+        "byte_order": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ByteOrder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "description": "`struct`・`union`キーワードの行。",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "description": "配置が利用不可ならnull。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "size_bytes",
+        "byte_order"
+      ]
+    },
+    "LayoutStatus": {
+      "description": "型の配置が版の間でどう変わったか。「互換である」とは言わない。",
+      "oneOf": [
+        {
+          "description": "違いがない。",
+          "type": "string",
+          "const": "same"
+        },
+        {
+          "description": "改名だけ。",
+          "type": "string",
+          "const": "renamed"
+        },
+        {
+          "description": "baseの末端と定数が全部そのままか改名で残り、足されたものがあるか、全体が大きくなった。",
+          "type": "string",
+          "const": "extended"
+        },
+        {
+          "description": "baseの末端か定数に、なくなったもの、位置・幅・配列・`kind`・値の変わったものがある。\n`byte_order`の違いと、全体が小さくなったことも含む。",
+          "type": "string",
+          "const": "changed"
+        },
+        {
+          "description": "headのその構成にだけある。",
+          "type": "string",
+          "const": "added"
+        },
+        {
+          "description": "baseのその構成にだけある。",
+          "type": "string",
+          "const": "removed"
+        },
+        {
+          "description": "違いは見つからないが、確かめられないところがある（理由は`reason`）。",
+          "type": "string",
+          "const": "undecided"
+        }
+      ]
+    },
+    "LayoutType": {
+      "description": "一つの構成の一つの型。",
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "この側のこの構成にない型ではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "build_profile_id": {
+          "description": "両側のどの構成でもコンパイルされていない型（`--type`で指定したとき）ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "differences": {
+          "description": "道筋、`change`の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LayoutDifference"
+          }
+        },
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "タグ、なければ最初の別名。headのもの、headになければbaseのもの。",
+          "type": "string"
+        },
+        "reason": {
+          "description": "`undecided`の理由: 配置か中の定義の`unavailable_reason`、定義が分からなければ\n`unknown_target`、対応する型が決まらなければ`ambiguous_name`。ほかではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/LayoutStatus"
+        }
+      },
+      "required": [
+        "name",
+        "build_profile_id",
+        "status",
+        "reason",
+        "base",
+        "head",
+        "differences"
+      ]
+    },
+    "LayoutValue": {
+      "description": "違いの片側。",
+      "type": "object",
+      "properties": {
+        "array": {
+          "description": "外側の配列から順。配列でなければ空。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArrayLevel"
+          }
+        },
+        "constant": {
+          "description": "`enum`の定数の違いのとき、その名前。ほかではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TypeKind"
+        },
+        "offset_bits": {
+          "description": "型の先頭からのビット位置（配列は最初の要素）。",
+          "type": "integer",
+          "format": "int64"
+        },
+        "size_bits": {
+          "description": "要素の幅。ビットフィールドは宣言した幅。",
+          "type": "integer",
+          "format": "int64"
+        },
+        "spelling": {
+          "description": "Clangの正準型の綴り（表示用）。",
+          "type": "string"
+        },
+        "value": {
+          "description": "`enum`の定数の違いのとき、その値（10進の文字列）。ほかではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "offset_bits",
+        "size_bits",
+        "array",
+        "kind",
+        "spelling",
+        "constant",
+        "value"
+      ]
+    },
+    "TypeKind": {
+      "description": "ADR-107: memberの型の種類。`char`はターゲットの符号に従う。`_BitInt`・`_Complex`・\nベクターなどは`other`。",
+      "type": "string",
+      "enum": [
+        "signed_integer",
+        "unsigned_integer",
+        "boolean",
+        "floating",
+        "pointer",
+        "enum",
+        "struct",
+        "union",
+        "other"
+      ]
+    }
+  }
+}

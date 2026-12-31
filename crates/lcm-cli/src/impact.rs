@@ -38,7 +38,10 @@ pub(crate) fn prepare(
     let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
     let profiles = stored.profiles().map_err(unreadable)?;
     if profiles.is_empty() {
-        return Err(Failure::build_profile_required(stored.snapshot_id()));
+        return Err(Failure::build_profile_required(
+            stored.snapshot_id(),
+            "variable uses and calls",
+        ));
     }
     let mut found = Found::default();
     let mut uncompiled = Vec::new();

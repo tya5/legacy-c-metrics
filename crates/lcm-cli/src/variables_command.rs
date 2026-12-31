@@ -55,7 +55,10 @@ pub(crate) fn prepare(
         .map_err(unread)?;
     for stored in base.iter().chain([&head]) {
         if stored.profiles().map_err(unread)?.is_empty() {
-            return Err(Failure::build_profile_required(stored.snapshot_id()));
+            return Err(Failure::build_profile_required(
+                stored.snapshot_id(),
+                "variable uses and calls",
+            ));
         }
     }
     let incompatibilities = match &base {

@@ -1,0 +1,623 @@
+//! `lcm layout` (ADR-107): whether the data of the named `struct` and `union`
+//! types of two stored snapshots is still laid out the same way. The analysis
+//! is not run again.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use lcm_core::{
+    Availability, ClangRecordLayout, EnumSnapshot, Layout, LayoutMember, LayoutSide, LayoutStatus,
+    LayoutType, RecordSnapshot, TypeKind, UnavailableReason,
+};
+use lcm_diff::layout::{Inside, Member, Named, Type, compare, pair};
+use lcm_storage::StoredSnapshot;
+use serde_json::{Value, json};
+
+use crate::compare::{describe, unreadable, version_warnings, warning};
+use crate::csv::{Column, keys};
+use crate::failure::Failure;
+use crate::rows::Stop;
+
+/// Said wherever a person reads the statuses.
+const NOTE: &str = "The layouts are what Clang computed for the analyzed build profiles. What a \
+                    value means, and bytes assembled by hand, are not seen.";
+
+/// The reason of a type or a member whose definition the snapshot does not
+/// hold.
+const UNKNOWN_TARGET: &str = "unknown_target";
+const AMBIGUOUS_NAME: &str = "ambiguous_name";
+
+/// A `struct` or `union` definition and the file it is written in.
+struct Record {
+    path: String,
+    record: RecordSnapshot,
+}
+
+impl Record {
+    /// The tag and the `typedef` names. A definition without any is compared
+    /// only inside another.
+    fn names(&self) -> BTreeSet<&str> {
+        self.record
+            .name
+            .iter()
+            .chain(self.record.aliases.iter().flatten())
+            .map(String::as_str)
+            .collect()
+    }
+
+    fn known_as(&self) -> &str {
+        self.record.known_as().unwrap_or_default()
+    }
+
+    /// The layout in a profile that compiles the definition; None where the
+    /// profile does not have it.
+    fn layout(&self, profile: &str) -> Option<&ClangRecordLayout> {
+        self.record
+            .clang_record_layout
+            .iter()
+            .find(|layout| layout.build_profile_id == profile)
+            .filter(|layout| {
+                !matches!(
+                    layout.unavailable_reason,
+                    Some(UnavailableReason::NotApplicable | UnavailableReason::MissingBuildProfile)
+                )
+            })
+    }
+}
+
+/// The definitions of one snapshot.
+#[derive(Default)]
+struct Definitions {
+    profiles: BTreeSet<String>,
+    records: Vec<Record>,
+    /// The records by their IDs, as a member names them.
+    by_id: HashMap<String, usize>,
+    enums: HashMap<String, EnumSnapshot>,
+}
+
+impl Definitions {
+    fn read(stored: &StoredSnapshot, db: &Path) -> Result<Self, Failure> {
+        let unread = |err| unreadable(db, err);
+        let mut definitions = Self {
+            profiles: stored
+                .profiles()
+                .map_err(unread)?
+                .into_iter()
+                .map(|profile| profile.build_profile_id)
+                .collect(),
+            ..Self::default()
+        };
+        for (path, ordinal) in stored.files_by_path().map_err(unread)? {
+            let file = stored.read_file(ordinal).map_err(unread)?;
+            for record in file.records {
+                definitions
+                    .by_id
+                    .insert(record.id.clone(), definitions.records.len());
+                definitions.records.push(Record {
+                    path: path.clone(),
+                    record,
+                });
+            }
+            definitions
+                .enums
+                .extend(file.enums.into_iter().map(|one| (one.id.clone(), one)));
+        }
+        Ok(definitions)
+    }
+
+    /// The named definitions the profile compiles.
+    fn in_profile(&self, profile: &str) -> Vec<usize> {
+        (0..self.records.len())
+            .filter(|&at| {
+                let record = &self.records[at];
+                !record.names().is_empty() && record.layout(profile).is_some()
+            })
+            .collect()
+    }
+
+    fn named(&self, at: &[usize]) -> Vec<Named<'_>> {
+        at.iter()
+            .map(|&at| Named {
+                path: &self.records[at].path,
+                names: self.records[at].names(),
+            })
+            .collect()
+    }
+
+    /// The type as it is compared, or why it cannot be.
+    fn type_of(&self, layout: &ClangRecordLayout, profile: &str) -> Result<Type, String> {
+        match (layout.availability, layout.size_bytes, layout.byte_order) {
+            (Availability::Available, Some(size), Some(byte_order)) => Ok(Type {
+                size_bits: size * 8,
+                byte_order,
+                members: self.members(layout.members.as_deref().unwrap_or_default(), profile),
+            }),
+            _ => Err(reason(layout.unavailable_reason)),
+        }
+    }
+
+    fn members(&self, members: &[LayoutMember], profile: &str) -> Vec<Member> {
+        members
+            .iter()
+            // An unnamed bit-field is padding.
+            .filter(|member| member.name.is_some() || !member.bit_field)
+            .map(|member| self.member(member, profile))
+            .collect()
+    }
+
+    fn member(&self, member: &LayoutMember, profile: &str) -> Member {
+        let of = &member.member_type;
+        let mut stride = of.element_bits;
+        let mut array: Vec<_> = of
+            .dimensions
+            .iter()
+            .rev()
+            .map(|&length| {
+                let level = lcm_core::ArrayLevel {
+                    length,
+                    stride_bits: stride,
+                };
+                stride *= length.unwrap_or(0);
+                level
+            })
+            .collect();
+        array.reverse();
+        let (constants, inside) = match of.kind {
+            TypeKind::Struct | TypeKind::Union => (None, self.record_inside(member, profile)),
+            TypeKind::Enum => match self.constants(member, profile) {
+                Ok(constants) => (Some(constants), Inside::Nothing),
+                Err(reason) => (None, Inside::Unchecked(reason)),
+            },
+            _ => (None, Inside::Nothing),
+        };
+        Member {
+            name: member.name.clone(),
+            offset_bits: member.offset_bits,
+            size_bits: if member.bit_field {
+                member.size_bits
+            } else {
+                of.element_bits
+            },
+            array,
+            kind: of.kind,
+            spelling: of.spelling.clone(),
+            constants,
+            inside,
+        }
+    }
+
+    fn record_inside(&self, member: &LayoutMember, profile: &str) -> Inside {
+        let layout = member
+            .member_type
+            .target
+            .as_ref()
+            .and_then(|id| self.by_id.get(id))
+            .and_then(|&at| self.records[at].layout(profile));
+        match layout {
+            None => Inside::Unchecked(UNKNOWN_TARGET.to_owned()),
+            Some(layout) if layout.availability == Availability::Available => Inside::Members(
+                self.members(layout.members.as_deref().unwrap_or_default(), profile),
+            ),
+            Some(layout) => Inside::Unchecked(reason(layout.unavailable_reason)),
+        }
+    }
+
+    /// The signedness and the constants of an `enum` member's definition.
+    fn constants(
+        &self,
+        member: &LayoutMember,
+        profile: &str,
+    ) -> Result<(bool, Vec<(String, String)>), String> {
+        let found = member
+            .member_type
+            .target
+            .as_ref()
+            .and_then(|id| self.enums.get(id))
+            .and_then(|one| {
+                one.profiles
+                    .iter()
+                    .find(|one| one.build_profile_id == profile)
+            })
+            .ok_or_else(|| UNKNOWN_TARGET.to_owned())?;
+        match (found.signed, &found.constants) {
+            (Some(signed), Some(constants)) => Ok((
+                signed,
+                constants
+                    .iter()
+                    .map(|one| (one.name.clone(), one.value.clone()))
+                    .collect(),
+            )),
+            _ => Err(reason(found.unavailable_reason)),
+        }
+    }
+}
+
+/// The reason as the output spells it.
+fn reason(reason: Option<UnavailableReason>) -> String {
+    reason
+        .and_then(|reason| serde_json::to_value(reason).ok())
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| UNKNOWN_TARGET.to_owned())
+}
+
+/// The definitions `--type` selects, by their positions.
+#[derive(Default)]
+struct Selected {
+    base: BTreeSet<usize>,
+    head: BTreeSet<usize>,
+}
+
+/// `--type [FILE:]NAME`: the definitions of both snapshots with the name.
+fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selected, Failure> {
+    let (file, name) = match given.rsplit_once(':') {
+        Some((file, name)) => (Some(file), name),
+        None => (None, given),
+    };
+    let matching = |side: &Definitions| -> BTreeSet<usize> {
+        (0..side.records.len())
+            .filter(|&at| {
+                let record = &side.records[at];
+                file.is_none_or(|file| record.path == file) && record.names().contains(name)
+            })
+            .collect()
+    };
+    let selected = Selected {
+        base: matching(base),
+        head: matching(head),
+    };
+    if selected.base.is_empty() && selected.head.is_empty() {
+        return Err(Failure::input(
+            "unknown_entity",
+            format!(
+                "neither snapshot has a struct or union `{given}`: it is not in the analyzed files"
+            ),
+            json!({"entity": "type", "value": given}),
+        ));
+    }
+    for (side, found) in [(base, &selected.base), (head, &selected.head)] {
+        for profile in &side.profiles {
+            let in_profile: Vec<&Record> = found
+                .iter()
+                .map(|&at| &side.records[at])
+                .filter(|record| record.layout(profile).is_some())
+                .collect();
+            if in_profile.len() > 1 {
+                let candidates: BTreeSet<String> = in_profile
+                    .iter()
+                    .map(|record| format!("{}:{name}", record.path))
+                    .collect();
+                let candidates: Vec<String> = candidates.into_iter().collect();
+                return Err(Failure::input(
+                    "ambiguous_entity",
+                    format!(
+                        "build profile {profile} has {} definitions of the type `{name}`; give \
+                         one of: {}",
+                        in_profile.len(),
+                        candidates.join(", ")
+                    ),
+                    json!({"entity": "type", "value": name, "candidates": candidates}),
+                ));
+            }
+        }
+    }
+    Ok(selected)
+}
+
+fn side(record: &Record, layout: Option<&ClangRecordLayout>) -> LayoutSide {
+    LayoutSide {
+        path: record.path.clone(),
+        line: record.record.source_range.start[0],
+        size_bytes: layout.and_then(|layout| layout.size_bytes),
+        byte_order: layout.and_then(|layout| layout.byte_order),
+    }
+}
+
+/// The row of one type in one profile.
+fn row(
+    (base, base_record): (&Definitions, Option<&Record>),
+    (head, head_record): (&Definitions, Option<&Record>),
+    profile: Option<&str>,
+    ambiguous: bool,
+) -> LayoutType {
+    let (base_layout, head_layout) = match profile {
+        Some(profile) => (
+            base_record.and_then(|record| record.layout(profile)),
+            head_record.and_then(|record| record.layout(profile)),
+        ),
+        None => (None, None),
+    };
+    let mut differences = Vec::new();
+    let (status, why) = match (profile, base_layout, head_layout) {
+        _ if ambiguous => (LayoutStatus::Undecided, Some(AMBIGUOUS_NAME.to_owned())),
+        // No build profile of either side compiles it.
+        (None, ..) => {
+            let why = base_record
+                .into_iter()
+                .chain(head_record)
+                .flat_map(|record| &record.record.clang_record_layout)
+                .find_map(|layout| layout.unavailable_reason);
+            (LayoutStatus::Undecided, Some(reason(why)))
+        }
+        (Some(profile), Some(before), Some(after)) => {
+            match (base.type_of(before, profile), head.type_of(after, profile)) {
+                (Ok(before), Ok(after)) => {
+                    let found = compare(&before, &after);
+                    differences = found.differences;
+                    (found.status, found.reason)
+                }
+                (Err(why), _) | (_, Err(why)) => (LayoutStatus::Undecided, Some(why)),
+            }
+        }
+        (Some(_), None, _) => (LayoutStatus::Added, None),
+        (Some(_), Some(_), None) => (LayoutStatus::Removed, None),
+    };
+    LayoutType {
+        name: head_record
+            .or(base_record)
+            .map(Record::known_as)
+            .unwrap_or_default()
+            .to_owned(),
+        build_profile_id: profile.map(str::to_owned),
+        status,
+        reason: why,
+        base: base_record.map(|record| side(record, base_layout)),
+        head: head_record.map(|record| side(record, head_layout)),
+        differences,
+    }
+}
+
+/// The definitions of two versions in one profile, or compiled by none, as
+/// rows with the positions they are of.
+fn paired(
+    base: &Definitions,
+    head: &Definitions,
+    (before, after): (&[usize], &[usize]),
+    profile: Option<&str>,
+    mut add: impl FnMut(Option<usize>, Option<usize>, LayoutType),
+) {
+    let pairs = pair(&base.named(before), &head.named(after));
+    let mut one = |b: Option<usize>, h: Option<usize>, ambiguous: bool| {
+        let b = b.map(|b| before[b]);
+        let h = h.map(|h| after[h]);
+        let row = row(
+            (base, b.map(|b| &base.records[b])),
+            (head, h.map(|h| &head.records[h])),
+            profile,
+            ambiguous,
+        );
+        add(b, h, row);
+    };
+    for (b, h) in pairs.both {
+        one(Some(b), Some(h), false);
+    }
+    for b in pairs.removed {
+        one(Some(b), None, false);
+    }
+    for h in pairs.added {
+        one(None, Some(h), false);
+    }
+    for b in pairs.ambiguous_base {
+        one(Some(b), None, true);
+    }
+    for h in pairs.ambiguous_head {
+        one(None, Some(h), true);
+    }
+}
+
+pub(crate) fn prepare(
+    db: &Path,
+    base: i64,
+    head: i64,
+    types: &[String],
+    allow_incompatible: bool,
+) -> Result<Layout, Failure> {
+    let unread = |err| unreadable(db, err);
+    let base_stored = StoredSnapshot::open(db, Some(base)).map_err(unread)?;
+    let head_stored = StoredSnapshot::open(db, Some(head)).map_err(unread)?;
+    for stored in [&base_stored, &head_stored] {
+        if stored.profiles().map_err(unread)?.is_empty() {
+            return Err(Failure::build_profile_required(
+                stored.snapshot_id(),
+                "type layouts",
+            ));
+        }
+    }
+    // No metric is compared: only the version of the snapshot matters.
+    let incompatibilities = lcm_diff::incompatibilities(
+        (
+            base_stored.schema_version().map_err(unread)?,
+            &Default::default(),
+        ),
+        (
+            head_stored.schema_version().map_err(unread)?,
+            &Default::default(),
+        ),
+        &[],
+    );
+    if !incompatibilities.is_empty() && !allow_incompatible {
+        return Err(Failure::base_mismatch(base, head, &incompatibilities));
+    }
+    let before = Definitions::read(&base_stored, db)?;
+    let after = Definitions::read(&head_stored, db)?;
+    if before.profiles.is_disjoint(&after.profiles) {
+        return Err(no_common_profile(base, &before, head, &after));
+    }
+    let selected = types
+        .iter()
+        .map(|given| select(&before, &after, given))
+        .collect::<Result<Vec<_>, _>>()?;
+    let wanted = |b: Option<usize>, h: Option<usize>| {
+        types.is_empty()
+            || selected.iter().any(|one| {
+                b.is_some_and(|b| one.base.contains(&b)) || h.is_some_and(|h| one.head.contains(&h))
+            })
+    };
+
+    let mut rows = Vec::new();
+    let mut same = 0;
+    // The selected definitions some profile compiles.
+    let mut compiled = Selected::default();
+    for profile in before.profiles.union(&after.profiles) {
+        paired(
+            &before,
+            &after,
+            (&before.in_profile(profile), &after.in_profile(profile)),
+            Some(profile),
+            |b, h, row| {
+                compiled.base.extend(b);
+                compiled.head.extend(h);
+                if !wanted(b, h) {
+                } else if types.is_empty() && row.status == LayoutStatus::Same {
+                    same += 1;
+                } else {
+                    rows.push(row);
+                }
+            },
+        );
+    }
+    // A selected type no profile compiles has one row that says so.
+    let mut never = Selected::default();
+    for one in &selected {
+        if one.base.is_disjoint(&compiled.base) && one.head.is_disjoint(&compiled.head) {
+            never.base.extend(&one.base);
+            never.head.extend(&one.head);
+        }
+    }
+    let never_base: Vec<usize> = never.base.into_iter().collect();
+    let never_head: Vec<usize> = never.head.into_iter().collect();
+    paired(
+        &before,
+        &after,
+        (&never_base, &never_head),
+        None,
+        |_, _, row| rows.push(row),
+    );
+    rows.sort_by(|a, b| {
+        let place = |row: &LayoutType| {
+            row.head
+                .as_ref()
+                .or(row.base.as_ref())
+                .map(|side| (side.path.clone(), side.line))
+        };
+        (&a.name, place(a), &a.build_profile_id).cmp(&(&b.name, place(b), &b.build_profile_id))
+    });
+    Ok(Layout {
+        base_snapshot_id: base,
+        head_snapshot_id: head,
+        incompatibilities,
+        same,
+        types: rows,
+    })
+}
+
+/// Types are compared profile by profile, matched by ID.
+fn no_common_profile(base: i64, before: &Definitions, head: i64, after: &Definitions) -> Failure {
+    let list =
+        |profiles: &BTreeSet<String>| profiles.iter().cloned().collect::<Vec<_>>().join(", ");
+    Failure::input(
+        "no_common_build_profile",
+        format!(
+            "snapshots {base} and {head} have no build profile in common ({} and {}): analyze \
+             both with --compile-commands NAME=PATH and the same NAMEs",
+            list(&before.profiles),
+            list(&after.profiles)
+        ),
+        json!({
+            "base_build_profile_ids": before.profiles,
+            "head_build_profile_ids": after.profiles,
+        }),
+    )
+}
+
+pub(crate) fn warnings(layout: &Layout) -> Vec<Value> {
+    version_warnings(&layout.incompatibilities)
+        .into_iter()
+        .map(|(code, message)| warning(code, &message))
+        .collect()
+}
+
+pub(crate) fn stderr_warnings(layout: &Layout) -> Vec<String> {
+    version_warnings(&layout.incompatibilities)
+        .into_iter()
+        .map(|_| describe(&layout.incompatibilities))
+        .collect()
+}
+
+/// The keys of a row of the table: a type and one of its differences.
+pub(crate) fn columns() -> Vec<Column> {
+    let mut paths: Vec<Vec<&str>> = vec![
+        vec!["build_profile_id"],
+        vec!["difference", "change"],
+        vec!["difference", "path"],
+        vec!["name"],
+        vec!["reason"],
+        vec!["status"],
+    ];
+    for side in ["base", "head"] {
+        for key in ["byte_order", "line", "path", "size_bytes"] {
+            paths.push(vec![side, key]);
+        }
+        for key in [
+            "array",
+            "constant",
+            "kind",
+            "offset_bits",
+            "size_bits",
+            "spelling",
+            "value",
+        ] {
+            paths.push(vec!["difference", side, key]);
+        }
+    }
+    paths.sort_by_key(|path| path.join("_"));
+    let paths: Vec<&[&str]> = paths.iter().map(Vec::as_slice).collect();
+    keys(&paths)
+}
+
+/// One row per difference; a type without one has one row.
+pub(crate) fn each_row(
+    layout: &Layout,
+    visit: &mut dyn FnMut(&Value) -> std::io::Result<()>,
+) -> Result<(), Stop<std::io::Error>> {
+    for one in &layout.types {
+        let mut row = serde_json::to_value(one).map_err(Stop::read)?;
+        let differences = row["differences"].take();
+        let differences = differences
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if differences.is_empty() {
+            visit(&row).map_err(Stop::Visit)?;
+        }
+        for difference in differences {
+            row["difference"] = difference.clone();
+            visit(&row).map_err(Stop::Visit)?;
+        }
+    }
+    Ok(())
+}
+
+/// The document around the table of `--format html` (ADR-048).
+pub(crate) fn html_document(layout: &Layout) -> crate::html::Document {
+    let mut summary = vec![
+        ("Base snapshot", layout.base_snapshot_id.to_string()),
+        ("Head snapshot", layout.head_snapshot_id.to_string()),
+        ("Tool version", env!("CARGO_PKG_VERSION").to_owned()),
+    ];
+    // With `--type` every row is in the table.
+    if layout.same > 0 {
+        summary.push(("Same, not listed", layout.same.to_string()));
+    }
+    summary.push(("Note", NOTE.to_owned()));
+    crate::html::Document {
+        command: "lcm layout",
+        rows_title: None,
+        summary,
+        warnings: version_warnings(&layout.incompatibilities)
+            .into_iter()
+            .map(|(code, _)| (code.to_owned(), describe(&layout.incompatibilities)))
+            .collect(),
+        before: Vec::new(),
+        sections: Vec::new(),
+    }
+}

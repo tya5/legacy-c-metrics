@@ -68,14 +68,15 @@ impl Failure {
         }
     }
 
-    /// `lcm impact` and `lcm variables` read what the build profiles saw; a
-    /// snapshot without one has no answer (ADR-103).
-    pub(crate) fn build_profile_required(snapshot: i64) -> Self {
+    /// `lcm impact`, `lcm variables` and `lcm layout` read what the build
+    /// profiles saw; a snapshot without one has no answer (ADR-103). `what`
+    /// is what the command reads.
+    pub(crate) fn build_profile_required(snapshot: i64, what: &str) -> Self {
         Self::input(
             "build_profile_required",
             format!(
-                "snapshot {snapshot} has no build profile, and variable uses and calls are facts \
-                 of a build profile: analyze again with --compile-commands"
+                "snapshot {snapshot} has no build profile, and {what} are facts of a build \
+                 profile: analyze again with --compile-commands"
             ),
             json!({"snapshot": snapshot}),
         )

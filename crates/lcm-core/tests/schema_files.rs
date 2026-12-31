@@ -72,3 +72,8 @@ fn cache_schema_file_matches_type() {
 fn analyze_summary_schema_file_matches_type() {
     assert_schema_file::<lcm_core::AnalyzeSummary>("analyze-summary.schema.json");
 }
+
+#[test]
+fn layout_schema_is_the_output_type() {
+    assert_schema_file::<lcm_core::Layout>("layout.schema.json");
+}

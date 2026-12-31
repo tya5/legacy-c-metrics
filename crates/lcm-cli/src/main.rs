@@ -21,6 +21,7 @@ mod html;
 mod impact;
 mod includes;
 mod isr;
+mod layout_command;
 mod layouts;
 mod macros;
 mod ordered_output;
@@ -282,6 +283,28 @@ enum Command {
         #[arg(long, value_enum, default_value = "json")]
         format: gate::Format,
     },
+    /// 二つのスナップショットで、struct/unionの配置が変わったかを調べる（解析は再実行しない）。
+    /// 値の意味や、手で組み立てたバイト列は見えない。「互換である」とは言わない
+    Layout {
+        /// `lcm analyze --db`で保存したSQLiteファイル
+        #[arg(long, value_name = "PATH")]
+        db: PathBuf,
+        /// 比較元のスナップショットID。製品に入っている版にする
+        #[arg(long, value_name = "ID")]
+        base: i64,
+        /// 比較先のスナップショットID
+        #[arg(long, value_name = "ID")]
+        head: i64,
+        /// 調べる型（タグかtypedefの名前。複数可）。省略すると名前のあるstruct/unionの全部
+        #[arg(long = "type", value_name = "[FILE:]NAME")]
+        types: Vec<String>,
+        /// スキーマの版が違っても、警告を付けて比べる
+        #[arg(long)]
+        allow_incompatible: bool,
+        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr。htmlは表・警告・要約を1つのHTML文書に出す）
+        #[arg(long, value_enum, default_value = "json")]
+        format: csv::TableFormat,
+    },
     /// 翻訳単位のキャッシュ（ADR-056）を調べる・消す。スナップショットの`--db`とは別のもの
     Cache {
         #[arg(value_enum)]
@@ -379,6 +402,7 @@ fn main() -> ExitCode {
         Command::Cache { .. } => "cache",
         Command::Report { .. } => "report",
         Command::Compare { .. } => "compare",
+        Command::Layout { .. } => "layout",
         Command::Gate { .. } => "gate",
         Command::Findings { .. } => "findings",
         Command::Impact { .. } => "impact",
@@ -537,6 +561,37 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     &compare.html_document(),
                     0,
                     |visit| compare.each_row(visit),
+                ),
+            })
+        }
+        Command::Layout {
+            db,
+            base,
+            head,
+            types,
+            allow_incompatible,
+            format,
+        } => {
+            let layout = layout_command::prepare(&db, base, head, &types, allow_incompatible)?;
+            let rows = |visit: &mut dyn FnMut(&serde_json::Value) -> std::io::Result<()>| {
+                layout_command::each_row(&layout, visit)
+            };
+            Ok(match format {
+                csv::TableFormat::Json => write_envelope(
+                    &success_envelope("layout", &layout, &layout_command::warnings(&layout), true),
+                    0,
+                ),
+                csv::TableFormat::Csv => write_csv(
+                    &layout_command::columns(),
+                    &layout_command::stderr_warnings(&layout),
+                    0,
+                    rows,
+                ),
+                csv::TableFormat::Html => write_html(
+                    &layout_command::columns(),
+                    &layout_command::html_document(&layout),
+                    0,
+                    rows,
                 ),
             })
         }
