@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "lcm-aggregate"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lcm-core",
  "serde_json",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "lcm-cache"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rusqlite",
  "sha2",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "lcm-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "lcm-aggregate",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "lcm-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "schemars",
  "serde",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "lcm-cpp-bridge"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cmake",
  "lcm-core",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "lcm-diff"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lcm-core",
  "serde_json",
@@ -355,14 +355,14 @@ dependencies = [
 
 [[package]]
 name = "lcm-evidence"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "lcm-storage"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "lcm-core",
  "rusqlite",
