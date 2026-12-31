@@ -18,37 +18,46 @@ fn lcm(args: &[&str]) -> Output {
 }
 
 /// One version of a project in `tree`: its sources, of which every `.c` file is
-/// a unit of the build profile `profile`, analyzed into `tree`'s database.
-/// Headers of `sdk/` are outside the analyzed root.
-fn analyze(tree: &Fixture, version: &str, profile: &str, files: &[(&str, &str)]) {
-    let mut entries = Vec::new();
+/// a unit of each build profile, analyzed into `tree`'s database. A profile
+/// defines the macro `IN_` and its name. Headers of `sdk/` are outside the
+/// analyzed root.
+fn analyze(tree: &Fixture, version: &str, profiles: &[&str], files: &[(&str, &str)]) {
     let root = tree.0.join(version);
     for (name, source) in files {
         tree.write(&format!("{version}/{name}"), source.as_bytes());
-        if name.ends_with(".c") {
-            let include = format!("-I{}", tree.0.join("sdk").display());
-            entries.push(json!({
-                "directory": root,
-                "file": name,
-                "arguments": ["clang", "--target=arm-none-eabi", include, "-c", name],
-            }));
-        }
     }
-    let commands = tree.write(
-        &format!("{version}-commands/compile_commands.json"),
-        serde_json::to_string(&entries).unwrap().as_bytes(),
-    );
-    let out = lcm(&[
-        "analyze",
-        "--no-cache",
-        "--summary",
-        "--root",
-        root.to_str().unwrap(),
-        "--db",
-        &db(tree),
-        "--compile-commands",
-        &format!("{profile}={}", commands.display()),
+    let include = format!("-I{}", tree.0.join("sdk").display());
+    let mut args = ["analyze", "--no-cache", "--summary", "--root"]
+        .map(str::to_owned)
+        .to_vec();
+    args.extend([
+        root.to_str().unwrap().to_owned(),
+        "--db".to_owned(),
+        db(tree),
     ]);
+    for profile in profiles {
+        let define = format!("-DIN_{profile}");
+        let entries: Vec<Value> = files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".c"))
+            .map(|(name, _)| {
+                json!({
+                    "directory": root,
+                    "file": name,
+                    "arguments":
+                        ["clang", "--target=arm-none-eabi", &define, &include, "-c", name],
+                })
+            })
+            .collect();
+        let commands = tree.write(
+            &format!("{version}-{profile}/compile_commands.json"),
+            serde_json::to_string(&entries).unwrap().as_bytes(),
+        );
+        args.push("--compile-commands".to_owned());
+        args.push(format!("{profile}={}", commands.display()));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = lcm(&args);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
 }
 
@@ -160,8 +169,8 @@ const MOVED: &str = "struct moved { int m; };\n";
 fn versions() -> Fixture {
     let tree = Fixture::new();
     tree.write("sdk/sdk.h", SDK.as_bytes());
-    analyze(&tree, "v1", "p", &[("types.c", BASE), ("old.h", MOVED)]);
-    analyze(&tree, "v2", "p", &[("types.c", HEAD), ("new.h", MOVED)]);
+    analyze(&tree, "v1", &["p"], &[("types.c", BASE), ("old.h", MOVED)]);
+    analyze(&tree, "v2", &["p"], &[("types.c", HEAD), ("new.h", MOVED)]);
     tree
 }
 
@@ -238,9 +247,9 @@ fn types_are_selected_by_name() {
         ("b.c", "struct local { int y; };\n"),
         ("c.c", "#if 0\nstruct never { int n; };\n#endif\nint c;\n"),
     ];
-    analyze(&tree, "v1", "p", &files);
-    analyze(&tree, "v2", "p", &files);
-    analyze(&tree, "v3", "q", &files);
+    analyze(&tree, "v1", &["p"], &files);
+    analyze(&tree, "v2", &["p"], &files);
+    analyze(&tree, "v3", &["q"], &files);
     let both = ["--base", "1", "--head", "2"];
 
     // Two files have a `local` each: they are matched by the file, and a type
@@ -266,4 +275,28 @@ fn types_are_selected_by_name() {
     let error = envelope(&run(&tree, &["--base", "1", "--head", "3"]), 10)["error"].take();
     assert_eq!(error["code"], "no_common_build_profile");
     assert_eq!(error["details"]["head_build_profile_ids"], json!(["q"]));
+}
+
+/// Contract: only the build profiles of both snapshots are compared (ADR-107).
+#[test]
+fn a_profile_of_one_snapshot_is_not_compared() {
+    let tree = Fixture::new();
+    let files = [(
+        "a.c",
+        "struct shared { int x; };\n#ifdef IN_q\nstruct extra { int e; };\n#endif\n",
+    )];
+    analyze(&tree, "v1", &["p", "q"], &files);
+    analyze(&tree, "v2", &["p"], &files);
+    let both = ["--base", "1", "--head", "2"];
+
+    let mut json = envelope(&run(&tree, &both), 0);
+    assert_eq!(json["diagnostics"][0]["code"], "build_profile_not_compared");
+    let found = json["result"].take();
+    assert_eq!(found["base_only_build_profile_ids"], json!(["q"]));
+    assert_eq!(found["head_only_build_profile_ids"], json!([]));
+    assert_eq!((&found["same"], &found["types"]), (&json!(1), &json!([])));
+
+    let found = layout(&tree, &[&both[..], &["--type", "extra"]].concat());
+    assert_eq!(summary(&found), ["extra undecided missing_build_profile"]);
+    assert_eq!(found["types"][0]["build_profile_id"], Value::Null);
 }

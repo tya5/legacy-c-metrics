@@ -275,7 +275,7 @@ fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selecte
         ));
     }
     for (side, found) in [(base, &selected.base), (head, &selected.head)] {
-        for profile in &side.profiles {
+        for profile in base.profiles.intersection(&head.profiles) {
             let in_profile: Vec<&Record> = found
                 .iter()
                 .map(|&at| &side.records[at])
@@ -329,13 +329,23 @@ fn row(
     let mut differences = Vec::new();
     let (status, why) = match (profile, base_layout, head_layout) {
         _ if ambiguous => (LayoutStatus::Undecided, Some(AMBIGUOUS_NAME.to_owned())),
-        // No build profile of either side compiles it.
+        // No build profile of both sides compiles it.
         (None, ..) => {
-            let why = base_record
-                .into_iter()
-                .chain(head_record)
-                .flat_map(|record| &record.record.clang_record_layout)
-                .find_map(|layout| layout.unavailable_reason);
+            let records = || base_record.into_iter().chain(head_record);
+            let elsewhere = records().any(|record| {
+                record
+                    .record
+                    .clang_record_layout
+                    .iter()
+                    .any(|layout| record.layout(&layout.build_profile_id).is_some())
+            });
+            let why = if elsewhere {
+                Some(UnavailableReason::MissingBuildProfile)
+            } else {
+                records()
+                    .flat_map(|record| &record.record.clang_record_layout)
+                    .find_map(|layout| layout.unavailable_reason)
+            };
             (LayoutStatus::Undecided, Some(reason(why)))
         }
         (Some(profile), Some(before), Some(after)) => {
@@ -366,7 +376,7 @@ fn row(
     }
 }
 
-/// The definitions of two versions in one profile, or compiled by none, as
+/// The definitions of two versions in one profile, or in none compared, as
 /// rows with the positions they are of.
 fn paired(
     base: &Definitions,
@@ -455,9 +465,10 @@ pub(crate) fn prepare(
 
     let mut rows = Vec::new();
     let mut same = 0;
-    // The selected definitions some profile compiles.
+    // The definitions some compared profile compiles.
     let mut compiled = Selected::default();
-    for profile in before.profiles.union(&after.profiles) {
+    // A profile of one side only has nothing to be compared with.
+    for profile in before.profiles.intersection(&after.profiles) {
         paired(
             &before,
             &after,
@@ -475,7 +486,7 @@ pub(crate) fn prepare(
             },
         );
     }
-    // A selected type no profile compiles has one row that says so.
+    // A selected type no compared profile compiles has one row that says so.
     let mut never = Selected::default();
     for one in &selected {
         if one.base.is_disjoint(&compiled.base) && one.head.is_disjoint(&compiled.head) {
@@ -505,6 +516,16 @@ pub(crate) fn prepare(
         base_snapshot_id: base,
         head_snapshot_id: head,
         incompatibilities,
+        base_only_build_profile_ids: before
+            .profiles
+            .difference(&after.profiles)
+            .cloned()
+            .collect(),
+        head_only_build_profile_ids: after
+            .profiles
+            .difference(&before.profiles)
+            .cloned()
+            .collect(),
         same,
         types: rows,
     })
@@ -529,17 +550,47 @@ fn no_common_profile(base: i64, before: &Definitions, head: i64, after: &Definit
     )
 }
 
+/// The warning that some build profiles were not compared, naming them.
+fn not_compared(layout: &Layout) -> Option<(&'static str, String)> {
+    let found: Vec<String> = [
+        ("base", &layout.base_only_build_profile_ids),
+        ("head", &layout.head_only_build_profile_ids),
+    ]
+    .into_iter()
+    .filter(|(_, ids)| !ids.is_empty())
+    .map(|(side, ids)| format!("only in the {side} snapshot: {}", ids.join(", ")))
+    .collect();
+    (!found.is_empty()).then(|| {
+        (
+            "build_profile_not_compared",
+            format!("build profiles not compared, {}", found.join("; ")),
+        )
+    })
+}
+
+/// The warnings for `diagnostics`: (code, message).
 pub(crate) fn warnings(layout: &Layout) -> Vec<Value> {
     version_warnings(&layout.incompatibilities)
         .into_iter()
+        .chain(not_compared(layout))
         .map(|(code, message)| warning(code, &message))
         .collect()
 }
 
-pub(crate) fn stderr_warnings(layout: &Layout) -> Vec<String> {
+/// The warnings as a person reads them beside the table, where no `result`
+/// holds the differing versions: (code, message).
+fn table_warnings(layout: &Layout) -> Vec<(&'static str, String)> {
     version_warnings(&layout.incompatibilities)
         .into_iter()
-        .map(|_| describe(&layout.incompatibilities))
+        .map(|(code, _)| (code, describe(&layout.incompatibilities)))
+        .chain(not_compared(layout))
+        .collect()
+}
+
+pub(crate) fn stderr_warnings(layout: &Layout) -> Vec<String> {
+    table_warnings(layout)
+        .into_iter()
+        .map(|(_, message)| message)
         .collect()
 }
 
@@ -613,9 +664,9 @@ pub(crate) fn html_document(layout: &Layout) -> crate::html::Document {
         command: "lcm layout",
         rows_title: None,
         summary,
-        warnings: version_warnings(&layout.incompatibilities)
+        warnings: table_warnings(layout)
             .into_iter()
-            .map(|(code, _)| (code.to_owned(), describe(&layout.incompatibilities)))
+            .map(|(code, message)| (code.to_owned(), message))
             .collect(),
         before: Vec::new(),
         sections: Vec::new(),

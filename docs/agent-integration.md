@@ -509,8 +509,8 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 保存済みの二つのスナップショットで、名前のある`struct`・`union`の配置が変わったかを調べる。不揮発メモリーに構造体をそのまま書くファームウェアで、前の版が書いたデータを次の版が読めなくなる変化を見つけるためのもの。`--base`は直前のコミットではなく、**製品に入っている版**にする。直前とだけ比べると、一度通した変更が次から見えなくなる。解析は再実行しない。`result`は`schemas/layout.schema.json`。**「互換である」とは言わない。**
 
-- 調べる型: `--type`（繰り返せる）があればそれ、なければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。どちらかのスナップショットの一つの構成で当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。
-- 構成はIDで対応させる。共通の構成が一つもなければ`no_common_build_profile`（終了10）で、`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す。片方にだけある構成の型は`added`・`removed`になる。
+- 調べる型: `--type`（繰り返せる）があればそれ、なければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。比べる構成の一つで、片側に当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。
+- 構成はIDで対応させる。共通の構成が一つもなければ`no_common_build_profile`（終了10）で、`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す。**比べるのは両側にある構成だけ**で、行も`same`の件数もその分だけ。片方にだけある構成は`base_only_build_profile_ids`・`head_only_build_profile_ids`に出し、`diagnostics`の警告`build_profile_not_compared`（CSVはstderr、HTMLは警告の一覧）にIDを書く。型がなくなったのではなく、比べていない。
 - 版の間の定義は、タグか別名が一つでも同じなら同じ型。定義のファイルや行は変わってよい。名前だけで一対一に決まらなければ同じファイルのもの同士で対応させ、それでも決まらないものは`undecided`（`reason`は`ambiguous_name`）。
 - 比べるもの: 中に値で含む`struct`・`union`をたどって平らにした末端の並び。末端は、名前の道筋（`in.x`。配列の中は`items[].x`。匿名の入れ子は道筋に入れない）、型の先頭からのビット位置、ビット幅、配列の長さと間隔、`kind`を持つ。名前のないビットフィールドは詰め物なので比べない。ポインタの先はたどらない。
   - 型の名前は比べない。`int`と`long`、typedefの名前の違いは、幅と`kind`が同じなら違いではない（`other`は`spelling`も比べる）。
@@ -525,13 +525,13 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 | `renamed` | 改名だけ。意味が変わることはあり得る |
 | `extended` | baseの末端と定数が全部そのままか改名で残り、足されたものがあるか、全体が大きくなった。足された所（詰め物だった所を含む）に、前の版のデータで何が入っているかは決まらない |
 | `changed` | baseの末端か定数に、なくなったもの、位置・幅・配列・`kind`・値の変わったものがある。`byte_order`の違い、全体が小さくなったことも |
-| `added`・`removed` | その構成の片側のスナップショットにだけある（その構成がコンパイルしていないことも） |
+| `added`・`removed` | 両側にある構成で、片側のスナップショットだけがその型を持つ（もう片側のその構成がコンパイルしていないことも） |
 | `undecided` | 上の違いは見つからないが、確かめられない所がある |
 
 - `undecided`の`reason`: 配置か中の定義の`unavailable_reason`、中の定義が解析したファイルの外などで分からなければ`unknown_target`、対応する型が決まらなければ`ambiguous_name`。確かめられないことを`same`と言わない。
-- `result`: `base_snapshot_id`、`head_snapshot_id`、`incompatibilities`、`same`、`types`。`types`の1件は型と構成の組で、`name`（タグ、なければ最初の別名）、`build_profile_id`、`status`、`reason`、`base`・`head`（`path`、`line`、`size_bytes`、`byte_order`。その側にない型はnull）、`differences`（道筋、`change`の順）。順は名前、ファイル、構成ID。
+- `result`: `base_snapshot_id`、`head_snapshot_id`、`incompatibilities`、`base_only_build_profile_ids`・`head_only_build_profile_ids`（ID順）、`same`、`types`。`types`の1件は型と構成の組で、`name`（タグ、なければ最初の別名）、`build_profile_id`、`status`、`reason`、`base`・`head`（`path`、`line`、`size_bytes`、`byte_order`。その側にない型はnull）、`differences`（道筋、`change`の順）。順は名前、ファイル、構成ID。
 - `differences`の1件は`path`、`change`（`added`・`removed`・`moved`・`resized`・`retyped`・`array`・`renamed`・`value`）、`base`・`head`（`offset_bits`、`size_bits`（配列は要素の幅）、`array`（外側から`length`と`stride_bits`）、`kind`、`spelling`、`constant`・`value`（`enum`の定数の違いのときだけ）。その側にないものはnull）。
-- `--type`がなければ、`same`の型は`types`に出さず、件数を`same`に持つ。どの構成もコンパイルしていない型は**報告しない**。`--type`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。
+- `--type`がなければ、`same`の型は`types`に出さず、件数を`same`に持つ。比べる構成のどれもコンパイルしていない型は**報告しない**。`--type`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。片側だけの構成でコンパイルされていれば、`reason`は`missing_build_profile`。
 - 名前のない定義は、それを値で含む型の中でだけ比べる。
 - スキーマ版が違えば`base_snapshot_mismatch`（終了32）。`--allow-incompatible`で、`diagnostics`の警告`incompatible_base`を付けて比べる（§2.6と同じ。metricは比べないので、式の版は見ない）。構成のないスナップショットは`build_profile_required`（終了10）。
 - 違いがあっても終了コードは0。

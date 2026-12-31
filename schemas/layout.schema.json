@@ -4,9 +4,23 @@
   "description": "二つのスナップショットの型の配置の比較。封筒の`result`。",
   "type": "object",
   "properties": {
+    "base_only_build_profile_ids": {
+      "description": "baseにだけある構成のID。比べていない。ID順。",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "base_snapshot_id": {
       "type": "integer",
       "format": "int64"
+    },
+    "head_only_build_profile_ids": {
+      "description": "headにだけある構成のID。比べていない。ID順。",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "head_snapshot_id": {
       "type": "integer",
@@ -37,6 +51,8 @@
     "base_snapshot_id",
     "head_snapshot_id",
     "incompatibilities",
+    "base_only_build_profile_ids",
+    "head_only_build_profile_ids",
     "same",
     "types"
   ],
@@ -271,7 +287,7 @@
           ]
         },
         "build_profile_id": {
-          "description": "両側のどの構成でもコンパイルされていない型（`--type`で指定したとき）ではnull。",
+          "description": "両側に共通の構成のどれでもコンパイルされていない型（`--type`で指定したとき）ではnull。",
           "type": [
             "string",
             "null"

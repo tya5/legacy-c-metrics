@@ -317,3 +317,24 @@ fn definitions_are_paired_by_a_name_and_then_by_the_file() {
         }
     );
 }
+
+#[test]
+fn an_enum_member_of_another_signedness_is_not_renamed() {
+    let of = |name: &str, signed| Member {
+        constants: Some((signed, vec![("A".to_owned(), "0".to_owned())])),
+        ..member(name, 0, 32, TypeKind::Enum)
+    };
+    assert_eq!(
+        found(
+            &record(32, vec![of("mode", false)]),
+            &record(32, vec![of("state", true)])
+        ),
+        (
+            LayoutStatus::Changed,
+            said(&[
+                (LayoutChange::Removed, "mode"),
+                (LayoutChange::Added, "state")
+            ])
+        )
+    );
+}

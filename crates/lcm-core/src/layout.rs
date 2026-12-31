@@ -12,6 +12,10 @@ pub struct Layout {
     pub head_snapshot_id: i64,
     /// スキーマの版の違い。`--allow-incompatible`で実行したときだけ空でなくなる。
     pub incompatibilities: Vec<Incompatibility>,
+    /// baseにだけある構成のID。比べていない。ID順。
+    pub base_only_build_profile_ids: Vec<String>,
+    /// headにだけある構成のID。比べていない。ID順。
+    pub head_only_build_profile_ids: Vec<String>,
     /// `--type`がないときの、`same`の（型、構成）の数。`types`には出さない。`--type`があれば0。
     pub same: u64,
     /// 型の名前、ファイル、構成IDの順。
@@ -23,7 +27,7 @@ pub struct Layout {
 pub struct LayoutType {
     /// タグ、なければ最初の別名。headのもの、headになければbaseのもの。
     pub name: String,
-    /// 両側のどの構成でもコンパイルされていない型（`--type`で指定したとき）ではnull。
+    /// 両側に共通の構成のどれでもコンパイルされていない型（`--type`で指定したとき）ではnull。
     pub build_profile_id: Option<String>,
     pub status: LayoutStatus,
     /// `undecided`の理由: 配置か中の定義の`unavailable_reason`、定義が分からなければ

@@ -89,12 +89,19 @@ impl Leaf<'_> {
                 || self.member.spelling == other.member.spelling)
     }
 
+    /// Whether both are `enum`s and one's integer type is signed, the other's not.
+    fn resigned(&self, other: &Self) -> bool {
+        let signed = |leaf: &Self| leaf.member.constants.as_ref().map(|(signed, _)| *signed);
+        matches!((signed(self), signed(other)), (Some(a), Some(b)) if a != b)
+    }
+
     /// Whether `other` could be this leaf under another name.
     fn same_place(&self, other: &Self) -> bool {
         self.offset_bits == other.offset_bits
             && self.member.size_bits == other.member.size_bits
             && self.array == other.array
             && self.same_type(other)
+            && !self.resigned(other)
     }
 }
 
@@ -219,9 +226,10 @@ impl Found {
             LayoutChange::Resized,
         );
         differ(base.array != head.array, LayoutChange::Array);
-        let signed = |leaf: &Leaf| leaf.member.constants.as_ref().map(|(signed, _)| *signed);
-        let resigned = matches!((signed(base), signed(head)), (Some(a), Some(b)) if a != b);
-        differ(!base.same_type(head) || resigned, LayoutChange::Retyped);
+        differ(
+            !base.same_type(head) || base.resigned(head),
+            LayoutChange::Retyped,
+        );
         self.constants(path, base, head);
     }
 
@@ -391,28 +399,79 @@ pub struct Pairs {
     pub ambiguous_head: Vec<usize>,
 }
 
+/// The one definition under any of the keys, None with none or several.
+fn only<K: Ord>(
+    index: &BTreeMap<K, Vec<usize>>,
+    keys: impl IntoIterator<Item = K>,
+) -> Option<usize> {
+    let mut found = None;
+    for &at in keys.into_iter().filter_map(|key| index.get(&key)).flatten() {
+        if found.is_some_and(|one| one != at) {
+            return None;
+        }
+        found = Some(at);
+    }
+    found
+}
+
+/// The pairs of `left` and `right` that are each other's only candidate, a
+/// candidate being a definition under the same key of a name. Only those under
+/// a definition's keys are looked at: there are tens of thousands of types.
+fn sole<'a, K: Ord>(
+    base: &[Named<'a>],
+    head: &[Named<'a>],
+    left: &[usize],
+    right: &[usize],
+    key: impl Fn(&Named<'a>, &'a str) -> K,
+) -> Vec<(usize, usize)> {
+    let keys =
+        |one: &Named<'a>| -> Vec<K> { one.names.iter().map(|name| key(one, name)).collect() };
+    let index = |all: &[Named<'a>], among: &[usize]| {
+        let mut index: BTreeMap<K, Vec<usize>> = BTreeMap::new();
+        for &at in among {
+            for key in keys(&all[at]) {
+                index.entry(key).or_default().push(at);
+            }
+        }
+        index
+    };
+    let (of_base, of_head) = (index(base, left), index(head, right));
+    left.iter()
+        .filter_map(|&b| {
+            let h = only(&of_head, keys(&base[b]))?;
+            (only(&of_base, keys(&head[h])) == Some(b)).then_some((b, h))
+        })
+        .collect()
+}
+
 /// Definitions sharing a name are one when each is the other's only candidate;
 /// among the rest, when they are so within one file.
 pub fn pair(base: &[Named], head: &[Named]) -> Pairs {
-    let shares = |b: usize, h: usize| !base[b].names.is_disjoint(&head[h].names);
     let mut left: Vec<usize> = (0..base.len()).collect();
     let mut right: Vec<usize> = (0..head.len()).collect();
-    let mut both = one_to_one(&left, &right, |b, h| shares(*b, *h));
-    left.retain(|b| !both.iter().any(|(one, _)| one == b));
-    right.retain(|h| !both.iter().any(|(_, one)| one == h));
-    let same_file = one_to_one(&left, &right, |b, h| {
-        base[*b].path == head[*h].path && shares(*b, *h)
-    });
-    left.retain(|b| !same_file.iter().any(|(one, _)| one == b));
-    right.retain(|h| !same_file.iter().any(|(_, one)| one == h));
-    both.extend(same_file);
+    let mut both = Vec::new();
+    for within_a_file in [false, true] {
+        let found = sole(base, head, &left, &right, |one, name| {
+            (within_a_file.then_some(one.path), name)
+        });
+        let (was, is): (BTreeSet<usize>, BTreeSet<usize>) = found.iter().copied().unzip();
+        left.retain(|b| !was.contains(b));
+        right.retain(|h| !is.contains(h));
+        both.extend(found);
+    }
     both.sort_unstable();
-    let (ambiguous_base, removed) = left
-        .iter()
-        .partition(|b| right.iter().any(|h| shares(**b, *h)));
-    let (ambiguous_head, added) = right
-        .iter()
-        .partition(|h| left.iter().any(|b| shares(*b, **h)));
+    let names = |all: &[Named], among: &[usize]| -> BTreeSet<String> {
+        among
+            .iter()
+            .flat_map(|&at| all[at].names.iter().map(|name| (*name).to_owned()))
+            .collect()
+    };
+    let (in_base, in_head) = (names(base, &left), names(head, &right));
+    let shares = |one: &Named, others: &BTreeSet<String>| {
+        one.names.iter().any(|name| others.contains(*name))
+    };
+    let (ambiguous_base, removed) = left.iter().partition(|&&b| shares(&base[b], &in_head));
+    let (ambiguous_head, added) = right.iter().partition(|&&h| shares(&head[h], &in_base));
     Pairs {
         both,
         removed,
