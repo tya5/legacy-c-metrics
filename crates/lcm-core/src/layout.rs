@@ -3,20 +3,25 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::{ByteOrder, Incompatibility, TypeKind};
+use crate::{AppliedException, ByteOrder, Incompatibility, TypeKind};
 
 /// 二つのスナップショットの型の配置の比較。封筒の`result`。
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Layout {
     pub base_snapshot_id: i64,
     pub head_snapshot_id: i64,
+    /// 除外の期限の判定に使った日付（UTC、`YYYY-MM-DD`）。`--config`がないときはnull。
+    pub evaluated_on: Option<String>,
+    /// 終了30に数えた`types`の行の数。`--config`がないときはnull。
+    pub failing: Option<u64>,
     /// スキーマの版の違い。`--allow-incompatible`で実行したときだけ空でなくなる。
     pub incompatibilities: Vec<Incompatibility>,
     /// baseにだけある構成のID。比べていない。ID順。
     pub base_only_build_profile_ids: Vec<String>,
     /// headにだけある構成のID。比べていない。ID順。
     pub head_only_build_profile_ids: Vec<String>,
-    /// `--type`がないときの、`same`の（型、構成）の数。`types`には出さない。`--type`があれば0。
+    /// `--type`も`--config`もないときの、`same`の（型、構成）の数。`types`には出さない。
+    /// どちらかがあれば0。
     pub same: u64,
     /// 型の名前、ファイル、構成IDの順。
     pub types: Vec<LayoutType>,
@@ -38,6 +43,8 @@ pub struct LayoutType {
     pub head: Option<LayoutSide>,
     /// 道筋、`change`の順。
     pub differences: Vec<LayoutDifference>,
+    /// この行に適用した`[[persistent.exceptions]]`。適用していなければnull。
+    pub exception: Option<AppliedException>,
 }
 
 /// 型の片側の定義の場所と大きさ。

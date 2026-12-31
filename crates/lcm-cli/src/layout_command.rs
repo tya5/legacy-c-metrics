@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 use crate::compare::{describe, unreadable, version_warnings, warning};
 use crate::csv::{Column, keys};
-use crate::failure::Failure;
+use crate::failure::{EXIT_GATE, Failure};
+use crate::layout_policy::Judge;
 use crate::rows::Stop;
 
 /// Said wherever a person reads the statuses.
@@ -43,6 +44,12 @@ impl Record {
             .chain(self.record.aliases.iter().flatten())
             .map(String::as_str)
             .collect()
+    }
+
+    /// Whether `[FILE:]NAME`, as `--type` takes it, names the definition.
+    fn is_named_by(&self, given: &str) -> bool {
+        let (file, name) = split(given);
+        file.is_none_or(|file| self.path == file) && self.names().contains(name)
     }
 
     fn known_as(&self) -> &str {
@@ -247,18 +254,20 @@ struct Selected {
     head: BTreeSet<usize>,
 }
 
-/// `--type [FILE:]NAME`: the definitions of both snapshots with the name.
-fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selected, Failure> {
-    let (file, name) = match given.rsplit_once(':') {
+/// The file, if given, and the name of `[FILE:]NAME`.
+fn split(given: &str) -> (Option<&str>, &str) {
+    match given.rsplit_once(':') {
         Some((file, name)) => (Some(file), name),
         None => (None, given),
-    };
+    }
+}
+
+/// `--type [FILE:]NAME`: the definitions of both snapshots with the name.
+fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selected, Failure> {
+    let (_, name) = split(given);
     let matching = |side: &Definitions| -> BTreeSet<usize> {
         (0..side.records.len())
-            .filter(|&at| {
-                let record = &side.records[at];
-                file.is_none_or(|file| record.path == file) && record.names().contains(name)
-            })
+            .filter(|&at| side.records[at].is_named_by(given))
             .collect()
     };
     let selected = Selected {
@@ -373,6 +382,7 @@ fn row(
         base: base_record.map(|record| side(record, base_layout)),
         head: head_record.map(|record| side(record, head_layout)),
         differences,
+        exception: None,
     }
 }
 
@@ -414,13 +424,41 @@ fn paired(
     }
 }
 
+/// The comparison, and what `--config` judged of it.
+pub(crate) struct Prepared {
+    pub(crate) layout: Layout,
+    judge: Option<Judge>,
+}
+
+impl Prepared {
+    /// 30 when a row counts as failing, else 0.
+    pub(crate) fn exit(&self) -> u8 {
+        match &self.judge {
+            Some(judge) if judge.failing > 0 => EXIT_GATE,
+            _ => 0,
+        }
+    }
+
+    /// The warnings of the exceptions, in the configuration's order.
+    fn lapses(&self) -> Vec<(&'static str, String)> {
+        self.judge.as_ref().map_or_else(Vec::new, Judge::warnings)
+    }
+}
+
 pub(crate) fn prepare(
     db: &Path,
     base: i64,
     head: i64,
     types: &[String],
+    mut judge: Option<Judge>,
     allow_incompatible: bool,
-) -> Result<Layout, Failure> {
+) -> Result<Prepared, Failure> {
+    // With `--config` (which excludes `--type`) its types are compared.
+    let types = match &judge {
+        Some(judge) => judge.types().to_vec(),
+        None => types.to_vec(),
+    };
+    let types = types.as_slice();
     let unread = |err| unreadable(db, err);
     let base_stored = StoredSnapshot::open(db, Some(base)).map_err(unread)?;
     let head_stored = StoredSnapshot::open(db, Some(head)).map_err(unread)?;
@@ -474,13 +512,14 @@ pub(crate) fn prepare(
             &after,
             (&before.in_profile(profile), &after.in_profile(profile)),
             Some(profile),
-            |b, h, row| {
+            |b, h, mut row| {
                 compiled.base.extend(b);
                 compiled.head.extend(h);
                 if !wanted(b, h) {
                 } else if types.is_empty() && row.status == LayoutStatus::Same {
                     same += 1;
                 } else {
+                    judged(&mut judge, &mut row, &before, &after, (b, h));
                     rows.push(row);
                 }
             },
@@ -501,7 +540,10 @@ pub(crate) fn prepare(
         &after,
         (&never_base, &never_head),
         None,
-        |_, _, row| rows.push(row),
+        |b, h, mut row| {
+            judged(&mut judge, &mut row, &before, &after, (b, h));
+            rows.push(row);
+        },
     );
     rows.sort_by(|a, b| {
         let place = |row: &LayoutType| {
@@ -512,23 +554,48 @@ pub(crate) fn prepare(
         };
         (&a.name, place(a), &a.build_profile_id).cmp(&(&b.name, place(b), &b.build_profile_id))
     });
-    Ok(Layout {
-        base_snapshot_id: base,
-        head_snapshot_id: head,
-        incompatibilities,
-        base_only_build_profile_ids: before
-            .profiles
-            .difference(&after.profiles)
-            .cloned()
-            .collect(),
-        head_only_build_profile_ids: after
-            .profiles
-            .difference(&before.profiles)
-            .cloned()
-            .collect(),
-        same,
-        types: rows,
+    Ok(Prepared {
+        layout: Layout {
+            base_snapshot_id: base,
+            head_snapshot_id: head,
+            evaluated_on: judge.as_ref().map(|judge| judge.today.to_string()),
+            failing: judge.as_ref().map(|judge| judge.failing),
+            incompatibilities,
+            base_only_build_profile_ids: before
+                .profiles
+                .difference(&after.profiles)
+                .cloned()
+                .collect(),
+            head_only_build_profile_ids: after
+                .profiles
+                .difference(&before.profiles)
+                .cloned()
+                .collect(),
+            same,
+            types: rows,
+        },
+        judge,
     })
+}
+
+/// Judge the row of the definitions at these positions.
+fn judged(
+    judge: &mut Option<Judge>,
+    row: &mut LayoutType,
+    base: &Definitions,
+    head: &Definitions,
+    (b, h): (Option<usize>, Option<usize>),
+) {
+    let Some(judge) = judge else {
+        return;
+    };
+    let definitions = [b.map(|b| &base.records[b]), h.map(|h| &head.records[h])];
+    judge.judge(row, |given| {
+        definitions
+            .iter()
+            .flatten()
+            .any(|record| record.is_named_by(given))
+    });
 }
 
 /// Types are compared profile by profile, matched by ID.
@@ -569,26 +636,29 @@ fn not_compared(layout: &Layout) -> Option<(&'static str, String)> {
 }
 
 /// The warnings for `diagnostics`: (code, message).
-pub(crate) fn warnings(layout: &Layout) -> Vec<Value> {
-    version_warnings(&layout.incompatibilities)
+pub(crate) fn warnings(prepared: &Prepared) -> Vec<Value> {
+    version_warnings(&prepared.layout.incompatibilities)
         .into_iter()
-        .chain(not_compared(layout))
+        .chain(not_compared(&prepared.layout))
+        .chain(prepared.lapses())
         .map(|(code, message)| warning(code, &message))
         .collect()
 }
 
 /// The warnings as a person reads them beside the table, where no `result`
 /// holds the differing versions: (code, message).
-fn table_warnings(layout: &Layout) -> Vec<(&'static str, String)> {
-    version_warnings(&layout.incompatibilities)
+fn read_warnings(prepared: &Prepared) -> Vec<(&'static str, String)> {
+    let incompatibilities = &prepared.layout.incompatibilities;
+    version_warnings(incompatibilities)
         .into_iter()
-        .map(|(code, _)| (code, describe(&layout.incompatibilities)))
-        .chain(not_compared(layout))
+        .map(|(code, _)| (code, describe(incompatibilities)))
+        .chain(not_compared(&prepared.layout))
+        .chain(prepared.lapses())
         .collect()
 }
 
-pub(crate) fn stderr_warnings(layout: &Layout) -> Vec<String> {
-    table_warnings(layout)
+pub(crate) fn stderr_warnings(prepared: &Prepared) -> Vec<String> {
+    read_warnings(prepared)
         .into_iter()
         .map(|(_, message)| message)
         .collect()
@@ -600,6 +670,8 @@ pub(crate) fn columns() -> Vec<Column> {
         vec!["build_profile_id"],
         vec!["difference", "change"],
         vec!["difference", "path"],
+        vec!["exception", "expires"],
+        vec!["exception", "reason"],
         vec!["name"],
         vec!["reason"],
         vec!["status"],
@@ -649,7 +721,8 @@ pub(crate) fn each_row(
 }
 
 /// The document around the table of `--format html` (ADR-048).
-pub(crate) fn html_document(layout: &Layout) -> crate::html::Document {
+pub(crate) fn html_document(prepared: &Prepared) -> crate::html::Document {
+    let layout = &prepared.layout;
     let mut summary = vec![
         ("Base snapshot", layout.base_snapshot_id.to_string()),
         ("Head snapshot", layout.head_snapshot_id.to_string()),
@@ -659,12 +732,16 @@ pub(crate) fn html_document(layout: &Layout) -> crate::html::Document {
     if layout.same > 0 {
         summary.push(("Same, not listed", layout.same.to_string()));
     }
+    if let (Some(day), Some(failing)) = (&layout.evaluated_on, layout.failing) {
+        summary.push(("Evaluated on", day.clone()));
+        summary.push(("Failing", failing.to_string()));
+    }
     summary.push(("Note", NOTE.to_owned()));
     crate::html::Document {
         command: "lcm layout",
         rows_title: None,
         summary,
-        warnings: table_warnings(layout)
+        warnings: read_warnings(prepared)
             .into_iter()
             .map(|(code, message)| (code.to_owned(), message))
             .collect(),

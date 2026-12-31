@@ -77,7 +77,7 @@ pub enum ViolationStatus {
     Existing,
 }
 
-/// 違反に適用した`[[gate.exceptions]]`。
+/// 適用した除外（`[[gate.exceptions]]`、`lcm layout`では`[[persistent.exceptions]]`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct AppliedException {
     pub reason: String,

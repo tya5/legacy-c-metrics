@@ -51,7 +51,7 @@ AIは結果の要約・説明・閾値提案に使うものであり、メトリ
 | 0 | 成功（`status`が`complete`または`partial`） |
 | 10 | 入力・設定・使用法エラー（未知metric ID、未知オプション、スキーマ不一致を含む） |
 | 20 | 解析エラー |
-| 30 | 品質ゲート違反（`--require-complete`の未完了、`lcm gate`の失敗に数える違反、`lcm findings`の失敗に数えるfindingを含む） |
+| 30 | 品質ゲート違反（`--require-complete`の未完了、`lcm gate`の失敗に数える違反、`lcm findings`の失敗に数えるfinding、`lcm layout --config`の失敗に数える型を含む） |
 | 31 | `--cache-verify`で、キャッシュの結果が解析し直した結果と違う（`verification_mismatch`） |
 | 32 | ベーススナップショット不一致 |
 | 40 | 保存・出力エラー |
@@ -89,7 +89,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `invalid_coverage` | 10 | `path` | `--coverage`のDIRが存在するディレクトリでない（ADR-077） |
 | `invalid_artifact` | 10 | `path` | `--artifact`のFILE（設定の`artifacts`も同じ）が存在するファイルでない、または一つの構成に同じファイルが二度ある（ADR-079） |
 | `invalid_evidence` | 10 | `build_profile_id`, `path`, `line`, `column`, `at` | `stack_usage`のディレクトリの下の`*.su`が読めない、UTF-8でない、または`パス:行[:列]:関数名<TAB>バイト数<TAB>種類`の形でない行がある（ADR-074）。`sarif`のディレクトリの下の`*.sarif`が読めない、UTF-8でない、JSONでない、`version`が`2.1.0`でない、`runs`の`tool.driver.name`・`tool.driver.version`がない、failureの結果に規則（`ruleId`・`rule.id`・`rule.index`・`ruleIndex`）やメッセージ（`message.text`、または`message.id`と`messageStrings`・`globalMessageStrings`）がない（ADR-076）。`path`はそのファイル（またはディレクトリ）。`.su`では`line`が不正な行の番号（1始まり）、SARIFではJSONでないときの位置`line`・`column`（1始まり）か、不正な値の場所`at`（`runs[0].results[3]`のような、`runs`からのJSONの経路）。ほかは`null`。`coverage`のディレクトリの下の`*.info`が読めない、UTF-8でない、または形式にない行がある（ADR-077）。`line`はその行の番号（`end_of_record`がなければ、その区間の`SF`の行）。`artifacts`のファイルが読めない、リンク後のELF（`ET_EXEC`・`ET_DYN`）でない、セクションヘッダーがない・ファイルに収まらない（ADR-079。`line`はnull）。何も解析・保存せずに終わる |
-| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`[[profiles]]`の`sarif`・`--sarif`の規格の名前の誤り（英小文字・数字・`-`・`_`で、先頭は英小文字か数字、`lcm`・`clang`は不可。ADR-076）、`[[rules.exclusions]]`の規格が`lcm`・`clang`でも、その解析のどの構成の`sarif`の規格でもない、`lcm findings`の`rules.fail_on`の規格が`lcm`・`clang`でも、読むスナップショットのどの`sarif`の入力の規格でもない、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
+| `invalid_config` | 10 | `path`, `key` | 設定ファイル`lcm.toml`が使えない（ADR-023、ADR-036、ADR-040）。未知のキー、型の違う値、不正なglob（空、絶対、`..`、`\`、`[` `]` `{` `}`を含む）、必須キーの欠落、同じ`name`の`[[profiles]]`、構文エラー、`[[profiles]]`の`sarif`・`--sarif`の規格の名前の誤り（英小文字・数字・`-`・`_`で、先頭は英小文字か数字、`lcm`・`clang`は不可。ADR-076）、`[[rules.exclusions]]`の規格が`lcm`・`clang`でも、その解析のどの構成の`sarif`の規格でもない、`lcm findings`の`rules.fail_on`の規格が`lcm`・`clang`でも、読むスナップショットのどの`sarif`の入力の規格でもない、`lcm gate`の規則・除外の誤り（§2.7。`lcm gate`で`[[gate.rules]]`が一つもない場合を含む）、`[persistent]`・`[[persistent.exceptions]]`の誤り（§2.14。`lcm layout --config`で`types`がない・空の場合を含む）。`key`は該当するキー（`analysis.exclude[0]`、`profiles[1].name`、`gate.rules[0].max`、`gate.exceptions[1]`のように指す）で、ファイル全体の問題（構文エラー、`--config`のファイルが読めない）ではnull |
 | `no_source_files` | 10 | なし | FILEがなく、データベースにも解析対象のファイルがない。または`lcm.toml`の`exclude`で対象がすべて外れた |
 | `analysis_failed` | 20 | なし | エンジンがファイルを解析できなかった |
 | `incomplete_result` | 30 | `not_available`, `unknown`, `files`, `unusable_profiles` | `--require-complete`で、解析したもの全体に`not_available`または`unknown`の値がある。`not_available`と`unknown`は該当する値の件数、`files`は該当する値を持つファイルと、結果のないファイル（§2.5.9）（ルート相対）。`unusable_profiles`は使えないエントリ（ADR-091）か、結果のないファイルがある構成。スナップショットは保存も出力もしない（ADR-006） |
@@ -97,7 +97,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `unsupported_aggregation` | 10 | `option`, `value` | 扱わない要求（`--stats count_above_threshold`・`top_n`、未実装のmetric、まとめ方の決まっていないmetric（構成をまたぐ統計、distinct set、グラフから出す値、分子・分母を保存していない比率）を値を持つ単位より粗い単位で求めること。ADR-021、ADR-040、ADR-094） |
 | `snapshot_not_found` | 10 | `snapshot` | `lcm report`・`lcm gate`・`lcm findings`・`lcm impact`・`lcm variables`で指定したスナップショットID（またはDBの最後のもの）、`lcm compare`の`--base`・`--head`、`lcm gate`・`lcm findings`・`lcm variables`の`--base`がDBにない。`snapshot`は指定したIDまたは`null` |
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、`lcm gate --base`、`lcm variables --base`、`lcm layout`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric、`lcm variables`では`VARIABLE_*`の3指標）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`lcm layout`はスキーマ版だけを比べる。`lcm findings --base`では、スキーマ版か、両方にfindingのある規則の`edition`が違う（ADR-070）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`・`rule_edition`）、`metric_id`（式の版のとき。それ以外は`null`）、`rule`（`rule_edition`のときだけ出す。`standard/rule_id`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
-| `system_clock` | 10 | なし | `lcm gate`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
+| `system_clock` | 10 | なし | `lcm gate`・`lcm layout --config`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
 | `unknown_entity` | 10 | `entity`, `value` | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない。`message`は探した名前、`FILE:`があればそのファイル、解析したファイルの数を示す。解析したファイルにないか、どの構成もコンパイルしていない（ADR-103）。`lcm layout`の`--type`の名前の型が、baseにもheadにもないときも |
 | `build_profile_required` | 10 | `snapshot` | 構成のないスナップショット（`--base`も含む）に`lcm impact`・`lcm variables`・`lcm layout`を使った。変数の使われ方、呼び出し、型の配置は構成の中の事実なので、`--compile-commands`を付けて解析し直す（ADR-103） |
@@ -379,7 +379,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - 1行はJSONの`result.rows`（gateは`result.violations`。`layout`だけは`result.types`の違い一つで、§2.14）の1行に対応し、行の順・値・バイト単位の決定性・逐次の書き出しはJSONと同じ（行を作る処理はJSONと共有で、書き出しだけが違う）。
 - 列はコマンドとオプションで決まり、データでは変わらない。順はJSONスキーマの行のキーの順（名前順）で、入れ子のオブジェクトはその位置で`_`でつないだ列に展開する。位置（`source_range`・`base_source_range`）だけは`_start_line`・`_start_column`・`_end_line`・`_end_column`の順。一部の行にしかないキーも常に列を持ち、ない行では空にする。
 - 値: nullは空のフィールド。数はJSONと同じ文字列、真偽値は`true`・`false`、文字列はそのまま。数の並びでない配列（compareの`candidates`）はその配列のJSONテキストを1つのフィールドにする。利用不可の値は空で、`availability`・`unavailable_reason`の列が状態と理由を示す。
-- 封筒はない。警告（`incompatible_base`、gateの`gate_exception_expired`・`gate_exception_unused`）はstderrに`lcm: warning: ...`として1件1行で出し、CSVには入れない。終了コードはJSONと同じ（gateは失敗に数える違反があれば30）。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出し、CSVの見出しは出さない。結果を書き出し始めた後の読み出し・書き込みの失敗は終了40、stderrに1行で、第二の封筒はない（§2.1）。
+- 封筒はない。警告（`incompatible_base`、gateの`gate_exception_expired`・`gate_exception_unused`、layoutの`layout_exception_expired`・`layout_exception_unused`）はstderrに`lcm: warning: ...`として1件1行で出し、CSVには入れない。終了コードはJSONと同じ（gateは失敗に数える違反があれば30、layoutは`failing`が1以上なら30）。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出し、CSVの見出しは出さない。結果を書き出し始めた後の読み出し・書き込みの失敗は終了40、stderrに1行で、第二の封筒はない（§2.1）。
 
 列の一覧（この順）:
 
@@ -505,12 +505,12 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `--base ID`: 変数を（パス、名前）で対応させ、`status`を`new`・`changed`（`kind`が違う。`base_kind`にbaseのもの）・`existing`とし、`counts`にbaseの数（`base_variables`・`base_isr_shared`）、`removed`になくなった変数を持つ。スキーマ版か`VARIABLE_*`の3指標の式の版が違うときの扱いは`lcm compare`（§2.6）と同じ。判定で落とす機能はなく、増やさない検査は`lcm gate`で行う。
 - `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`base_kind`、`declared_files`、`entity_id`、`files`、`function_count`、`group`、`internal_linkage`、`isr_shared`、`kind`、`line`、`macro`、`module`、`path`、`reasons`、`status`、`symbol`、`uncompiled_files`、`volatile`、`writer_files`（配列はJSONテキスト）。`declared_files`のnull（決まらない）は空のフィールド・空のセル、空の配列（宣言がない）は`[]`。CSVは変数の行だけ。HTMLは`<table id="counts">`、`<table id="groups">`（`kinds`と`members`は1件1行）、見出し`Variables`の付いた変数の`<table id="rows">`、`--base`があれば`<table id="removed">`、`<table id="isr_limits">`の順。
 
-### 2.14 `layout --db PATH --base ID --head ID [--type [FILE:]NAME]... [--allow-incompatible] [--format json|csv|html]`（ADR-107）
+### 2.14 `layout --db PATH --base ID --head ID [--type [FILE:]NAME]... [--config PATH] [--allow-incompatible] [--format json|csv|html]`（ADR-107）
 
 保存済みの二つのスナップショットで、名前のある`struct`・`union`の配置が変わったかを調べる。不揮発メモリーに構造体をそのまま書くファームウェアで、前の版が書いたデータを次の版が読めなくなる変化を見つけるためのもの。`--base`は直前のコミットではなく、**製品に入っている版**にする。直前とだけ比べると、一度通した変更が次から見えなくなる。解析は再実行しない。`result`は`schemas/layout.schema.json`。**「互換である」とは言わない。**
 
-- 調べる型: `--type`（繰り返せる）があればそれ、なければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。比べる構成の一つで、片側に当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。
-- 構成はIDで対応させる。共通の構成が一つもなければ`no_common_build_profile`（終了10）で、`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す。**比べるのは両側にある構成だけ**で、行も`same`の件数もその分だけ。片方にだけある構成は`base_only_build_profile_ids`・`head_only_build_profile_ids`に出し、`diagnostics`の警告`build_profile_not_compared`（CSVはstderr、HTMLは警告の一覧）にIDを書く。型がなくなったのではなく、比べていない。
+- 調べる型: `--config`があればその`[persistent]`の`types`、`--type`（繰り返せる。`--config`とは併用できず`conflicting_options`）があればそれ、どちらもなければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。どちらかのスナップショットの一つの構成で当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。
+- 構成はIDで対応させる。共通の構成が一つもなければ`no_common_build_profile`（終了10）で、`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す。**比べるのは両側にある構成だけ**で、行も`same`の件数もその分だけ。片方にだけある構成は`base_only_build_profile_ids`・`head_only_build_profile_ids`に出し、`diagnostics`の警告`build_profile_not_compared`（CSVはstderr、HTMLは警告の一覧）にIDを書く。型がなくなったのではなく、比べていない。比べない構成の型は、判定にも数えない。
 - 版の間の定義は、タグか別名が一つでも同じなら同じ型。定義のファイルや行は変わってよい。名前だけで一対一に決まらなければ同じファイルのもの同士で対応させ、それでも決まらないものは`undecided`（`reason`は`ambiguous_name`）。
 - 比べるもの: 中に値で含む`struct`・`union`をたどって平らにした末端の並び。末端は、名前の道筋（`in.x`。配列の中は`items[].x`。匿名の入れ子は道筋に入れない）、型の先頭からのビット位置、ビット幅、配列の長さと間隔、`kind`を持つ。名前のないビットフィールドは詰め物なので比べない。ポインタの先はたどらない。
   - 型の名前は比べない。`int`と`long`、typedefの名前の違いは、幅と`kind`が同じなら違いではない（`other`は`spelling`も比べる）。
@@ -529,13 +529,22 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 | `undecided` | 上の違いは見つからないが、確かめられない所がある |
 
 - `undecided`の`reason`: 配置か中の定義の`unavailable_reason`、中の定義が解析したファイルの外などで分からなければ`unknown_target`、対応する型が決まらなければ`ambiguous_name`。確かめられないことを`same`と言わない。
-- `result`: `base_snapshot_id`、`head_snapshot_id`、`incompatibilities`、`base_only_build_profile_ids`・`head_only_build_profile_ids`（ID順）、`same`、`types`。`types`の1件は型と構成の組で、`name`（タグ、なければ最初の別名）、`build_profile_id`、`status`、`reason`、`base`・`head`（`path`、`line`、`size_bytes`、`byte_order`。その側にない型はnull）、`differences`（道筋、`change`の順）。順は名前、ファイル、構成ID。
+- `result`: `base_snapshot_id`、`head_snapshot_id`、`evaluated_on`、`failing`、`incompatibilities`、`base_only_build_profile_ids`・`head_only_build_profile_ids`（ID順）、`same`、`types`。`types`の1件は型と構成の組で、`name`（タグ、なければ最初の別名）、`build_profile_id`、`status`、`reason`、`base`・`head`（`path`、`line`、`size_bytes`、`byte_order`。その側にない型はnull）、`differences`（道筋、`change`の順）。順は名前、ファイル、構成ID。
 - `differences`の1件は`path`、`change`（`added`・`removed`・`moved`・`resized`・`retyped`・`array`・`renamed`・`value`）、`base`・`head`（`offset_bits`、`size_bits`（配列は要素の幅）、`array`（外側から`length`と`stride_bits`）、`kind`、`spelling`、`constant`・`value`（`enum`の定数の違いのときだけ）。その側にないものはnull）。
-- `--type`がなければ、`same`の型は`types`に出さず、件数を`same`に持つ。比べる構成のどれもコンパイルしていない型は**報告しない**。`--type`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。片側だけの構成でコンパイルされていれば、`reason`は`missing_build_profile`。
+- `types`の1件は`exception`（適用した除外の`reason`と`expires`。なければnull）も持つ。
+- `--type`も`--config`もなければ、`same`の型は`types`に出さず、件数を`same`に持つ。比べる構成のどれもコンパイルしていない型は**報告しない**。`--type`か`types`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。片側だけの構成でコンパイルされていれば、`reason`は`missing_build_profile`。
 - 名前のない定義は、それを値で含む型の中でだけ比べる。
 - スキーマ版が違えば`base_snapshot_mismatch`（終了32）。`--allow-incompatible`で、`diagnostics`の警告`incompatible_base`を付けて比べる（§2.6と同じ。metricは比べないので、式の版は見ない）。構成のないスナップショットは`build_profile_required`（終了10）。
-- 違いがあっても終了コードは0。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、違い一つにつき1行（違いのない型は1行）。列は`base_byte_order`、`base_line`、`base_path`、`base_size_bytes`、`build_profile_id`、`difference_base_array`、`difference_base_constant`、`difference_base_kind`、`difference_base_offset_bits`、`difference_base_size_bits`、`difference_base_spelling`、`difference_base_value`、`difference_change`、`difference_head_array`、`difference_head_constant`、`difference_head_kind`、`difference_head_offset_bits`、`difference_head_size_bits`、`difference_head_spelling`、`difference_head_value`、`difference_path`、`head_byte_order`、`head_line`、`head_path`、`head_size_bytes`、`name`、`reason`、`status`（配列はJSONテキスト）。
+- `--config`がなければ、違いがあっても終了コードは0で、`evaluated_on`と`failing`はnull。
+
+`--config PATH`（`lcm.toml.example`）は、保存データの型の配置が変わったらCIで止めるためのもの:
+
+- `[persistent]`の`types`: `--type`と同じ`[FILE:]NAME`の配列で、同じ規則で当てる（baseにもheadにもなければ`unknown_entity`、定義が重なれば`ambiguous_entity`）。別の書き方の二つが同じ型を選んでも、行は一度だけ。`types`がないか空なら`invalid_config`（`details.key`は`persistent.types`）。保存される型は推測しない。
+- `[[persistent.exceptions]]`: `type`（`[FILE:]NAME`。行のbaseかheadの定義のタグか`typedef`名に当て、その型の全構成に当たる）、`reason`（必須、空白だけは不可）、`expires`（必須、`YYYY-MM-DD`の文字列、UTC）。同じ`type`の文字列を二度書くのも、`types`の重複も`invalid_config`。一つの行に複数の除外が当たれば、設定の先頭を適用する。
+- `extended`・`changed`・`removed`・`undecided`の行で、除外が当たらないものを`failing`に数え、1件以上なら終了コード30。`same`・`renamed`・`added`は数えない。
+- 除外は`expires`の日（UTC）まで適用し、翌日からは適用せず警告`layout_exception_expired`を出す。期限内でどの行にも適用しなかった除外は警告`layout_exception_unused`。警告は`diagnostics`に設定の順で出る（CSV・HTMLの扱いは§2.8・§2.8.1）。判定の日付は`evaluated_on`。
+- `lcm gate`は数値の指標と上限の検査で、型の配置は扱わない。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、違い一つにつき1行（違いのない型は1行）。列は`base_byte_order`、`base_line`、`base_path`、`base_size_bytes`、`build_profile_id`、`difference_base_array`、`difference_base_constant`、`difference_base_kind`、`difference_base_offset_bits`、`difference_base_size_bits`、`difference_base_spelling`、`difference_base_value`、`difference_change`、`difference_head_array`、`difference_head_constant`、`difference_head_kind`、`difference_head_offset_bits`、`difference_head_size_bits`、`difference_head_spelling`、`difference_head_value`、`difference_path`、`exception_expires`、`exception_reason`、`head_byte_order`、`head_line`、`head_path`、`head_size_bytes`、`name`、`reason`、`status`（配列はJSONテキスト）。HTMLの要約は、`--config`があれば`evaluated_on`と`failing`も持つ。
 - **限界**: 配置はClangの計算で、実際のコンパイラとの一致は確かめない（ADR-080）。`-fshort-enums`・`-fpack-struct`・`--target`は製品と揃える。値の意味（単位など）、`#define`の定数の値、手で組み立てたバイト列、圧縮や暗号化は見えない。
 
 ## 3. Skill

@@ -52,7 +52,7 @@
   ],
   "$defs": {
     "AppliedException": {
-      "description": "違反に適用した`[[gate.exceptions]]`。",
+      "description": "適用した除外（`[[gate.exceptions]]`、`lcm layout`では`[[persistent.exceptions]]`）。",
       "type": "object",
       "properties": {
         "expires": {

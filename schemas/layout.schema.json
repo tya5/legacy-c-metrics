@@ -15,6 +15,22 @@
       "type": "integer",
       "format": "int64"
     },
+    "evaluated_on": {
+      "description": "除外の期限の判定に使った日付（UTC、`YYYY-MM-DD`）。`--config`がないときはnull。",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "failing": {
+      "description": "終了30に数えた`types`の行の数。`--config`がないときはnull。",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
     "head_only_build_profile_ids": {
       "description": "headにだけある構成のID。比べていない。ID順。",
       "type": "array",
@@ -34,7 +50,7 @@
       }
     },
     "same": {
-      "description": "`--type`がないときの、`same`の（型、構成）の数。`types`には出さない。`--type`があれば0。",
+      "description": "`--type`も`--config`もないときの、`same`の（型、構成）の数。`types`には出さない。\nどちらかがあれば0。",
       "type": "integer",
       "format": "uint64",
       "minimum": 0
@@ -50,6 +66,8 @@
   "required": [
     "base_snapshot_id",
     "head_snapshot_id",
+    "evaluated_on",
+    "failing",
     "incompatibilities",
     "base_only_build_profile_ids",
     "head_only_build_profile_ids",
@@ -57,6 +75,23 @@
     "types"
   ],
   "$defs": {
+    "AppliedException": {
+      "description": "適用した除外（`[[gate.exceptions]]`、`lcm layout`では`[[persistent.exceptions]]`）。",
+      "type": "object",
+      "properties": {
+        "expires": {
+          "description": "この日（UTC）まで適用する。",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "expires"
+      ]
+    },
     "ArrayLevel": {
       "description": "配列の一段。",
       "type": "object",
@@ -300,6 +335,17 @@
             "$ref": "#/$defs/LayoutDifference"
           }
         },
+        "exception": {
+          "description": "この行に適用した`[[persistent.exceptions]]`。適用していなければnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppliedException"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "head": {
           "anyOf": [
             {
@@ -332,7 +378,8 @@
         "reason",
         "base",
         "head",
-        "differences"
+        "differences",
+        "exception"
       ]
     },
     "LayoutValue": {

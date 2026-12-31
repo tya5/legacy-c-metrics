@@ -23,6 +23,7 @@ mod impact;
 mod includes;
 mod isr;
 mod layout_command;
+mod layout_policy;
 mod layouts;
 mod macros;
 mod ordered_output;
@@ -300,6 +301,10 @@ enum Command {
         /// 調べる型（タグかtypedefの名前。複数可）。省略すると名前のあるstruct/unionの全部
         #[arg(long = "type", value_name = "[FILE:]NAME")]
         types: Vec<String>,
+        /// `[persistent]`を持つlcm.toml。その`types`を比べて判定し、除外のない`extended`・
+        /// `changed`・`removed`・`undecided`があれば終了コード30。`--type`とは併用できない
+        #[arg(long, value_name = "PATH", conflicts_with = "types")]
+        config: Option<PathBuf>,
         /// スキーマの版が違っても、警告を付けて比べる
         #[arg(long)]
         allow_incompatible: bool,
@@ -571,28 +576,35 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             base,
             head,
             types,
+            config,
             allow_incompatible,
             format,
         } => {
-            let layout = layout_command::prepare(&db, base, head, &types, allow_incompatible)?;
+            let judge = config
+                .map(|config| layout_policy::Judge::load(&config, gate::today()?))
+                .transpose()?;
+            let prepared =
+                layout_command::prepare(&db, base, head, &types, judge, allow_incompatible)?;
+            let exit = prepared.exit();
+            let layout = &prepared.layout;
             let rows = |visit: &mut dyn FnMut(&serde_json::Value) -> std::io::Result<()>| {
-                layout_command::each_row(&layout, visit)
+                layout_command::each_row(layout, visit)
             };
             Ok(match format {
                 csv::TableFormat::Json => write_envelope(
-                    &success_envelope("layout", &layout, &layout_command::warnings(&layout), true),
-                    0,
+                    &success_envelope("layout", layout, &layout_command::warnings(&prepared), true),
+                    exit,
                 ),
                 csv::TableFormat::Csv => write_csv(
                     &layout_command::columns(),
-                    &layout_command::stderr_warnings(&layout),
-                    0,
+                    &layout_command::stderr_warnings(&prepared),
+                    exit,
                     rows,
                 ),
                 csv::TableFormat::Html => write_html(
                     &layout_command::columns(),
-                    &layout_command::html_document(&layout),
-                    0,
+                    &layout_command::html_document(&prepared),
+                    exit,
                     rows,
                 ),
             })
