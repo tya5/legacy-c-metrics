@@ -2499,3 +2499,7 @@ expires = "2027-03-31"  # 必須。この日（UTC）を過ぎたら適用しな
   - 値、RFC 4180の形式、封筒がないこと、警告はstderr、エラーの封筒は、ADR-038のまま。HTMLの表の列と値はCSVと同じ（ADR-048）。
 - 変えないもの: JSON、`lcm compare`・`gate`・`findings`・`impact`・`variables`・`layout`のCSVとHTML（行が1件ずつの記録で、指標を横に並べる形ではない）。
 - 版: 出力の形だけが変わる。スナップショット、SQLite、エンジンの結果の版は変えない。`docs/agent-integration.md`の列の一覧、ガイド、SKILL.mdを直す。
+- 補足（2026-12-31、E56の質問から。カタログの`scopes`が二つ以上の指標、`COGNITIVE_COMPLEXITY`の[S,E]など）:
+  - 一つの列に、行によって違うscopeの値を入れない（展開前と展開後を分けて出す原則。Eがない構成でSに替えることもしない）。scopeが二つ以上の指標は、列の名前にscopeを入れ、scopeごとに一組の列を持つ（`COGNITIVE_COMPLEXITY_S_sum`・`COGNITIVE_COMPLEXITY_E_sum`）。scopeが一つの指標は今のまま`<METRIC_ID>_…`。どちらもカタログで決まり、値では変わらない。
+  - 構成によらないscope（S・Pなど）の列は、各構成の行に同じ値を入れる。スナップショットが構成を持たなければ、構成ごとの値を持つscopeの列は出さない。
+  - 構成ごとの行を作るのは、求めた指標のどれかが、構成ごとの値を持つscopeを持ち、スナップショットが構成を持つとき（カタログで静的に決める。E・Dの名前の一覧を別に持たない）。`--worst-profile`の4列は、構成ごとの値を持つscopeの列の組にだけ付ける。
