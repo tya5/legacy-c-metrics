@@ -311,8 +311,13 @@ lcm layout --db lcm.sqlite --base 2 --head 3 --type settings_t --format csv
 - Only the build profiles of both snapshots are compared. The warning
   `build_profile_not_compared` names the others: analyze again with the same
   `--compile-commands NAME=PATH` names, and do not report their types as removed.
-- The layout is the one Clang computes: `--target`, `-fshort-enums` and `-fpack-struct` must
-  be those of the product's build. Say so when the compile commands lack them.
+- The layout is the one Clang computes from the product's own compile commands. Pass them
+  unchanged: for a bare-metal ARM GCC command `lcm` already sizes enums as GCC does, so do
+  not add `-fshort-enums` or rewrite the commands for Clang.
+- Not seen: an array count fixed outside the type (a registration macro), and the product's
+  own data version number. When a type is `changed`, tell the user to check that number.
+- One member added in the middle makes every later member `moved`; the first `added` or
+  `resized` difference is the cause.
 - To stop CI, write the types in `[persistent]` of `lcm.toml` and pass `--config`: an
   `extended`, `changed`, `removed` or `undecided` type without a dated
   `[[persistent.exceptions]]` entry exits 30. The reason of an exception is the user's.
