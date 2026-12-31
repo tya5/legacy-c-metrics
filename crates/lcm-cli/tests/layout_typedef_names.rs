@@ -238,6 +238,7 @@ fn a_name_that_is_not_one_is_unknown_and_the_message_says_what_is_asked() {
     assert!(message.contains("typedef struct foo foo_t;"), "{message}");
     assert!(message.contains("give the tag"), "{message}");
     assert!(!message.contains("analyzed files"), "{message}");
+    assert!(!message.contains("not known"), "{message}");
 }
 
 /// The unnamed definitions that no named type contains are counted, per snapshot, and only
@@ -359,4 +360,29 @@ fn a_type_whose_name_is_not_known_on_one_side_is_neither_removed_nor_added() {
         0,
     );
     assert_eq!(statuses(&reversed), [only("gone", "added"), undecided]);
+}
+
+/// When neither side can tell the name, a name asked for is found in neither: the message
+/// says that there are such definitions, so that it does not read as a misspelling.
+#[test]
+fn an_unknown_name_is_said_to_be_possibly_among_those_not_known() {
+    let tree = Fixture::new();
+    analyze(&tree, "base", &[("c.c", WITH_HEADER)]);
+    analyze(&tree, "head", &[("c.c", WITH_HEADER)]);
+    let config = tree.write("lcm.toml", b"[persistent]\ntypes = [\"x_t\"]\n");
+    let config = config.to_str().unwrap().to_owned();
+    for options in [["--type", "x_t"], ["--config", &config]] {
+        let error = envelope(&layout(&tree, &options), 10)["error"].clone();
+        assert_eq!(error["code"], "unknown_entity");
+        assert_eq!(
+            error["details"],
+            json!({"entity": "type", "names": ["x_t"]})
+        );
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("(1 in the base snapshot, 1 in the head snapshot)"),
+            "{message}"
+        );
+        assert!(message.contains("add the missing headers"), "{message}");
+    }
 }

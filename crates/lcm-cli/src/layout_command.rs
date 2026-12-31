@@ -328,6 +328,19 @@ impl Definitions {
     }
 }
 
+/// The number of the definitions found in the compared profiles, each once,
+/// whatever number of them has it.
+fn counted<I: IntoIterator<Item = usize>>(
+    compared: &BTreeSet<&String>,
+    found: impl Fn(&str) -> I,
+) -> usize {
+    compared
+        .iter()
+        .flat_map(|profile| found(profile))
+        .collect::<BTreeSet<usize>>()
+        .len()
+}
+
 /// The reason as the output spells it.
 fn reason(reason: Option<UnavailableReason>) -> String {
     reason
@@ -667,6 +680,12 @@ pub(crate) fn prepare(
     if before.profiles.is_disjoint(&after.profiles) {
         return Err(no_common_profile(base, &before, head, &after));
     }
+    let compared: BTreeSet<&String> = before.profiles.intersection(&after.profiles).collect();
+    // ADR-112: the definitions whose name is not known, in the base and in the head.
+    let unknown_name = (
+        counted(&compared, |profile| before.unknown_names(profile)),
+        counted(&compared, |profile| after.unknown_names(profile)),
+    );
     let selected = types
         .iter()
         .map(|given| select(&before, &after, given))
@@ -679,7 +698,7 @@ pub(crate) fn prepare(
         .map(|(given, _)| given)
         .collect();
     if !unknown.is_empty() {
-        return Err(unknown_types(&unknown));
+        return Err(unknown_types(&unknown, unknown_name));
     }
     let wanted = |b: Option<usize>, h: Option<usize>| {
         types.is_empty()
@@ -743,24 +762,12 @@ pub(crate) fn prepare(
         (&a.name, place(a), &a.build_profile_id).cmp(&(&b.name, place(b), &b.build_profile_id))
     });
     // Only when every type was compared: with names given, the unnamed are not asked for.
-    let uncompared = types.is_empty().then(|| {
-        // Each definition once, whatever number of profiles has it.
-        let count = |found: &dyn Fn(&str) -> Vec<usize>| {
-            before
-                .profiles
-                .intersection(&after.profiles)
-                .flat_map(|profile| found(profile))
-                .collect::<BTreeSet<usize>>()
-                .len()
-        };
-        let unnamed = |side: &Definitions| {
-            count(&|profile| side.unnamed_not_compared(profile).into_iter().collect())
-        };
-        let unknown_name = |side: &Definitions| count(&|profile| side.unknown_names(profile));
-        Uncompared {
-            unnamed: (unnamed(&before), unnamed(&after)),
-            unknown_name: (unknown_name(&before), unknown_name(&after)),
-        }
+    let uncompared = types.is_empty().then(|| Uncompared {
+        unnamed: (
+            counted(&compared, |profile| before.unnamed_not_compared(profile)),
+            counted(&compared, |profile| after.unnamed_not_compared(profile)),
+        ),
+        unknown_name,
     });
     Ok(Prepared {
         layout: Layout {
@@ -808,17 +815,26 @@ fn judged(
 }
 
 /// `--type` names that neither snapshot has: all of them, so that one run says
-/// which are missing.
-fn unknown_types(names: &[&String]) -> Failure {
+/// which are missing. A definition whose name is not known may be one of them
+/// (ADR-112), and then the message says so.
+fn unknown_types(names: &[&String], (base, head): (usize, usize)) -> Failure {
     let list: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    let mut message = format!(
+        "no struct or union of either snapshot has the tag, or a typedef name written in \
+         its definition's declaration, {}; a typedef made by another declaration \
+         (`typedef struct foo foo_t;`) is not followed: give the tag",
+        list.join(", ")
+    );
+    if (base, head) != (0, 0) {
+        message.push_str(&format!(
+            ". There are definitions whose name is not known, as their layout is not \
+             available ({base} in the base snapshot, {head} in the head snapshot), and a type \
+             may be among them: add the missing headers and analyze again"
+        ));
+    }
     Failure::input(
         "unknown_entity",
-        format!(
-            "no struct or union of either snapshot has the tag, or a typedef name written in \
-             its definition's declaration, {}; a typedef made by another declaration \
-             (`typedef struct foo foo_t;`) is not followed: give the tag",
-            list.join(", ")
-        ),
+        message,
         json!({"entity": "type", "names": names}),
     )
 }
