@@ -526,7 +526,8 @@ struct Choice {
 // earlier one of the same condition when no `#define`, `#undef`, `#include`,
 // `#include_next`, `#import` or `#pragma` is between their opening directives:
 // the same expression of the same macros has the same value. A condition that
-// names `__LINE__` or `__COUNTER__` is not bound: its value may change.
+// names `__LINE__` or `__COUNTER__` is not bound: its value may change. A state
+// that passes such a directive drops every choice it holds.
 class Conditions {
 public:
   explicit Conditions(llvm::ArrayRef<SourceToken> tokens) {
@@ -534,10 +535,12 @@ public:
       size_t group;
       std::string key;
       bool changing = false;
+      uint32_t arms = 0;
+      bool hasElse = false;
     };
     std::vector<Open> open;
-    std::vector<size_t> changes;
     std::vector<std::string> keys;
+    std::vector<uint32_t> groupWays;
     std::vector<bool> bindable;
     for (size_t i = 0; i < tokens.size();) {
       const auto directive = directiveAt(tokens.drop_front(i));
@@ -556,6 +559,7 @@ public:
         groupAt.emplace(i, opens_.size());
         opens_.push_back(i);
         keys.emplace_back();
+        groupWays.push_back(0);
         bindable.push_back(false);
         open.push_back({opens_.size() - 1, {}});
       }
@@ -568,9 +572,13 @@ public:
               token.spelling == "__LINE__" || token.spelling == "__COUNTER__";
         }
         group.key += '\0';
+        if (kind != DirectiveKind::Endif)
+          ++group.arms;
+        group.hasElse |= kind == DirectiveKind::Else;
         if (kind == DirectiveKind::Endif) {
           if (!group.changing) {
             keys[group.group] = std::move(group.key);
+            groupWays[group.group] = group.arms + (group.hasElse ? 0 : 1);
             bindable[group.group] = true;
           }
           open.pop_back();
@@ -591,6 +599,8 @@ public:
           ids.emplace(keys[group], static_cast<uint32_t>(ids.size()))
               .first->second;
       key[group] = id;
+      if (id == ways_.size())
+        ways_.push_back(groupWays[group]);
       if (const auto found = last.find(id); found != last.end()) {
         const auto earlier = found->second;
         const auto change =
@@ -612,6 +622,13 @@ public:
   }
   // Whether a later group must choose as this one.
   bool boundLater(size_t group) const { return next[group] != kNone; }
+  // The ways a group of the condition `key` can be chosen: each arm, and
+  // none of them when it has no `#else`.
+  uint32_t ways(uint32_t key) const { return ways_[key]; }
+  // Whether the directive at token `i` may change a macro.
+  bool changesAt(size_t i) const {
+    return std::binary_search(changes.begin(), changes.end(), i);
+  }
 
 private:
   // A directive after which a macro may differ.
@@ -630,6 +647,8 @@ private:
   std::map<size_t, size_t> groupAt;
   std::vector<size_t> next;
   std::vector<size_t> key;
+  std::vector<uint32_t> ways_;
+  std::vector<size_t> changes;
 };
 
 // A body `{` that follows a function-shaped head. Each `}` that closes it in
@@ -714,11 +733,11 @@ private:
 
   // ADR-025 (Issue #114): the bindings that allow exactly the choices of
   // either state, when they differ in at most one key: there the arms allowed
-  // are the union, and a key that one state does not hold is free. States
-  // that differ in two keys are kept apart: the union of each would allow a
-  // combination neither state allows.
-  static std::optional<std::vector<std::pair<uint32_t, std::vector<uint32_t>>>>
-  joinBound(const State &one, const State &other) {
+  // are the union, and a key that one state does not hold is free, as is one
+  // whose union is every way of its groups. States that differ in two keys are
+  // kept apart: the union of each would allow a combination neither allows.
+  std::optional<std::vector<std::pair<uint32_t, std::vector<uint32_t>>>>
+  joinBound(const State &one, const State &other) const {
     const auto &a = one.bound;
     const auto &b = other.bound;
     std::vector<std::pair<uint32_t, std::vector<uint32_t>>> joined;
@@ -738,7 +757,8 @@ private:
         std::set_union(a[i].second.begin(), a[i].second.end(),
                        b[j].second.begin(), b[j].second.end(),
                        std::back_inserter(arms));
-        joined.emplace_back(a[i].first, std::move(arms));
+        if (arms.size() < conditions.ways(a[i].first))
+          joined.emplace_back(a[i].first, std::move(arms));
         ++i, ++j;
       } else if (j == b.size() || (i < a.size() && a[i].first < b[j].first)) {
         ++i;
@@ -793,6 +813,10 @@ private:
       choices.push_back({i, states, {}, false, false, 0, {}, conditions.at(i)});
       enterArm(choices.back(), i, next);
       path.push_back(i);
+    } else if (conditions.changesAt(i)) {
+      // ADR-025 (Issue #114): after it, a condition may have another value.
+      for (auto &state : states)
+        state.bound.clear();
     } else if (kind == DirectiveKind::Elif ||
                kind == DirectiveKind::ElifDefined ||
                kind == DirectiveKind::Else || kind == DirectiveKind::Endif) {

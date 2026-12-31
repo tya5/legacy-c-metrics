@@ -266,7 +266,12 @@ fn functions_that_share_a_head_have_distinct_ids() {
 /// `#define` between, or `__LINE__` in the condition, leaves the groups free (R2).
 #[test]
 fn groups_of_the_same_condition_choose_the_same_arm() {
-    let envelope = analyze(&["bound_conditions.c", "bound_changed.c", "bound_line.c"]);
+    let envelope = analyze(&[
+        "bound_conditions.c",
+        "bound_changed.c",
+        "bound_line.c",
+        "bound_dropped.c",
+    ]);
     assert_eq!(envelope["status"], "complete");
     let files = envelope["result"]["files"].as_array().unwrap();
     let ranges = |file: &Value| -> Vec<(String, i64, i64, Value)> {
@@ -282,7 +287,7 @@ fn groups_of_the_same_condition_choose_the_same_arm() {
             })
             .collect()
     };
-    let expected: [&[(&str, i64, i64, i64)]; 3] = [
+    let expected: [&[(&str, i64, i64, i64)]; 4] = [
         &[
             ("reset", 1, 10, 10),
             ("reject", 12, 29, 18),
@@ -294,6 +299,7 @@ fn groups_of_the_same_condition_choose_the_same_arm() {
             ("second", 12, 21, 10),
         ],
         &[("one", 1, 9, 9), ("one", 1, 19, 19), ("two", 11, 19, 9)],
+        &[("f", 1, 15, 15), ("f", 1, 22, 22), ("g", 18, 22, 5)],
     ];
     for (file, expected) in files.iter().zip(expected) {
         let expected: Vec<_> = expected
@@ -314,15 +320,18 @@ fn groups_of_the_same_condition_choose_the_same_arm() {
 }
 
 /// ADR-025 supplement (Issue #114): bindings over the same braces do not multiply
-/// structure states; seven bound conditions would otherwise make 128 > 64.
+/// structure states; seven bound conditions, or seven nested pairs, would
+/// otherwise make 128 > 64.
 #[test]
 fn bound_conditions_over_the_same_braces_stay_one_state() {
-    let envelope = analyze(&["bound_many.c"]);
-    assert_eq!(envelope["status"], "complete", "{envelope}");
-    let functions = functions(&envelope["result"]["files"][0]);
-    assert_eq!(functions.len(), 1);
-    assert_eq!(functions[0]["source_range"]["end"][0], 46);
-    assert_eq!(function_metric(&functions[0], "FUNCTION_LOC")["value"], 46);
+    for (file, end) in [("bound_many.c", 46), ("bound_nested.c", 74)] {
+        let envelope = analyze(&[file]);
+        assert_eq!(envelope["status"], "complete", "{envelope}");
+        let functions = functions(&envelope["result"]["files"][0]);
+        assert_eq!(functions.len(), 1, "{file}");
+        assert_eq!(functions[0]["source_range"]["end"][0], end, "{file}");
+        assert_eq!(function_metric(&functions[0], "FUNCTION_LOC")["value"], end);
+    }
 }
 
 /// Name, first and last line, and the condition path of the ID.

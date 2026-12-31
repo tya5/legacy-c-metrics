@@ -233,6 +233,24 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   one condition only are joined with the union of those arms, which allows
   exactly the choices of both, so they fold into one state and stay under the
   limit of 64. `many` is [1,1]–[46,1] (LOC 46), no diagnostic.
+- `bound_dropped.c`: the group of line 4 is bound to that of line 8 (nothing
+  between), which a state that takes `#if X` does not pass; the `#define` of
+  line 13 drops every choice of the states that pass it, so the group of line
+  14 is free. Combinations that stay (X, A at 4, A at 14, B):
+  (taken, taken, taken, not), (taken, not, not, not) and (not, -, taken, not)
+  close `f` at 22; (taken, not, taken, taken) closes `f` at 15 and makes `g`
+  of lines 18–22. Every other combination leaves a `{` open or a `}` alone and
+  is dropped; each arm it enters is also entered by one that stays: no
+  `ambiguous_source_range`. `f` is [1,1]–[15,1] (LOC 15) and [1,1]–[22,1]
+  (LOC 22), `g` [18,1]–[22,1] (LOC 5). Carrying the choice "not taken" of
+  line 4 past the `#define` would forbid line 14 and lose `f` 1–15 and `g`.
+- `bound_nested.c`: seven nested pairs `#if An` / `#if Bn`, each pair twice.
+  After a pair, the states that took `An` hold `Bn` taken and `Bn` not taken;
+  joined, every way of `Bn` is allowed, so `Bn` is not held, and then `An`
+  taken and not taken join likewise: one state. Holding a condition whose
+  arms are all allowed would keep {`An` not taken} and {`An` taken, `Bn`
+  either} apart (two keys differ), 2^7 = 128 states over the limit of 64.
+  `nested` is [1,1]–[74,1] (LOC 74), complete, no diagnostic.
 - `pairs_dead_arm.c` (pattern Z): the `#if 0` arm opens an `if` block no `}`
   of the arm closes. The combination that takes it leaves the function open at
   the end of the file and is dropped (`#if 0` is not evaluated); `check` is
