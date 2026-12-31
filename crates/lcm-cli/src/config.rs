@@ -297,6 +297,8 @@ pub(crate) struct Config {
     pub(crate) rules: Rules,
     /// `[[gate.rules]]` and `[[gate.exceptions]]` (ADR-036); `lcm gate` only.
     pub(crate) gate: crate::gate_config::GateConfig,
+    /// `[persistent]` and `[[persistent.exceptions]]` (ADR-107); `lcm layout` only.
+    pub(crate) persistent: crate::persistent_config::Persistent,
 }
 
 /// `--config PATH`, else `lcm.toml` directly under the root if it exists, else
@@ -374,7 +376,13 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
     unknown_keys(
         table,
         &[
-            "analysis", "embedded", "gate", "modules", "profiles", "rules",
+            "analysis",
+            "embedded",
+            "gate",
+            "modules",
+            "persistent",
+            "profiles",
+            "rules",
         ],
         "",
         &bad,
@@ -390,9 +398,13 @@ fn parse(path: &Path, directory: &Path, table: &toml::Table) -> Result<Config, F
         embedded: Embedded::default(),
         rules: Rules::default(),
         gate: crate::gate_config::GateConfig::default(),
+        persistent: Default::default(),
     };
     if let Some(gate) = table.get("gate") {
         config.gate = crate::gate_config::parse(gate, &bad)?;
+    }
+    if let Some(persistent) = table.get("persistent") {
+        config.persistent = crate::persistent_config::parse(persistent, &bad)?;
     }
     if let Some(analysis) = table.get("analysis") {
         let analysis = analysis

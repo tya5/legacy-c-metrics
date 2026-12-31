@@ -16,6 +16,7 @@ use serde_json::{Number, Value, json};
 
 use crate::compare::{Unit, units_by_path, unreadable};
 use crate::date::Date;
+use crate::exceptions::{Exceptions, Lapse};
 use crate::failure::{EXIT_GATE, Failure};
 use crate::gate_config::{Exception, GateConfig, Rule};
 pub(crate) use crate::rows::Stop;
@@ -55,8 +56,7 @@ pub(crate) struct Prepared {
     /// What each path of the head holds, in path order, with the base's of that path.
     units: Vec<Unit>,
     today: Date,
-    /// Which exceptions are in force (not past their `expires`).
-    in_force: Vec<bool>,
+    exceptions: Exceptions,
     incompatibilities: Vec<lcm_core::Incompatibility>,
     totals: Totals,
 }
@@ -65,8 +65,6 @@ pub(crate) struct Prepared {
 struct Totals {
     /// Per rule, in the configuration's order.
     rules: Vec<GateRule>,
-    /// Which exceptions excused a violation.
-    used: Vec<bool>,
 }
 
 /// One violation found in a file.
@@ -144,18 +142,14 @@ pub(crate) fn prepare(
     }
     let mut units = units_by_path(base.as_ref(), &head).map_err(unreadable)?;
     units.retain(|unit| unit.files.1.is_some() || !unit.head_artifacts.is_empty());
-    let in_force = gate
-        .exceptions
-        .iter()
-        .map(|exception| exception.expires >= today)
-        .collect();
+    let exceptions = Exceptions::new(gate.exceptions.iter().map(|e| e.expires), today);
     let mut prepared = Prepared {
         head,
         base,
         metrics,
         units,
         today,
-        in_force,
+        exceptions,
         incompatibilities,
         totals: Totals {
             rules: gate
@@ -172,7 +166,6 @@ pub(crate) fn prepare(
                     failing: 0,
                 })
                 .collect(),
-            used: vec![false; gate.exceptions.len()],
         },
         config: gate,
     };
@@ -271,26 +264,21 @@ impl Prepared {
         // An exception names a function, a macro, a record or a variable; a violation of the file or artifact is
         // excused only by one without `symbol`. A function whose name varies by
         // arm has no name: any of its arm names excuses it (Issue #71).
-        let exception = self
-            .config
-            .exceptions
-            .iter()
-            .enumerate()
-            .position(|(at, e)| {
-                self.in_force[at]
-                    && e.path == source
-                    && e.metric == value.metric_id
-                    && match value.entity_kind {
-                        EntityKind::File | EntityKind::Artifact => e.symbol.is_none(),
-                        _ => e.symbol.as_deref().is_some_and(|symbol| {
-                            found.symbol == Some(symbol)
-                                || (found.symbol.is_none()
-                                    && found
-                                        .arm_names
-                                        .is_some_and(|names| names.iter().any(|n| n == symbol)))
-                        }),
-                    }
-            });
+        let exception = self.exceptions.find(|at| {
+            let e = &self.config.exceptions[at];
+            e.path == source
+                && e.metric == value.metric_id
+                && match value.entity_kind {
+                    EntityKind::File | EntityKind::Artifact => e.symbol.is_none(),
+                    _ => e.symbol.as_deref().is_some_and(|symbol| {
+                        found.symbol == Some(symbol)
+                            || (found.symbol.is_none()
+                                && found
+                                    .arm_names
+                                    .is_some_and(|names| names.iter().any(|n| n == symbol)))
+                    }),
+                }
+        });
         let applied = exception.map(|at| {
             let Exception {
                 reason, expires, ..
@@ -328,7 +316,6 @@ impl Prepared {
     fn total_up(&mut self, db: &Path) -> Result<(), Failure> {
         let mut totals = Totals {
             rules: std::mem::take(&mut self.totals.rules),
-            used: std::mem::take(&mut self.totals.used),
         };
         for unit in &self.units {
             let scan = self.scan(unit).map_err(|err| unreadable(db, err))?;
@@ -341,7 +328,7 @@ impl Prepared {
                 rule.violations += 1;
                 rule.failing += u64::from(found.failing);
                 if let Some(at) = found.exception {
-                    totals.used[at] = true;
+                    self.exceptions.mark_used(at);
                 }
             }
         }
@@ -372,29 +359,28 @@ impl Prepared {
                 None,
             ));
         }
-        for (at, exception) in self.config.exceptions.iter().enumerate() {
+        for (at, lapse) in self.exceptions.lapsed() {
+            let exception = &self.config.exceptions[at];
             let target = format!(
                 "{} of {} in {}",
                 exception.metric,
                 exception.symbol.as_deref().unwrap_or("the file"),
                 exception.path
             );
-            if !self.in_force[at] {
-                warnings.push((
+            let (code, message) = match lapse {
+                Lapse::Expired => (
                     "gate_exception_expired",
                     format!(
                         "the exception for {target} expired on {}; it is not applied",
                         exception.expires
                     ),
-                    Some(exception.path.clone()),
-                ));
-            } else if !self.totals.used[at] {
-                warnings.push((
+                ),
+                Lapse::Unused => (
                     "gate_exception_unused",
                     format!("the exception for {target} excuses no violation"),
-                    Some(exception.path.clone()),
-                ));
-            }
+                ),
+            };
+            warnings.push((code, message, Some(exception.path.clone())));
         }
         warnings
     }

@@ -16,6 +16,8 @@
 # `lcm gate --db PATH --config PATH` reads `[[gate.rules]]` and `[[gate.exceptions]]`
 # (at the end of this file); `lcm analyze` accepts them and does not use them.
 #
+# `lcm layout --config PATH` reads `[persistent]` (at the end of this file).
+#
 # `lcm report --group-by module --config PATH` reads `[[modules]]` (below `[[profiles]]`);
 # `lcm analyze` and `lcm gate` accept them and do not use them.
 
@@ -171,5 +173,26 @@ path = "src/legacy/parser.c"
 symbol = "parse_line"
 metric = "S_COMPLEXITY"
 reason = "kept as ported; to be split in #123"
+# YYYY-MM-DD, in quotes.
+expires = "2027-03-31"
+
+# `lcm layout --db PATH --base ID --head ID --config PATH` compares the layouts of the
+# `struct` and `union` types whose data is stored (flash, EEPROM, a file) and exits 30
+# when one of them is `extended`, `changed`, `removed` or `undecided` and no exception
+# covers it. Compare against the version that is in the products (a release), not the
+# last commit. The other commands accept these tables and do not use them.
+[persistent]
+# `[FILE:]NAME` as `--type` takes it: a tag or a `typedef` name; FILE is the
+# root-relative path of the definition. Which types are stored is not guessed.
+types = ["nv_config_t", "src/calib.h:calib"]
+
+# A change accepted for a while. `type` is written like an entry of `types` and matches
+# a tag or `typedef` name of the definition, in every build profile. `reason` and
+# `expires` are required: the exception holds through the day `expires` (UTC) and then
+# warns (`layout_exception_expired`) instead of excusing. One that excuses nothing warns
+# too (`layout_exception_unused`).
+[[persistent.exceptions]]
+type = "nv_config_t"
+reason = "the version number is now 3 and migrate_v2() reads the old data; #123"
 # YYYY-MM-DD, in quotes.
 expires = "2027-03-31"

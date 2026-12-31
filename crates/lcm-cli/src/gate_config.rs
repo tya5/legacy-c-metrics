@@ -55,7 +55,7 @@ pub(crate) struct GateConfig {
     pub(crate) exceptions: Vec<Exception>,
 }
 
-type Bad<'a> = &'a dyn Fn(&str, &str) -> Failure;
+pub(crate) type Bad<'a> = &'a dyn Fn(&str, &str) -> Failure;
 
 /// The `gate` table.
 pub(crate) fn parse(gate: &Value, bad: Bad) -> Result<GateConfig, Failure> {
@@ -64,7 +64,7 @@ pub(crate) fn parse(gate: &Value, bad: Bad) -> Result<GateConfig, Failure> {
         .ok_or_else(|| bad("gate", "must be a table"))?;
     crate::config::unknown_keys(gate, &["rules", "exceptions"], "gate.", bad)?;
     let mut parsed = GateConfig::default();
-    for (index, rule) in array(gate, "rules", bad)?.iter().enumerate() {
+    for (index, rule) in array(gate, "gate", "rules", bad)?.iter().enumerate() {
         let rule = parse_rule(rule, index, bad)?;
         let overlapping = parsed.rules.iter().position(|other| {
             other.metric == rule.metric
@@ -83,7 +83,7 @@ pub(crate) fn parse(gate: &Value, bad: Bad) -> Result<GateConfig, Failure> {
         }
         parsed.rules.push(rule);
     }
-    for (index, exception) in array(gate, "exceptions", bad)?.iter().enumerate() {
+    for (index, exception) in array(gate, "gate", "exceptions", bad)?.iter().enumerate() {
         let exception = parse_exception(exception, index, bad)?;
         let same = parsed.exceptions.iter().position(|other| {
             (&other.path, &other.symbol, &other.metric)
@@ -100,13 +100,19 @@ pub(crate) fn parse(gate: &Value, bad: Bad) -> Result<GateConfig, Failure> {
     Ok(parsed)
 }
 
-fn array<'a>(table: &'a toml::Table, key: &str, bad: Bad) -> Result<&'a [Value], Failure> {
+/// The array of tables `key` of the table `name`; empty when absent.
+pub(crate) fn array<'a>(
+    table: &'a toml::Table,
+    name: &str,
+    key: &str,
+    bad: Bad,
+) -> Result<&'a [Value], Failure> {
     match table.get(key) {
         None => Ok(&[]),
         Some(value) => value
             .as_array()
             .map(Vec::as_slice)
-            .ok_or_else(|| bad(&format!("gate.{key}"), "must be an array of tables")),
+            .ok_or_else(|| bad(&format!("{name}.{key}"), "must be an array of tables")),
     }
 }
 
@@ -120,7 +126,7 @@ fn required<'a>(
     item.get(key).ok_or_else(|| bad(&at(key), "is required"))
 }
 
-fn text<'a>(
+pub(crate) fn text<'a>(
     item: &'a toml::Table,
     at: &dyn Fn(&str) -> String,
     key: &str,
@@ -129,6 +135,21 @@ fn text<'a>(
     required(item, at, key, bad)?
         .as_str()
         .ok_or_else(|| bad(&at(key), "must be a string"))
+}
+
+/// The `reason` and `expires` every exception must give.
+pub(crate) fn excuse(
+    item: &toml::Table,
+    at: &dyn Fn(&str) -> String,
+    bad: Bad,
+) -> Result<(String, Date), Failure> {
+    let reason = text(item, at, "reason", bad)?;
+    if reason.trim().is_empty() {
+        return Err(bad(&at("reason"), "must say why the violation is accepted"));
+    }
+    let expires = Date::parse(text(item, at, "expires", bad)?)
+        .ok_or_else(|| bad(&at("expires"), "must be a date written YYYY-MM-DD"))?;
+    Ok((reason.to_owned(), expires))
 }
 
 fn parse_rule(rule: &Value, index: usize, bad: Bad) -> Result<Rule, Failure> {
@@ -241,17 +262,12 @@ fn parse_exception(exception: &Value, index: usize, bad: Bad) -> Result<Exceptio
     {
         return Err(bad(&at("metric"), "is not a metric of the catalog"));
     }
-    let reason = text(exception, &at, "reason", bad)?;
-    if reason.trim().is_empty() {
-        return Err(bad(&at("reason"), "must say why the violation is accepted"));
-    }
-    let expires = Date::parse(text(exception, &at, "expires", bad)?)
-        .ok_or_else(|| bad(&at("expires"), "must be a date written YYYY-MM-DD"))?;
+    let (reason, expires) = excuse(exception, &at, bad)?;
     Ok(Exception {
         path: path.to_owned(),
         symbol,
         metric: metric.to_owned(),
-        reason: reason.to_owned(),
+        reason,
         expires,
     })
 }
