@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 60
+      "const": 61
     },
     "values": {
       "type": "array",
@@ -2115,6 +2115,13 @@
         "size_bytes": {
           "type": "integer",
           "format": "int64"
+        },
+        "typedef_names": {
+          "description": "ADR-112: the declarators that only name the definition in the `typedef`\ndeclaration whose specifiers define it, in reading order, once each.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false,
@@ -2122,7 +2129,8 @@
         "alignment_bytes",
         "byte_order",
         "members",
-        "size_bytes"
+        "size_bytes",
+        "typedef_names"
       ]
     },
     "RegisterRule": {

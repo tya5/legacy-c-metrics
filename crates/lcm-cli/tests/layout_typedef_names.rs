@@ -272,7 +272,12 @@ fn a_persistent_type_named_by_clang_fails_the_check() {
     let rows = found["result"]["types"].as_array().unwrap();
     let statuses: Vec<(&str, &str)> = rows
         .iter()
-        .map(|row| (row["name"].as_str().unwrap(), row["status"].as_str().unwrap()))
+        .map(|row| {
+            (
+                row["name"].as_str().unwrap(),
+                row["status"].as_str().unwrap(),
+            )
+        })
         .collect();
     assert_eq!(statuses, [("config_t", "extended"), ("pair_t", "same")]);
 }

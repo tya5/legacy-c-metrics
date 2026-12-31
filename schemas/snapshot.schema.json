@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 45
+      "const": 46
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -408,6 +408,16 @@
           ],
           "format": "int64"
         },
+        "typedef_names": {
+          "description": "ADR-112: この構成のClangが読んだ、定義を宣言指定子に含む`typedef`の宣言の、名前だけの\n宣言子（ポインタ・配列・関数の宣言子と、別の宣言で付けた別名は含まない）の名前。マクロの\n展開後に読み、読む順で、同じ名前は一度。なければ空の配列、利用不可ならnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "unavailable_reason": {
           "anyOf": [
             {
@@ -426,7 +436,8 @@
         "size_bytes",
         "alignment_bytes",
         "byte_order",
-        "members"
+        "members",
+        "typedef_names"
       ]
     },
     "ConfigSnapshot": {

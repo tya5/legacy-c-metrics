@@ -206,7 +206,7 @@ fn each_type_has_a_status() {
     assert_eq!(swapped["build_profile_id"], "p");
     assert_eq!(
         swapped["head"],
-        json!({"path": "types.c", "line": 6, "size_bytes": 8, "byte_order": "little"})
+        json!({"path": "types.c", "line": 6, "size_bytes": 8, "byte_order": "little", "typedef_names": []})
     );
     assert_eq!(swapped["differences"][0]["base"]["offset_bits"], 0);
     assert_eq!(swapped["differences"][0]["head"]["offset_bits"], 32);

@@ -26,7 +26,7 @@ lcm layout --db layout.sqlite --base 1 --head 2 --type nv_config_t --format html
 
 - `--base`と`--head`は、それぞれの解析が出した`result.snapshot_id`です。
 - 版を切り替えたら、`compile_commands.json`もその版のビルドで作り直します。
-- `--type`は、タグ（`struct nv_config`の`nv_config`）でも、`typedef`の名前でも構いません。何度でも書けます。付けなければ、名前のある型を全部比べます。どの型を保存しているかは`lcm`には分からないので、**保存する型は人が選びます**。
+- `--type`は、タグ（`struct nv_config`の`nv_config`）でも、`typedef`の名前でも構いません。何度でも書けます。`typedef`の名前は、`typedef struct { … } nv_config_t;`のように**構造体の定義と同じ宣言**で付けたものだけが当たります（`PACKED`のような属性のマクロがあっても構いません）。`typedef struct nv_config nv_config_t;`のように別の宣言で付けた名前はたどらないので、タグ`nv_config`で指定してください。付けなければ、名前のある型を全部比べます。どの型を保存しているかは`lcm`には分からないので、**保存する型は人が選びます**。
 - **直前のコミットとではなく、製品に入っている版と比べてください。** 直前とだけ比べると、一度通した変更が、次からは見えなくなります。
 
 ## 結果の読み方
@@ -44,6 +44,7 @@ lcm layout --db layout.sqlite --base 1 --head 2 --type nv_config_t --format html
 - **`same`は「互換である」という意味ではありません。** 配置が同じでも、単位や意味を変えれば、前のデータは正しく読めません。`lcm`は互換かどうかを判定しません。
 - **`enum`の数を表す最後の値も、値が変われば出ます。** `enum {A, B, COUNT}`の`COUNT`の前に足すと、`COUNT`の値が変わるので`changed`です。`COUNT`を保存していないなら、下の除外に理由を書いて通します。
 - 結果の`same`は、同じだった（型、構成）の数です。`--type`を付けても数え、0なら同じ型がなかったということです。
+- **警告`unnamed_record_not_compared`**は、名前のない`struct`・`union`の定義で、名前のある型の中に値で含まれていないものを、比べていないことを示します（baseとheadの件数を別々に書きます）。`typedef`の名前を付けるか、それを含む名前のある型で比べてください。`--type`か`--config`で型を指定したときは出ません。
 - **警告`build_profile_not_compared`**は、片方の版にしかない構成があり、比べていないことを示します。名前を変えただけなら、揃えて解析し直してください。
 
 ## CIで止める

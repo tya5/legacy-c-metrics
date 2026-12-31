@@ -257,13 +257,24 @@
             "null"
           ],
           "format": "int64"
+        },
+        "typedef_names": {
+          "description": "ADR-112: この構成のClangが、定義と同じ宣言で付けた`typedef`の名前（`clang_record_layout`\nの`typedef_names`）。配置が利用不可、またはこの側にこの構成の定義がなければnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
         "path",
         "line",
         "size_bytes",
-        "byte_order"
+        "byte_order",
+        "typedef_names"
       ]
     },
     "LayoutStatus": {

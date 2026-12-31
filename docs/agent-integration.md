@@ -99,7 +99,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、`lcm gate --base`、`lcm variables --base`、`lcm layout`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric、`lcm variables`では`VARIABLE_*`の3指標）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`lcm layout`はスキーマ版だけを比べる。`lcm findings --base`では、スキーマ版か、両方にfindingのある規則の`edition`が違う（ADR-070）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`・`rule_edition`）、`metric_id`（式の版のとき。それ以外は`null`）、`rule`（`rule_edition`のときだけ出す。`standard/rule_id`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`・`lcm layout --config`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
-| `unknown_entity` | 10 | `entity`, `value`（`lcm layout`では`names`） | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない。`message`は探した名前、`FILE:`があればそのファイル、解析したファイルの数を示す。解析したファイルにないか、どの構成もコンパイルしていない（ADR-103）。`lcm layout`は、`--type`・`[persistent]`の名前の型がbaseにもheadにもないとき、その名前を全部`details.names`に指定の順に入れる |
+| `unknown_entity` | 10 | `entity`, `value`（`lcm layout`では`names`） | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない。`message`は探した名前、`FILE:`があればそのファイル、解析したファイルの数を示す。解析したファイルにないか、どの構成もコンパイルしていない（ADR-103）。`lcm layout`は、`--type`・`[persistent]`の名前の型がbaseにもheadにもないとき、その名前を全部`details.names`に指定の順に入れる。`message`は、タグか、定義の宣言に書かれた`typedef`の名前に当たるものがないと言い、別の宣言で付けた`typedef`（`typedef struct foo foo_t;`）はたどらないのでタグで指定する、と書く |
 | `build_profile_required` | 10 | `snapshot` | 構成のないスナップショット（`--base`も含む）に`lcm impact`・`lcm variables`・`lcm layout`を使った。変数の使われ方、呼び出し、型の配置は構成の中の事実なので、`--compile-commands`を付けて解析し直す（ADR-103） |
 | `ambiguous_entity` | 10 | `entity`, `value`, `candidates` | `lcm impact`の`--variable`・`--function`の名前が2つ以上のファイルにある。`lcm layout`では、`--type`の名前の定義が一つの構成に2つ以上ある。`candidates`は指定できる`FILE:NAME`の一覧 |
 | `no_common_build_profile` | 10 | `base_build_profile_ids`, `head_build_profile_ids` | `lcm layout`の二つのスナップショットに、同じIDの構成が一つもない。`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す（ADR-107） |
@@ -203,7 +203,8 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 `--compile-commands`で解析すると、`result.files[].records[]`の各定義が、構成ごとの配置の配列`clang_record_layout`（構成の順）を持つ。Clangがその構成のターゲットについて計算したもので、指標ではない。**商用コンパイラやGCCの配置と一致するとは主張しない**。
 
-- 要素は`build_profile_id`、`availability`、`unavailable_reason`、`size_bytes`、`alignment_bytes`、`byte_order`（ターゲットのバイトの順。`little`・`big`）、`members`。`packed`・`aligned`、`#pragma pack`、`-fpack-struct`などを反映する。利用不可なら`size_bytes`・`alignment_bytes`・`byte_order`・`members`はnull（0や推定値では埋めない）。
+- 要素は`build_profile_id`、`availability`、`unavailable_reason`、`size_bytes`、`alignment_bytes`、`byte_order`（ターゲットのバイトの順。`little`・`big`）、`typedef_names`、`members`。`packed`・`aligned`、`#pragma pack`、`-fpack-struct`などを反映する。利用不可なら`size_bytes`・`alignment_bytes`・`byte_order`・`typedef_names`・`members`はnull（0や推定値では埋めない）。
+- `typedef_names`（ADR-112）は、そのrecordの定義を宣言指定子に含む`typedef`の宣言で付いた名前のうち、名前だけの宣言子のもの。マクロの展開のあとにClangが読んだ名前で、読む順、同じ名前は一度。ポインタ・配列・関数の宣言子の名前と、別の宣言で付けた名前（`typedef struct foo foo_t;`）は入らない。`} PG_PACKED x_t;`のように属性のマクロがあっても決まる（展開前に決められない`aliases`は、このときnull）。なければ空の配列。`typedef_names`も配置の一部として、読んだ翻訳単位が違えば（同じヘッダーに違う名前を付ける場合など）、`unknown`/`translation_unit_dependent`でnullになる。
 - `members`は宣言の順で、各要素は`name`、`offset_bits`（そのrecordの先頭から）、`size_bits`（ビットフィールドは宣言した幅、ほかは型の大きさ、可変長の末尾配列は0）、`bit_field`、`type`。`TYPE_MEMBER_COUNT`が数えない名前のないビットフィールドも含み、それと匿名の入れ子の`name`はnull。匿名の入れ子の中のmemberは、入れ子のrecordの`members`にある。
 - 可用性は同じrecord・構成の`TYPE_MEMBER_COUNT`（E）と同じ。加えて、読んだ翻訳単位によって配置か`type`だけが違えば（同じヘッダーを違う`#pragma pack`の下で読んだ場合など）`unknown`/`translation_unit_dependent`で、違いを`diagnostics`の警告に出す。`status`と`--require-complete`には数えない。
 - `type`は、memberの型からtypedefと修飾子（`_Atomic`を含む）を除き、配列を要素まで外したもの。
@@ -520,9 +521,9 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 保存済みの二つのスナップショットで、名前のある`struct`・`union`の配置が変わったかを調べる。不揮発メモリーに構造体をそのまま書くファームウェアで、前の版が書いたデータを次の版が読めなくなる変化を見つけるためのもの。`--base`は直前のコミットではなく、**製品に入っている版**にする。直前とだけ比べると、一度通した変更が次から見えなくなる。解析は再実行しない。`result`は`schemas/layout.schema.json`。**「互換である」とは言わない。**
 
-- 調べる型: `--config`があればその`[persistent]`の`types`、`--type`（繰り返せる。`--config`とは併用できず`conflicting_options`）があればそれ、どちらもなければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。比べる構成の一つで、片側に当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。`unknown_entity`は、見つからない名前を指定の順に全部、一度に返す（`details.names`と`message`）。
+- 調べる型: `--config`があればその`[persistent]`の`types`、`--type`（繰り返せる。`--config`とは併用できず`conflicting_options`）があればそれ、どちらもなければ名前のある定義の全部。名前は、タグ、`aliases`、`typedef_names`（§2.5.4。その構成のClangが読んだ、定義と同じ宣言の`typedef`の名前）のどれか。別の宣言で付けた`typedef`（`typedef struct foo foo_t;`）はたどらないので、タグで指定する。`FILE`はルート相対のパス。比べる構成の一つで、片側に当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。`unknown_entity`は、見つからない名前を指定の順に全部、一度に返す（`details.names`と`message`）。
 - 構成はIDで対応させる。共通の構成が一つもなければ`no_common_build_profile`（終了10）で、`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す。**比べるのは両側にある構成だけ**で、行も`same`の件数もその分だけ。片方にだけある構成は`base_only_build_profile_ids`・`head_only_build_profile_ids`に出し、`diagnostics`の警告`build_profile_not_compared`（CSVはstderr、HTMLは警告の一覧）にIDを書く。型がなくなったのではなく、比べていない。比べない構成の型は、判定にも数えない。
-- 版の間の定義は、タグか別名が一つでも同じなら同じ型。定義のファイルや行は変わってよい。名前だけで一対一に決まらなければ同じファイルのもの同士で対応させ、それでも決まらないものは`undecided`（`reason`は`ambiguous_name`）。
+- 版の間の定義は、タグ・`aliases`・`typedef_names`のどれかが一つでも同じなら同じ型。定義のファイルや行は変わってよい。名前だけで一対一に決まらなければ同じファイルのもの同士で対応させ、それでも決まらないものは`undecided`（`reason`は`ambiguous_name`）。
 - 比べるもの: 中に値で含む`struct`・`union`をたどって平らにした末端の並び。末端は、名前の道筋（`in.x`。配列の中は`items[].x`。匿名の入れ子は道筋に入れない）、型の先頭からのビット位置、ビット幅、配列の長さと間隔、`kind`を持つ。名前のないビットフィールドは詰め物なので比べない。ポインタの先はたどらない。
   - 型の名前は比べない。`int`と`long`、typedefの名前の違いは、幅と`kind`が同じなら違いではない（`other`は`spelling`も比べる）。
   - headに同じ道筋がなく、同じ位置・幅・配列・`kind`の末端がbaseにない道筋で一つだけあり、逆も一つだけなら改名とする。
@@ -545,7 +546,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `differences`の1件は`path`、`change`（`added`・`removed`・`moved`・`resized`・`retyped`・`array`・`renamed`・`value`）、`base`・`head`（`offset_bits`、`size_bits`（配列は要素の幅）、`array`（外側から`length`と`stride_bits`）、`kind`、`spelling`、`constant`・`value`（`enum`の定数の違いのときだけ）。その側にないものはnull）。
 - `types`の1件は`exception`（適用した除外の`reason`と`expires`。なければnull）も持つ。
 - `same`は、`types`に出したかにかかわらず、`same`の（型、構成）の数。`--type`も`--config`もなければ`same`の型は`types`に出さず、あれば行にも出る。比べる構成のどれもコンパイルしていない型は**報告しない**。`--type`か`types`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。片側だけの構成でコンパイルされていれば、`reason`は`missing_build_profile`。
-- 名前のない定義は、それを値で含む型の中でだけ比べる。
+- 名前のない定義（その構成でタグも`aliases`も`typedef_names`もない定義）は、それを値で含む型の中でだけ比べる。名前のある型に値で含まれない名前のない定義が、比べる構成のどれかでコンパイルされていれば、警告`unnamed_record_not_compared`を出す。一つの定義につき1件で、baseとheadは**別々に数え**、`message`に両方の件数を書く（`diagnostics`の形は固定で`details`を持たない）。`--type`・`--config`で型を指定したときは出さない。
 - スキーマ版が違えば`base_snapshot_mismatch`（終了32）。`--allow-incompatible`で、`diagnostics`の警告`incompatible_base`を付けて比べる（§2.6と同じ。metricは比べないので、式の版は見ない）。構成のないスナップショットは`build_profile_required`（終了10）。
 - `--config`がなければ、違いがあっても終了コードは0で、`evaluated_on`と`failing`はnull。
 
@@ -556,7 +557,8 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `extended`・`changed`・`removed`・`undecided`の行で、除外が当たらないものを`failing`に数え、1件以上なら終了コード30。`same`・`renamed`・`added`は数えない。
 - 除外は`expires`の日（UTC）まで適用し、翌日からは適用せず警告`layout_exception_expired`を出す。期限内でどの行にも適用しなかった除外は警告`layout_exception_unused`。警告は`diagnostics`に設定の順で出る（CSV・HTMLの扱いは§2.8・§2.8.1）。判定の日付は`evaluated_on`。
 - `lcm gate`は数値の指標と上限の検査で、型の配置は扱わない。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、違い一つにつき1行（違いのない型は1行）。列は`base_byte_order`、`base_line`、`base_path`、`base_size_bytes`、`build_profile_id`、`difference_base_array`、`difference_base_constant`、`difference_base_kind`、`difference_base_offset_bits`、`difference_base_size_bits`、`difference_base_spelling`、`difference_base_value`、`difference_change`、`difference_head_array`、`difference_head_constant`、`difference_head_kind`、`difference_head_offset_bits`、`difference_head_size_bits`、`difference_head_spelling`、`difference_head_value`、`difference_path`、`exception_expires`、`exception_reason`、`head_byte_order`、`head_line`、`head_path`、`head_size_bytes`、`name`、`reason`、`status`（配列はJSONテキスト）。HTMLの要約は、`--config`があれば`evaluated_on`と`failing`も持つ。
+- 行の`name`は、タグ、なければ`aliases`の最初、それもなければ、その行の構成の配置の`typedef_names`の最初（headの定義を先に見て、空でない最初のもの）。`base`・`head`は、その構成の`typedef_names`（利用不可ならnull）も持つ。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、違い一つにつき1行（違いのない型は1行）。列は`base_byte_order`、`base_line`、`base_path`、`base_size_bytes`、`base_typedef_names`、`build_profile_id`、`difference_base_array`、`difference_base_constant`、`difference_base_kind`、`difference_base_offset_bits`、`difference_base_size_bits`、`difference_base_spelling`、`difference_base_value`、`difference_change`、`difference_head_array`、`difference_head_constant`、`difference_head_kind`、`difference_head_offset_bits`、`difference_head_size_bits`、`difference_head_spelling`、`difference_head_value`、`difference_path`、`exception_expires`、`exception_reason`、`head_byte_order`、`head_line`、`head_path`、`head_size_bytes`、`head_typedef_names`、`name`、`reason`、`status`（配列はJSONテキスト）。HTMLの要約は、`--config`があれば`evaluated_on`と`failing`も持つ。
 - **限界**: 配置はClangの計算で、実際のコンパイラとの一致は確かめない（ADR-080）。製品のビルドのコマンドをそのまま渡す（ARMのベアメタル用GCCのenumの大きさは`lcm`が合わせる。`-fshort-enums`を足したりClangのコマンドに書き換えたりしない）。型の外で決まる配列の要素の数（登録のマクロなど）と、製品が持つ版の番号は見ない。値の意味（単位など）、`#define`の定数の値、手で組み立てたバイト列、圧縮や暗号化は見えない。
 
 ## 3. Skill
