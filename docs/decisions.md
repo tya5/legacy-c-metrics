@@ -2397,6 +2397,14 @@ expires = "2027-03-31"  # 必須。この日（UTC）を過ぎたら適用しな
   - 構成は構成IDで対応させる。共通の構成が一つもなければ、何も比べられないので`no_common_build_profile`（終了10）とし、messageに両側のIDと、`--compile-commands NAME=PATH`で名前を揃えることを書く。構成の名前の対応は推測しない。
   - 改名は、両側で一対一のときだけ。共用体の同じ位置の二つが一つになれば`changed`。`enum`の定数も同じ。
   - `target`を確かめられないメンバーは、両側ともそのメンバー全体を一つの末端として比べる。違いがなければ`undecided`。片側だけを開くと、定義をマクロに移しただけで`changed`になるため。
+  - `enum`の型の符号が変わったメンバーは、改名とみなさない（位置と幅が同じでも、値の読み方が変わるため）。
+- 補足（2026-12-31、E52とS45のレビューから。構成と判定）:
+  - 比べるのは、両側のスナップショットにある構成だけ。片側だけの構成の型を`added`・`removed`とすると、解析の条件の違いが型の変化に見えるため。比べなかった構成は、`base_only_build_profile_ids`・`head_only_build_profile_ids`と、警告`build_profile_not_compared`に出す。上の「どの構成でもコンパイルされていない型」は「共通の構成のどれでもコンパイルされていない型」と読み替え、片側だけの構成がコンパイルしていれば、理由は`missing_build_profile`とする。
+  - `--type`と`--config`は併用できない（`conflicting_options`）。`--config`に空でない`persistent.types`がなければ`invalid_config`。何も調べずに成功させないため。
+  - `types`の名前は`--type`と同じ規則で当てる。二つの書き方が同じ型を選んでも、行は一つ。文字列の重複は`invalid_config`。
+  - 除外の`type`も`[FILE:]NAME`で、行のbaseかheadの定義のタグか`typedef`の名前に当て、全部の構成に効く。複数が当たれば、設定の先頭のものを適用する。
+  - `result`に`evaluated_on`（判定した日付、UTC）と`failing`（止める理由になった行の数）を持つ。`--config`がなければnull。行の`exception`は、適用した除外の`reason`と`expires`。警告は`layout_exception_expired`と`layout_exception_unused`。
+  - `same`・`renamed`・`added`では止めない。`added`は新しい版にだけある型で、読めなくなるデータがないため。
 
 ## ADR-108: 関数の頭を読めなかった本体を、黙って捨てない（Issue #106。ADR-101の次）
 

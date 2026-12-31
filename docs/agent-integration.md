@@ -509,7 +509,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 保存済みの二つのスナップショットで、名前のある`struct`・`union`の配置が変わったかを調べる。不揮発メモリーに構造体をそのまま書くファームウェアで、前の版が書いたデータを次の版が読めなくなる変化を見つけるためのもの。`--base`は直前のコミットではなく、**製品に入っている版**にする。直前とだけ比べると、一度通した変更が次から見えなくなる。解析は再実行しない。`result`は`schemas/layout.schema.json`。**「互換である」とは言わない。**
 
-- 調べる型: `--config`があればその`[persistent]`の`types`、`--type`（繰り返せる。`--config`とは併用できず`conflicting_options`）があればそれ、どちらもなければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。どちらかのスナップショットの一つの構成で当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。
+- 調べる型: `--config`があればその`[persistent]`の`types`、`--type`（繰り返せる。`--config`とは併用できず`conflicting_options`）があればそれ、どちらもなければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。比べる構成の一つで、片側に当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。
 - 構成はIDで対応させる。共通の構成が一つもなければ`no_common_build_profile`（終了10）で、`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す。**比べるのは両側にある構成だけ**で、行も`same`の件数もその分だけ。片方にだけある構成は`base_only_build_profile_ids`・`head_only_build_profile_ids`に出し、`diagnostics`の警告`build_profile_not_compared`（CSVはstderr、HTMLは警告の一覧）にIDを書く。型がなくなったのではなく、比べていない。比べない構成の型は、判定にも数えない。
 - 版の間の定義は、タグか別名が一つでも同じなら同じ型。定義のファイルや行は変わってよい。名前だけで一対一に決まらなければ同じファイルのもの同士で対応させ、それでも決まらないものは`undecided`（`reason`は`ambiguous_name`）。
 - 比べるもの: 中に値で含む`struct`・`union`をたどって平らにした末端の並び。末端は、名前の道筋（`in.x`。配列の中は`items[].x`。匿名の入れ子は道筋に入れない）、型の先頭からのビット位置、ビット幅、配列の長さと間隔、`kind`を持つ。名前のないビットフィールドは詰め物なので比べない。ポインタの先はたどらない。
