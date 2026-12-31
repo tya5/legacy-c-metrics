@@ -1,0 +1,77 @@
+# 保存データの互換性を守る
+
+フラッシュやEEPROMに構造体をそのまま書く製品では、構造体を少し変えただけで、前の版が書いたデータを新しい版が読めなくなります。`lcm layout`は、二つの版の間で構造体と共用体の配置が変わったかを、出荷の前に示します。準備は[解析の準備](build-inputs.md)を見てください。`compile_commands.json`が要ります。
+
+`sizeof`の検査では見つからない変化も出ます。
+
+| 変えたこと | 大きさ | `status` |
+|---|---|---|
+| メンバーの順を入れ替えた | 同じ | `changed`（`moved`） |
+| 詰め物だった所にメンバーを足した | 同じ | `extended`（`added`） |
+| `int`を`unsigned`か`float`に変えた | 同じ | `changed`（`retyped`） |
+| `enum`の途中に値を足した | 同じ | `changed`（`value`） |
+| 別のヘッダーにある、配列の長さのマクロを変えた | 変わる | `changed`（`array`） |
+
+## 調べる
+
+**製品に入っている版**と、これから出す版を、**同じデータベース**に、**同じ構成の名前**（下では`fw`）で解析します。
+
+```sh
+git checkout v1.2.0   # 製品に入っている版
+lcm analyze --db layout.sqlite --compile-commands fw=build/compile_commands.json --summary
+git checkout my-topic # これから出す版
+lcm analyze --db layout.sqlite --compile-commands fw=build/compile_commands.json --summary
+lcm layout --db layout.sqlite --base 1 --head 2 --type nv_config_t --format html > layout.html
+```
+
+- `--base`と`--head`は、それぞれの解析が出した`result.snapshot_id`です。
+- 版を切り替えたら、`compile_commands.json`もその版のビルドで作り直します。
+- `--type`は、タグ（`struct nv_config`の`nv_config`）でも、`typedef`の名前でも構いません。何度でも書けます。付けなければ、名前のある型を全部比べます。どの型を保存しているかは`lcm`には分からないので、**保存する型は人が選びます**。
+- **直前のコミットとではなく、製品に入っている版と比べてください。** 直前とだけ比べると、一度通した変更が、次からは見えなくなります。
+
+## 結果の読み方
+
+| `status` | 意味 | すること |
+|---|---|---|
+| `same` | 違いがない | なし |
+| `renamed` | メンバーか`enum`の定数の、名前だけが変わった | 意味まで変えていないかを確かめる |
+| `extended` | 前からあるものはそのままで、足されたか、全体が大きくなった | 前の版のデータには、足した所の値がない。読む側がそれを扱えるかを見る |
+| `changed` | 前からあるものの、位置・大きさ・型・値が変わったか、なくなった | 前の版のデータを、そのままでは正しく読めない。変えるのをやめるか、版の番号を上げて読み替える |
+| `added`・`removed` | 片方の版にしかない型 | `removed`なら、残っているデータをどうするかを決める |
+| `undecided` | 確かめられない所がある | `reason`を見て、ヘッダーなどを足して解析し直す |
+
+- **`same`は「互換である」という意味ではありません。** 配置が同じでも、単位や意味を変えれば、前のデータは正しく読めません。`lcm`は互換かどうかを判定しません。
+- **`enum`の数を表す最後の値も、値が変われば出ます。** `enum {A, B, COUNT}`の`COUNT`の前に足すと、`COUNT`の値が変わるので`changed`です。`COUNT`を保存していないなら、下の除外に理由を書いて通します。
+- **警告`build_profile_not_compared`**は、片方の版にしかない構成があり、比べていないことを示します。名前を変えただけなら、揃えて解析し直してください。
+
+## CIで止める
+
+`lcm.toml`に、保存する型を書きます。
+
+```toml
+[persistent]
+types = ["nv_config_t", "src/calib.h:calib"]
+```
+
+```sh
+lcm layout --db layout.sqlite --base 1 --head 2 --config lcm.toml
+```
+
+`extended`・`changed`・`removed`・`undecided`の型があれば、終了コード30になります。型の名前がどちらの版にもなければ、書き間違いとして終了コード10になります。
+
+わざと変えたときは、理由と期限を書いて通します。
+
+```toml
+[[persistent.exceptions]]
+type = "nv_config_t"
+reason = "版番号を3に上げ、migrate_v2()で読み替える。#123"
+expires = "2027-03-31"
+```
+
+新しい版を製品に入れたら、比べる相手をその版に変えます。要らなくなった除外は、警告`layout_exception_unused`で分かります。
+
+## 見えないもの
+
+- **配置は、Clangが計算したものです。** 製品のコンパイラと同じ配置になるように、`--target`、`-fshort-enums`、`-fpack-struct`を製品のビルドと揃えてください（[解析の準備](build-inputs.md)）。
+- 値の意味、`#define`で決めた定数の値、1バイトずつ組み立てて書くデータ、圧縮や暗号化は見えません。
+- ポインタの先は比べません。保存する型にポインタがあれば、それ自体を見直してください。

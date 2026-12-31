@@ -9,6 +9,7 @@
 | この変数や関数を変えると、どこに響くか | `lcm impact` | [変更の影響を調べる](change-impact.md) |
 | `#if`が多く、構成ごとに動きが違う関数はどれか | `lcm report` | [`#if`の多いコードを読む](conditional-code.md) |
 | 今より悪くなる変更を、CIで止めたい | `lcm gate` | [悪化をCIで止める](ci-gate.md) |
+| 前の版が保存したデータを、新しい版が読めるか心配 | `lcm layout` | [保存データの互換性を守る](stored-data.md) |
 | 技術的負債の大きい順に並べたい | `lcm report`と短いスクリプト | [負債の順位を付ける](debt-ranking.md) |
 | 結果を、`lcm`を知らない人に見せたい | （自由） | [結果を見せる](presenting-results.md) |
 

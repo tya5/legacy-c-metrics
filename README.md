@@ -9,6 +9,7 @@
 | この変数や関数を変えると、どこに響くか | `lcm impact` | [変更の影響を調べる](docs/guides/change-impact.md) |
 | `#if`が多く、構成ごとに動きが違う関数はどれか | `lcm report` | [`#if`の多いコードを読む](docs/guides/conditional-code.md) |
 | 今より悪くなる変更を、CIで止めたい | `lcm gate` | [悪化をCIで止める](docs/guides/ci-gate.md) |
+| 前の版が保存したデータを、新しい版が読めるか心配 | `lcm layout` | [保存データの互換性を守る](docs/guides/stored-data.md) |
 | 技術的負債の大きい順に並べたい | `lcm report` | [負債の順位を付ける](docs/guides/debt-ranking.md) |
 | 結果を、ほかの人に見せたい | | [結果を見せる](docs/guides/presenting-results.md)、[分析ギャラリー](https://tya5.github.io/legacy-c-metrics/gallery/) |
 
