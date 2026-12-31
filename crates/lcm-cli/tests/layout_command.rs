@@ -178,7 +178,11 @@ fn versions() -> Fixture {
 #[test]
 fn each_type_has_a_status() {
     let tree = versions();
-    let found = layout(&tree, &["--base", "1", "--head", "2"]);
+    let mut json = envelope(&run(&tree, &["--base", "1", "--head", "2"]), 0);
+    // `uses_sdk` is undecided for a definition that was not read: the result is
+    // partial (ADR-006), the exit code is not changed.
+    assert_eq!(json["status"], "partial");
+    let found = json["result"].take();
     // `wide` (the same width by another typedef) and `moved` (another file).
     assert_eq!(found["same"], 2);
     assert_eq!(
@@ -263,14 +267,39 @@ fn types_are_selected_by_name() {
         error["details"]["candidates"],
         json!(["a.c:local", "b.c:local"])
     );
-    assert_eq!(summary(&layout(&tree, &of("b.c:local"))), ["local same -"]);
+    // A `same` row named by `--type` is listed and counted.
+    let found = layout(&tree, &of("b.c:local"));
+    assert_eq!(summary(&found), ["local same -"]);
+    assert_eq!(found["same"], 1);
 
-    let found = layout(&tree, &of("never"));
+    // `not_applicable` is no lack of the analysis: the result is complete.
+    let mut json = envelope(&run(&tree, &of("never")), 0);
+    assert_eq!(json["status"], "complete");
+    let found = json["result"].take();
     assert_eq!(summary(&found), ["never undecided not_applicable"]);
     assert_eq!(found["types"][0]["build_profile_id"], Value::Null);
+    assert_eq!(found["same"], 0);
 
-    let error = envelope(&run(&tree, &of("nothing")), 10)["error"].take();
+    // Every name neither snapshot has, in the order given, in one run.
+    let more = [
+        &both[..],
+        &[
+            "--type",
+            "nothing",
+            "--type",
+            "b.c:local",
+            "--type",
+            "absent",
+        ],
+    ];
+    let error = envelope(&run(&tree, &more.concat()), 10)["error"].take();
     assert_eq!(error["code"], "unknown_entity");
+    assert_eq!(error["details"]["names"], json!(["nothing", "absent"]));
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("`nothing`") && message.contains("`absent`"),
+        "{message}"
+    );
 
     let error = envelope(&run(&tree, &["--base", "1", "--head", "3"]), 10)["error"].take();
     assert_eq!(error["code"], "no_common_build_profile");

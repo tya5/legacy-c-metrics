@@ -262,7 +262,8 @@ fn split(given: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// `--type [FILE:]NAME`: the definitions of both snapshots with the name.
+/// `--type [FILE:]NAME`: the definitions of both snapshots with the name; none
+/// if neither has one.
 fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selected, Failure> {
     let (_, name) = split(given);
     let matching = |side: &Definitions| -> BTreeSet<usize> {
@@ -274,15 +275,6 @@ fn select(base: &Definitions, head: &Definitions, given: &str) -> Result<Selecte
         base: matching(base),
         head: matching(head),
     };
-    if selected.base.is_empty() && selected.head.is_empty() {
-        return Err(Failure::input(
-            "unknown_entity",
-            format!(
-                "neither snapshot has a struct or union `{given}`: it is not in the analyzed files"
-            ),
-            json!({"entity": "type", "value": given}),
-        ));
-    }
     for (side, found) in [(base, &selected.base), (head, &selected.head)] {
         for profile in base.profiles.intersection(&head.profiles) {
             let in_profile: Vec<&Record> = found
@@ -431,6 +423,21 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    /// Whether every row was decided where it could be (ADR-006): an
+    /// `undecided` row whose reason is a fact that was not available or a
+    /// definition not read leaves the result `partial`. `ambiguous_name` is how
+    /// the code is written, and `not_applicable` and `missing_build_profile`
+    /// are not a lack of the analysis.
+    pub(crate) fn complete(&self) -> bool {
+        !self.layout.types.iter().any(|row| {
+            row.status == LayoutStatus::Undecided
+                && !matches!(
+                    row.reason.as_deref(),
+                    Some(AMBIGUOUS_NAME | "not_applicable" | "missing_build_profile")
+                )
+        })
+    }
+
     /// 30 when a row counts as failing, else 0.
     pub(crate) fn exit(&self) -> u8 {
         match &self.judge {
@@ -494,6 +501,16 @@ pub(crate) fn prepare(
         .iter()
         .map(|given| select(&before, &after, given))
         .collect::<Result<Vec<_>, _>>()?;
+    // All the names that neither snapshot has at once, in the order given.
+    let unknown: Vec<&String> = types
+        .iter()
+        .zip(&selected)
+        .filter(|(_, one)| one.base.is_empty() && one.head.is_empty())
+        .map(|(given, _)| given)
+        .collect();
+    if !unknown.is_empty() {
+        return Err(unknown_types(&unknown));
+    }
     let wanted = |b: Option<usize>, h: Option<usize>| {
         types.is_empty()
             || selected.iter().any(|one| {
@@ -502,7 +519,7 @@ pub(crate) fn prepare(
     };
 
     let mut rows = Vec::new();
-    let mut same = 0;
+    let mut same = 0_u64;
     // The definitions some compared profile compiles.
     let mut compiled = Selected::default();
     // A profile of one side only has nothing to be compared with.
@@ -516,11 +533,12 @@ pub(crate) fn prepare(
                 compiled.base.extend(b);
                 compiled.head.extend(h);
                 if !wanted(b, h) {
-                } else if types.is_empty() && row.status == LayoutStatus::Same {
-                    same += 1;
                 } else {
-                    judged(&mut judge, &mut row, &before, &after, (b, h));
-                    rows.push(row);
+                    same += u64::from(row.status == LayoutStatus::Same);
+                    if !types.is_empty() || row.status != LayoutStatus::Same {
+                        judged(&mut judge, &mut row, &before, &after, (b, h));
+                        rows.push(row);
+                    }
                 }
             },
         );
@@ -596,6 +614,20 @@ fn judged(
             .flatten()
             .any(|record| record.is_named_by(given))
     });
+}
+
+/// `--type` names that neither snapshot has: all of them, so that one run says
+/// which are missing.
+fn unknown_types(names: &[&String]) -> Failure {
+    let list: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    Failure::input(
+        "unknown_entity",
+        format!(
+            "neither snapshot has a struct or union {}: not in the analyzed files",
+            list.join(", ")
+        ),
+        json!({"entity": "type", "names": names}),
+    )
 }
 
 /// Types are compared profile by profile, matched by ID.
@@ -730,7 +762,7 @@ pub(crate) fn html_document(prepared: &Prepared) -> crate::html::Document {
     ];
     // With `--type` every row is in the table.
     if layout.same > 0 {
-        summary.push(("Same, not listed", layout.same.to_string()));
+        summary.push(("Same", layout.same.to_string()));
     }
     if let (Some(day), Some(failing)) = (&layout.evaluated_on, layout.failing) {
         summary.push(("Evaluated on", day.clone()));

@@ -50,7 +50,7 @@
       }
     },
     "same": {
-      "description": "`--type`も`--config`もないときの、`same`の（型、構成）の数。`types`には出さない。\nどちらかがあれば0。",
+      "description": "`same`の（型、構成）の数。`types`に出したかにかかわらず数える（`--type`・`--config`では\n行にも出る。ないときは出さない）。",
       "type": "integer",
       "format": "uint64",
       "minimum": 0

@@ -20,8 +20,8 @@ pub struct Layout {
     pub base_only_build_profile_ids: Vec<String>,
     /// headにだけある構成のID。比べていない。ID順。
     pub head_only_build_profile_ids: Vec<String>,
-    /// `--type`も`--config`もないときの、`same`の（型、構成）の数。`types`には出さない。
-    /// どちらかがあれば0。
+    /// `same`の（型、構成）の数。`types`に出したかにかかわらず数える（`--type`・`--config`では
+    /// 行にも出る。ないときは出さない）。
     pub same: u64,
     /// 型の名前、ファイル、構成IDの順。
     pub types: Vec<LayoutType>,

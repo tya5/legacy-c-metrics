@@ -40,8 +40,10 @@ lcm layout --db layout.sqlite --base 1 --head 2 --type nv_config_t --format html
 | `added`・`removed` | 片方の版にしかない型 | `removed`なら、残っているデータをどうするかを決める |
 | `undecided` | 確かめられない所がある | `reason`を見て、ヘッダーなどを足して解析し直す |
 
+- **`undecided`が一つでもあれば、`reason`によっては結果を`complete`と言いません。** 配置が利用できない型、中の定義を読めなかった型（`unknown_target`）があると、封筒の`status`は`partial`になります（終了コードは変わりません）。`status`も見てください。
 - **`same`は「互換である」という意味ではありません。** 配置が同じでも、単位や意味を変えれば、前のデータは正しく読めません。`lcm`は互換かどうかを判定しません。
 - **`enum`の数を表す最後の値も、値が変われば出ます。** `enum {A, B, COUNT}`の`COUNT`の前に足すと、`COUNT`の値が変わるので`changed`です。`COUNT`を保存していないなら、下の除外に理由を書いて通します。
+- 結果の`same`は、同じだった（型、構成）の数です。`--type`を付けても数え、0なら同じ型がなかったということです。
 - **警告`build_profile_not_compared`**は、片方の版にしかない構成があり、比べていないことを示します。名前を変えただけなら、揃えて解析し直してください。
 
 ## CIで止める
@@ -57,7 +59,7 @@ types = ["nv_config_t", "src/calib.h:calib"]
 lcm layout --db layout.sqlite --base 1 --head 2 --config lcm.toml
 ```
 
-`extended`・`changed`・`removed`・`undecided`の型があれば、終了コード30になります。型の名前がどちらの版にもなければ、書き間違いとして終了コード10になります。
+`extended`・`changed`・`removed`・`undecided`の型があれば、終了コード30になります。型の名前がどちらの版にもなければ、書き間違いとして終了コード10になります。見つからない名前は、一度に全部が`details.names`に出ます。
 
 わざと変えたときは、理由と期限を書いて通します。
 

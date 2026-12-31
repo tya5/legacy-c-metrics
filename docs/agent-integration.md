@@ -99,7 +99,7 @@ stdoutへの書き込み自体が失敗した場合は終了40とし、第二の
 | `base_snapshot_mismatch` | 32 | `base_snapshot_id`, `head_snapshot_id`, `incompatibilities` | `lcm compare`、`lcm gate --base`、`lcm variables --base`、`lcm layout`で、二つのスナップショットのスキーマ版か、比べるmetric（`lcm gate`では規則のmetric、`lcm variables`では`VARIABLE_*`の3指標）の値の式の版が違う（FR-024。`--allow-incompatible`で実行できる）。`lcm layout`はスキーマ版だけを比べる。`lcm findings --base`では、スキーマ版か、両方にfindingのある規則の`edition`が違う（ADR-070）。`incompatibilities`の各要素は`kind`（`snapshot_schema_version`・`formula_version`・`rule_edition`）、`metric_id`（式の版のとき。それ以外は`null`）、`rule`（`rule_edition`のときだけ出す。`standard/rule_id`）、`base`、`head`（版。式の版が複数あれば昇順に`,`で連結） |
 | `system_clock` | 10 | なし | `lcm gate`・`lcm layout --config`が判定に使うシステム時計が1970年より前（期限の判定に使う日付を決められない） |
 | `verification_mismatch` | 31 | `stage`, `path`, `build_profile_id` | `--cache-verify`で、キャッシュが返すはずだった結果が、エンジンが解析し直した結果と違う（ADR-056）。`stage`は`source`・`effective`、`path`はルート相対のファイル、`build_profile_id`は`effective`のときの構成のID（`source`ではnull）。スナップショットは保存も出力もせず、そのエントリはエンジンの結果に置き換える |
-| `unknown_entity` | 10 | `entity`, `value` | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない。`message`は探した名前、`FILE:`があればそのファイル、解析したファイルの数を示す。解析したファイルにないか、どの構成もコンパイルしていない（ADR-103）。`lcm layout`の`--type`の名前の型が、baseにもheadにもないときも |
+| `unknown_entity` | 10 | `entity`, `value`（`lcm layout`では`names`） | `lcm impact`の`--variable`・`--function`に当たるものがスナップショットにない。`message`は探した名前、`FILE:`があればそのファイル、解析したファイルの数を示す。解析したファイルにないか、どの構成もコンパイルしていない（ADR-103）。`lcm layout`は、`--type`・`[persistent]`の名前の型がbaseにもheadにもないとき、その名前を全部`details.names`に指定の順に入れる |
 | `build_profile_required` | 10 | `snapshot` | 構成のないスナップショット（`--base`も含む）に`lcm impact`・`lcm variables`・`lcm layout`を使った。変数の使われ方、呼び出し、型の配置は構成の中の事実なので、`--compile-commands`を付けて解析し直す（ADR-103） |
 | `ambiguous_entity` | 10 | `entity`, `value`, `candidates` | `lcm impact`の`--variable`・`--function`の名前が2つ以上のファイルにある。`lcm layout`では、`--type`の名前の定義が一つの構成に2つ以上ある。`candidates`は指定できる`FILE:NAME`の一覧 |
 | `no_common_build_profile` | 10 | `base_build_profile_ids`, `head_build_profile_ids` | `lcm layout`の二つのスナップショットに、同じIDの構成が一つもない。`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す（ADR-107） |
@@ -509,7 +509,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
 保存済みの二つのスナップショットで、名前のある`struct`・`union`の配置が変わったかを調べる。不揮発メモリーに構造体をそのまま書くファームウェアで、前の版が書いたデータを次の版が読めなくなる変化を見つけるためのもの。`--base`は直前のコミットではなく、**製品に入っている版**にする。直前とだけ比べると、一度通した変更が次から見えなくなる。解析は再実行しない。`result`は`schemas/layout.schema.json`。**「互換である」とは言わない。**
 
-- 調べる型: `--config`があればその`[persistent]`の`types`、`--type`（繰り返せる。`--config`とは併用できず`conflicting_options`）があればそれ、どちらもなければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。比べる構成の一つで、片側に当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。
+- 調べる型: `--config`があればその`[persistent]`の`types`、`--type`（繰り返せる。`--config`とは併用できず`conflicting_options`）があればそれ、どちらもなければ名前のある定義の全部。名前はタグか`aliases`のどちらか。`FILE`はルート相対のパス。比べる構成の一つで、片側に当たる定義が2つ以上あれば`ambiguous_entity`、baseにもheadにもなければ`unknown_entity`（どちらも終了10）。`unknown_entity`は、見つからない名前を指定の順に全部、一度に返す（`details.names`と`message`）。
 - 構成はIDで対応させる。共通の構成が一つもなければ`no_common_build_profile`（終了10）で、`--compile-commands NAME=PATH`の`NAME`を揃えて解析し直す。**比べるのは両側にある構成だけ**で、行も`same`の件数もその分だけ。片方にだけある構成は`base_only_build_profile_ids`・`head_only_build_profile_ids`に出し、`diagnostics`の警告`build_profile_not_compared`（CSVはstderr、HTMLは警告の一覧）にIDを書く。型がなくなったのではなく、比べていない。比べない構成の型は、判定にも数えない。
 - 版の間の定義は、タグか別名が一つでも同じなら同じ型。定義のファイルや行は変わってよい。名前だけで一対一に決まらなければ同じファイルのもの同士で対応させ、それでも決まらないものは`undecided`（`reason`は`ambiguous_name`）。
 - 比べるもの: 中に値で含む`struct`・`union`をたどって平らにした末端の並び。末端は、名前の道筋（`in.x`。配列の中は`items[].x`。匿名の入れ子は道筋に入れない）、型の先頭からのビット位置、ビット幅、配列の長さと間隔、`kind`を持つ。名前のないビットフィールドは詰め物なので比べない。ポインタの先はたどらない。
@@ -528,11 +528,12 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 | `added`・`removed` | 両側にある構成で、片側のスナップショットだけがその型を持つ（もう片側のその構成がコンパイルしていないことも） |
 | `undecided` | 上の違いは見つからないが、確かめられない所がある |
 
+- 封筒の`status`は、他のコマンドと同じ規則（§2.2、ADR-006）で、`undecided`の行があり、その`reason`が利用不可の事実（配置か中の定義の`unavailable_reason`。`not_applicable`と`missing_build_profile`を除く）か`unknown_target`なら`partial`。`ambiguous_name`は書き方で決まるので数えない。終了コードは変えない（`--config`なしは0、ありは判定のとおり）。
 - `undecided`の`reason`: 配置か中の定義の`unavailable_reason`、中の定義が解析したファイルの外などで分からなければ`unknown_target`、対応する型が決まらなければ`ambiguous_name`。確かめられないことを`same`と言わない。
 - `result`: `base_snapshot_id`、`head_snapshot_id`、`evaluated_on`、`failing`、`incompatibilities`、`base_only_build_profile_ids`・`head_only_build_profile_ids`（ID順）、`same`、`types`。`types`の1件は型と構成の組で、`name`（タグ、なければ最初の別名）、`build_profile_id`、`status`、`reason`、`base`・`head`（`path`、`line`、`size_bytes`、`byte_order`。その側にない型はnull）、`differences`（道筋、`change`の順）。順は名前、ファイル、構成ID。
 - `differences`の1件は`path`、`change`（`added`・`removed`・`moved`・`resized`・`retyped`・`array`・`renamed`・`value`）、`base`・`head`（`offset_bits`、`size_bits`（配列は要素の幅）、`array`（外側から`length`と`stride_bits`）、`kind`、`spelling`、`constant`・`value`（`enum`の定数の違いのときだけ）。その側にないものはnull）。
 - `types`の1件は`exception`（適用した除外の`reason`と`expires`。なければnull）も持つ。
-- `--type`も`--config`もなければ、`same`の型は`types`に出さず、件数を`same`に持つ。比べる構成のどれもコンパイルしていない型は**報告しない**。`--type`か`types`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。片側だけの構成でコンパイルされていれば、`reason`は`missing_build_profile`。
+- `same`は、`types`に出したかにかかわらず、`same`の（型、構成）の数。`--type`も`--config`もなければ`same`の型は`types`に出さず、あれば行にも出る。比べる構成のどれもコンパイルしていない型は**報告しない**。`--type`か`types`で指定したその型は、`build_profile_id`がnullの`undecided`一行になる。片側だけの構成でコンパイルされていれば、`reason`は`missing_build_profile`。
 - 名前のない定義は、それを値で含む型の中でだけ比べる。
 - スキーマ版が違えば`base_snapshot_mismatch`（終了32）。`--allow-incompatible`で、`diagnostics`の警告`incompatible_base`を付けて比べる（§2.6と同じ。metricは比べないので、式の版は見ない）。構成のないスナップショットは`build_profile_required`（終了10）。
 - `--config`がなければ、違いがあっても終了コードは0で、`evaluated_on`と`failing`はnull。

@@ -592,7 +592,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             };
             Ok(match format {
                 csv::TableFormat::Json => write_envelope(
-                    &success_envelope("layout", layout, &layout_command::warnings(&prepared), true),
+                    &success_envelope(
+                        "layout",
+                        layout,
+                        &layout_command::warnings(&prepared),
+                        prepared.complete(),
+                    ),
                     exit,
                 ),
                 csv::TableFormat::Csv => write_csv(
