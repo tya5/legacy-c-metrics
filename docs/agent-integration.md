@@ -546,7 +546,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - 除外は`expires`の日（UTC）まで適用し、翌日からは適用せず警告`layout_exception_expired`を出す。期限内でどの行にも適用しなかった除外は警告`layout_exception_unused`。警告は`diagnostics`に設定の順で出る（CSV・HTMLの扱いは§2.8・§2.8.1）。判定の日付は`evaluated_on`。
 - `lcm gate`は数値の指標と上限の検査で、型の配置は扱わない。
 - `--format csv`・`html`: §2.8・§2.8.1の規則で、違い一つにつき1行（違いのない型は1行）。列は`base_byte_order`、`base_line`、`base_path`、`base_size_bytes`、`build_profile_id`、`difference_base_array`、`difference_base_constant`、`difference_base_kind`、`difference_base_offset_bits`、`difference_base_size_bits`、`difference_base_spelling`、`difference_base_value`、`difference_change`、`difference_head_array`、`difference_head_constant`、`difference_head_kind`、`difference_head_offset_bits`、`difference_head_size_bits`、`difference_head_spelling`、`difference_head_value`、`difference_path`、`exception_expires`、`exception_reason`、`head_byte_order`、`head_line`、`head_path`、`head_size_bytes`、`name`、`reason`、`status`（配列はJSONテキスト）。HTMLの要約は、`--config`があれば`evaluated_on`と`failing`も持つ。
-- **限界**: 配置はClangの計算で、実際のコンパイラとの一致は確かめない（ADR-080）。`-fshort-enums`・`-fpack-struct`・`--target`は製品と揃える。値の意味（単位など）、`#define`の定数の値、手で組み立てたバイト列、圧縮や暗号化は見えない。
+- **限界**: 配置はClangの計算で、実際のコンパイラとの一致は確かめない（ADR-080）。製品のビルドのコマンドをそのまま渡す（ARMのベアメタル用GCCのenumの大きさは`lcm`が合わせる。`-fshort-enums`を足したりClangのコマンドに書き換えたりしない）。型の外で決まる配列の要素の数（登録のマクロなど）と、製品が持つ版の番号は見ない。値の意味（単位など）、`#define`の定数の値、手で組み立てたバイト列、圧縮や暗号化は見えない。
 
 ## 3. Skill
 

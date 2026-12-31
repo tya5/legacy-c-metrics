@@ -12,9 +12,11 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
 
 準備は[解析の準備](build-inputs.md)を見てください。`compile_commands.json`がないと、下の半分（マクロ、グローバル変数、絡み合い）が見えません。
 
+**製品と同じ構成で解析してください。** デバッグ用の構成（ログを出すマクロを有効にしたものなど）では、ログのマクロの中の分かれ道が、マクロに隠れた処理（`D_COMPLEXITY`）の多くを占め、本当の処理が見えにくくなります。
+
 ## 2. 調べられなかった所を先に見る
 
-`--summary`の`status`が`partial`なら、`incomplete`に、値を出せなかった理由ごとの件数があります。`missing_headers`は、見つからなかったヘッダーです。ここが多いと、下の結果に抜けがあります。直せるもの（ヘッダーの場所など）は直して、解析し直してください。
+`--summary`の`status`が`partial`なら、`incomplete`に、値を出せなかった理由ごとの件数があります。`missing_headers`は、見つからなかったヘッダーです。ここが多いと、下の結果に抜けがあります。直せるもの（ヘッダーの場所など）は直して、解析し直してください。理由ごとの意味と、直さなくてよい理由は、[利用の手引き](../user-guide.md#partial-のとき)にあります。
 
 ## 3. よくある負債を一つずつ見る
 
@@ -38,6 +40,7 @@ lcm report --db lcm.sqlite --group-by file --metric INCLUDE_FAN_IN,CIRCULAR_INCL
 ```
 
 - 値が空の行は、0ではなく、出せなかった値です。並べるときに0として扱わないでください。
+- `D_COMPLEXITY`は、展開後の分かれ道（`E_COMPLEXITY`）から展開前の分かれ道（`S_COMPLEXITY`）を引いた数です。その構成で読まない`#if`のアームに分かれ道があると、負になります。その構成でコンパイルしない関数では空です。
 - `compile_commands.json`を2つ以上渡したときは、値は構成ごとに別です（`group_build_profile_id`）。構成をまたいで足さないでください。
 - 大きい値は、悪いという意味ではありません。たとえば、エラー処理をまとめたマクロは、読みやすくしていることもあります。必ずソースを読んで決めます。
 

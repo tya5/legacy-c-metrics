@@ -149,7 +149,18 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 | `missing_evidence` | 外部の結果（スタック使用量、カバレッジなど）を渡していない | 必要なら `--stack-usage`・`--coverage`・`--artifact` などで渡します（`partial` にはなりません） |
 | `missing_api_list` | ブロックする関数の一覧がない | 必要なら `lcm.toml` の `[embedded]` に `blocking_apis` を書きます（`partial` にはなりません） |
 
-ほかの理由はソースコードの書き方などで決まるもので、多くは直さなくて構いません。
+ほかの理由は、ソースコードの書き方で決まるもので、多くは直さなくて構いません。抜けるのはその関数やファイルの、その値だけで、ほかの値はそのまま使えます。
+
+| 理由 | 意味 |
+|---|---|
+| `ambiguous_source_range` | `#if`のアームによって関数の始まりや終わりが違い、展開前には関数の範囲を決められない（アームごとに違う関数の頭を書いて、本体を共有するなど） |
+| `unproven_source_structure` | 関数の範囲は決まったが、中の制御構造の範囲を展開前には決められない（`;`のないマクロの呼び出し、アームの間で括弧の対応が違うなど）。展開前の値（`S_COMPLEXITY`など）だけが抜ける |
+| `analysis_limit_exceeded` | `#if`の組み合わせが多すぎて、展開前の値を数えきれない。その関数だけが抜ける |
+| `translation_unit_dependent` | ヘッダーの中の関数や型が、読んだ`.c`によって違う値になる（読む前の`#define`や`#pragma pack`が違うなど）。代表の値は選ばない |
+| `inclusion_dependent` | 一つの`.c`の中で、同じヘッダーを読むたびに値が違う |
+| `unmatched_function` | 展開前に見つけた関数が、その構成でコンパイルされたかどうかを確かめられない |
+| `unresolved_effective_structure` | コンパイルされたが、展開後の値を正確には数えられない |
+| `unsupported_language_extension` | Clangが知らない書き方（属性など）があり、値を決められない |
 
 **標準ヘッダーが見つからないとき。** `stdio.h` などで `missing_header` になる場合は、コンパイラのシステムヘッダーの場所を指定します。macOS では次のとおりです。
 
