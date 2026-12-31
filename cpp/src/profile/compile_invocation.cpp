@@ -80,11 +80,29 @@ void registerTargetInfos() {
   (void)registered;
 }
 
+// ADR-084 condition 1, ADR-111: the program name is GCC, with or without a
+// target prefix and a version (`gcc`, `arm-none-eabi-gcc-13`, `gcc.exe`).
+bool isGcc(const driver::ParsedClangName &name) {
+  return name.ModeSuffix == "gcc";
+}
+
+// ADR-111: the macros by which Clang 18.1.8 says it is Clang, every one
+// starting with `__clang` that it predefines (the same on every target).
+constexpr const char *kClangIdentity[] = {
+    "-U__clang__",
+    "-U__clang_literal_encoding__",
+    "-U__clang_major__",
+    "-U__clang_minor__",
+    "-U__clang_patchlevel__",
+    "-U__clang_version__",
+    "-U__clang_wide_literal_encoding__",
+};
+
 // ADR-084: a bare-metal ARM GCC makes an enum the smallest integer type that
 // holds its values (the AAPCS default); Clang makes it an int on that target.
 bool gccMakesShortEnums(const driver::ParsedClangName &name,
                         const llvm::opt::InputArgList &command) {
-  if (name.ModeSuffix != "gcc" || !name.TargetIsValid)
+  if (!isGcc(name) || !name.TargetIsValid)
     return false;
   const llvm::Triple target(llvm::Triple::normalize(name.TargetPrefix));
   return (target.isARM() || target.isThumb()) && target.isOSUnknown() &&
@@ -146,6 +164,11 @@ createCompileInvocation(const ProfileInput &input,
   // Before the command's arguments, so its own -f(no-)short-enums wins.
   if (gccMakesShortEnums(name, command))
     argv.insert(argv.begin() + 1, "-fshort-enums");
+  // ADR-111: a GCC command reads the arms GCC compiles. Before the command's
+  // arguments, so its own -D of these macros wins.
+  if (isGcc(name))
+    argv.insert(argv.begin() + 1, std::begin(kClangIdentity),
+                std::end(kClangIdentity));
 
   driver::Driver driver(argv.front(), llvm::sys::getDefaultTargetTriple(),
                         diagnostics, "lcm", fs);

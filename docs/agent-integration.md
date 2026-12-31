@@ -224,7 +224,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 - `analyze`のJSONと`--db`だけに出る。`compare`・`gate`・`report`・そのCSV・HTMLは扱わず、異なる構成の配置を比べたり集計したりしない。版の間の比較は`lcm layout`（§2.14）。
 
-### 2.5.5 GCCのコンパイルコマンド: enumの大きさ（ADR-084）
+### 2.5.5 GCCのコンパイルコマンド: enumの大きさとClangを示すマクロ（ADR-084、ADR-111）
 
 `compile_commands.json`の`arguments`がGCCのコマンドでも、解析するのはClang 18.1.8である。ARMのベアメタル用GCCはenumを値の入る最小の整数型にし（AAPCS）、Clangは同じターゲットでもintの大きさにするので、次をすべて満たすコマンドは`-fshort-enums`を付けて解析する。
 
@@ -241,6 +241,10 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 | `int32_t`、`uint32_t`の元の型 | `long`、`unsigned long` | `int`、`unsigned int` |
 | `int_fast8_t` | `int`（4バイト） | `signed char`（1バイト） |
 | `int_fast16_t` | `int`（4バイト） | `short`（2バイト） |
+
+**Clangであることを示すマクロ（ADR-111）。** `argv[0]`のプログラム名がGCC（`gcc`、`arm-none-eabi-gcc`、`gcc-13`、`gcc.exe`など。接頭辞はなくてもよい）のコマンドでは、Clang 18.1.8が定義する`__clang`で始まるマクロ（`__clang__`、`__clang_major__`、`__clang_minor__`、`__clang_patchlevel__`、`__clang_version__`、`__clang_literal_encoding__`、`__clang_wide_literal_encoding__`）を、コマンドの引数より前で取り消す。`#if defined(__clang__)`のような分岐では、製品がコンパイルするGCC用のアームを読む。そのアームにClangが読めないGCCだけの書き方（入れ子の関数など）があれば、その翻訳単位は`frontend_error`になる。コマンドに`-D__clang__`などがあれば、それに従う。Clangのコマンドはそのまま。
+
+- **残る既知の違い。** `__has_feature`・`__has_extension`・`__has_builtin`などの答えはClangのままである（マクロではなくClangの組み込みの判定で、取り消せない）。これで分かれる`#if`は、GCCのコマンドでもClangの答えの側を読む。`__GNUC__`などGCCの定義済みマクロの値も、Clangが定義する値のまま。
 
 ### 2.5.6 一つの翻訳単位が複数回読む関数定義（ADR-083）
 
