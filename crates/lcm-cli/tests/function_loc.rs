@@ -260,6 +260,71 @@ fn functions_that_share_a_head_have_distinct_ids() {
     );
 }
 
+/// ADR-025 supplement (Issue #114), derived by hand in `functions/README.md`: groups
+/// with the same directives and no macro changed between choose the same arm, so a
+/// `{` pairs with no `}` that only a combination taking different arms reaches. A
+/// `#define` between, or `__LINE__` in the condition, leaves the groups free (R2).
+#[test]
+fn groups_of_the_same_condition_choose_the_same_arm() {
+    let envelope = analyze(&["bound_conditions.c", "bound_changed.c", "bound_line.c"]);
+    assert_eq!(envelope["status"], "complete");
+    let files = envelope["result"]["files"].as_array().unwrap();
+    let ranges = |file: &Value| -> Vec<(String, i64, i64, Value)> {
+        functions(file)
+            .iter()
+            .map(|f| {
+                (
+                    f["name"].as_str().unwrap().to_owned(),
+                    f["source_range"]["start"][0].as_i64().unwrap(),
+                    f["source_range"]["end"][0].as_i64().unwrap(),
+                    function_metric(f, "FUNCTION_LOC")["value"].clone(),
+                )
+            })
+            .collect()
+    };
+    let expected: [&[(&str, i64, i64, i64)]; 3] = [
+        &[
+            ("reset", 1, 10, 10),
+            ("reject", 12, 29, 18),
+            ("request", 31, 42, 12),
+        ],
+        &[
+            ("first", 1, 10, 10),
+            ("first", 1, 21, 21),
+            ("second", 12, 21, 10),
+        ],
+        &[("one", 1, 9, 9), ("one", 1, 19, 19), ("two", 11, 19, 9)],
+    ];
+    for (file, expected) in files.iter().zip(expected) {
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|&(name, start, end, loc)| (name.to_owned(), start, end, json!(loc)))
+            .collect();
+        assert_eq!(ranges(file), expected, "{}", file["path"]);
+    }
+    assert!(
+        envelope["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["code"] != "ambiguous_source_range"),
+        "{}",
+        envelope["diagnostics"]
+    );
+}
+
+/// ADR-025 supplement (Issue #114): bindings over the same braces do not multiply
+/// structure states; seven bound conditions would otherwise make 128 > 64.
+#[test]
+fn bound_conditions_over_the_same_braces_stay_one_state() {
+    let envelope = analyze(&["bound_many.c"]);
+    assert_eq!(envelope["status"], "complete", "{envelope}");
+    let functions = functions(&envelope["result"]["files"][0]);
+    assert_eq!(functions.len(), 1);
+    assert_eq!(functions[0]["source_range"]["end"][0], 46);
+    assert_eq!(function_metric(&functions[0], "FUNCTION_LOC")["value"], 46);
+}
+
 /// Name, first and last line, and the condition path of the ID.
 type Function = (&'static str, i64, i64, Value);
 

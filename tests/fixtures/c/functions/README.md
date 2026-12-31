@@ -205,6 +205,34 @@ recorded functions without an unproven S are all certain (S 1, R 1).
   of the {,[line,column] of the }]]` (ADR-025). Without `-DA` (profile p) the
   first `pick` is compiled, with no branch (E 1); with it (profile q) the second,
   with the `if` of line 3 (E 2); each is `not_applicable` in the other profile.
+- `bound_conditions.c` (ADR-025 supplement, Issue #114; the three shapes of lwIP `lcp.c`
+  at lines 756/762, 1772–1788 and 1994/2005): each pair of groups with the same
+  directives (`#ifdef MULTI` twice; `#if EAP` four times; `#if CHAP` three times)
+  has no `#define`, `#undef`, `#include` or `#pragma` between, so a combination
+  takes the same arm in each, and every function's braces balance in its own
+  range: `reset` [1,1]–[10,1] (LOC 10), `reject` [12,1]–[29,1] (LOC 18),
+  `request` [31,1]–[42,1] (LOC 12), and nothing else. Without the binding,
+  `#ifdef MULTI` taken at line 3 and not at line 7 leaves `reset` open, and the
+  `#if EAP` not taken at line 13 and taken at line 25 closes it again, so
+  `reset` would also be [1,1]–[29,1]; that combination is no translation unit.
+- `bound_changed.c`: the same shape, but a `#define` is between the two groups
+  of each function (lines 5 and 16), so neither pair is bound; the group of line
+  6 and that of line 13 have nothing between and are bound. The combinations
+  that stay are those of R2 under that one binding: (2, 6, 13, 17) taken, none
+  taken, and line 2 taken with line 6 (so 13) not and line 17 taken. `first` is
+  [1,1]–[10,1] (LOC 10) and [1,1]–[21,1] (LOC 21), `second` [12,1]–[21,1]
+  (LOC 10). Every arm is entered by a combination that stays: no
+  `ambiguous_source_range`.
+- `bound_line.c`: the conditions name `__LINE__`, so no group is bound, and the
+  four groups combine freely as in R2: `one` [1,1]–[9,1] (LOC 9) and
+  [1,1]–[19,1] (LOC 19, line 2 taken, line 5 not, line 12 not, line 15 taken),
+  `two` [11,1]–[19,1] (LOC 9). No `ambiguous_source_range`.
+- `bound_many.c`: seven conditions `#if A` … `#if G`, each twice, the second
+  time bound to the first. After the first seven groups the combinations hold
+  2^7 = 128 bindings over the same braces; states that differ in the arms of
+  one condition only are joined with the union of those arms, which allows
+  exactly the choices of both, so they fold into one state and stay under the
+  limit of 64. `many` is [1,1]–[46,1] (LOC 46), no diagnostic.
 - `pairs_dead_arm.c` (pattern Z): the `#if 0` arm opens an `if` block no `}`
   of the arm closes. The combination that takes it leaves the function open at
   the end of the file and is dropped (`#if 0` is not evaluated); `check` is

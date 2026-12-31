@@ -1,4 +1,5 @@
 #include "source_index/function_boundaries.h"
+#include "source_index/directives.h"
 #include "source_index/pair_tokens.h"
 #include "source_index/source_complexity.h"
 
@@ -6,10 +7,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 
 namespace lcm {
@@ -487,6 +490,11 @@ struct State {
   std::optional<size_t> body;
   // What the arm combinations merged into this state have seen (ADR-025 R2).
   uint32_t fact = kNoFact;
+  // ADR-025 (Issue #114): the arms the state may take in the next group of a
+  // condition that comes again (the same directives, no macro changed
+  // between), by the key of the condition, sorted. The number of arms stands
+  // for none of them. A key not held allows every arm.
+  std::vector<std::pair<uint32_t, std::vector<uint32_t>>> bound;
 
   void resetHeader() {
     header.clear();
@@ -507,6 +515,121 @@ struct Choice {
   bool hasSyntax = false;
   size_t arm = 0; // the arm being scanned
   std::vector<size_t> armIds; // every arm of the group
+  // ADR-025 (Issue #114): the group as `Conditions` knows it.
+  size_t group = 0;
+};
+
+// ADR-025 (Issue #114): the conditional groups of the file, in the order of
+// their opening directives, with which of them must choose as an earlier one.
+// Two groups have the same condition when every directive of both (`#elif` and
+// `#else` included) has the same kind and tokens. A later group is bound to an
+// earlier one of the same condition when no `#define`, `#undef`, `#include`,
+// `#include_next`, `#import` or `#pragma` is between their opening directives:
+// the same expression of the same macros has the same value. A condition that
+// names `__LINE__` or `__COUNTER__` is not bound: its value may change.
+class Conditions {
+public:
+  explicit Conditions(llvm::ArrayRef<SourceToken> tokens) {
+    struct Open {
+      size_t group;
+      std::string key;
+      bool changing = false;
+    };
+    std::vector<Open> open;
+    std::vector<size_t> changes;
+    std::vector<std::string> keys;
+    std::vector<bool> bindable;
+    for (size_t i = 0; i < tokens.size();) {
+      const auto directive = directiveAt(tokens.drop_front(i));
+      if (!directive) {
+        ++i;
+        continue;
+      }
+      const auto kind = directive->kind;
+      const bool opens = kind == DirectiveKind::If ||
+                         kind == DirectiveKind::Ifdef ||
+                         kind == DirectiveKind::Ifndef;
+      const bool continues =
+          kind == DirectiveKind::Elif || kind == DirectiveKind::ElifDefined ||
+          kind == DirectiveKind::Else || kind == DirectiveKind::Endif;
+      if (opens) {
+        groupAt.emplace(i, opens_.size());
+        opens_.push_back(i);
+        keys.emplace_back();
+        bindable.push_back(false);
+        open.push_back({opens_.size() - 1, {}});
+      }
+      if ((opens || continues) && !open.empty()) {
+        auto &group = open.back();
+        for (const auto &token : directive->tokens.drop_front()) {
+          group.key += token.spelling;
+          group.key += '\n';
+          group.changing |=
+              token.spelling == "__LINE__" || token.spelling == "__COUNTER__";
+        }
+        group.key += '\0';
+        if (kind == DirectiveKind::Endif) {
+          if (!group.changing) {
+            keys[group.group] = std::move(group.key);
+            bindable[group.group] = true;
+          }
+          open.pop_back();
+        }
+      } else if (changesMacros(*directive)) {
+        changes.push_back(i);
+      }
+      i += directive->tokens.size();
+    }
+    next.assign(opens_.size(), kNone);
+    key.assign(opens_.size(), kNone);
+    std::map<std::string, uint32_t> ids;
+    std::map<uint32_t, size_t> last; // by key: the latest group
+    for (size_t group = 0; group < opens_.size(); ++group) {
+      if (!bindable[group])
+        continue;
+      const auto id =
+          ids.emplace(keys[group], static_cast<uint32_t>(ids.size()))
+              .first->second;
+      key[group] = id;
+      if (const auto found = last.find(id); found != last.end()) {
+        const auto earlier = found->second;
+        const auto change =
+            std::upper_bound(changes.begin(), changes.end(), opens_[earlier]);
+        if (change == changes.end() || *change > opens_[group])
+          next[earlier] = group;
+      }
+      last[id] = group;
+    }
+  }
+
+  // The group opened by the directive at token `i`.
+  size_t at(size_t i) const { return groupAt.at(i); }
+  // The key of the group's condition, if it can be bound.
+  std::optional<uint32_t> keyOf(size_t group) const {
+    if (key[group] == kNone)
+      return std::nullopt;
+    return static_cast<uint32_t>(key[group]);
+  }
+  // Whether a later group must choose as this one.
+  bool boundLater(size_t group) const { return next[group] != kNone; }
+
+private:
+  // A directive after which a macro may differ.
+  static bool changesMacros(const Directive &directive) {
+    if (directive.kind == DirectiveKind::Define)
+      return true;
+    if (directive.kind != DirectiveKind::Other || directive.tokens.size() < 2)
+      return false;
+    const auto name = directive.tokens[1].spelling;
+    return name == "undef" || name == "include" || name == "include_next" ||
+           name == "import" || name == "pragma";
+  }
+
+  static constexpr size_t kNone = std::numeric_limits<size_t>::max();
+  std::vector<size_t> opens_;
+  std::map<size_t, size_t> groupAt;
+  std::vector<size_t> next;
+  std::vector<size_t> key;
 };
 
 // A body `{` that follows a function-shaped head. Each `}` that closes it in
@@ -547,7 +670,7 @@ constexpr size_t kStructureStateLimit = 64;
 class Scanner {
 public:
   Scanner(Tokens tokens, SourceIndex &result)
-      : tokens(tokens), result(result) {}
+      : tokens(tokens), result(result), conditions(tokens) {}
 
   void run() {
     for (size_t i = 0; i < tokens.size() && !limited;) {
@@ -589,28 +712,75 @@ private:
     return addFact(FactKind::Join, first, second, 0, 0);
   }
 
+  // ADR-025 (Issue #114): the bindings that allow exactly the choices of
+  // either state, when they differ in at most one key: there the arms allowed
+  // are the union, and a key that one state does not hold is free. States
+  // that differ in two keys are kept apart: the union of each would allow a
+  // combination neither state allows.
+  static std::optional<std::vector<std::pair<uint32_t, std::vector<uint32_t>>>>
+  joinBound(const State &one, const State &other) {
+    const auto &a = one.bound;
+    const auto &b = other.bound;
+    std::vector<std::pair<uint32_t, std::vector<uint32_t>>> joined;
+    bool differs = false;
+    size_t i = 0, j = 0;
+    while (i < a.size() || j < b.size()) {
+      if (i < a.size() && j < b.size() && a[i] == b[j]) {
+        joined.push_back(a[i]);
+        ++i, ++j;
+        continue;
+      }
+      if (differs)
+        return std::nullopt;
+      differs = true;
+      if (i < a.size() && j < b.size() && a[i].first == b[j].first) {
+        std::vector<uint32_t> arms;
+        std::set_union(a[i].second.begin(), a[i].second.end(),
+                       b[j].second.begin(), b[j].second.end(),
+                       std::back_inserter(arms));
+        joined.emplace_back(a[i].first, std::move(arms));
+        ++i, ++j;
+      } else if (j == b.size() || (i < a.size() && a[i].first < b[j].first)) {
+        ++i;
+      } else {
+        ++j;
+      }
+    }
+    return joined;
+  }
+
   void addState(std::vector<State> &set, State incoming) {
-    for (auto &prior : set) {
-      if (prior.frames != incoming.frames ||
-          prior.context != incoming.context ||
-          prior.initializer != incoming.initializer ||
-          prior.body != incoming.body ||
-          !sameHeader(prior.header, incoming.header))
+    for (auto prior = set.begin(); prior != set.end(); ++prior) {
+      if (prior->frames != incoming.frames ||
+          prior->context != incoming.context ||
+          prior->initializer != incoming.initializer ||
+          prior->body != incoming.body ||
+          !sameHeader(prior->header, incoming.header))
+        continue;
+      auto bound = joinBound(*prior, incoming);
+      if (!bound)
         continue;
 
-      prior.fact = joinFacts(prior.fact, incoming.fact);
+      prior->fact = joinFacts(prior->fact, incoming.fact);
       // Spelling and roles drive the scan; physical provenance drives whether
       // a range/ID can be published. Coalescing states never heals a split.
-      prior.splitHeader |= incoming.splitHeader ||
-                           prior.header != incoming.header ||
-                           prior.headerPath != incoming.headerPath;
-      prior.parameterFork |= incoming.parameterFork;
-      prior.brokenHeader |= incoming.brokenHeader;
+      prior->splitHeader |= incoming.splitHeader ||
+                            prior->header != incoming.header ||
+                            prior->headerPath != incoming.headerPath;
+      prior->parameterFork |= incoming.parameterFork;
+      prior->brokenHeader |= incoming.brokenHeader;
       if (!incoming.header.empty() &&
-          incoming.header.front() < prior.header.front()) {
-        prior.header = std::move(incoming.header);
-        prior.headerPath = std::move(incoming.headerPath);
+          incoming.header.front() < prior->header.front()) {
+        prior->header = std::move(incoming.header);
+        prior->headerPath = std::move(incoming.headerPath);
       }
+      if (prior->bound == *bound)
+        return;
+      // The joined state allows more: it may now join another one.
+      prior->bound = std::move(*bound);
+      incoming = std::move(*prior);
+      set.erase(prior);
+      addState(set, std::move(incoming));
       return;
     }
     set.push_back(std::move(incoming));
@@ -620,7 +790,7 @@ private:
   void directive(size_t i, size_t next, DirectiveKind kind) {
     if (kind == DirectiveKind::If || kind == DirectiveKind::Ifdef ||
         kind == DirectiveKind::Ifndef) {
-      choices.push_back({i, states, {}, false, false, 0, {}});
+      choices.push_back({i, states, {}, false, false, 0, {}, conditions.at(i)});
       enterArm(choices.back(), i, next);
       path.push_back(i);
     } else if (kind == DirectiveKind::Elif ||
@@ -650,6 +820,36 @@ private:
     }
   }
 
+  // ADR-025 (Issue #114): of `from`, the states that may take the arm
+  // `chosen` of the group (its number of arms: none of them), each holding the
+  // choice while a later group must choose as this one.
+  std::vector<State> choosing(const Choice &choice, std::vector<State> from,
+                              uint32_t chosen) const {
+    const auto key = conditions.keyOf(choice.group);
+    if (!key)
+      return from;
+    const bool later = conditions.boundLater(choice.group);
+    std::vector<State> taking;
+    for (auto &state : from) {
+      auto &bound = state.bound;
+      const auto at = std::lower_bound(
+          bound.begin(), bound.end(), *key,
+          [](const auto &one, uint32_t k) { return one.first < k; });
+      const bool held = at != bound.end() && at->first == *key;
+      if (held &&
+          !std::binary_search(at->second.begin(), at->second.end(), chosen))
+        continue;
+      if (held && !later)
+        bound.erase(at);
+      else if (held)
+        at->second = {chosen};
+      else if (later)
+        bound.insert(at, {*key, {chosen}});
+      taking.push_back(std::move(state));
+    }
+    return taking;
+  }
+
   // Every state in the arm has entered it. The entry states of the choice are
   // not tagged: they stand for the arms not taken.
   void enterArm(Choice &choice, size_t directive, size_t first) {
@@ -657,6 +857,8 @@ private:
     const auto fileArm = std::lower_bound(
         result.arms.begin(), result.arms.end(), hash,
         [](const ConditionalArm &arm, size_t start) { return arm.hash < start; });
+    states = choosing(choice, std::move(states),
+                      static_cast<uint32_t>(choice.armIds.size()));
     choice.arm = arms.size();
     choice.armIds.push_back(choice.arm);
     arms.push_back({first, std::numeric_limits<size_t>::max(),
@@ -667,7 +869,8 @@ private:
 
   // The states that skip every arm of a group without an `#else`.
   std::vector<State> notTaken(const Choice &choice) {
-    auto skipped = choice.entry;
+    auto skipped = choosing(choice, choice.entry,
+                            static_cast<uint32_t>(choice.armIds.size()));
     for (auto &state : skipped)
       for (const auto arm : choice.armIds)
         state.fact = addFact(FactKind::NotArm, state.fact, kNoFact, arm, 0);
@@ -1392,6 +1595,7 @@ private:
 
   Tokens tokens;
   SourceIndex &result;
+  const Conditions conditions;
   std::vector<State> states{State{}};
   std::vector<Choice> choices;
   std::vector<Candidate> candidates;
