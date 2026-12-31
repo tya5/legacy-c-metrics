@@ -32,12 +32,31 @@ pub struct SymbolRef {
 pub const FUNCTION: u8 = 0;
 pub const VARIABLE: u8 = 1;
 
+/// The `macro_id` of a position without a macro: no name has it.
+const NO_MACRO: i64 = 0;
+
 /// The references of one file as a unit reports them.
 pub struct SymbolRefs {
     pub functions: Vec<SymbolRef>,
-    /// Those to variables, each with the key of the function it is written in
-    /// (empty: an initializer).
-    pub variables: Vec<(Vec<u8>, SymbolRef)>,
+    pub variables: Vec<VariableRef>,
+}
+
+/// A reference to a variable as a unit reports it.
+pub struct VariableRef {
+    /// The key of the function it is written in, empty for an initializer.
+    pub key: Vec<u8>,
+    pub symbol: SymbolRef,
+    /// Never empty.
+    pub positions: Vec<UsePosition>,
+}
+
+/// ADR-109: where a use of a variable is written: the file, the line and the
+/// macro whose name is there instead of the variable's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsePosition {
+    pub file: u32,
+    pub line: u32,
+    pub macro_name: Option<String>,
 }
 
 /// What a unit observed of one file.
@@ -81,6 +100,8 @@ pub struct VariableUse {
     pub name: String,
     pub usage: u8,
     pub target: VariableTarget,
+    /// Of every deciding view, distinct.
+    pub positions: Vec<UsePosition>,
 }
 
 /// A variable definition of a stored file, as it is read back.
@@ -137,8 +158,9 @@ impl Scratch {
         )?;
         let mut variable = self.connection.prepare_cached(
             "INSERT OR IGNORE INTO s_var \
-             (view, key, name_id, usage, external, target_kind, target_file) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (view, key, name_id, usage, external, target_kind, target_file, \
+              at_file, line, macro_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )?;
         if let Some(references) = &view.references {
             for one in &references.functions {
@@ -151,16 +173,31 @@ impl Scratch {
                     one.target.unwrap_or(0)
                 ])?;
             }
-            for (key, one) in &references.variables {
-                variable.execute(params![
-                    id,
-                    key,
-                    self.name(&one.name)?,
-                    one.usage,
-                    one.external,
-                    one.target.is_none(),
-                    one.target.unwrap_or(0)
-                ])?;
+            for VariableRef {
+                key,
+                symbol: one,
+                positions,
+            } in &references.variables
+            {
+                let name = self.name(&one.name)?;
+                for at in positions {
+                    let macro_id = match &at.macro_name {
+                        Some(name) => self.name(name)?,
+                        None => NO_MACRO,
+                    };
+                    variable.execute(params![
+                        id,
+                        key,
+                        name,
+                        one.usage,
+                        one.external,
+                        one.target.is_none(),
+                        one.target.unwrap_or(0),
+                        at.file,
+                        at.line,
+                        macro_id
+                    ])?;
+                }
             }
         }
         let mut definition = self.connection.prepare_cached(
@@ -195,14 +232,16 @@ impl Scratch {
              SELECT v.profile, d.symbol, d.name_id, v.file \
              FROM s_dec v JOIN s_def d ON d.view = v.view; \
              INSERT OR IGNORE INTO s_use \
-             (profile, file, key, name_id, usage, target_kind, target_file) \
+             (profile, file, key, name_id, usage, target_kind, target_file, \
+              at_file, line, macro_id) \
              SELECT profile, file, key, name_id, usage, \
                     CASE WHEN target_kind = 0 OR defined = 1 THEN 0 \
                          WHEN defined = 0 THEN 1 ELSE 2 END, \
                     CASE WHEN target_kind = 0 THEN target_file \
-                         WHEN defined = 1 THEN first ELSE 0 END \
+                         WHEN defined = 1 THEN first ELSE 0 END, \
+                    at_file, line, macro_id \
              FROM (SELECT v.profile, v.file, r.key, r.name_id, r.usage, r.target_kind, \
-                          r.target_file, \
+                          r.target_file, r.at_file, r.line, r.macro_id, \
                           (SELECT COUNT(*) FROM s_defn d WHERE r.external AND d.symbol = 1 \
                               AND d.profile = v.profile AND d.name_id = r.name_id) AS defined, \
                           (SELECT MIN(d.file) FROM s_defn d WHERE d.symbol = 1 \
@@ -276,24 +315,45 @@ impl Scratch {
     /// one function next to each other.
     pub fn variable_uses(&self, profile: u32, file: u32) -> Result<Vec<VariableUse>, Error> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT u.key, n.text, u.usage, u.target_kind, u.target_file \
+            "SELECT u.key, n.text, u.usage, u.target_kind, u.target_file, \
+                    u.at_file, u.line, m.text \
              FROM s_use u JOIN name n ON n.id = u.name_id \
-             WHERE u.profile = ?1 AND u.file = ?2 ORDER BY u.key",
+             LEFT JOIN name m ON m.id = u.macro_id \
+             WHERE u.profile = ?1 AND u.file = ?2 \
+             ORDER BY u.key, u.name_id, u.usage, u.target_kind, u.target_file",
         )?;
-        let uses = statement
-            .query_map(params![profile, file], |row| {
-                Ok(VariableUse {
-                    key: row.get(0)?,
-                    name: row.get(1)?,
-                    usage: row.get(2)?,
-                    target: match row.get::<_, u8>(3)? {
-                        0 => VariableTarget::File(row.get(4)?),
-                        1 => VariableTarget::External,
-                        _ => VariableTarget::Ambiguous,
-                    },
-                })
-            })?
-            .collect::<Result<_, _>>()?;
+        let mut rows = statement.query(params![profile, file])?;
+        let mut uses: Vec<VariableUse> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let position = UsePosition {
+                file: row.get(5)?,
+                line: row.get(6)?,
+                macro_name: row.get(7)?,
+            };
+            let found = VariableUse {
+                key: row.get(0)?,
+                name: row.get(1)?,
+                usage: row.get(2)?,
+                target: match row.get::<_, u8>(3)? {
+                    0 => VariableTarget::File(row.get(4)?),
+                    1 => VariableTarget::External,
+                    _ => VariableTarget::Ambiguous,
+                },
+                positions: Vec::new(),
+            };
+            // The positions of one use are next to each other.
+            let same = |last: &&mut VariableUse| {
+                (&last.key, &last.name, last.usage, last.target)
+                    == (&found.key, &found.name, found.usage, found.target)
+            };
+            match uses.last_mut().filter(same) {
+                Some(last) => last.positions.push(position),
+                None => uses.push(VariableUse {
+                    positions: vec![position],
+                    ..found
+                }),
+            }
+        }
         Ok(uses)
     }
 
@@ -331,7 +391,7 @@ impl Scratch {
 
     /// The uses in `profile` of the variable `name` defined in the file `file`:
     /// the using file, the key of its function (empty: an initializer) and the
-    /// usage code.
+    /// usage code, once for each position.
     pub fn uses_of_variable(
         &self,
         profile: u32,

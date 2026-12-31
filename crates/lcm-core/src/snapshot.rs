@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 44;
+    pub const SCHEMA_VERSION: u32 = 45;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -309,6 +309,23 @@ pub struct VariableReferenceRecord {
     /// `file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。
     pub target: Option<String>,
     pub usage: VariableUsage,
+    /// 参照が書かれた所。パス、行、マクロ名（nullが先）の順で、空になることはない。
+    pub positions: Vec<VariablePosition>,
+}
+
+/// ADR-109: 変数への参照が書かれた所一つ（パス、行、マクロ名ごとに1つ）。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct VariablePosition {
+    /// ルート相対パス。関数の本体の中で`#include`したファイルなら、関数のファイルと違う。
+    pub path: String,
+    /// 変数の名前か`macro`の名前が書かれた行。解析の対象でないファイルに書かれていれば、それを
+    /// 読む、解析したファイルの`#include`の行。
+    pub line: u32,
+    /// 変数の名前がマクロの置換リストか`##`から来るとき、その行に書かれたマクロの名前（行に
+    /// 変数の名前はない）。行に変数の名前があるとき（マクロの引数の中を含む）と、`#include`の
+    /// 行ではnull。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
 }
 
 /// ADR-102: コンパイラが見なかった所に書かれた名前一つ（行、含む関数、名前ごとに1つ）。

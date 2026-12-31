@@ -319,6 +319,17 @@ CREATE TABLE variable_reference (
 CREATE INDEX variable_reference_owner ON variable_reference (source_file_id);
 CREATE INDEX variable_reference_name ON variable_reference (name);
 
+-- ADR-109: where a use is written, in order by id; macro: its name is on the line, not the variable's.
+CREATE TABLE variable_reference_position (
+    id INTEGER PRIMARY KEY,
+    variable_reference_id INTEGER NOT NULL REFERENCES variable_reference(id),
+    path TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    macro TEXT
+);
+CREATE INDEX variable_reference_position_owner
+    ON variable_reference_position (variable_reference_id);
+
 -- ADR-105: the variables with external linkage a file declares without defining them.
 CREATE TABLE variable_declaration (
     id INTEGER PRIMARY KEY,

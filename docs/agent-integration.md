@@ -287,6 +287,10 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 - `result.files[].variables`: そのファイルにある定義（仮定義と`static`を含む。関数の中の`static`は入らない）。`id`、`name`、定義の`position`、`profiles`（構成ごとの`internal_linkage`・`const`・`volatile`・`kept`・`macro`・`copied`）、`values`（`VARIABLE_FUNCTION_COUNT`・`VARIABLE_FILE_COUNT`・`VARIABLE_WRITER_FILE_COUNT`）。`kept`は`used`・`retain`・`weak`の属性があること、`copied`はヘッダーの`static`の変数を2つ以上の翻訳単位が読み、それぞれ別の実体になること。翻訳単位で違う性質はnullで、警告`translation_unit_dependent`が出る。`macro`（ADR-095）は、名前がマクロの展開から来る（引数として渡した名前、`##`で作った名前）とき、いちばん外側の展開のマクロ名で、そうでなければnull（`STATIC int x;`のように指定子だけがマクロのものもnull）。翻訳単位で違えばバイト順で最初のマクロ名とし、警告は出ない。
 - `result.files[].variable_references`: そのファイルに書かれたコードの参照。`function_id`（ファイルスコープの初期化子ならnull）、変数の`name`、`target_kind`（`file`・`external`・`ambiguous`）、`target`（定義のあるファイル。`file`だけ）、`usage`の異なる組を1件とする。数は持たない。
+  - `positions`（ADR-109）: その参照が書かれた所。`path`、`line`、`macro`の異なる組を1つとし、パス、行、マクロ名（nullが先）の順。空になることはない。ヘッダーの関数では、読んだ翻訳単位の和。
+  - 変数の名前がファイルに書かれていれば（マクロに渡した引数の中を含む）、その行で、`macro`はnull。
+  - 名前がマクロの置換リストか`##`から来ていれば、展開をさかのぼって最初に着く、ファイルに書かれたマクロの名前の行で、`macro`はそのマクロの名前。その行に変数の名前は書かれていない。マクロの引数の中に書かれたマクロ（`CHECK(GET())`の`GET`）なら、外側のマクロでなく、引数に書かれたほう。置換リストの中の入れ子では、ファイルに書かれた外側のマクロ。
+  - `path`は、関数のファイルと違うことがある（関数の本体の中で`#include`したファイル）。解析の対象でないファイルに書かれていれば、`#include`をさかのぼって最初に着いた解析したファイルの`#include`の行で、`macro`はnull。
 - `usage`: `read`（値を読む）、`write`（単純代入の左辺）、`read_write`（複合代入、`++`・`--`）、`address_const`（アドレスが`const`の付いた型へのポインタになる）、`address`（ほかの形でアドレスを取る）。`a[i] = 1`、`s.x = 1`、`*(a + 1) = 1`は変数の`write`。アドレスを取った先の読み書きは追わない。ポインタの変数`p`の`p->x = 1`は`p`の`read`。
 - `result.files[].variable_declarations`（ADR-105）: そのファイルに書かれた、変数の定義でない`extern`宣言（ファイルスコープと関数の中）。変数の`name`、`target_kind`、`target`（`variable_references`と同じ規則。宣言を読んだ翻訳単位が自分で定義していればその定義、なければ構成の中の定義）の異なる組を1件とする。位置は持たない。初期化子のある`extern int x = 1;`は定義なので入らず、内部リンケージの変数の宣言（`static`の後の`extern`）も入らない。マクロが作った宣言は、展開された所のファイルのもの。Eを出せなかった翻訳単位の宣言は入らない。
 - ヘッダーの参照と宣言は、読んだ翻訳単位の和。
@@ -448,12 +452,13 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `--variable`: その変数を参照する関数・初期化子。解析したファイルに定義のない変数も、`FILE:`なしの名前で引ける。
 - `--function`: その関数を直接呼ぶ関数（`relation`が`caller`）と、その関数が`write`・`read_write`・`address`で使う変数を、`write`以外で使うほかの関数・初期化子（`relation`が`variable`）。名前は、アームごとの名前（`arm_names`）とClangの名前（`effective_name`）にも当たる。
 - `FILE`はルート相対のパス。名前が2つ以上のファイルにあれば`ambiguous_entity`、どこにもなければ`unknown_entity`（どちらも終了10）。構成のないスナップショットは`build_profile_required`（終了10。`variables`も同じ。ADR-103）。
-- `rows`の各行: `relation`、`build_profile_id`、`path`、`entity_id`・`symbol`（初期化子ならnull）、`module`（`--config`の`[[modules]]`。なければnull）、`variable`・`variable_path`（定義のあるファイル。解析したファイルになければnull）、`usages`（この行の関数・初期化子の使い方）、`changed_usages`（指定した関数の使い方）。`caller`の行の後ろの4つと、`--variable`の行の`changed_usages`はnull。順は構成ID、`relation`、変数、パス、関数。
+- `rows`の各行: `relation`、`build_profile_id`、`path`、`entity_id`・`symbol`（初期化子ならnull）、`module`（`--config`の`[[modules]]`。なければnull）、`variable`・`variable_path`（定義のあるファイル。解析したファイルになければnull）、`usages`（この行の関数・初期化子の使い方）、`uses`（この行の関数・初期化子が変数を使う所。下）、`changed_usages`（指定した関数の使い方）。`caller`の行の後ろの5つと、`--variable`の行の`changed_usages`はnull。順は構成ID、`relation`、変数、パス、関数。
+- `uses`（ADR-109）: 見るべき行の一覧。1件は`path`、`line`、`usage`、`macro`で、パス、行、使い方、マクロ名の順。位置の決め方は§2.5.10の`positions`と同じ。`macro`がnullでない行には、変数の名前でなくそのマクロの名前が書かれている（名前で検索しても見つからない）。`--function`では、影響を受ける側の位置だけを出す。指定した関数の側の行は、その変数を`--variable`で引く。行は解析した時のソースのものなので、ソースを変えたら解析し直す。
 - `uncompiled`: 指定した名前が、どの構成でもコンパイラが見なかった所に書かれた場所（§2.5.10の`result.files[].uncompiled`。ADR-102）。`path`、`line`、`entity_id`・`symbol`（含む関数。関数の外ならnull）、`module`を持ち、パス、行の順。名前の一致で、使用とは限らないので、`rows`・`counts`に入れない。同じ名前の定義（変数なら変数、関数なら関数）を自分で持つほかのファイルの記録は除く。解析していないファイルの中は出ないので、変更の影響を調べるときは、`analyze`に`--source-list`で`git ls-files '*.c'`の一覧を渡す（§2.5）。
 - `counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数と、`incomplete_translation_units`（その構成の`limits`の`incomplete_translation_unit`の数）。これが0でなければ、ほかの数は見つかった分で、全部とは限らない（ADR-106）。
 - `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う）。
 - たどるのは1段だけ。次の段は、行の関数を指定してもう一度調べる。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`variable`、`variable_path`（配列はJSONテキスト）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`、`counts`はHTMLの`<table id="counts">`だけに出す。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`uses`、`variable`、`variable_path`（配列はJSONテキスト。HTMLの`uses`は1件1行で、`PATH:LINE: USAGE`の後に、`macro`があれば`(MACRO)`）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`、`counts`はHTMLの`<table id="counts">`だけに出す。
 
 ### 2.13 `variables --db PATH [--snapshot ID] [--base ID [--allow-incompatible]] [--config PATH] [--kind KIND]... [--format json|csv|html]`（ADR-086）
 

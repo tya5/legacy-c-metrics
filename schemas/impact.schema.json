@@ -160,6 +160,37 @@
         }
       ]
     },
+    "ImpactPosition": {
+      "description": "変数を使う所一つ（ADR-109）。行は解析した時のソースのもの。",
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "macro": {
+          "description": "変数の名前を展開で作る、その行に書かれたマクロの名前。nullでなければ、その行に変数の名前は\n書かれていない。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "書かれたファイル（ルート相対パス）。関数の本体の中で`#include`したファイルなら、行の`path`と\n違う。",
+          "type": "string"
+        },
+        "usage": {
+          "$ref": "#/$defs/VariableUsage"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "usage",
+        "macro"
+      ]
+    },
     "ImpactRelation": {
       "description": "行のつながり。`caller`は指定した関数を直接呼ぶ関数、`variable`は変数を通したつながり。",
       "type": "string",
@@ -223,6 +254,16 @@
             "$ref": "#/$defs/VariableUsage"
           }
         },
+        "uses": {
+          "description": "この関数・初期化子が変数を使う所（ADR-109）。パス、行、使い方、マクロ名の順。`caller`では\nnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ImpactPosition"
+          }
+        },
         "variable": {
           "description": "つながりの根拠の変数。`caller`ではnull。",
           "type": [
@@ -248,6 +289,7 @@
         "variable",
         "variable_path",
         "usages",
+        "uses",
         "changed_usages"
       ]
     },

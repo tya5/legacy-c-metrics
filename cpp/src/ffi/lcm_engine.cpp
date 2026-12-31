@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 59;
+constexpr int64_t kResultVersion = 60;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -480,6 +480,20 @@ void variableReferences(OStream &j,
         j.attributeEnd();
         j.attribute("external_linkage", reference.externalLinkage);
         j.attribute("name", reference.name);
+        // ADR-109.
+        j.attributeArray("positions", [&] {
+          for (const auto &position : reference.positions)
+            j.object([&] {
+              j.attributeArray("at", [&] {
+                for (const auto &[file, line] : position.at)
+                  j.array([&] {
+                    j.value(static_cast<int64_t>(file));
+                    j.value(static_cast<int64_t>(line));
+                  });
+              });
+              j.attribute("macro", position.macro);
+            });
+        });
         j.attribute("usage", usage(reference.use));
       });
   });

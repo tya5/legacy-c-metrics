@@ -356,7 +356,8 @@ private:
       if (const auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl())) {
         if (var->hasGlobalStorage() && !var->isStaticLocal()) {
           ++result.globalAccesses;
-          result.references.variables.push_back({var, useOf(*ref)});
+          result.references.variables.push_back(
+              {var, useOf(*ref), ref->getLocation()});
         }
       } else if (const auto *fn =
                      llvm::dyn_cast<FunctionDecl>(ref->getDecl())) {

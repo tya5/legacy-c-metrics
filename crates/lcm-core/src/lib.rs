@@ -20,8 +20,8 @@ pub use compare::{Compare, CompareRow, DeltaType, Incompatibility, Incompatibili
 pub use findings::{FindingCount, FindingRow, FindingStatus, Findings, Unexamined};
 pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
 pub use impact::{
-    Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactRelation, ImpactRow,
-    ImpactUncompiled,
+    Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactPosition, ImpactRelation,
+    ImpactRow, ImpactUncompiled,
 };
 pub use report::{
     DependencyKind, Evidence, Group, GroupFunction, GroupLevel, GroupMacro, GroupRecord,
@@ -38,7 +38,7 @@ pub use snapshot::{
     RecordSnapshot, RegisterRule, RuleRef, RuleStandard, SOURCE_PATH_INVALID, Snapshot,
     SourceRange, Suppression, SymbolReferenceRecord, SymbolTargetKind, ToolInfo,
     TranslationUnitValues, TypeKind, UnavailableReason, UncompiledName, VariableDeclaration,
-    VariableProfile, VariableReferenceRecord, VariableSnapshot, VariableUsage,
+    VariablePosition, VariableProfile, VariableReferenceRecord, VariableSnapshot, VariableUsage,
     profiles_with_unusable_entries, unusable_entries,
 };
 pub use summary::{

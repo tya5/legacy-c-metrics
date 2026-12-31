@@ -166,7 +166,8 @@ enum Command {
         format: csv::TableFormat,
     },
     /// 変数か関数一つの変更の影響範囲を、根拠とともに一覧にする（解析は再実行しない）。たどるのは
-    /// 1段だけ。行に出ないものがあり得る理由をlimitsに出す
+    /// 1段だけ。行に出ないものがあり得る理由をlimitsに出す。usesの行は解析した時のソースのもので、
+    /// usesのmacroがあれば、その行には変数の名前でなくマクロの名前が書かれている
     #[command(group = clap::ArgGroup::new("changed").required(true))]
     Impact {
         /// `lcm analyze --db`で保存したSQLiteファイル
@@ -175,10 +176,10 @@ enum Command {
         /// 調べるスナップショットID（省略時はDBで最後に公開したもの）
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// ファイルスコープの変数。それを参照する関数と初期化子を出す
+        /// ファイルスコープの変数。それを参照する関数と初期化子を、参照する行（uses）とともに出す
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         variable: Option<String>,
-        /// 関数。その関数を呼ぶ関数と、この関数が書く変数を参照するほかの関数・初期化子を出す
+        /// 関数。その関数を呼ぶ関数と、この関数が書く変数を参照するほかの関数・初期化子を、参照する行（uses）とともに出す
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         function: Option<String>,
         /// `[[modules]]`を持つlcm.toml（行にモジュールを付ける）
@@ -468,7 +469,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     &impact::columns(),
                     &impact::html_document(&impact),
                     0,
-                    |visit| impact::each_row(&impact, visit),
+                    |visit| impact::each_html_row(&impact, visit),
                 ),
             })
         }

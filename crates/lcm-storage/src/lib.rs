@@ -18,7 +18,7 @@ pub use scratch::{
     MacroDefinition, MacroFile, MacroPart, MacroPointsAt, MacroReference, MacroView, NameLinkage,
     ObservedFunction, SarifInput, SarifResult, Scratch, StackInput, StackLine, StoredFunction,
     StoredRow, SymbolFound, SymbolRef, SymbolRefs, SymbolView, TargetKind, TypeNode, TypePlace,
-    TypeRecord, TypeStored, VARIABLE, VariableTarget,
+    TypeRecord, TypeStored, UsePosition, VARIABLE, VariableRef, VariableTarget,
 };
 
 use lcm_core::{
@@ -28,15 +28,15 @@ use lcm_core::{
     FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence, LayoutMember,
     MacroSnapshot, MemberType, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
     SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
-    UncompiledName, VariableDeclaration, VariableProfile, VariableReferenceRecord,
-    VariableSnapshot,
+    UncompiledName, VariableDeclaration, VariablePosition, VariableProfile,
+    VariableReferenceRecord, VariableSnapshot,
 };
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 33;
+const SCHEMA_VERSION: u32 = 34;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -858,6 +858,10 @@ fn insert_variable_references(
         "INSERT INTO variable_reference (source_file_id, function_record_id, build_profile_id, \
          name, target_kind, target, usage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
+    let mut insert_position = connection.prepare_cached(
+        "INSERT INTO variable_reference_position (variable_reference_id, path, line, macro) \
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
     // The references of a function are next to each other.
     let mut found: Option<(&str, i64)> = None;
     for reference in references {
@@ -879,8 +883,31 @@ fn insert_variable_references(
             reference.target,
             tag(&reference.usage),
         ])?;
+        let id = connection.last_insert_rowid();
+        for at in &reference.positions {
+            insert_position.execute(params![id, at.path, at.line, at.macro_name])?;
+        }
     }
     Ok(())
+}
+
+/// `variable_reference`の行`reference`の、参照が書かれた所（ADR-109）。
+fn variable_positions(
+    connection: &Connection,
+    reference: i64,
+) -> Result<Vec<VariablePosition>, Error> {
+    let mut select = connection.prepare_cached(
+        "SELECT path, line, macro FROM variable_reference_position \
+         WHERE variable_reference_id = ?1 ORDER BY id",
+    )?;
+    let found = select.query_map([reference], |row| {
+        Ok(VariablePosition {
+            path: row.get(0)?,
+            line: row.get(1)?,
+            macro_name: row.get(2)?,
+        })
+    })?;
+    Ok(found.collect::<Result<_, _>>()?)
 }
 
 fn insert_uncompiled(
@@ -1971,7 +1998,8 @@ impl StoredSnapshot {
         }
         let mut variable_references = Vec::new();
         let mut select = connection.prepare_cached(
-            "SELECT v.build_profile_id, r.function_id, v.name, v.target_kind, v.target, v.usage \
+            "SELECT v.build_profile_id, r.function_id, v.name, v.target_kind, v.target, v.usage, \
+             v.id \
              FROM variable_reference AS v \
              LEFT JOIN function_record AS r ON r.id = v.function_record_id \
              WHERE v.source_file_id = ?1 \
@@ -1986,6 +2014,7 @@ impl StoredSnapshot {
                 target_kind: parse(&row.get::<_, String>(3)?)?,
                 target: row.get(4)?,
                 usage: parse(&row.get::<_, String>(5)?)?,
+                positions: variable_positions(connection, row.get(6)?)?,
             });
         }
         let mut uncompiled = Vec::new();

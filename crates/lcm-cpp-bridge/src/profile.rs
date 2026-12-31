@@ -398,7 +398,23 @@ pub struct VariableReference {
     pub definition: Option<u32>,
     pub external_linkage: bool,
     pub name: String,
+    pub positions: Vec<VariablePosition>,
     pub usage: VariableUsage,
+}
+
+/// ADR-109: where a name of a variable is to be read.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VariablePosition {
+    /// `[file, line]` of the name (or of `macro`), then of the `#include`
+    /// directives that lead there, as far as the file of the code or the unit's
+    /// own file (`0`), which is the last; one in a file that is not analyzed is
+    /// left out. `file` is numbered as [`SymbolReference::definition`].
+    pub at: Vec<[u32; 2]>,
+    /// The macro written at the first place whose expansion gives the name;
+    /// null where the name itself or an `#include` directive is written.
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
 }
 
 /// ADR-105: one variable a file declares.

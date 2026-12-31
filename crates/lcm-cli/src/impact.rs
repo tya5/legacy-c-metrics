@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use lcm_core::{
-    Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactRelation, ImpactRow,
-    ImpactUncompiled, SymbolTargetKind, VariableUsage, unusable_entries,
+    Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactPosition, ImpactRelation,
+    ImpactRow, ImpactUncompiled, SymbolTargetKind, VariableUsage, unusable_entries,
 };
 use lcm_storage::{Error, ImpactFunction, ImpactUse, StoredSnapshot};
 use serde_json::{Value, json};
@@ -304,6 +304,7 @@ impl Found {
                     variable: None,
                     variable_path: None,
                     usages: None,
+                    uses: None,
                     changed_usages: None,
                 });
             }
@@ -386,25 +387,31 @@ impl Found {
     fn used(&mut self, one: ImpactUse, changed: Option<&BTreeSet<VariableUsage>>) {
         self.address(&one);
         let (entity_id, symbol) = one.function.unzip();
-        let usages = self
-            .add(ImpactRow {
-                build_profile_id: one.build_profile_id,
-                relation: ImpactRelation::Variable,
-                path: one.path,
-                entity_id,
-                symbol: symbol.flatten(),
-                module: None,
-                variable: Some(one.variable),
-                variable_path: one.target,
-                usages: Some(Vec::new()),
-                changed_usages: changed.map(|usages| usages.iter().copied().collect()),
-            })
-            .usages
-            .as_mut()
-            .expect("a use has usages");
+        let row = self.add(ImpactRow {
+            build_profile_id: one.build_profile_id,
+            relation: ImpactRelation::Variable,
+            path: one.path,
+            entity_id,
+            symbol: symbol.flatten(),
+            module: None,
+            variable: Some(one.variable),
+            variable_path: one.target,
+            usages: Some(Vec::new()),
+            uses: Some(Vec::new()),
+            changed_usages: changed.map(|usages| usages.iter().copied().collect()),
+        });
+        let usages = row.usages.as_mut().expect("a use has usages");
         if let Err(at) = usages.binary_search(&one.usage) {
             usages.insert(at, one.usage);
         }
+        let uses = row.uses.as_mut().expect("a use has places");
+        uses.extend(one.positions.into_iter().map(|at| ImpactPosition {
+            path: at.path,
+            line: at.line,
+            usage: one.usage,
+            macro_name: at.macro_name,
+        }));
+        uses.sort_unstable();
     }
 
     fn add(&mut self, row: ImpactRow) -> &mut ImpactRow {
@@ -491,6 +498,36 @@ pub(crate) fn each_row<E>(
     Ok(())
 }
 
+/// The rows for HTML: a use on a line of its own (ADR-109).
+pub(crate) fn each_html_row<E>(
+    impact: &Impact,
+    mut visit: impl FnMut(&Value) -> Result<(), E>,
+) -> Result<(), Stop<E>> {
+    let mut rows = impact.rows.iter();
+    each_row(impact, |row| {
+        let uses = rows.next().and_then(|row| row.uses.as_ref());
+        let lines = uses.map(|uses| uses.iter().map(use_text).collect::<Vec<_>>());
+        let mut row = row.clone();
+        row["uses"] = json!(lines);
+        visit(&row)
+    })
+}
+
+/// A use as text: `PATH:LINE: USAGE`, then the macro written there, if any.
+fn use_text(one: &ImpactPosition) -> String {
+    let usage = serde_json::to_value(one.usage).expect("a usage serializes");
+    let mut text = format!(
+        "{}:{}: {}",
+        one.path,
+        one.line,
+        usage.as_str().expect("a usage is a string")
+    );
+    if let Some(name) = &one.macro_name {
+        text.push_str(&format!(" ({name})"));
+    }
+    text
+}
+
 /// The keys of a row in order.
 pub(crate) fn columns() -> Vec<Column> {
     keys(&[
@@ -502,6 +539,7 @@ pub(crate) fn columns() -> Vec<Column> {
         &["relation"],
         &["symbol"],
         &["usages"],
+        &["uses"],
         &["variable"],
         &["variable_path"],
     ])

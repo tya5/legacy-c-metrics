@@ -8,7 +8,7 @@ use lcm_core::{
     FunctionTranslationUnits, IncludeRecord, IsrEvidence, LayoutMember, MacroSnapshot, MemberType,
     MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot, SourceRange, Suppression,
     SymbolReferenceRecord, ToolInfo, TranslationUnitValues, UncompiledName, VariableDeclaration,
-    VariableProfile, VariableReferenceRecord, VariableSnapshot,
+    VariablePosition, VariableProfile, VariableReferenceRecord, VariableSnapshot,
 };
 use lcm_storage::{Error, StoredSnapshot};
 use serde::{
@@ -52,7 +52,8 @@ ordered!(Suppression,2,x=>{"exclusion":x.exclusion,"reason":x.reason});
 ordered!(FindingsAvailability,3,x=>{"availability":x.availability,"build_profile_id":x.build_profile_id,"unavailable_reason":x.unavailable_reason});
 ordered!(IncludeRecord,4,x=>{"build_profile_id":x.build_profile_id,"position":x.position,"target":x.target,"target_kind":x.target_kind});
 ordered!(SymbolReferenceRecord,4,x=>{"build_profile_id":x.build_profile_id,"name":x.name,"target":x.target,"target_kind":x.target_kind});
-ordered!(VariableReferenceRecord,6,x=>{"build_profile_id":x.build_profile_id,"function_id":x.function_id,"name":x.name,"target":x.target,"target_kind":x.target_kind,"usage":x.usage});
+ordered!(VariablePosition,3,x=>{"line":x.line,"macro":x.macro_name,"path":x.path});
+ordered!(VariableReferenceRecord,7,x=>{"build_profile_id":x.build_profile_id,"function_id":x.function_id,"name":x.name,"positions":Array(&x.positions),"target":x.target,"target_kind":x.target_kind,"usage":x.usage});
 ordered!(UncompiledName,3,x=>{"function_id":x.function_id,"line":x.line,"name":x.name});
 ordered!(VariableDeclaration,4,x=>{"build_profile_id":x.build_profile_id,"name":x.name,"target":x.target,"target_kind":x.target_kind});
 ordered!(VariableSnapshot,5,x=>{"id":x.id,"name":x.name,"position":x.position,"profiles":Array(&x.profiles),"values":Array(&x.values)});

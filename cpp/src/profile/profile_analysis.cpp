@@ -1270,6 +1270,48 @@ std::optional<std::string> outermostMacro(const SourceManager &sm,
   return name.str();
 }
 
+// ADR-109: the file location of a token, as SourceManager::getFileLoc finds it:
+// where the token itself is written (in a macro's argument too), or (`made`)
+// the macro name written in a file whose expansion gives it.
+SourceLocation writtenAt(const SourceManager &sm, SourceLocation loc,
+                         bool &made) {
+  made = false;
+  while (loc.isMacroID()) {
+    if (sm.isMacroArgExpansion(loc)) {
+      loc = sm.getImmediateSpellingLoc(loc);
+    } else {
+      loc = sm.getImmediateExpansionRange(loc).getBegin();
+      made = true;
+    }
+  }
+  return loc;
+}
+
+// ADR-109: the place of the variable name at `loc`, used by code of the
+// analyzed file `owner`.
+VariablePosition variablePosition(const Observed &observed, unsigned owner,
+                                  SourceLocation loc) {
+  const auto &sm = observed.ctx.getSourceManager();
+  bool made = false;
+  auto at = writtenAt(sm, loc, made);
+  VariablePosition result;
+  if (made && observed.analyzedAt(at)) {
+    llvm::SmallString<32> buffer;
+    result.macro =
+        Lexer::getSpelling(at, buffer, sm, observed.ctx.getLangOpts()).str();
+  }
+  for (; at.isValid(); at = observed.includedAt.lookup(sm.getFileID(at))) {
+    const auto place = observed.analyzedAt(at);
+    if (!place)
+      continue;
+    const auto [file, line, column] = *place;
+    result.at.emplace_back(file, line);
+    if (file == owner || file == 0)
+      return result;
+  }
+  throw std::logic_error("a use of a variable outside the unit's files");
+}
+
 // ADR-102: the runs of the file's written identifiers that no inclusion saw.
 std::vector<std::pair<uint32_t, uint32_t>>
 unseenIdentifiers(const SourceManager &sm, const SeenIdentifiers &seen,
@@ -1948,7 +1990,11 @@ void analyzeTranslationUnit(
   // ADR-055, ADR-085: each analyzed file's references, from its placed
   // definitions' bodies and the initializers written in it.
   std::vector<std::set<FileReference>> references(analyzed.size());
-  std::vector<std::set<VariableReferenceRecord>> initializers(analyzed.size());
+  using VariablePositions =
+      std::map<std::tuple<std::string, bool, std::optional<unsigned>,
+                          VariableUse>,
+               std::set<VariablePosition>>;
+  std::vector<VariablePositions> initializers(analyzed.size());
   const auto fileOf = [&](const Decl *decl) -> std::optional<unsigned> {
     if (!decl)
       return std::nullopt;
@@ -1964,25 +2010,33 @@ void analyzeTranslationUnit(
                              symbol.isExternallyVisible(),
                              fileOf(symbol.getDefinition())});
   };
-  const auto variablesOf = [&](const SymbolReferences &code,
-                               std::set<VariableReferenceRecord> &into) {
-    for (const auto &[variable, use] : code.variables)
-      into.insert({variable->getNameAsString(),
-                   variable->isExternallyVisible(),
-                   fileOf(variableDefinition(*variable, ctx)), use});
+  const auto variablesOf = [&](unsigned file, const SymbolReferences &code,
+                               VariablePositions &into) {
+    for (const auto &[variable, use, at] : code.variables)
+      into[{variable->getNameAsString(), variable->isExternallyVisible(),
+            fileOf(variableDefinition(*variable, ctx)), use}]
+          .insert(variablePosition(observed, file, at));
+  };
+  const auto variableRecords = [](const VariablePositions &variables) {
+    std::vector<VariableReferenceRecord> records;
+    for (const auto &[key, at] : variables) {
+      const auto &[name, externalLinkage, definition, use] = key;
+      records.push_back(
+          {name, externalLinkage, definition, use, {at.begin(), at.end()}});
+    }
+    return records;
   };
   for (const auto &[key, readings] : readingsOf) {
     const auto &[file, effectiveOnly, index] = key;
-    std::set<VariableReferenceRecord> variables;
+    VariablePositions variables;
     for (const auto *fn : readings) {
       for (const auto *callee : fn->calls)
         add(file, *callee, FileReferenceUse::Call);
       for (const auto *named : fn->references.addresses)
         add(file, *named, FileReferenceUse::Address);
-      variablesOf(fn->references, variables);
+      variablesOf(file, fn->references, variables);
     }
-    effect(file, effectiveOnly, index)
-        .variables.assign(variables.begin(), variables.end());
+    effect(file, effectiveOnly, index).variables = variableRecords(variables);
   }
   for (const auto &initializer : evidence.initializers) {
     const auto file = fileOf(initializer.variable);
@@ -1990,7 +2044,7 @@ void analyzeTranslationUnit(
       continue;
     for (const auto *named : initializer.references.addresses)
       add(*file, *named, FileReferenceUse::Address);
-    variablesOf(initializer.references, initializers[*file]);
+    variablesOf(*file, initializer.references, initializers[*file]);
   }
   // ADR-105.
   std::vector<std::set<VariableDeclaration>> declarations(analyzed.size());
@@ -2003,8 +2057,7 @@ void analyzeTranslationUnit(
     into.declarations.emplace(declarations[file].begin(),
                               declarations[file].end());
     into.references.emplace(references[file].begin(), references[file].end());
-    into.initializers.emplace(initializers[file].begin(),
-                              initializers[file].end());
+    into.initializers = variableRecords(initializers[file]);
   }
 }
 

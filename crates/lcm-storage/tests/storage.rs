@@ -408,7 +408,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -492,7 +492,7 @@ fn another_schema_version_is_refused_and_left_untouched() {
             match result {
                 Err(Error::OtherSchema {
                     found,
-                    supported: 33,
+                    supported: 34,
                 }) if found == version => {}
                 other => panic!("{version}: {other:?}"),
             }

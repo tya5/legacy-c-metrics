@@ -67,7 +67,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 59
+      "const": 60
     },
     "values": {
       "type": "array",
@@ -2492,6 +2492,37 @@
         "volatile"
       ]
     },
+    "VariablePosition": {
+      "description": "ADR-109: where a name of a variable is to be read.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "`[file, line]` of the name (or of `macro`), then of the `#include`\ndirectives that lead there, as far as the file of the code or the unit's\nown file (`0`), which is the last; one in a file that is not analyzed is\nleft out. `file` is numbered as [`SymbolReference::definition`].",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "macro": {
+          "description": "The macro written at the first place whose expansion gives the name;\nnull where the name itself or an `#include` directive is written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at"
+      ]
+    },
     "VariableReference": {
       "description": "ADR-085: one distinct way some code uses a file-scope variable.",
       "type": "object",
@@ -2511,6 +2542,12 @@
         "name": {
           "type": "string"
         },
+        "positions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariablePosition"
+          }
+        },
         "usage": {
           "$ref": "#/$defs/VariableUsage"
         }
@@ -2519,6 +2556,7 @@
       "required": [
         "external_linkage",
         "name",
+        "positions",
         "usage"
       ]
     },

@@ -36,7 +36,8 @@ pub use macros::{
 };
 pub use names::NameLinkage;
 pub use symbols::{
-    FUNCTION, SymbolFound, SymbolRef, SymbolRefs, SymbolView, VARIABLE, VariableTarget,
+    FUNCTION, SymbolFound, SymbolRef, SymbolRefs, SymbolView, UsePosition, VARIABLE, VariableRef,
+    VariableTarget,
 };
 pub use types::{TypeNode, TypePlace, TypeRecord, TypeStored};
 
@@ -391,7 +392,11 @@ const SCHEMA: &str = "
         external INTEGER NOT NULL,
         target_kind INTEGER NOT NULL,
         target_file INTEGER NOT NULL,
-        PRIMARY KEY (view, key, name_id, usage, external, target_kind, target_file)
+        at_file INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        macro_id INTEGER NOT NULL,
+        PRIMARY KEY (view, key, name_id, usage, external, target_kind, target_file, \
+                     at_file, line, macro_id)
     ) WITHOUT ROWID;
     CREATE TABLE s_decl (
         view INTEGER NOT NULL,
@@ -438,7 +443,11 @@ const SCHEMA: &str = "
         usage INTEGER NOT NULL,
         target_kind INTEGER NOT NULL,
         target_file INTEGER NOT NULL,
-        PRIMARY KEY (profile, file, key, name_id, usage, target_kind, target_file)
+        at_file INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        macro_id INTEGER NOT NULL,
+        PRIMARY KEY (profile, file, key, name_id, usage, target_kind, target_file, \
+                     at_file, line, macro_id)
     ) WITHOUT ROWID;
     CREATE INDEX s_used ON s_use (profile, name_id, target_kind, target_file);
     CREATE TABLE s_stored (

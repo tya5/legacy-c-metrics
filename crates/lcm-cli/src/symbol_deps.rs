@@ -9,15 +9,16 @@ use std::collections::BTreeSet;
 
 use lcm_core::{
     Availability, EntityKind, MetricValue, Scope, SymbolReferenceRecord, SymbolTargetKind,
-    UnavailableReason, VariableDeclaration, VariableReferenceRecord, VariableSnapshot,
-    VariableUsage,
+    UnavailableReason, VariableDeclaration, VariablePosition, VariableReferenceRecord,
+    VariableSnapshot, VariableUsage,
 };
 use lcm_cpp_bridge::{
     EffectiveOnlyFunction, ProfileResult, ProfileStatus, SourceEffect, SymbolUse,
     VariableDefinition, VariableReference,
 };
 use lcm_storage::{
-    FUNCTION, Scratch, SymbolFound, SymbolRef, SymbolRefs, SymbolView, VARIABLE, VariableTarget,
+    FUNCTION, Scratch, SymbolFound, SymbolRef, SymbolRefs, SymbolView, UsePosition, VARIABLE,
+    VariableRef, VariableTarget,
 };
 use sha2::{Digest, Sha256};
 
@@ -147,6 +148,17 @@ impl SymbolLedger {
         }));
         let profile = u32::try_from(profile).expect("fewer than 2^32 profiles");
         let mut count = 0;
+        // ADR-109: the first place in an analyzed file; the macro is written at
+        // the first place of all.
+        let position = |one: &lcm_cpp_bridge::VariablePosition| {
+            one.at.iter().enumerate().find_map(|(step, &[at, line])| {
+                Some(UsePosition {
+                    file: files[at as usize]?,
+                    line,
+                    macro_name: one.macro_name.clone().filter(|_| step == 0),
+                })
+            })
+        };
         // The file a unit names, by ledger number; none in an excluded file,
         // which is not an analyzed one.
         let target = |definition: Option<u32>| definition.and_then(|at| files[at as usize]);
@@ -165,13 +177,17 @@ impl SymbolLedger {
                         variables
                             .iter()
                             .map(|one| {
-                                let used = SymbolRef {
+                                let symbol = SymbolRef {
                                     name: one.name.clone(),
                                     usage: usage_code(one.usage),
                                     external: one.external_linkage,
                                     target: target(one.definition),
                                 };
-                                (key.clone(), used)
+                                VariableRef {
+                                    key: key.clone(),
+                                    symbol,
+                                    positions: one.positions.iter().filter_map(position).collect(),
+                                }
                             })
                             .collect::<Vec<_>>()
                     };
@@ -494,9 +510,16 @@ fn view_hash(view: &SymbolView) -> [u8; 32] {
                 reference(&mut hash, one);
             }
             hash.update((references.variables.len() as u64).to_le_bytes());
-            for (key, one) in &references.variables {
-                bytes(&mut hash, key);
-                reference(&mut hash, one);
+            for one in &references.variables {
+                bytes(&mut hash, &one.key);
+                reference(&mut hash, &one.symbol);
+                hash.update((one.positions.len() as u64).to_le_bytes());
+                for at in &one.positions {
+                    hash.update(at.file.to_le_bytes());
+                    hash.update(at.line.to_le_bytes());
+                    hash.update([u8::from(at.macro_name.is_some())]);
+                    bytes(&mut hash, at.macro_name.as_deref().unwrap_or("").as_bytes());
+                }
             }
         }
     }
@@ -626,6 +649,18 @@ fn uses(
             last = Some((one.key, id));
         }
         let (target_kind, target) = place(one.target, path_of)?;
+        let mut positions = one
+            .positions
+            .into_iter()
+            .map(|at| {
+                Ok(VariablePosition {
+                    path: path_of(at.file)?,
+                    line: at.line,
+                    macro_name: at.macro_name,
+                })
+            })
+            .collect::<Result<Vec<_>, AnalyzeError>>()?;
+        positions.sort_unstable();
         records.push(VariableReferenceRecord {
             build_profile_id: profile.to_owned(),
             function_id: last.as_ref().and_then(|(_, id)| id.clone()),
@@ -633,6 +668,7 @@ fn uses(
             target_kind,
             target,
             usage: USAGES[usize::from(one.usage)],
+            positions,
         });
     }
     Ok(())

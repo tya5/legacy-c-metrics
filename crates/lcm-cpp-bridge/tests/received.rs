@@ -175,6 +175,22 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             to(&format!("{used}/0/definition"), json!(3)),
         ),
         (
+            "a position of a variable reference names no analyzed file",
+            to(&format!("{used}/0/positions/0/at"), json!([[3, 1], [0, 1]])),
+        ),
+        (
+            "the positions of a variable reference gives",
+            twice(&format!("{used}/0/positions")),
+        ),
+        (
+            "variable_references gives a use without a position",
+            to(&format!("{used}/0/positions"), json!([])),
+        ),
+        (
+            "a use of a variable does not lead to its code's file",
+            to(&format!("{used}/0/positions/0/at"), json!([[1, 1]])),
+        ),
+        (
             "a variable declaration names no analyzed file",
             to("/profile/variable_declarations/0/definition", json!(3)),
         ),

@@ -275,16 +275,37 @@ struct ClangDefinition {
   }
 };
 
+// ADR-109: where a name of a variable is to be read: `at` is the (analyzed file
+// as below, line) of the name or, for a name that comes from a replacement list
+// or `##`, of the macro name written in a file whose expansion gives it, then
+// those of the #include directives that lead there, as far as the file of the
+// code or the main file; a place in a file that is not analyzed is left out.
+// `macro` is that macro, if the first place is not such a directive.
+struct VariablePosition {
+  std::vector<std::pair<unsigned, unsigned>> at;
+  std::optional<std::string> macro;
+  bool operator<(const VariablePosition &other) const {
+    return std::tie(at, macro) < std::tie(other.at, other.macro);
+  }
+  bool operator==(const VariablePosition &other) const {
+    return std::tie(at, macro) == std::tie(other.at, other.macro);
+  }
+};
+
 // ADR-085: one distinct way some code uses a file-scope variable: its name,
 // whether it has external linkage, the analyzed file of this unit (0: the main
 // file, i + 1: headers[i]) that holds its definition (a tentative one
-// included; none: the profile decides by name), and the use.
+// included; none: the profile decides by name), and the use; with where the
+// code uses it so, sorted and distinct.
 struct VariableReferenceRecord {
   std::string name;
   bool externalLinkage;
   std::optional<unsigned> definition;
   VariableUse use;
-  auto key() const { return std::tie(name, externalLinkage, definition, use); }
+  std::vector<VariablePosition> positions;
+  auto key() const {
+    return std::tie(name, externalLinkage, definition, use, positions);
+  }
   bool operator<(const VariableReferenceRecord &other) const {
     return key() < other.key();
   }

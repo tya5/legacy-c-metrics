@@ -23,7 +23,7 @@ const PROFILE_REQUEST_VERSION: u32 = 7;
 /// The engine's status code (`lcm_status.code`) for a source file it cannot read.
 pub const UNREADABLE_FILE: i32 = 2;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 59;
+pub const RESULT_VERSION: u32 = 60;
 
 #[repr(C)]
 struct LcmStatus {

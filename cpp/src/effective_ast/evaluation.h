@@ -43,6 +43,7 @@ enum class VariableUse { Read, Write, ReadWrite, AddressConst, Address };
 struct VariableReference {
   const clang::VarDecl *variable;
   VariableUse use;
+  clang::SourceLocation at; // ADR-109: of the name, macro ancestry kept.
 };
 
 // The file-scope functions and variables (local `static` excluded) some code

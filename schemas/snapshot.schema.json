@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 44
+      "const": 45
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -1855,6 +1855,34 @@
         "target"
       ]
     },
+    "VariablePosition": {
+      "description": "ADR-109: 変数への参照が書かれた所一つ（パス、行、マクロ名ごとに1つ）。",
+      "type": "object",
+      "properties": {
+        "line": {
+          "description": "変数の名前か`macro`の名前が書かれた行。解析の対象でないファイルに書かれていれば、それを\n読む、解析したファイルの`#include`の行。",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "macro": {
+          "description": "変数の名前がマクロの置換リストか`##`から来るとき、その行に書かれたマクロの名前（行に\n変数の名前はない）。行に変数の名前があるとき（マクロの引数の中を含む）と、`#include`の\n行ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "ルート相対パス。関数の本体の中で`#include`したファイルなら、関数のファイルと違う。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "macro"
+      ]
+    },
     "VariableProfile": {
       "description": "ADR-085: 一つの構成での、変数の定義の性質。ヘッダーの変数で、読む翻訳単位によって違う\nものはnull（警告`translation_unit_dependent`が付く）。",
       "type": "object",
@@ -1932,6 +1960,13 @@
           "description": "参照する変数の名前。",
           "type": "string"
         },
+        "positions": {
+          "description": "参照が書かれた所。パス、行、マクロ名（nullが先）の順で、空になることはない。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariablePosition"
+          }
+        },
         "target": {
           "description": "`file`なら定義のあるファイルのルート相対パス、`external`・`ambiguous`ならnull。",
           "type": [
@@ -1952,7 +1987,8 @@
         "name",
         "target_kind",
         "target",
-        "usage"
+        "usage",
+        "positions"
       ]
     },
     "VariableSnapshot": {

@@ -43,8 +43,25 @@ pub struct ImpactRow {
     pub variable_path: Option<String>,
     /// この関数・初期化子が変数を使う使い方の一覧。`caller`ではnull。
     pub usages: Option<Vec<VariableUsage>>,
+    /// この関数・初期化子が変数を使う所（ADR-109）。パス、行、使い方、マクロ名の順。`caller`では
+    /// null。
+    pub uses: Option<Vec<ImpactPosition>>,
     /// `--function`で指定した関数が変数を使う使い方の一覧。`--variable`と`caller`ではnull。
     pub changed_usages: Option<Vec<VariableUsage>>,
+}
+
+/// 変数を使う所一つ（ADR-109）。行は解析した時のソースのもの。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct ImpactPosition {
+    /// 書かれたファイル（ルート相対パス）。関数の本体の中で`#include`したファイルなら、行の`path`と
+    /// 違う。
+    pub path: String,
+    pub line: u32,
+    pub usage: VariableUsage,
+    /// 変数の名前を展開で作る、その行に書かれたマクロの名前。nullでなければ、その行に変数の名前は
+    /// 書かれていない。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
 }
 
 /// コンパイラが見なかった所に書かれた名前一つ（ADR-102）。

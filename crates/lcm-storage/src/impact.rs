@@ -1,9 +1,9 @@
 //! ADR-085: `lcm impact`の問い合わせ。名前から始めて、保存した呼び出しの辺と変数の参照を引く。
 
-use lcm_core::{SymbolTargetKind, VariableUsage};
-use rusqlite::{OptionalExtension, Row, params};
+use lcm_core::{SymbolTargetKind, VariablePosition, VariableUsage};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::{Error, StoredSnapshot, parse};
+use crate::{Error, StoredSnapshot, parse, variable_positions};
 
 /// 保存した関数一つ。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,6 +28,8 @@ pub struct ImpactUse {
     pub target_kind: SymbolTargetKind,
     pub target: Option<String>,
     pub usage: VariableUsage,
+    /// 使用が書かれた所（ADR-109）。
+    pub positions: Vec<VariablePosition>,
 }
 
 /// コンパイラが見なかった所に書かれた名前一つ（ADR-102）。
@@ -47,12 +49,12 @@ pub struct ImpactVariable {
 }
 
 const USE: &str = "SELECT v.build_profile_id, f.path, r.function_id, r.name, v.name, \
-                   v.target_kind, v.target, v.usage FROM variable_reference AS v \
+                   v.target_kind, v.target, v.usage, v.id FROM variable_reference AS v \
                    JOIN source_file AS f ON f.id = v.source_file_id \
                    LEFT JOIN function_record AS r ON r.id = v.function_record_id \
                    WHERE f.snapshot_id = ?1 AND ";
 
-fn use_of(row: &Row) -> Result<ImpactUse, Error> {
+fn use_of(connection: &Connection, row: &Row) -> Result<ImpactUse, Error> {
     let id: Option<String> = row.get(2)?;
     let name: Option<String> = row.get(3)?;
     Ok(ImpactUse {
@@ -63,6 +65,7 @@ fn use_of(row: &Row) -> Result<ImpactUse, Error> {
         target_kind: parse(&row.get::<_, String>(5)?)?,
         target: row.get(6)?,
         usage: parse(&row.get::<_, String>(7)?)?,
+        positions: variable_positions(connection, row.get(8)?)?,
     })
 }
 
@@ -111,7 +114,7 @@ impl StoredSnapshot {
         let mut rows = select.query(params![self.snapshot_id, name])?;
         let mut uses = Vec::new();
         while let Some(row) = rows.next()? {
-            uses.push(use_of(row)?);
+            uses.push(use_of(&self.connection, row)?);
         }
         Ok(uses)
     }
@@ -124,7 +127,7 @@ impl StoredSnapshot {
         let mut rows = select.query(params![self.snapshot_id, function.path, function.id])?;
         let mut uses = Vec::new();
         while let Some(row) = rows.next()? {
-            uses.push(use_of(row)?);
+            uses.push(use_of(&self.connection, row)?);
         }
         Ok(uses)
     }

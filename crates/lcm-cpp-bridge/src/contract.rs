@@ -303,6 +303,7 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
         })?;
         check_function(
             files,
+            at,
             function.calls.iter(),
             &function.effective,
             &function.macro_points,
@@ -333,6 +334,7 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
         })?;
         check_function(
             files,
+            at,
             [&function.calls],
             &function.effective,
             &function.macro_points,
@@ -370,6 +372,7 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
     }
     check_variable_references(
         files,
+        at,
         "initializer_references",
         file.initializer_references.unwrap_or_default(),
     )?;
@@ -413,12 +416,13 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
 /// The parts source functions and `effective_only` ones share.
 fn check_function<'a>(
     files: &[FileEffects],
+    at: usize,
     calls: impl IntoIterator<Item = &'a crate::FunctionCalls>,
     effective: &EffectiveMeasurement,
     macro_points: &[Vec<MacroPoints>],
     variables: &[VariableReference],
 ) -> Checked {
-    check_variable_references(files, "variable_references", variables)?;
+    check_variable_references(files, at, "variable_references", variables)?;
     for call in calls.into_iter().flat_map(|calls| &calls.direct) {
         if let Some(record) = call.record {
             known_function(files, record, "a call")?;
@@ -439,14 +443,41 @@ fn check_function<'a>(
     Ok(())
 }
 
+/// The uses of variables of code in the `at`th file.
 fn check_variable_references(
     files: &[FileEffects],
+    at: usize,
     what: &str,
     references: &[VariableReference],
 ) -> Checked {
-    distinct(what, references)?;
-    for definition in references.iter().filter_map(|one| one.definition) {
-        known_file(files, definition, "a variable reference")?;
+    let keys: Vec<_> = references
+        .iter()
+        .map(|one| (&one.name, one.external_linkage, one.definition, one.usage))
+        .collect();
+    distinct(what, &keys)?;
+    for reference in references {
+        if let Some(definition) = reference.definition {
+            known_file(files, definition, "a variable reference")?;
+        }
+        distinct(
+            "the positions of a variable reference",
+            &reference.positions,
+        )?;
+        ensure(!reference.positions.is_empty(), || {
+            format!("{what} gives a use without a position")
+        })?;
+        for position in &reference.positions {
+            for &[file, _] in &position.at {
+                known_file(files, file, "a position of a variable reference")?;
+            }
+            ensure(
+                position
+                    .at
+                    .last()
+                    .is_some_and(|&[file, _]| file == 0 || file as usize == at),
+                || "a use of a variable does not lead to its code's file".into(),
+            )?;
+        }
     }
     Ok(())
 }

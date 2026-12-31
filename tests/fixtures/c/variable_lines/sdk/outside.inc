@@ -1,0 +1,2 @@
+sum += GET();
+sum += count;
