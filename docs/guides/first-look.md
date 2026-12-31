@@ -39,9 +39,10 @@ lcm variables --db lcm.sqlite
 lcm report --db lcm.sqlite --group-by file --metric INCLUDE_FAN_IN,CIRCULAR_INCLUDE_COUNT --format csv > includes.csv
 ```
 
-- 値が空の行は、0ではなく、出せなかった値です。並べるときに0として扱わないでください。
+- 1行は、1つの関数（ファイル、マクロ）と1つの構成です。指標ごとの列が横に並ぶので、表計算ソフトでそのまま、`COGNITIVE_COMPLEXITY_S_sum`の大きい順に並べたり、`NESTING_DEPTH_S_sum`と並べて見たりできます。展開前（S）と展開後（E）の両方を持つ指標は、列の名前にその印が付きます（`COGNITIVE_COMPLEXITY_S_sum`、`COGNITIVE_COMPLEXITY_E_sum`）。印が一つだけの指標は付きません（`FUNCTION_LOC_sum`）。列の一覧は[エージェント用の説明書](../agent-integration.md)の§2.9にあります。
+- 値が空のセルは、0ではなく、出せなかった値です。`<指標>_availability`と`<指標>_unavailable_reason`の列で理由が分かります。並べるときに0として扱わないでください。
 - `D_COMPLEXITY`は、展開後の分かれ道（`E_COMPLEXITY`）から展開前の分かれ道（`S_COMPLEXITY`）を引いた数です。その構成で読まない`#if`のアームに分かれ道があると、負になります。その構成でコンパイルしない関数では空です。
-- `compile_commands.json`を2つ以上渡したときは、値は構成ごとに別です（`group_build_profile_id`）。構成をまたいで足さないでください。
+- `compile_commands.json`を2つ以上渡したときは、構成ごとの値は、構成ごとの行になります（`build_profile_id`）。構成をまたいで足さないでください。構成によらない値（展開前のもの）は、どの行にも同じ値が入ります。
 - 大きい値は、悪いという意味ではありません。たとえば、エラー処理をまとめたマクロは、読みやすくしていることもあります。必ずソースを読んで決めます。
 
 ## 4. よく変える所と重ねる

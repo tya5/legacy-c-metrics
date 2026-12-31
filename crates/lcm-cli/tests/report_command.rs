@@ -674,12 +674,13 @@ fn report_csv(db: &Path, args: &[&str]) -> Output {
     lcm(&all)
 }
 
-/// 契約: ADR-038。`--format csv`は見出しの行と、JSONと同じ行を同じ順で出す。列は行のキーの順
-/// （`group`・`evidence`・`stats`は`_`で展開）で、`stats_*`は要求した統計と`entity_count`だけを
-/// 名前順に並べる。値は`directories_and_the_repository_aggregate_function_values`と同じ
-/// 手計算（関数の値 lib = [1, 4, 9]、deep = [2]）。
+/// 契約: ADR-113。`--format csv`は見出しの行と、グループごとに1行を出す。列は、そのグループの
+/// 単位が持つ列、`build_profile_id`、指標ごとの列（`availability`、`unavailable_reason`、名前順の統計、
+/// `evidence`のキー）の順。構成のないスナップショットのグループの行は`build_profile_id`が空。
+/// 値は`directories_and_the_repository_aggregate_function_values`と同じ手計算
+/// （関数の値 lib = [1, 4, 9]、deep = [2]）。
 #[test]
-fn csv_is_the_rows_of_the_json_as_a_table() {
+fn csv_is_a_row_per_group_with_the_columns_of_the_metrics() {
     let tree = Fixture::new();
     tree.write("root/lib/one.c", function("one", 0).as_bytes()); // S = 1
     tree.write("root/lib/four.c", function("four", 3).as_bytes()); // S = 4
@@ -703,46 +704,28 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     let out = report_csv(&db, &args);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
-    // 28 fields per row, in the order of the header.
-    let line = |fields: [&str; 28]| fields.join(",");
+    // 11 fields per row, in the order of the header.
     let directory = |path: &str, count: &str, max: &str, sum: &str| {
-        line([
-            "available",
-            "",
-            "",
-            "",
-            "0",
-            count,
-            "0",
-            "",
-            "0",
-            "",
-            "directory",
-            "",
-            "",
-            "",
-            "",
-            "",
+        [
             path,
             "",
+            "available",
             "",
-            "",
-            "S",
-            "",
-            "",
-            "S_COMPLEXITY",
             count,
             max,
             sum,
-            "",
-        ])
+            "0",
+            count,
+            "0",
+            "0",
+        ]
+        .join(",")
     };
     let expected = [
-        "availability,evidence_cycle_modules,evidence_denominator_sum,evidence_edges,\
-         evidence_excluded_count,evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
-         evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
-         group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
-         group_record_aliases,group_record_id,group_record_name,group_scope,group_variable_id,group_variable_name,metric_id,stats_entity_count,stats_max,stats_sum,unavailable_reason"
+        "group_path,build_profile_id,S_COMPLEXITY_availability,S_COMPLEXITY_unavailable_reason,\
+         S_COMPLEXITY_entity_count,S_COMPLEXITY_max,S_COMPLEXITY_sum,\
+         S_COMPLEXITY_evidence_excluded_count,S_COMPLEXITY_evidence_measured_count,\
+         S_COMPLEXITY_evidence_not_available_count,S_COMPLEXITY_evidence_unknown_count"
             .to_owned(),
         directory(".", "4", "9", "16"),
         directory("a", "1", "2", "2"),
@@ -754,7 +737,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         + "\r\n";
     assert_eq!(String::from_utf8(out.stdout.clone()).unwrap(), expected);
 
-    // The same rows in the same order as the JSON, and the same bytes every time.
+    // The same groups in the same order as the JSON, and the same bytes every time.
     let table = csv_table::parse(&out.stdout);
     let json = report(&db, &args);
     let paths: Vec<&str> = rows(&json, "S_COMPLEXITY")
@@ -764,22 +747,24 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     assert_eq!(table.column("group_path"), paths);
     assert_eq!(report_csv(&db, &args).stdout, out.stdout);
 
-    // The repository group has no path: an empty field. Statistics come in name order
-    // whatever the order asked for, and a function row has its function columns.
-    let repository = report_csv(
-        &db,
-        &[
-            "--group-by",
-            "repository",
-            "--metric",
-            "S_COMPLEXITY",
-            "--stats",
-            "sum,max",
-        ],
+    // The repository has no group column. Statistics come in name order whatever
+    // the order asked for, and a function row has its function columns.
+    let repository = csv_table::parse(
+        &report_csv(
+            &db,
+            &[
+                "--group-by",
+                "repository",
+                "--metric",
+                "S_COMPLEXITY",
+                "--stats",
+                "sum,max",
+            ],
+        )
+        .stdout,
     );
-    let repository = csv_table::parse(&repository.stdout);
-    assert_eq!(repository.column("group_path"), [""]);
-    assert_eq!(repository.column("stats_sum"), ["16"]);
+    assert_eq!(repository.header[0], "build_profile_id");
+    assert_eq!(repository.column("S_COMPLEXITY_sum"), ["16"]);
     let functions = csv_table::parse(
         &report_csv(
             &db,
@@ -795,9 +780,18 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         .stdout,
     );
     assert_eq!(
-        functions.header[24..],
-        ["stats_entity_count", "stats_min", "unavailable_reason"]
+        functions.header[..7],
+        [
+            "group_path",
+            "group_function_id",
+            "group_function_name",
+            "build_profile_id",
+            "S_COMPLEXITY_availability",
+            "S_COMPLEXITY_unavailable_reason",
+            "S_COMPLEXITY_entity_count",
+        ]
     );
+    assert_eq!(functions.header[7], "S_COMPLEXITY_min");
     assert_eq!(functions.rows.len(), 4);
     assert_eq!(
         functions.column("group_function_name"),
@@ -805,9 +799,10 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     );
 }
 
-/// 契約: ADR-038。`--worst-profile`は、要求した統計（名前順）ごとに`value`・`build_profile_id`・
-/// `availability`・`unavailable_reason`の4列を、通常の列の後ろに足す。構成ごとの行（E）は
-/// 同じグループの行が同じ値を持ち、構成を持たない行（S）では空になる。値は
+/// 契約: ADR-113。構成を持つスナップショットでは、構成ごとの値を持つ指標（E）が構成ごとに1行を作り、
+/// 構成によらない指標（S）の列は各行に同じ値を入れる。`--worst-profile`は、構成ごとの値を持つ指標の
+/// 列の後ろに、要求した統計（名前順）ごとに`value`・`build_profile_id`・`availability`・
+/// `unavailable_reason`の4列を足す（Sにはない）。値は
 /// `e_and_d_split_by_profile_and_s_is_not_duplicated`と同じ（E: a = [3, 3], b = [3, 2]。
 /// 最大の構成は、sumがa（6）、maxは同値3でaが先）。
 #[test]
@@ -857,44 +852,69 @@ fn csv_worst_profile_has_four_columns_per_requested_statistic() {
     );
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let table = csv_table::parse(&out.stdout);
-    assert_eq!(
-        table.header[27..],
+    let shared = |metric: &str| -> Vec<String> {
         [
+            "availability",
             "unavailable_reason",
-            "worst_profile_max_value",
-            "worst_profile_max_build_profile_id",
-            "worst_profile_max_availability",
-            "worst_profile_max_unavailable_reason",
-            "worst_profile_sum_value",
-            "worst_profile_sum_build_profile_id",
-            "worst_profile_sum_availability",
-            "worst_profile_sum_unavailable_reason",
+            "entity_count",
+            "max",
+            "sum",
+            "evidence_excluded_count",
+            "evidence_measured_count",
+            "evidence_not_available_count",
+            "evidence_unknown_count",
         ]
-    );
-    assert_eq!(
-        table.column("metric_id"),
-        ["S_COMPLEXITY", "E_COMPLEXITY", "E_COMPLEXITY"]
-    );
-    assert_eq!(table.column("group_build_profile_id"), ["", "a", "b"]);
-    assert_eq!(table.column("stats_sum"), ["6", "6", "5"]);
-    assert_eq!(table.column("stats_max"), ["4", "3", "3"]);
-    // S has no profile: its worst-profile fields are empty.
-    assert_eq!(table.column("worst_profile_sum_value")[0], "");
-    assert_eq!(table.column("worst_profile_sum_availability")[0], "");
+        .iter()
+        .map(|part| format!("{metric}_{part}"))
+        .collect()
+    };
+    let mut header = vec!["build_profile_id".to_owned()];
+    header.extend(shared("S_COMPLEXITY"));
+    header.extend(shared("E_COMPLEXITY"));
+    for stat in ["max", "sum"] {
+        for part in [
+            "value",
+            "build_profile_id",
+            "availability",
+            "unavailable_reason",
+        ] {
+            header.push(format!("E_COMPLEXITY_worst_profile_{stat}_{part}"));
+        }
+    }
+    assert_eq!(table.header, header);
+    // A row for each profile of the snapshot, in its order.
+    assert_eq!(table.column("build_profile_id"), ["a", "b"]);
+    // S is of the source: the same in both rows.
+    assert_eq!(table.column("S_COMPLEXITY_sum"), ["6", "6"]);
+    assert_eq!(table.column("S_COMPLEXITY_max"), ["4", "4"]);
+    assert_eq!(table.column("E_COMPLEXITY_sum"), ["6", "5"]);
+    assert_eq!(table.column("E_COMPLEXITY_max"), ["3", "3"]);
     // Both rows of E carry the same worst profiles.
-    for row in 1..3 {
-        assert_eq!(table.column("worst_profile_sum_value")[row], "6");
-        assert_eq!(table.column("worst_profile_sum_build_profile_id")[row], "a");
+    for row in 0..2 {
         assert_eq!(
-            table.column("worst_profile_sum_availability")[row],
+            table.column("E_COMPLEXITY_worst_profile_sum_value")[row],
+            "6"
+        );
+        assert_eq!(
+            table.column("E_COMPLEXITY_worst_profile_sum_build_profile_id")[row],
+            "a"
+        );
+        assert_eq!(
+            table.column("E_COMPLEXITY_worst_profile_sum_availability")[row],
             "available"
         );
         assert_eq!(
-            table.column("worst_profile_sum_unavailable_reason")[row],
+            table.column("E_COMPLEXITY_worst_profile_sum_unavailable_reason")[row],
             ""
         );
-        assert_eq!(table.column("worst_profile_max_value")[row], "3");
-        assert_eq!(table.column("worst_profile_max_build_profile_id")[row], "a");
+        assert_eq!(
+            table.column("E_COMPLEXITY_worst_profile_max_value")[row],
+            "3"
+        );
+        assert_eq!(
+            table.column("E_COMPLEXITY_worst_profile_max_build_profile_id")[row],
+            "a"
+        );
     }
     // Without `--worst-profile` the columns are not there.
     let plain = csv_table::parse(
@@ -915,8 +935,133 @@ fn csv_worst_profile_has_four_columns_per_requested_statistic() {
         plain
             .header
             .iter()
-            .all(|name| !name.starts_with("worst_profile"))
+            .all(|name| !name.contains("worst_profile"))
     );
+}
+
+/// 契約: ADR-113の補足。scopeが二つ以上の指標（COGNITIVE_COMPLEXITYはSとE）は、scopeごとに
+/// 一組の列を持つ（`COGNITIVE_COMPLEXITY_S_sum`・`COGNITIVE_COMPLEXITY_E_sum`）。Sの列は各構成の行に
+/// 同じ値、Eの列はその構成の値で、どちらもJSONの同じ行の値と同じ。構成を持たないスナップショットでは
+/// Eの列を出さない。
+#[test]
+fn csv_metrics_of_two_scopes_have_a_set_of_columns_per_scope() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[
+            ("update.c", &["clang", "-DTARGET_A=1", "-c", "update.c"]),
+            ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
+        ],
+    );
+    let b = database(
+        &tree,
+        "b",
+        &dir,
+        &[
+            ("update.c", &["clang", "-c", "update.c"]),
+            ("check.c", &["clang", "-c", "check.c"]),
+        ],
+    );
+    let db = tree.0.join("ab.sqlite");
+    analyze(
+        &dir,
+        &db,
+        &[
+            "--compile-commands",
+            &format!("a={a}"),
+            "--compile-commands",
+            &format!("b={b}"),
+        ],
+    );
+    let args = [
+        "--group-by",
+        "repository",
+        "--metric",
+        "COGNITIVE_COMPLEXITY",
+        "--stats",
+        "sum",
+    ];
+    let table = csv_table::parse(&report_csv(&db, &args).stdout);
+    assert_eq!(table.column("build_profile_id"), ["a", "b"]);
+    let json = report(&db, &args);
+    let sum = |scope: &str, profile: Option<&str>| -> String {
+        let row = rows(&json, "COGNITIVE_COMPLEXITY")
+            .into_iter()
+            .find(|row| {
+                row["group"]["scope"] == scope && row["group"]["build_profile_id"] == json!(profile)
+            })
+            .unwrap_or_else(|| panic!("no {scope} row for {profile:?}"));
+        row["stats"]["sum"].to_string()
+    };
+    assert_eq!(
+        table.column("COGNITIVE_COMPLEXITY_S_sum"),
+        [sum("S", None), sum("S", None)]
+    );
+    assert_eq!(
+        table.column("COGNITIVE_COMPLEXITY_E_sum"),
+        [sum("E", Some("a")), sum("E", Some("b"))]
+    );
+    assert!(
+        table
+            .header
+            .iter()
+            .all(|name| !name.starts_with("COGNITIVE_COMPLEXITY_availability"))
+    );
+
+    // Without a build profile there are no E values, and no E columns.
+    let plain = Fixture::new();
+    plain.write("root/one.c", function("one", 0).as_bytes());
+    let root = plain.0.join("root");
+    let db = plain.0.join("plain.sqlite");
+    analyze(&root, &db, &["one.c"]);
+    let table = csv_table::parse(&report_csv(&db, &args).stdout);
+    assert_eq!(table.column("build_profile_id"), [""]);
+    assert_eq!(table.column("COGNITIVE_COMPLEXITY_S_sum"), ["0"]);
+    assert!(table.header.iter().all(|name| !name.contains("_E_")));
+}
+
+/// 契約: ADR-113。「scopeが構成ごとの値を持つか」はカタログから静的に決まり
+/// （`MetricSpec::scope_has_profile_values`）、実際の行の`build_profile_id`と食い違わない。
+/// 値のない指標は確かめない。
+#[test]
+fn the_catalog_says_which_scopes_have_values_of_a_profile() {
+    let tree = Fixture::new();
+    let dir = fixture_dir("profiles");
+    let a = database(
+        &tree,
+        "a",
+        &dir,
+        &[
+            ("update.c", &["clang", "-DTARGET_A=1", "-c", "update.c"]),
+            ("check.c", &["clang", "-DENABLE_EXTRA=1", "-c", "check.c"]),
+        ],
+    );
+    let db = tree.0.join("a.sqlite");
+    analyze(&dir, &db, &["--compile-commands", &format!("a={a}")]);
+    let mut seen = 0;
+    for spec in &lcm_core::catalog().metrics {
+        let args = ["report", "--db", db.to_str().unwrap(), "--group-by", "file"];
+        let out = lcm(&[&args[..], &["--metric", &spec.id]].concat());
+        if out.status.code() != Some(0) {
+            continue;
+        }
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        for row in json["result"]["rows"].as_array().unwrap() {
+            let scope: lcm_core::Scope =
+                serde_json::from_value(row["group"]["scope"].clone()).unwrap();
+            assert_eq!(
+                row["group"]["build_profile_id"].is_string(),
+                spec.scope_has_profile_values(scope),
+                "{} {scope:?}",
+                spec.id
+            );
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "no rows were checked");
 }
 
 /// 契約: ADR-038 + ADR-021。利用不可のグループは、統計を空にして`availability`と
@@ -938,12 +1083,12 @@ fn csv_unavailable_values_are_empty_with_the_reason() {
     );
     let table = csv_table::parse(&out.stdout);
     assert_eq!(table.rows.len(), 1);
-    assert_eq!(table.column("availability"), ["unknown"]);
-    assert_eq!(table.column("stats_sum"), [""]);
-    assert_eq!(table.column("evidence_measured_count"), ["4"]);
-    assert_eq!(table.column("evidence_unknown_count"), ["5"]);
+    assert_eq!(table.column("S_COMPLEXITY_availability"), ["unknown"]);
+    assert_eq!(table.column("S_COMPLEXITY_sum"), [""]);
+    assert_eq!(table.column("S_COMPLEXITY_evidence_measured_count"), ["4"]);
+    assert_eq!(table.column("S_COMPLEXITY_evidence_unknown_count"), ["5"]);
     assert_eq!(
-        table.column("unavailable_reason"),
+        table.column("S_COMPLEXITY_unavailable_reason"),
         ["unproven_source_structure"]
     );
 }
@@ -1161,9 +1306,9 @@ fn a_wrong_module_configuration_is_invalid_config() {
     assert_eq!(envelope["error"]["details"]["key"], "modules[1].id");
 }
 
-/// 契約: ADR-040。`--format csv`でも、モジュールの行は`group_module`が入り`group_path`は空、
-/// 警告は stderr の1行でCSVには入れない。比率の列（`evidence_*_sum`・`stats_ratio`）は、比率の指標が
-/// ないとき空。
+/// 契約: ADR-040・ADR-113。`--format csv`でも、モジュールの行は`group_module`が入り、グループの
+/// 列はそれだけ（`group_path`はない）。警告は stderr の1行でCSVには入れない。比率の列は、比率の
+/// 指標がないとき出さない。
 #[test]
 fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
     let tree = Fixture::new();
@@ -1186,75 +1331,32 @@ fn csv_module_rows_fill_group_module_and_warn_on_stderr() {
         "lcm: warning: 2 files belong to no module and are in no group; the first is \
          src/misc/util.c\n"
     );
-    let header = "availability,evidence_cycle_modules,evidence_denominator_sum,evidence_edges,\
-        evidence_excluded_count,evidence_measured_count,evidence_not_available_count,evidence_numerator_sum,\
-        evidence_unknown_count,group_build_profile_id,group_entity,group_function_id,\
-        group_function_name,group_macro_id,group_macro_name,group_module,group_path,\
-        group_record_aliases,group_record_id,group_record_name,group_scope,group_variable_id,group_variable_name,metric_id,stats_entity_count,stats_median,stats_sum,unavailable_reason";
-    // 28 fields per row, in the order of the header.
-    let line = |fields: [&str; 28]| fields.join(",");
+    let header = "group_module,build_profile_id,S_COMPLEXITY_availability,\
+        S_COMPLEXITY_unavailable_reason,S_COMPLEXITY_entity_count,S_COMPLEXITY_median,\
+        S_COMPLEXITY_sum,S_COMPLEXITY_evidence_excluded_count,\
+        S_COMPLEXITY_evidence_measured_count,S_COMPLEXITY_evidence_not_available_count,\
+        S_COMPLEXITY_evidence_unknown_count";
+    // 11 fields per row, in the order of the header.
+    let module = |id: &str, count: &str, median: &str, sum: &str| {
+        [
+            id,
+            "",
+            "available",
+            "",
+            count,
+            median,
+            sum,
+            "0",
+            count,
+            "0",
+            "0",
+        ]
+        .join(",")
+    };
     let expected = [
         header.to_owned(),
-        line([
-            "available",
-            "",
-            "",
-            "",
-            "0",
-            "1",
-            "0",
-            "",
-            "0",
-            "",
-            "module",
-            "",
-            "",
-            "",
-            "",
-            "boot",
-            "",
-            "",
-            "",
-            "",
-            "S",
-            "",
-            "",
-            "S_COMPLEXITY",
-            "1",
-            "2",
-            "2",
-            "",
-        ]),
-        line([
-            "available",
-            "",
-            "",
-            "",
-            "0",
-            "3",
-            "0",
-            "",
-            "0",
-            "",
-            "module",
-            "",
-            "",
-            "",
-            "",
-            "hal",
-            "",
-            "",
-            "",
-            "",
-            "S",
-            "",
-            "",
-            "S_COMPLEXITY",
-            "3",
-            "2",
-            "6",
-            "",
-        ]),
+        module("boot", "1", "2", "2"),
+        module("hal", "3", "2", "6"),
     ]
     .join("\r\n")
         + "\r\n";
@@ -1430,7 +1532,7 @@ fn a_ratio_group_is_recomputed_from_the_sums_not_averaged() {
             .is_none()
     );
 
-    // CSV: `stats_ratio` and the two sums are columns; the sums are empty for other metrics.
+    // CSV: the ratio and the two sums are columns of the ratio metric only (ADR-113).
     let csv = report_csv(
         &db,
         &[
@@ -1443,8 +1545,24 @@ fn a_ratio_group_is_recomputed_from_the_sums_not_averaged() {
         ],
     );
     let table = csv_table::parse(&csv.stdout);
-    assert_eq!(table.column("stats_ratio"), ["0.1", ""]);
-    assert_eq!(table.column("stats_sum"), ["", "5"]);
-    assert_eq!(table.column("evidence_numerator_sum"), ["5", ""]);
-    assert_eq!(table.column("evidence_denominator_sum"), ["50", ""]);
+    assert_eq!(table.rows.len(), 1);
+    assert_eq!(table.column("PP_DIRECTIVE_DENSITY_ratio"), ["0.1"]);
+    assert_eq!(
+        table.column("PP_DIRECTIVE_DENSITY_evidence_numerator_sum"),
+        ["5"]
+    );
+    assert_eq!(
+        table.column("PP_DIRECTIVE_DENSITY_evidence_denominator_sum"),
+        ["50"]
+    );
+    // FUNCTION_COUNT has two scopes, so its columns carry the scope; it is not a
+    // ratio, and a snapshot without build profiles has no E values.
+    assert_eq!(table.column("FUNCTION_COUNT_S_sum"), ["5"]);
+    assert!(
+        table
+            .header
+            .iter()
+            .all(|name| !name.starts_with("FUNCTION_COUNT_E")
+                && !(name.starts_with("FUNCTION_COUNT") && name.contains("ratio")))
+    );
 }

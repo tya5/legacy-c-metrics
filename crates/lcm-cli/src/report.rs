@@ -11,9 +11,11 @@ use lcm_storage::StoredSnapshot;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 
-use crate::csv::{Column, keys, per_stat};
+use crate::csv::Column;
 use crate::failure::Failure;
 use crate::rows::Stop;
+
+mod wide;
 
 /// A validated `lcm report` request over a stored snapshot, ready to be written.
 pub(crate) struct Prepared {
@@ -21,10 +23,7 @@ pub(crate) struct Prepared {
     level: GroupLevel,
     files: Vec<(String, usize)>,
     aggregators: RefCell<Vec<Aggregator>>,
-    /// The statistics a row can carry, by name, sorted: the requested ones and the
-    /// ones its metric always gives (`sum`, `ratio`, ...). The columns of `--format csv`.
-    stats: Vec<&'static str>,
-    worst_profile: bool,
+    wide: wide::Layout,
     /// `--group-by module`: how many files belong to no module, and the first of them.
     unassigned: Option<(usize, String)>,
 }
@@ -99,14 +98,15 @@ pub(crate) fn prepare(
     for aggregator in &mut aggregators {
         aggregator.set_incomplete_profiles(&incomplete);
     }
-    let mut names: Vec<&'static str> = request.stats.iter().map(|stat| stat.name()).collect();
-    names.extend(aggregators.iter().flat_map(Aggregator::stat_names));
-    names.sort_unstable();
-    names.dedup();
     Ok(Prepared {
         level: request.level,
-        stats: names,
-        worst_profile,
+        wide: wide::Layout::new(
+            request.level,
+            metrics,
+            &aggregators,
+            &profiles,
+            worst_profile,
+        ),
         unassigned,
         files,
         aggregators: RefCell::new(aggregators),
@@ -369,66 +369,10 @@ impl Prepared {
         Ok(())
     }
 
-    /// The columns of `--format csv` (ADR-038): the row keys in order with the
-    /// nested objects expanded in place; the statistics in name order, only the
-    /// requested ones and `entity_count`; with `--worst-profile` four columns per
-    /// requested statistic.
+    /// The columns of `--format csv|html` (ADR-113).
     pub(crate) fn columns(&self) -> Vec<Column> {
-        columns(&self.stats, self.worst_profile)
+        self.wide.columns()
     }
-}
-
-/// The columns for the statistics the rows can carry (sorted by name) and `--worst-profile`.
-pub(crate) fn columns(requested: &[&str], worst_profile: bool) -> Vec<Column> {
-    let mut columns = keys(&[
-        &["availability"],
-        &["evidence", "cycle_modules"],
-        &["evidence", "denominator_sum"],
-        &["evidence", "edges"],
-        &["evidence", "excluded_count"],
-        &["evidence", "measured_count"],
-        &["evidence", "not_available_count"],
-        &["evidence", "numerator_sum"],
-        &["evidence", "unknown_count"],
-        &["group", "build_profile_id"],
-        &["group", "entity"],
-        &["group", "function", "id"],
-        &["group", "function", "name"],
-        &["group", "macro", "id"],
-        &["group", "macro", "name"],
-        &["group", "module"],
-        &["group", "path"],
-        &["group", "record", "aliases"],
-        &["group", "record", "id"],
-        &["group", "record", "name"],
-        &["group", "scope"],
-        &["group", "variable", "id"],
-        &["group", "variable", "name"],
-        &["metric_id"],
-    ]);
-    let mut stats: Vec<&str> = requested.to_vec();
-    stats.push("entity_count");
-    stats.sort_unstable();
-    stats.dedup();
-    for stat in stats {
-        columns.extend(keys(&[&["stats", stat]]));
-    }
-    columns.extend(keys(&[&["unavailable_reason"]]));
-    if worst_profile {
-        for stat in requested {
-            columns.extend(per_stat(
-                "worst_profile",
-                stat,
-                &[
-                    "value",
-                    "build_profile_id",
-                    "availability",
-                    "unavailable_reason",
-                ],
-            ));
-        }
-    }
-    columns
 }
 
 /// A row with its keys sorted, as the former `Value` document wrote it.

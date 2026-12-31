@@ -265,12 +265,12 @@ fn modules_in_a_cycle_count_the_others_of_their_component() {
         table
             .column("group_module")
             .iter()
-            .zip(table.column("group_build_profile_id"))
+            .zip(table.column("build_profile_id"))
             .position(|(m, p)| *m == module && p == profile)
             .unwrap()
     };
-    let cycles = table.column("evidence_cycle_modules");
-    let edges = table.column("evidence_edges");
+    let cycles = table.column("CIRCULAR_DEPENDENCY_COUNT_evidence_cycle_modules");
+    let edges = table.column("CIRCULAR_DEPENDENCY_COUNT_evidence_edges");
     assert_eq!(cycles[at("x", "a")], r#"["x","y","z"]"#);
     assert_eq!(
         edges[at("top", "a")],

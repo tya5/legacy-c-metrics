@@ -22,7 +22,7 @@ lcm report --db lcm.sqlite --group-by function --format csv \
 
 ## 読み方
 
-- **1行は、1関数・1指標・1構成です。** `group_scope`と`group_build_profile_id`を確かめてから並べてください。値は`stats_sum`にあります（最大値で表す指標は`stats_max`）。
+- **1行は、1関数・1構成で、指標が横に並びます。** `build_profile_id`を確かめてから並べてください。値は`P_COMPLEXITY_sum`・`S_COMPLEXITY_sum`・`E_COMPLEXITY_sum`のように、`<指標>_sum`にあります（最大値で表す指標は`<指標>_max`）。`P_COMPLEXITY`・`S_COMPLEXITY`は構成によらないので、どの構成の行にも同じ値です。
 - **一つの値の順位だけで選ばないでください。** 次の形は、`P_COMPLEXITY`の順位には出ません。
   - `#if`一つで、関数の本体が丸ごと入れ替わる。`P_COMPLEXITY`は小さくても、構成ごとの`E_COMPLEXITY`が大きく違います。
   - 関数の外の`#if`で、同じ名前の関数が二つある。出力では別の行になります。

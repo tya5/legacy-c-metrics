@@ -176,8 +176,12 @@ snapshot analyzed with `--compile-commands`); `--metric` names the metric IDs:
 lcm report --db lcm.sqlite --snapshot 2 --group-by file --metric S_COMPLEXITY,S_TOTAL
 ```
 
-`--format csv` prints only the table, with the same columns and rows as the JSON, for a
-spreadsheet; `--format html` prints one self-contained HTML page:
+`--format csv` prints only the table for a spreadsheet: one row for a group and a build
+profile, the columns of each metric side by side (`<METRIC_ID>_availability`, `_sum`, ...; a
+metric of two scopes such as `COGNITIVE_COMPLEXITY` has them per scope:
+`COGNITIVE_COMPLEXITY_S_sum`, `COGNITIVE_COMPLEXITY_E_sum`). The JSON has one row per group,
+metric, scope and profile. `--format html` prints the same table as one self-contained HTML
+page:
 
 ```sh
 lcm report --db lcm.sqlite --snapshot 2 --group-by directory --metric S_COMPLEXITY --format csv
@@ -470,27 +474,32 @@ report = subprocess.run(
     stdout=subprocess.PIPE, check=True,
 ).stdout.decode("utf-8")
 
-functions, values = {}, collections.defaultdict(dict)
-for row in csv.DictReader(io.StringIO(report)):
+reader = csv.DictReader(io.StringIO(report))
+# A row is a function and a build profile; the columns of a metric start with its name, and
+# with its scope too when it has two (COGNITIVE_COMPLEXITY_S_sum).
+PREFIXES = [f"{name}_{scope}" if f"{name}_{scope}_availability" in reader.fieldnames else name
+            for name, scope in METRICS]
+
+functions, values = {}, {}
+for row in reader:
     key = row["group_function_id"]
     functions[key] = (row["group_path"], row["group_function_name"] or key)
-    metric = (row["metric_id"], row["group_scope"])
-    if metric in METRICS and row["group_build_profile_id"] in ("", PROFILE):
-        values[key][metric] = row
+    if row["build_profile_id"] in ("", PROFILE):
+        values[key] = row
 
 ranked, missing, excluded = [], collections.Counter(), 0
 for key, (path, name) in functions.items():
     if path.startswith(EXCLUDE):
         excluded += 1
         continue
-    lacking = [(m, values[key].get(m)) for m in METRICS]
-    lacking = [(m, row) for m, row in lacking if row is None or row["availability"] != "available"]
+    row = values.get(key)
+    lacking = [p for p in PREFIXES if row is None or row[f"{p}_availability"] != "available"]
     if lacking:
-        (metric, _), row = lacking[0]
-        missing[metric, row["unavailable_reason"] if row else "no value"] += 1
+        reason = row and row[f"{lacking[0]}_unavailable_reason"]
+        missing[lacking[0], reason or "no value"] += 1
         continue
     # A group of one function: its sum, or its max for a metric that has no sum, is its value.
-    numbers = [int(values[key][m].get("stats_sum") or values[key][m]["stats_max"]) for m in METRICS]
+    numbers = [int(row.get(f"{p}_sum") or row[f"{p}_max"]) for p in PREFIXES]
     ranked.append((numbers, path, name, key))
 ranked.sort(key=lambda r: ([-n for n in r[0]], r[1], r[3]))
 

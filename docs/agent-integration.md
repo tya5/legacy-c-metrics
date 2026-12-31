@@ -376,14 +376,14 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 `lcm report`・`lcm compare`・`lcm impact`・`lcm variables`・`lcm layout`は`--format json|csv`、`lcm gate`は`--format json|sarif|csv`（既定はjson）。`lcm analyze`にCSVはない。stdoutにはRFC 4180の表だけを出す。
 
 - 形式: 区切りはカンマ、改行はCRLF、UTF-8でBOMなし。カンマ・二重引用符・CR・LFを含むフィールドだけを二重引用符で囲み、中の二重引用符は二つ重ねる。先頭に見出しの行を1行置く。行がなくても見出しは出す。
-- 1行はJSONの`result.rows`（gateは`result.violations`。`layout`だけは`result.types`の違い一つで、§2.14）の1行に対応し、行の順・値・バイト単位の決定性・逐次の書き出しはJSONと同じ（行を作る処理はJSONと共有で、書き出しだけが違う）。
-- 列はコマンドとオプションで決まり、データでは変わらない。順はJSONスキーマの行のキーの順（名前順）で、入れ子のオブジェクトはその位置で`_`でつないだ列に展開する。位置（`source_range`・`base_source_range`）だけは`_start_line`・`_start_column`・`_end_line`・`_end_column`の順。一部の行にしかないキーも常に列を持ち、ない行では空にする。
+- 1行はJSONの`result.rows`（gateは`result.violations`。`layout`だけは`result.types`の違い一つで、§2.14。`report`だけは、グループと構成の組で1行に指標を横に並べる形で、§2.9）の1行に対応し、行の順・値・バイト単位の決定性・逐次の書き出しはJSONと同じ（行を作る処理はJSONと共有で、書き出しだけが違う）。
+- 列はコマンドとオプションで決まり、データでは変わらない。順は（`report`を除いて）JSONスキーマの行のキーの順（名前順）で、入れ子のオブジェクトはその位置で`_`でつないだ列に展開する。位置（`source_range`・`base_source_range`）だけは`_start_line`・`_start_column`・`_end_line`・`_end_column`の順。一部の行にしかないキーも常に列を持ち、ない行では空にする。
 - 値: nullは空のフィールド。数はJSONと同じ文字列、真偽値は`true`・`false`、文字列はそのまま。数の並びでない配列（compareの`candidates`）はその配列のJSONテキストを1つのフィールドにする。利用不可の値は空で、`availability`・`unavailable_reason`の列が状態と理由を示す。
 - 封筒はない。警告（`incompatible_base`、gateの`gate_exception_expired`・`gate_exception_unused`、layoutの`layout_exception_expired`・`layout_exception_unused`）はstderrに`lcm: warning: ...`として1件1行で出し、CSVには入れない。終了コードはJSONと同じ（gateは失敗に数える違反があれば30、layoutは`failing`が1以上なら30）。エラー（終了10・32・40）は`--format`にかかわらずstdoutに§2.2のエラー封筒を出し、CSVの見出しは出さない。結果を書き出し始めた後の読み出し・書き込みの失敗は終了40、stderrに1行で、第二の封筒はない（§2.1）。
 
 列の一覧（この順）:
 
-- `lcm report`: `availability`、`evidence_cycle_modules`、`evidence_denominator_sum`、`evidence_edges`、`evidence_excluded_count`、`evidence_measured_count`、`evidence_not_available_count`、`evidence_numerator_sum`、`evidence_unknown_count`、`group_build_profile_id`、`group_entity`、`group_function_id`、`group_function_name`、`group_macro_id`、`group_macro_name`、`group_module`、`group_path`、`group_record_aliases`（配列はJSONテキスト）、`group_record_id`、`group_record_name`、`group_scope`、`group_variable_id`、`group_variable_name`、`metric_id`、`stats_<stat>`（要求した統計と、要求した指標が常に出す統計（加算の`sum`、比率の`ratio`など）と`entity_count`を名前順に。その指標の集約分類が持たない統計は空）、`unavailable_reason`。`evidence_numerator_sum`・`evidence_denominator_sum`は比率の指標の行だけ値があり、ほかは空。`evidence_cycle_modules`・`evidence_edges`は`CIRCULAR_DEPENDENCY_COUNT`の値が確定した行だけ値があり（JSONテキスト）、ほかは空。`--worst-profile`のときは続けて、`stats_<stat>`と同じ統計（名前順）ごとに`worst_profile_<stat>_value`、`worst_profile_<stat>_build_profile_id`、`worst_profile_<stat>_availability`、`worst_profile_<stat>_unavailable_reason`。
+- `lcm report`: §2.9の「CSVとHTMLの形」。グループの列、`build_profile_id`、指標ごとの列の順。
 - `lcm compare`: `ambiguous`、`base_availability`、`base_entity_id`、`base_formula_version`、`base_source_range_start_line`、`base_source_range_start_column`、`base_source_range_end_line`、`base_source_range_end_column`、`base_unavailable_reason`、`base_value`、`build_profile_id`、`candidates`、`delta`、`delta_type`、`entity`、`entity_id`、`head_availability`、`head_formula_version`、`head_unavailable_reason`、`head_value`、`metric_id`、`moved`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`symbol`。
 - `lcm gate`: `arm_names`（配列はJSONテキスト）、`base_value`、`build_profile_id`、`entity`、`entity_id`、`exception_reason`、`exception_expires`、`max`、`metric_id`、`scope`、`source`、`source_range_start_line`、`source_range_start_column`、`source_range_end_line`、`source_range_end_column`、`status`、`symbol`、`value`。規則ごとの集計（`checked`・`unchecked`など）はCSVに出さない（JSON・SARIFで見る）。
 
@@ -398,7 +398,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 ### 2.9 `report --db PATH --group-by LEVEL --metric ID[,...] [--stats STAT[,...]] [--worst-profile] [--config PATH] [--snapshot ID] [--format json|csv|html]`
 
-保存済みのスナップショット（既定はDBで最後のもの）を集計する（ADR-021、ADR-031、ADR-040）。解析は再実行しない。`result`は`schemas/report.schema.json`。`--format csv`は§2.8。
+保存済みのスナップショット（既定はDBで最後のもの）を集計する（ADR-021、ADR-031、ADR-040）。解析は再実行しない。`result`は`schemas/report.schema.json`。`--format csv`・`html`は下の「CSVとHTMLの形」と§2.8。
 
 - `--group-by`は`function`・`macro`・`record`・`variable`・`file`・`directory`・`module`・`repository`のどれか1つ。各行は常にscopeとビルド構成で分かれる。
 - `--group-by module`: `--config PATH`の`[[modules]]`（`id`、`paths`）でファイルをモジュールに分ける。`--config`はこのときだけ必須で、ほかの集計単位には付けられない（`invalid_report_option`）。`paths`はルート相対のPOSIX形式のglob（`*`・`?`・`**`だけ。ADR-023の補足と同じ）。1つのファイルが2つ以上のモジュールに当たる、`id`が重複する、`[[modules]]`がない、`id`・`paths`・glob・未知のキーの誤りは`invalid_config`（`details.key`が`modules`、`modules[0].paths[0]`のように指す）。どのモジュールにも当たらないファイルの値はどのモジュールのグループにも入れず、警告`module_unassigned_files`（`diagnostics`に1件。`path`は最初のパス、`message`に件数。`--format csv`ではstderr）を出す。行は`group.module`（モジュールの`id`）を持ち`group.path`はnull、モジュールの`id`の順に並ぶ。値の規則（どのentityの値が入るか、欠損、`evidence`、ビルド構成の行の分け方、`--worst-profile`）は`directory`と同じ。`lcm analyze`と`lcm gate`は`[[modules]]`を受け付けて使わない。
@@ -406,6 +406,17 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - まとめ方の決まっていないmetric（`E_MAX`・`E_RANGE`・`E_CONFIG_COUNT`などの構成をまたぐ統計、`M_UNUSED_COUNT`などのdistinct set、`INCLUDE_COUNT`・`TYPE_FAN_OUT`などグラフから出す値）は、値を持つ単位（`lcm catalog`の`entity_kinds`。関数の値は`function`、ファイルの値は`file`など）でだけ出し、行は保存した値・可用性・理由そのまま（`stats`は`sum`と`entity_count`。利用できない値の`sum`はnull）。構成をまたぐ値の行の`group.build_profile_id`はnull。それより粗い単位は`unsupported_aggregation`（ADR-094）。
 - `--stats`は`sum`・`min`・`max`・`mean`・`median`・`p90`・`p95`（既定は`sum,min,max,mean`）。`median`・`p90`・`p95`は、対象集合の値を昇順に並べた最近順位（nearest-rank）の値で、`pN`は順位`ceil(N/100 × n)`、`median`は順位`ceil(n/2)`。実在する値の一つで、補間しない。`--stats`が効くのは関数・マクロ定義の分布の指標だけ（加算の指標は常に`sum`）。`count_above_threshold`・`top_n`は`unsupported_aggregation`。
 - 比率の指標（`D_MACRO_SHARE`、`D_CONDITION_SHARE`、`PP_DIRECTIVE_DENSITY`、`PP_CONDITIONAL_RATIO`、`STATIC_FUNCTION_RATIO`、`M_SOURCE_EXPANSION_RATIO`、`MACRO_TRACE_COVERAGE`）: グループの値は`sum(分子) / sum(分母)`で、子の比率の平均ではない。`--stats`の指定にかかわらず、`stats`は`ratio`と`entity_count`だけ。`evidence`に対象集合の`numerator_sum`と`denominator_sum`が加わる（比率の指標以外の行にこの二つのキーはない）。分母の和が0、または対象集合が空なら`ratio`はnullで`availability`は`not_applicable`（0にしない）。分子・分母を保存していない比率の指標と、未実装の指標は`unsupported_aggregation`。
+
+**CSVとHTMLの形（ADR-113）**: JSONは行が（グループ、指標、scope、構成）ごとだが、`--format csv`・`html`の行は、グループと構成の組で1行に、指標ごとの列を横に並べる。表計算ソフトで関数を複雑さの大きい順に並べたり、二つの指標を並べて見たりするための形で、エージェントはJSONを使う。
+
+- 行: グループ（`--group-by`の単位）ごとに1行。求めた指標のどれかが、構成ごとの値を持つscope（下）を持ち、スナップショットが構成を持つときは、スナップショットの構成ごとに1行（順はグループの順、次にスナップショットの構成の順）で、`build_profile_id`に構成のID。そうでなければグループごとに1行で`build_profile_id`は空。`--group-by translation_unit`の行は、翻訳単位が構成ごとなので、その構成が`build_profile_id`。構成によらないscope（`S`・`P`など）の列は、各構成の行に同じ値を入れる。JSONに行のない組み合わせは、その指標の列をすべて空にする。
+- 構成ごとの値を持つscope: `E`・`D`・`I`・`EMB`・`EXT`、と`compile_commands`を要する`M`の指標の`M`（`MetricSpec::scope_has_profile_values`。カタログで静的に決まり、値では変わらない）。`S`・`P`・`C`と、`compile_commands`を要しない`M`は構成によらない。構成のないスナップショットでは、構成ごとの値を持つscopeの列を出さない。
+- 列（この順）: グループの列（その単位が持つものだけ。`function`は`group_path`・`group_function_id`・`group_function_name`、`macro`は`group_path`・`group_macro_id`・`group_macro_name`、`record`は`group_path`・`group_record_id`・`group_record_name`・`group_record_aliases`（JSONテキスト）、`variable`は`group_path`・`group_variable_id`・`group_variable_name`、`file`・`directory`・`translation_unit`は`group_path`、`module`は`group_module`、`repository`はなし）、`build_profile_id`、続いて`--metric`の順に指標ごとの列。
+- 指標ごとの列: `<METRIC_ID>_availability`、`<METRIC_ID>_unavailable_reason`、統計`<METRIC_ID>_<stat>`（`entity_count`と、要求した統計のうちその指標の集約分類が持つもの、その指標が常に出す統計（加算の`sum`、比率の`ratio`など）を名前順に）、`<METRIC_ID>_evidence_<key>`（`excluded_count`・`measured_count`・`not_available_count`・`unknown_count`は常に。比率の指標は`numerator_sum`・`denominator_sum`、`CIRCULAR_DEPENDENCY_COUNT`は`cycle_modules`・`edges`（JSONテキスト）も。名前順）。`--worst-profile`のときは、構成ごとの値を持つscopeの列の組にだけ、統計（名前順）ごとに`<METRIC_ID>_worst_profile_<stat>_value`・`_build_profile_id`・`_availability`・`_unavailable_reason`。
+- カタログの`scopes`が二つ以上の指標（`COGNITIVE_COMPLEXITY`の`S`と`E`など）は、列の名前にscopeを入れ、scopeごとに一組の列を持つ（`COGNITIVE_COMPLEXITY_S_sum`・`COGNITIVE_COMPLEXITY_E_sum`）。展開前と展開後の値を一つの列に混ぜない。scopeが一つの指標は`<METRIC_ID>_…`。
+- 逐次の書き出し（ADR-015）: `function`・`macro`・`record`・`variable`・`file`は、ファイルを読むごとに、そのファイルのグループの行を、すべての指標の値を合わせて書いて捨てる。`directory`・`module`・`repository`・`translation_unit`は、最後に出る行を合わせて書く。
+- 値（RFC 4180、null、利用不可）、警告、エラーは§2.8のとおり。HTMLの表は同じ列と値（§2.8.1）。
+
 
 ### 2.9.1 翻訳単位のキャッシュ（`lcm analyze`のオプションと`lcm cache`、ADR-009、ADR-056）
 

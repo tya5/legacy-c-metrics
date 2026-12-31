@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use super::{Column, emit, keys, per_stat, range};
+use super::{Column, emit, keys, range};
 use crate::rows::Stop;
 
 fn table(columns: &[Column], rows: &[Value]) -> String {
@@ -60,22 +60,19 @@ fn values_are_written_as_the_json_writes_them() {
         &["list"],
     ]);
     columns.extend(range("r"));
-    columns.extend(per_stat("w", "max", &["value", "build_profile_id"]));
     let row = json!({
         "n": 12, "f": 0.5, "t": true, "nothing": null, "list": ["[\"a.c\",[1,1]]", "b"],
         "r": {"start": [3, 1], "end": [9, 2]},
-        "w": [{"stat": "min", "value": 1, "build_profile_id": "x"},
-              {"stat": "max", "value": 7, "build_profile_id": "host"}],
     });
     let text = table(&columns, &[row]);
     let mut lines = text.split("\r\n");
     assert_eq!(
         lines.next().unwrap(),
-        "n,f,t,nothing,missing,list,r_start_line,r_start_column,r_end_line,r_end_column,w_max_value,w_max_build_profile_id"
+        "n,f,t,nothing,missing,list,r_start_line,r_start_column,r_end_line,r_end_column"
     );
     assert_eq!(
         lines.next().unwrap(),
-        "12,0.5,true,,,\"[\"\"[\\\"\"a.c\\\"\",[1,1]]\"\",\"\"b\"\"]\",3,1,9,2,7,host"
+        "12,0.5,true,,,\"[\"\"[\\\"\"a.c\\\"\",[1,1]]\"\",\"\"b\"\"]\",3,1,9,2"
     );
 }
 
@@ -173,44 +170,5 @@ fn the_columns_are_the_keys_of_the_schema_rows() {
     assert_eq!(
         names(&crate::findings_command::Prepared::columns()),
         findings
-    );
-
-    // `stats` is a map of the requested statistics and `worst_profile` a list per
-    // statistic: their columns come from the request, the rest from the schema.
-    let mut report = schema_columns("report.schema.json", "ReportRow");
-    report.retain(|name| name != "stats" && name != "worst_profile");
-    report.sort();
-    let columns = crate::report::columns(&["max", "sum"], true);
-    let mut fixed: Vec<String> = names(&columns);
-    fixed.retain(|name| !name.starts_with("stats_") && !name.starts_with("worst_profile_"));
-    assert_eq!(fixed, report);
-    let wanted = |prefix: &str| -> Vec<String> {
-        columns
-            .iter()
-            .map(|c| c.name().to_owned())
-            .filter(|name| name.starts_with(prefix))
-            .collect()
-    };
-    assert_eq!(
-        wanted("stats_"),
-        ["stats_entity_count", "stats_max", "stats_sum"]
-    );
-    assert_eq!(
-        wanted("worst_profile_"),
-        [
-            "worst_profile_max_value",
-            "worst_profile_max_build_profile_id",
-            "worst_profile_max_availability",
-            "worst_profile_max_unavailable_reason",
-            "worst_profile_sum_value",
-            "worst_profile_sum_build_profile_id",
-            "worst_profile_sum_availability",
-            "worst_profile_sum_unavailable_reason",
-        ]
-    );
-    assert!(
-        crate::report::columns(&["sum"], false)
-            .iter()
-            .all(|c| !c.name().starts_with("worst_profile"))
     );
 }

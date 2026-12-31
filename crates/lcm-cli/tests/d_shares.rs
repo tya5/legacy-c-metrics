@@ -196,25 +196,34 @@ fn report_recomputes_the_file_ratio_from_the_functions_counts() {
     assert_eq!(report.status.code(), Some(0), "{report:?}");
     let table = csv_table::parse(&report.stdout);
     let column = |name: &str| table.column(name);
-    let rows: Vec<[&str; 5]> = (0..table.rows.len())
+    // One row per profile; the columns of each metric side by side (ADR-113).
+    let rows: Vec<[&str; 7]> = (0..table.rows.len())
         .filter(|&row| column("group_path")[row] == "shares.c")
         .map(|row| {
             [
-                column("metric_id")[row],
-                column("group_build_profile_id")[row],
-                column("stats_ratio")[row],
-                column("evidence_numerator_sum")[row],
-                column("evidence_denominator_sum")[row],
+                column("build_profile_id")[row],
+                column("D_MACRO_SHARE_ratio")[row],
+                column("D_MACRO_SHARE_evidence_numerator_sum")[row],
+                column("D_MACRO_SHARE_evidence_denominator_sum")[row],
+                column("D_CONDITION_SHARE_ratio")[row],
+                column("D_CONDITION_SHARE_evidence_numerator_sum")[row],
+                column("D_CONDITION_SHARE_evidence_denominator_sum")[row],
             ]
         })
         .collect();
     assert_eq!(
         rows,
         [
-            ["D_MACRO_SHARE", "p", "0.2857142857142857", "2", "7"],
-            ["D_MACRO_SHARE", "q", "0.2727272727272727", "3", "11"],
-            ["D_CONDITION_SHARE", "p", "0.0", "0", "7"],
-            ["D_CONDITION_SHARE", "q", "0.36363636363636365", "4", "11"],
+            ["p", "0.2857142857142857", "2", "7", "0.0", "0", "7"],
+            [
+                "q",
+                "0.2727272727272727",
+                "3",
+                "11",
+                "0.36363636363636365",
+                "4",
+                "11"
+            ],
         ]
     );
 }

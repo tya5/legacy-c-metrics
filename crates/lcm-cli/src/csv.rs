@@ -24,11 +24,6 @@ pub(crate) enum TableFormat {
 enum Step {
     Key(String),
     Index(usize),
-    /// The element of an array whose `key` is `equals`.
-    Element {
-        key: &'static str,
-        equals: String,
-    },
 }
 
 /// A column: its name and where its field is in the row.
@@ -78,25 +73,6 @@ pub(crate) fn range(prefix: &str) -> Vec<Column> {
     columns
 }
 
-/// The columns of the entry of a statistic in the array `prefix`
-/// (`worst_profile_sum_value`, ...), in the order of `parts`.
-pub(crate) fn per_stat(prefix: &str, stat: &str, parts: &[&str]) -> Vec<Column> {
-    parts
-        .iter()
-        .map(|part| Column {
-            name: format!("{prefix}_{stat}_{part}"),
-            path: vec![
-                Step::Key(prefix.to_owned()),
-                Step::Element {
-                    key: "stat",
-                    equals: stat.to_owned(),
-                },
-                Step::Key((*part).to_owned()),
-            ],
-        })
-        .collect()
-}
-
 /// The field of a row: nothing for null or a missing key; a number as the JSON
 /// text; a string as it is; `true` or `false`; an array (or object) as its JSON text.
 pub(crate) fn field(row: &Value, column: &Column) -> String {
@@ -114,9 +90,6 @@ pub(crate) fn lookup<'a>(row: &'a Value, column: &Column) -> Option<&'a Value> {
         let next = match step {
             Step::Key(key) => value.get(key),
             Step::Index(index) => value.get(index),
-            Step::Element { key, equals } => value
-                .as_array()
-                .and_then(|items| items.iter().find(|item| item[*key] == *equals)),
         };
         value = next?;
     }

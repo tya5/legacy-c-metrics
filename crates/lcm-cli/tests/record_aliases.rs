@@ -146,9 +146,9 @@ fn a_record_row_of_the_report_has_the_aliases() {
 
     let csv = String::from_utf8(report("csv").stdout).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
-    assert!(lines[0].contains(",group_record_aliases,group_record_id,group_record_name,"));
-    assert!(lines[2].contains(r#","[""tag_t""]","[""aliases.c"",[2,9]]",tag,"#));
-    assert!(lines[11].contains(r#",,"[""aliases.c"",[12,9]]",,"#));
+    assert!(lines[0].contains(",group_record_id,group_record_name,group_record_aliases,"));
+    assert!(lines[2].contains(r#","[""aliases.c"",[2,9]]",tag,"[""tag_t""]","#));
+    assert!(lines[11].contains(r#","[""aliases.c"",[12,9]]",,,"#));
     let html = String::from_utf8(report("html").stdout).unwrap();
     assert!(html.contains("group_record_aliases") && html.contains("tag_t"));
 }

@@ -464,12 +464,12 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 csv::TableFormat::Json => write_envelope(&report.envelope(), 0),
                 csv::TableFormat::Csv => {
                     write_csv(&report.columns(), &report.stderr_warnings(), 0, |visit| {
-                        report.each_row(visit)
+                        report.each_table_row(visit)
                     })
                 }
                 csv::TableFormat::Html => {
                     write_html(&report.columns(), &report.html_document(), 0, |visit| {
-                        report.each_row(visit)
+                        report.each_table_row(visit)
                     })
                 }
             })

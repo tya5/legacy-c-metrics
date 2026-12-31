@@ -260,33 +260,24 @@ fn report_sums_the_counts_and_recomputes_the_ratio() {
     assert_eq!(report.status.code(), Some(0), "{report:?}");
     let table = csv_table::parse(&report.stdout);
     let column = |name: &str| table.column(name);
-    let rows: Vec<[&str; 6]> = (0..table.rows.len())
+    // One row per profile; the columns of each metric side by side (ADR-113).
+    let rows: Vec<[&str; 5]> = (0..table.rows.len())
         .filter(|&row| column("group_path")[row] == "main.c")
         .map(|row| {
             [
-                column("metric_id")[row],
-                column("group_build_profile_id")[row],
-                column("stats_sum")[row],
-                column("stats_ratio")[row],
-                column("evidence_numerator_sum")[row],
-                column("evidence_denominator_sum")[row],
+                column("build_profile_id")[row],
+                column("PUBLIC_API_COUNT_sum")[row],
+                column("STATIC_FUNCTION_RATIO_ratio")[row],
+                column("STATIC_FUNCTION_RATIO_evidence_numerator_sum")[row],
+                column("STATIC_FUNCTION_RATIO_evidence_denominator_sum")[row],
             ]
         })
         .collect();
     assert_eq!(
         rows,
         [
-            ["PUBLIC_API_COUNT", "p", "8", "", "", ""],
-            ["PUBLIC_API_COUNT", "q", "9", "", "", ""],
-            ["STATIC_FUNCTION_RATIO", "p", "", "0.5", "3", "6"],
-            [
-                "STATIC_FUNCTION_RATIO",
-                "q",
-                "",
-                "0.42857142857142855",
-                "3",
-                "7"
-            ],
+            ["p", "8", "0.5", "3", "6"],
+            ["q", "9", "0.42857142857142855", "3", "7"],
         ]
     );
 }

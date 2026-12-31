@@ -18,6 +18,8 @@ block is a script of the Skill: it runs with the path of `lcm` as its argument.
 
 Python 3 standard library only (the hosts have no JSON Schema package).
 """
+import csv
+import io
 import json
 import re
 import shlex
@@ -274,6 +276,29 @@ def validate(value, schema, root, where, errors):
                 validate(item, schema["items"], root, f"{where}[{index}]", errors)
 
 
+def check_csv(example, command, options, out):
+    """A table is a header and rows of the header's width. A `lcm report` table has one row
+    for a group and a build profile, and the columns of each requested metric (ADR-113)."""
+    rows = list(csv.reader(io.StringIO(out, newline="")))
+    header = rows[0]
+    if len(set(header)) != len(header):
+        raise Failure(f"{example}: the CSV has a column twice")
+    for row in rows[1:]:
+        if len(row) != len(header):
+            raise Failure(f"{example}: a CSV row has {len(row)} fields, the header {len(header)}")
+    if command != "report":
+        return
+    if "build_profile_id" not in header or "metric_id" in header:
+        raise Failure(f"{example}: a report table has build_profile_id and no metric_id column")
+    for index, word in enumerate(options):
+        if word == "--metric":
+            for metric in options[index + 1].split(","):
+                if not any(name == f"{metric}_availability" or
+                           re.fullmatch(re.escape(metric) + r"_[A-Z]+_availability", name)
+                           for name in header):
+                    raise Failure(f"{example}: no columns of {metric} in the report table")
+
+
 def check_output(example, code, out):
     command = example.argv[1]
     options = example.argv[2:]
@@ -286,6 +311,7 @@ def check_output(example, code, out):
     if form == "csv":
         if not out.strip():
             raise Failure(f"{example}: empty CSV")
+        check_csv(example, command, options, out)
         return
     if form == "html":
         if not out.startswith("<!DOCTYPE html>"):

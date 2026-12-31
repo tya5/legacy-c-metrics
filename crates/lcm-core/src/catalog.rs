@@ -140,6 +140,21 @@ pub struct MetricSpec {
 }
 
 impl MetricSpec {
+    /// Whether the values of this metric in `scope` are of a build profile (their
+    /// rows have a `build_profile_id`) (ADR-113). `E`, `D`, `I`, `EMB` and `EXT`
+    /// are of a build configuration by what they measure; `M` is when the metric
+    /// needs the compile commands; `S`, `P` and `C` are of the source.
+    pub fn scope_has_profile_values(&self, scope: Scope) -> bool {
+        match scope {
+            Scope::S | Scope::P | Scope::C => false,
+            Scope::E | Scope::D | Scope::I | Scope::Emb | Scope::Ext => true,
+            Scope::M => self
+                .inputs
+                .as_ref()
+                .is_some_and(|inputs| inputs.required.contains(&AnalysisInput::CompileCommands)),
+        }
+    }
+
     /// スナップショットがこの指標の値を持つか。実装済みで`entity_kinds`が空でない指標。
     /// 空の指標（`CIRCULAR_DEPENDENCY_COUNT`、ADR-057）の値は`lcm report`が保存済みの表から
     /// モジュールのグループに付けて出し、スナップショットには入らない。
