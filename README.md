@@ -34,8 +34,8 @@
 
    ```sh
    shasum -a 256 -c SHA256SUMS --ignore-missing
-   chmod +x lcm-0.5.0-macos-arm64
-   mv lcm-0.5.0-macos-arm64 lcm
+   chmod +x lcm-0.6.0-macos-arm64
+   mv lcm-0.6.0-macos-arm64 lcm
    ```
 
    実行ファイルは署名していません。起動を止められたときの手順、上げ方、消し方は[利用の手引き](docs/user-guide.md)にあります。
@@ -53,7 +53,7 @@
 
 3. 上の表から、知りたいことのガイドを選びます。
 
-v0.5.0は技術プレビューです。変更は[リリースノート](release-notes/v0.5.0.md)、公開ファームウェアを実際に解析した記録（`lcm`に不利な結果も含みます）は[Betaflightの実例](docs/case-study-betaflight.md)にあります。
+v0.6.0は技術プレビューです。変更は[リリースノート](release-notes/v0.6.0.md)、公開ファームウェアを実際に解析した記録（`lcm`に不利な結果も含みます）は[Betaflightの実例](docs/case-study-betaflight.md)にあります。
 
 ## AIエージェントに任せる
 

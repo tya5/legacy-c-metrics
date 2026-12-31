@@ -1,6 +1,6 @@
 # lcm 利用の手引き
 
-`lcm` は、C のソースコードのメトリクスを調べるコマンドです。この手引きは、配布されている実行ファイルを使う人に向けて、入れる・使い始める・上げる・消す・困ったときに調べる・報告する方法をまとめます。版は 0.5.0 を例にしています。
+`lcm` は、C のソースコードのメトリクスを調べるコマンドです。この手引きは、配布されている実行ファイルを使う人に向けて、入れる・使い始める・上げる・消す・困ったときに調べる・報告する方法をまとめます。版は 0.6.0 を例にしています。
 
 **0.x は技術プレビューです。** 直した内容は次の版にだけ入ります。不具合の報告は [GitHub Issues](https://github.com/tya5/legacy-c-metrics/issues) へお願いします。
 
@@ -10,10 +10,10 @@
 
 | 環境 | ファイル |
 |---|---|
-| Linux x86_64 | `lcm-0.5.0-linux-x86_64` |
-| macOS arm64（Apple シリコン） | `lcm-0.5.0-macos-arm64` |
-| macOS x86_64（Intel） | `lcm-0.5.0-macos-x86_64` |
-| Windows x86_64 | `lcm-0.5.0-windows-x86_64.exe` |
+| Linux x86_64 | `lcm-0.6.0-linux-x86_64` |
+| macOS arm64（Apple シリコン） | `lcm-0.6.0-macos-arm64` |
+| macOS x86_64（Intel） | `lcm-0.6.0-macos-x86_64` |
+| Windows x86_64 | `lcm-0.6.0-windows-x86_64.exe` |
 
 ### チェックサムを確かめる
 
@@ -32,7 +32,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 Windows（PowerShell）。表示された値を、`SHA256SUMS` の同じファイル名の行と見比べます（大文字・小文字の違いは無視します）:
 
 ```powershell
-Get-FileHash .\lcm-0.5.0-windows-x86_64.exe -Algorithm SHA256
+Get-FileHash .\lcm-0.6.0-windows-x86_64.exe -Algorithm SHA256
 ```
 
 ### 起動できるようにする
@@ -40,9 +40,9 @@ Get-FileHash .\lcm-0.5.0-windows-x86_64.exe -Algorithm SHA256
 macOS と Linux では実行の権限を付け、名前を `lcm` にして、`PATH` の通ったディレクトリへ置きます。次は macOS arm64 で `~/bin` に置く例です。
 
 ```sh
-chmod +x lcm-0.5.0-macos-arm64
+chmod +x lcm-0.6.0-macos-arm64
 mkdir -p ~/bin
-mv lcm-0.5.0-macos-arm64 ~/bin/lcm
+mv lcm-0.6.0-macos-arm64 ~/bin/lcm
 ~/bin/lcm --version
 ```
 

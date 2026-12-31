@@ -5,7 +5,7 @@ lcm-gate:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   variables:
-    LCM_VERSION: "0.5.0" # pinned; the release to use
+    LCM_VERSION: "0.6.0" # pinned; the release to use
     LCM_HOST: linux-x86_64
     GIT_DEPTH: "0" # the base commit must be present
     # The translation-unit cache (ADR-056): the head analysis reuses what the base
