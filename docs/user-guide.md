@@ -162,6 +162,8 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 | `unresolved_effective_structure` | コンパイルされたが、展開後の値を正確には数えられない |
 | `unsupported_language_extension` | Clangが知らない書き方（属性など）があり、値を決められない |
 
+**同じ関数が、違う範囲で2行以上出るとき。** `#if`のアームごとに関数の終わりが違うと、範囲ごとに別の関数として出ます。間でマクロが変わらない同じ条件の`#if`は、いつも同じ選択をするものとして読みます。ただし、同じ条件と分かるのは、書き方まで同じときだけです。`#ifdef M`と`#if defined(M)`のように、意味は同じでも書き方が違う条件や、`#ifdef M`と`#ifndef M`のような逆の条件の間に関数の波かっこが分かれていると、実際にはない長い範囲が一緒に出ることがあります。後ろの関数まで含む行があれば、ソースで終わりを確かめてください。
+
 **標準ヘッダーが見つからないとき。** `stdio.h` などで `missing_header` になる場合は、コンパイラのシステムヘッダーの場所を指定します。macOS では次のとおりです。
 
 ```sh
