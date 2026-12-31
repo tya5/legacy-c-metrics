@@ -2411,6 +2411,10 @@ expires = "2027-03-31"  # 必須。この日（UTC）を過ぎたら適用しな
   - 除外の`type`も`[FILE:]NAME`で、行のbaseかheadの定義のタグか`typedef`の名前に当て、全部の構成に効く。複数が当たれば、設定の先頭のものを適用する。
   - `result`に`evaluated_on`（判定した日付、UTC）と`failing`（止める理由になった行の数）を持つ。`--config`がなければnull。行の`exception`は、適用した除外の`reason`と`expires`。警告は`layout_exception_expired`と`layout_exception_unused`。
   - `same`・`renamed`・`added`では止めない。`added`は新しい版にだけある型で、読めなくなるデータがないため。
+- 補足（2026-12-31、0.5.0の試用から。Issue #115）:
+  - `status`は、ほかのコマンドと同じ規則（ADR-006）で決める。行が`undecided`で、その理由が利用不可の事実（配置か中の定義の`unavailable_reason`。`not_applicable`と`missing_build_profile`を除く）か`unknown_target`なら、封筒は`partial`とする。`ambiguous_name`は、コードの書き方で決まるので含めない。終了コードは変えない（`--config`なしは0、ありは判定のとおり）。試用では、378型が`frontend_error`で`undecided`なのに`complete`・終了0で、結果を数えるまで気付かなかった。
+  - `same`は、`types`に出したかにかかわらず、`same`の（型、構成）の数とする。`--type`・`--config`のときも数える（行にも出る）。0と出て「同じ型がない」と読まれたため。
+  - `unknown_entity`は、見つからない名前を全部、一度に返す（`details.names`、指定の順）。最初の一つで止めると、どれがないかを知るのに名前ごとに実行することになる（試用で約13分）。
 
 ## ADR-108: 関数の頭を読めなかった本体を、黙って捨てない（Issue #106。ADR-101の次）
 
