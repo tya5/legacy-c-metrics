@@ -94,12 +94,15 @@ public:
     size_t close;      // the ')' that ends the parameter list
     bool identifiers;  // the list is only identifiers: `(a, b)`, `(T)`
     size_t tail;       // first token after the parameter list and attributes
+    // ADR-108: another call follows and no type precedes this one.
+    bool maybeMacro = false;
   };
 
   std::optional<Head> head() const {
     size_t i = 0;
     bool type = false; // a word so far may be the return type
     std::optional<size_t> name;
+    bool maybeMacro = false;
     while (i < header.size() && !name) {
       const auto &token = at(i);
       if (isDecoration(token.spelling) && next(i, tok::l_paren)) {
@@ -122,6 +125,7 @@ public:
           continue;
         }
         name = !type && wrapsReturnType(close) ? close + 1 : i;
+        maybeMacro = !type && name == i && callAt(close + 1);
       } else {
         type |= isType(token.spelling) || isName(token);
         ++i;
@@ -135,7 +139,7 @@ public:
     const auto identifiers = identifierList(*name + 2, close);
     if (!identifiers && !supportedParameters(*name + 2, close))
       return std::nullopt;
-    return Head{*name, close, identifiers, tailAfter(close)};
+    return Head{*name, close, identifiers, tailAfter(close), maybeMacro};
   }
 
   std::optional<size_t> supportedName() const {
@@ -145,8 +149,10 @@ public:
     if (found->tail == header.size())
       return found->name;
     // Only a K&R declaration list may follow the parameters. Each of its
-    // declarations ends with ';' before the body's '{'.
-    if (found->identifiers && knrDeclarations(*found) &&
+    // declarations ends with ';' before the body's '{'. ADR-108: with a second
+    // call behind the list, the first may be a macro (`EXPORT(T) f(a) T a;`
+    // has the tokens of `f(a) ATTR(x) T a;`), so neither is named.
+    if (!found->maybeMacro && found->identifiers && knrDeclarations(*found) &&
         at(header.size() - 1).kind == tok::semi)
       return found->name;
     return std::nullopt;
@@ -290,13 +296,18 @@ private:
     return false;
   }
 
+  // `NAME(` at `i`.
+  bool callAt(size_t i) const {
+    return next(i, tok::l_paren) && isName(at(i)) &&
+           !isControlWord(at(i).spelling);
+  }
+
   // ADR-101: `NAME(...)` closed at `close`, with no type before it, wraps the
   // return type when what follows it is the rest of the head: a name with the
   // parameters of a prototype (`EXPORT(int) f(void)`, not `f(a) ATTR(x)`).
   bool wrapsReturnType(size_t close) const {
     const size_t name = close + 1;
-    if (!next(name, tok::l_paren) || !isName(at(name)) ||
-        isControlWord(at(name).spelling))
+    if (!callAt(name))
       return false;
     const size_t end = parenEnd(name + 1);
     return end < header.size() && supportedParameters(name + 2, end) &&
@@ -407,13 +418,14 @@ private:
 constexpr uint32_t kNoFact = std::numeric_limits<uint32_t>::max();
 
 // Arm: the combinations entered an arm; NotArm: they took none of a group's
-// arms there (the unwritten `#else` of an `#if` without one).
-enum class FactKind : uint8_t { Join, Arm, NotArm, Close };
+// arms there (the unwritten `#else` of an `#if` without one); Head: they read
+// a `{` that others read as a block with no head (ADR-108).
+enum class FactKind : uint8_t { Join, Arm, NotArm, Close, Head };
 
 struct Fact {
   FactKind kind;
   uint32_t parent[2];
-  size_t a; // Arm: the arm; Close: the candidate
+  size_t a; // Arm: the arm; Close: the candidate; Head: the token of the `{`
   size_t b; // Close: the token of the `}`
 };
 
@@ -433,7 +445,6 @@ enum class Role {
   Initializer,
   Aggregate,
   OpaqueBrace,
-  RecoveryBlock,
 };
 
 struct Frame {
@@ -474,7 +485,6 @@ struct State {
   bool brokenHeader = false;
   bool initializer = false;
   std::optional<size_t> body;
-  std::optional<size_t> recoveryStart;
   // What the arm combinations merged into this state have seen (ADR-025 R2).
   uint32_t fact = kNoFact;
 
@@ -501,10 +511,13 @@ struct Choice {
 
 // A body `{` that follows a function-shaped head. Each `}` that closes it in
 // a state that stays makes one source function: the (`{`, `}`) pair (ADR-025).
-// Every state that reaches the `{` brings its own head (ADR-025 R3).
+// Every state that reaches the `{` brings its own head (ADR-025 R3). A top-level
+// block that a state reaches with no head is a candidate of its own, which no
+// head is added to (ADR-108).
 struct Candidate {
   size_t start;
   size_t open;
+  bool headless = false;
   bool ambiguous = false;
   bool omitted = false;
   // The scan already reported it as open at the end of the file.
@@ -598,10 +611,6 @@ private:
         prior.header = std::move(incoming.header);
         prior.headerPath = std::move(incoming.headerPath);
       }
-      if (incoming.recoveryStart &&
-          (!prior.recoveryStart ||
-           *incoming.recoveryStart < *prior.recoveryStart))
-        prior.recoveryStart = incoming.recoveryStart;
       return;
     }
     set.push_back(std::move(incoming));
@@ -708,6 +717,7 @@ private:
   void step(size_t i) {
     dropImpossible(i);
     std::optional<size_t> opened;
+    std::optional<size_t> openedHeadless;
     // A top-level `{` is a body in the states that have no frame open and a
     // block in the others (ADR-025 R2: those are combinations that stay or
     // are dropped at the end of the file, not roles to compare). An
@@ -717,15 +727,28 @@ private:
         std::none_of(states.begin(), states.end(),
                      [](const State &s) { return s.initializer; });
     if (states.size() == 1) {
-      token(states.front(), i, atTopLevel, opened);
+      token(states.front(), i, atTopLevel, opened, openedHeadless);
       return;
     }
     std::vector<State> next;
+    const bool anyHeadless =
+        std::any_of(states.begin(), states.end(), [&](const State &s) {
+          return headlessBlock(s, i);
+        });
     for (auto &state : states) {
-      token(state, i, atTopLevel, opened);
+      const bool headed = anyHeadless && !headlessBlock(state, i);
+      token(state, i, atTopLevel, opened, openedHeadless);
+      if (headed)
+        state.fact = addFact(FactKind::Head, state.fact, kNoFact, i, 0);
       addState(next, std::move(state));
     }
     states = std::move(next);
+  }
+
+  // A `{` at the top level with no head before it.
+  bool headlessBlock(const State &state, size_t i) const {
+    return tokens[i].kind == tok::l_brace && state.frames.empty() &&
+           state.header.empty() && !state.initializer;
   }
 
   // ADR-025 R2: `}`, `)` or `]` that no frame of the state opened, or that
@@ -811,7 +834,8 @@ private:
   }
 
   void token(State &state, size_t i, bool atTopLevel,
-             std::optional<size_t> &opened) {
+             std::optional<size_t> &opened,
+             std::optional<size_t> &openedHeadless) {
     const auto &sourceToken = tokens[i];
     const auto kind = sourceToken.kind;
     auto brace = Role::Compound;
@@ -851,9 +875,13 @@ private:
         linkageOpens.insert(i);
         state.resetHeader();
         return;
-      } else if (kind == tok::l_brace && state.header.empty()) {
-        brace = Role::RecoveryBlock;
-        state.recoveryStart = i;
+      } else if (headlessBlock(state, i)) {
+        brace = Role::FunctionBody;
+        if (!openedHeadless) {
+          openedHeadless = candidates.size();
+          candidates.push_back({i, i, /*headless=*/true});
+        }
+        state.body = openedHeadless;
       } else if (kind == tok::l_brace && !declaration.aggregateBody()) {
         brace = Role::FunctionBody;
         beginBody(state, i, atTopLevel && declaration.definitionCandidate(),
@@ -867,7 +895,7 @@ private:
       }
     } else {
       brace = innerBrace(state);
-      if (!state.body && !state.initializer && !state.recoveryStart &&
+      if (!state.body && !state.initializer &&
           !insideAggregate(state, kind))
         state.header.push_back(i);
     }
@@ -903,9 +931,6 @@ private:
         closePaths.try_emplace(i, path);
         state.fact = addFact(FactKind::Close, state.fact, kNoFact, *state.body, i);
         state.body.reset();
-      } else if (frame.role == Role::RecoveryBlock) {
-        state.recoveryStart.reset();
-        state.resetHeader();
       }
     } else if (!state.frames.empty()) {
       state.context = afterToken(state, sourceToken);
@@ -1075,8 +1100,6 @@ private:
       for (const auto &state : pending) {
         if (!state.header.empty())
           start = std::min(start, state.header.front());
-        if (state.recoveryStart)
-          start = std::min(start, *state.recoveryStart);
         if (state.body) {
           auto &body = candidates[*state.body];
           start = std::min(start, body.start);
@@ -1140,8 +1163,6 @@ private:
         if (!body.reported && !body.omitted)
           ambiguous(body.start, tokens.size() - 1);
         body.reported = true;
-      } else if (state.recoveryStart) {
-        ambiguous(*state.recoveryStart, tokens.size() - 1);
       } else if (Declaration(tokens, state.header).definitionCandidate()) {
         ambiguous(state.header.front(), tokens.size() - 1);
       }
@@ -1177,6 +1198,8 @@ private:
           closeNodes[{fact.a, fact.b}].push_back(node);
         } else if (fact.kind == FactKind::Arm) {
           covered[fact.a] = 1;
+        } else if (fact.kind == FactKind::Head) {
+          headed.insert(fact.a);
         }
       });
     };
@@ -1257,6 +1280,7 @@ private:
       const auto &fact = facts[node];
       switch (fact.kind) {
       case FactKind::Close:
+      case FactKind::Head:
         mapped[node] = at(fact.parent[0]);
         break;
       case FactKind::Arm:
@@ -1295,6 +1319,15 @@ private:
     return scanBranchComplexity(range);
   }
 
+  void unsupported(size_t start, size_t end) {
+    noteLoss(start, BoundaryLoss::Unsupported);
+    result.diagnostics.push_back(
+        {"unsupported_source_function_declarator",
+         "Unsupported source function declarator: this function has no "
+         "source (S, P) values",
+         range(start, end)});
+  }
+
   void finish() {
     resolve();
     buildConditions();
@@ -1302,17 +1335,20 @@ private:
       auto &body = candidates[index];
       if (body.omitted)
         continue;
+      // ADR-108: a body whose head was not read is reported, unless a state
+      // that stays read a head at its `{`.
+      if (body.headless) {
+        if (!headed.count(body.open))
+          for (const size_t close : closes[index])
+            unsupported(body.start, close);
+        continue;
+      }
       describe(body);
       for (const size_t close : closes[index]) {
         if (body.ambiguous) {
           ambiguous(body.start, close);
         } else if (!body.nameToken) {
-          noteLoss(body.start, BoundaryLoss::Unsupported);
-          result.diagnostics.push_back(
-              {"unsupported_source_function_declarator",
-               "Unsupported source function declarator: this function has no "
-               "source (S, P) values",
-               range(body.start, close)});
+          unsupported(body.start, close);
         } else {
           std::vector<Position> conditionPath;
           for (size_t arm : closePaths.at(close))
@@ -1368,6 +1404,8 @@ private:
   std::map<size_t, Path> closePaths;
   // The `}` tokens that close each candidate in a state that stays.
   std::vector<std::vector<size_t>> closes;
+  // The `{` tokens that a state that stays read with a head (ADR-108).
+  std::set<size_t> headed;
   // The facts of the states that stayed that close each pair, and the node of
   // `pairConditions` that says which arms form it.
   std::map<std::pair<size_t, size_t>, std::vector<uint32_t>> closeNodes;

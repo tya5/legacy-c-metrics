@@ -486,14 +486,18 @@ fn equivalent_headers_and_balanced_recovery_preserve_later_definitions() {
         json!({"start": [3, 1], "end": [3, 26]})
     );
     let warnings = envelope["diagnostics"].as_array().unwrap();
-    assert_eq!(warnings.len(), 3);
-    for (warning, (file, start, end)) in warnings.iter().zip([
-        ("macro_recovery.c", [2, 1], [2, 16]),
-        ("macro_recovery.c", [4, 1], [4, 27]),
-        ("macro_recovery.c", [4, 29], [5, 36]),
+    assert_eq!(warnings.len(), 4);
+    let ambiguous = "ambiguous_source_range";
+    // ADR-108: the body after the unread head of `f` is reported too.
+    let headless = "unsupported_source_function_declarator";
+    for (warning, (code, start, end)) in warnings.iter().zip([
+        (ambiguous, [2, 1], [2, 16]),
+        (headless, [2, 18], [2, 30]),
+        (ambiguous, [4, 1], [4, 27]),
+        (ambiguous, [4, 29], [5, 36]),
     ]) {
-        assert_eq!(warning["path"], file);
-        assert_eq!(warning["code"], "ambiguous_source_range");
+        assert_eq!(warning["path"], "macro_recovery.c");
+        assert_eq!(warning["code"], code);
         assert_eq!(warning["source_range"], json!({"start": start, "end": end}));
     }
 }

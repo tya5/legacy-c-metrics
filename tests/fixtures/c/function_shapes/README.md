@@ -46,14 +46,25 @@ counted from the first token of the head), S, B, L, C, N, R, P (parameters).
   P1), `empty` S1 R0 P0, `marked` S2 (`a && b`) C1 R1 P2, with an attribute on
   both sides, `pooled` S1 R1 P0. Five functions, S 7 (total), maximum 2, mean
   1.4; maximum LOC 6, mean 10 / 5. Directives: 2 over 14 SLOC.
-- `not_wrapped_type.c` (ADR-101): what does not meet its three conditions. Lines
-  1–5 are `unsupported_source_function_declarator`: a type before the first name
-  (1), a list of only identifiers after the second (2), a word (3) or a tag (4)
-  that may be the type before the first, something other than an attribute
-  between the second list and the body (5). `listed` (line 6) is a K&R
-  definition, S1 R1 P1. Line 7 has a K&R list after the macro call: the first `;`
-  ends the declaration, so its block belongs to no function. The first loss
-  makes the file's aggregates `unproven_source_structure`. 7 SLOC.
+- `not_wrapped_type.c` (ADR-101, ADR-108): what does not meet the three
+  conditions of a wrapped return type. Lines 1–5 are
+  `unsupported_source_function_declarator`: a type before the first name (1), a
+  list of only identifiers after the second (2), a word (3) or a tag (4) that
+  may be the type before the first, something other than an attribute between
+  the second list and the body (5). Lines 7–10 are K&R definitions behind two
+  calls (ADR-108), with the same diagnostic. Where no parameter is declared that
+  the first call lists (7, `int`; 10, `p`), the head ends at the first `;` and
+  the body has none. Where one is (8, `T`; 9, `a`, which has the tokens of 8),
+  the head is kept and neither call is named. The others are functions: `listed`
+  (6) a K&R definition, `listed_after` (11) with a type before the first name,
+  `plain_old` (12) without a macro, `after` (13, the form of ADR-101). Each is
+  S1 R1, and P1 for the three with a parameter. The first loss makes the file's
+  aggregates
+  `unproven_source_structure`. A type that may be before the first call does not
+  matter where the head is lost (14). 14 SLOC.
+- `guarded_head.c` (ADR-108): the `{` of line 4 has a head where `GUARDED` is
+  defined and none where it is not. The head is read, so there is no
+  `unsupported_source_function_declarator`, and `guarded` is the function.
 - `macro_pair.c` (the second limit of ADR-101): `ISR(vector) OPTION() {`, a macro
   that makes the head and one behind it, has the same tokens as `EXPORT(void)
   empty() {`, so the function is named `OPTION`. LOC 1, S1, R0, P0.

@@ -352,9 +352,14 @@ fn cases() -> Vec<Case> {
         // function_shapes README: not_wrapped_type
         Case {
             path: "function_shapes/not_wrapped_type.c",
-            functions: vec![("listed", known([1, 1, 0, 0, 0, 0, 1, 1]))],
+            functions: vec![
+                ("listed", known([1, 1, 0, 0, 0, 0, 1, 1])),
+                ("listed_after", known([1, 1, 0, 0, 0, 0, 1, 1])),
+                ("plain_old", known([1, 1, 0, 0, 0, 0, 1, 1])),
+                ("after", known([1, 1, 0, 0, 0, 0, 1, 0])),
+            ],
             file: [Unknown("unproven_source_structure"); 6],
-            density: (Real(0.0), 0, 7),
+            density: (Real(0.0), 0, 14),
         },
         // function_shapes README: macro_pair
         Case {
@@ -669,8 +674,20 @@ fn complexity_partition_holds_for_every_fixture_function() {
     assert!(checked >= 30, "only {checked} functions were checked");
 }
 
-/// ADR-101, derived by hand in `function_shapes/README.md`: a head that does not meet
-/// the conditions of a wrapped return type keeps its diagnostic.
+/// ADR-108, derived by hand in `function_shapes/README.md`: a `{` that has a head in
+/// one combination of the arms is not a body without one.
+#[test]
+fn a_block_with_a_head_in_some_arm_is_not_reported() {
+    let envelope = analyze(&["function_shapes/guarded_head.c".to_owned()]);
+    assert_eq!(envelope["diagnostics"], json!([]));
+    let functions = &envelope["result"]["files"][0]["functions"];
+    assert_eq!(functions.as_array().unwrap().len(), 1);
+    assert_eq!(functions[0]["name"], "guarded");
+}
+
+/// ADR-101 and ADR-108, derived by hand in `function_shapes/README.md`: a head that
+/// does not meet the conditions of a wrapped return type keeps its diagnostic, and a
+/// body whose head is not read gets it instead of a guessed name or nothing.
 #[test]
 fn heads_that_wrap_no_return_type_stay_unsupported() {
     let envelope = analyze(&["function_shapes/not_wrapped_type.c".to_owned()]);
@@ -685,7 +702,8 @@ fn heads_that_wrap_no_return_type_stay_unsupported() {
             )
         })
         .collect();
-    let expected: Vec<_> = (1..=5)
+    let expected: Vec<_> = [1, 2, 3, 4, 5, 7, 8, 9, 10, 14]
+        .into_iter()
         .map(|line| ("unsupported_source_function_declarator", line))
         .collect();
     assert_eq!(found, expected);

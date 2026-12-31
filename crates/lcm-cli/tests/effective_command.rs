@@ -795,6 +795,47 @@ fn a_wrapped_return_type_gives_one_record_per_function() {
     assert_eq!(records, expected);
 }
 
+/// 契約: ADR-108。マクロで包んだK&R形式の定義は展開前の名前と値を持たないが、構成が
+/// あればClangの名前の関数とEの値が出る。`old_list`は`if`が1つでE 2、`old_t`はE 1。
+#[test]
+fn a_wrapped_old_style_definition_keeps_its_effective_function() {
+    let tree = Fixture::new();
+    tree.write(
+        "old.c",
+        b"#define EXPORT(type) type\ntypedef int T;\n\
+          EXPORT(int) old_list(a) int a; { if (a) return 1; return 0; }\n\
+          EXPORT(T) old_t(a) T a; { return a; }\n",
+    );
+    let root = tree.0.canonicalize().unwrap();
+    let db = database(&tree, "p", &root, &[("old.c", &["clang", "-c", "old.c"])]);
+    let json = ok(lcm(&root, &["--compile-commands", &format!("p={db}")]));
+    let found: Vec<_> = file(&json, "old.c")["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let e = f["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["metric_id"] == "E_COMPLEXITY")
+                .unwrap();
+            (
+                f["name"].as_str().unwrap(),
+                f["origin"].as_str().unwrap(),
+                e["value"].as_i64(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("old_list", "effective_only", Some(2)),
+            ("old_t", "effective_only", Some(1)),
+        ]
+    );
+}
+
 /// 契約: ADR-016 値。S関数に対応しないE関数は`origin: "effective_only"`の関数
 /// レコードで、その構成のE値だけを持つ（S・Dは出さない）。
 /// braces.cは波括弧をマクロが作るので、どちらの関数も対応せず、基準点1（ソース宣言）だけ。

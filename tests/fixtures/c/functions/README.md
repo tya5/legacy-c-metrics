@@ -75,7 +75,9 @@ trailing comment. `FUNCTION_LOC = end_line - start_line + 1`.
   lines 39–43 share one `{`) is [40,1]–[44,20] (LOC 5), the first token being
   the one on line 40. No diagnostic.
 - `macro_recovery.c`: the unmatched `)` on line 2 needs expansion to pair;
-  the explicit `{…}` balances independently. `ok` is [3,1]–[3,26] (one line).
+  the explicit `{…}` balances independently; its head was not read, so it is
+  `unsupported_source_function_declarator` (ADR-108). `ok` is [3,1]–[3,26]
+  (one line).
   An unclosed recovery block on lines 4–5 cannot prove another definition.
 - `brace_roles.c`: lines 1–9 open a compound or initializer at different
   arm sites; lines 10–19 put the different context before a shared `{`.
