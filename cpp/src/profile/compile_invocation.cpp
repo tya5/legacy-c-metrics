@@ -16,6 +16,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Option/ArgList.h"
 #include "llvm/Option/OptTable.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/TargetParser/Host.h"
@@ -84,6 +85,20 @@ void registerTargetInfos() {
 // target prefix and a version (`gcc`, `arm-none-eabi-gcc-13`, `gcc.exe`).
 bool isGcc(const driver::ParsedClangName &name) {
   return name.ModeSuffix == "gcc";
+}
+
+// ADR-111 supplement: Apple's developer tools name Clang `gcc`, so a bare `gcc`
+// (no target prefix, no version) that compiles for an Apple OS is Clang.
+// `gcc-14` is a GCC there too; `getTargetAndModeFromProgramName` drops the
+// version, so the file name is read.
+bool isAppleClang(llvm::StringRef program,
+                  const llvm::opt::InputArgList &command) {
+  if (llvm::sys::path::stem(program) != "gcc")
+    return false;
+  const auto host = llvm::sys::getDefaultTargetTriple();
+  const llvm::Triple target(llvm::Triple::normalize(
+      command.getLastArgValue(options::OPT_target, host)));
+  return target.isOSDarwin();
 }
 
 // ADR-111: the macros by which Clang 18.1.8 says it is Clang, every one
@@ -166,7 +181,7 @@ createCompileInvocation(const ProfileInput &input,
     argv.insert(argv.begin() + 1, "-fshort-enums");
   // ADR-111: a GCC command reads the arms GCC compiles. Before the command's
   // arguments, so its own -D of these macros wins.
-  if (isGcc(name))
+  if (isGcc(name) && !isAppleClang(input.arguments.front(), command))
     argv.insert(argv.begin() + 1, std::begin(kClangIdentity),
                 std::end(kClangIdentity));
 

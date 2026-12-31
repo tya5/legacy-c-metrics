@@ -13,7 +13,19 @@ use serde_json::{Value, json};
 /// (profile, compiler and its options, E_COMPLEXITY of `which` and `major`)
 const PROFILES: &[(&str, &[&str], i64, i64)] = &[
     ("gcc", &["arm-none-eabi-gcc"], 1, 1),
-    ("host_gcc", &["gcc"], 1, 1),
+    ("linux_gcc", &["gcc", "--target=x86_64-linux-gnu"], 1, 1),
+    (
+        "apple_gcc",
+        &["/usr/bin/gcc", "-target", "arm64-apple-macosx14.0"],
+        2,
+        2,
+    ),
+    (
+        "apple_gcc_14",
+        &["gcc-14", "-target", "arm64-apple-macosx14.0"],
+        1,
+        1,
+    ),
     ("clang", &["arm-none-eabi-clang"], 2, 2),
     ("gcc_defined", &["arm-none-eabi-gcc", "-D__clang__"], 2, 1),
 ];
