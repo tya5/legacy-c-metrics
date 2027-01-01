@@ -528,7 +528,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             if callers && format == csv::TableFormat::Csv {
                 use clap::CommandFactory;
                 return Err(Failure::usage(&Cli::command().error(
-                    clap::error::ErrorKind::InvalidValue,
+                    clap::error::ErrorKind::ArgumentConflict,
                     "--callers cannot be used with --format csv: the table has one kind of row",
                 )));
             }

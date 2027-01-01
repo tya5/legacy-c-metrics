@@ -210,8 +210,8 @@ writes, each with the variable that connects them. Through variables it goes one
 again on a function of the result for the next one. `--callers` also follows the callers of
 the function (with `--variable`, of every function in the rows) to the top, per build profile,
 in `result.callers` (`step`, the direct `callers`, `uncompiled_files`). An empty `callers` is
-not proof of an entry point: read `limits` (a call through a pointer, an ambiguous name) and
-`uncompiled_files`. Not with `--format csv`:
+not proof of an entry point: read `limits` (a call through a pointer, an ambiguous name,
+an incomplete translation unit) and `uncompiled_files`. Not with `--format csv`:
 
 ```sh
 lcm impact --db lcm.sqlite --snapshot 2 --function clamp --callers

@@ -239,5 +239,5 @@ fn callers_in_html_and_not_in_csv() {
     let out = lcm(&[&args[..], &["--format", "csv"]].concat());
     assert_eq!(out.status.code(), Some(10), "{out:?}");
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(json["error"]["code"], "usage_error");
+    assert_eq!(json["error"]["code"], "conflicting_options");
 }

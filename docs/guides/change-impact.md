@@ -38,7 +38,7 @@ lcm impact --db lcm.sqlite --function src/net.c:net_send --format html > impact-
    lcm impact --db lcm.sqlite --variable src/net.c:net_state --callers --format html > impact.html
    ```
 
-   呼ぶ関数が空（`callers`が`[]`）でも、**そこが入口とは限りません**。関数ポインタで呼ばれる（`called_through_pointer`）、名前から呼び先が決まらない（`ambiguous_name`）、コンパイラが見なかった所に名前が書かれている（`uncompiled_files`）、アセンブリや渡していないファイルから呼ばれる、という場合があります。変数を通したつながりは一段だけです。ほかの関数の先を調べるときは、その関数を`--function`に指定します。
+   呼ぶ関数が空（`callers`が`[]`）でも、**そこが入口とは限りません**。関数ポインタで呼ばれる（`called_through_pointer`）、名前から呼び先が決まらない（`ambiguous_name`）、コンパイラが見なかった所に名前が書かれている（`uncompiled_files`）、解析が完全でないファイルから呼ばれる（`incomplete_translation_unit`）、アセンブリや渡していないファイルから呼ばれる、という場合があります。また、始まるのは一覧（`rows`）の関数からです。`uncompiled`の場所にある関数の呼び出し元は出ないので、構成を足すか、ソースで確かめてください。変数を通したつながりは一段だけです。ほかの関数の先を調べるときは、その関数を`--function`に指定します。
 
 ## 割り込みとの関係
 
