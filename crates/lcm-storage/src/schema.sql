@@ -344,13 +344,15 @@ CREATE TABLE variable_declaration (
 CREATE INDEX variable_declaration_owner ON variable_declaration (source_file_id);
 
 -- ADR-102: the names of variables and functions written where no build profile's units
--- gave them to the compiler; outside a function where there is no function.
+-- gave them to the compiler; outside a function where there is no function. ADR-114: the
+-- macro written there that leads to the name, if not the name itself.
 CREATE TABLE uncompiled_name (
     id INTEGER PRIMARY KEY,
     source_file_id INTEGER NOT NULL REFERENCES source_file(id),
     function_record_id INTEGER REFERENCES function_record(id),
     line INTEGER NOT NULL,
-    name TEXT NOT NULL
+    name TEXT NOT NULL,
+    macro TEXT
 );
 CREATE INDEX uncompiled_name_owner ON uncompiled_name (source_file_id);
 CREATE INDEX uncompiled_name_name ON uncompiled_name (name);

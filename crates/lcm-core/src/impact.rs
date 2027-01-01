@@ -74,6 +74,10 @@ pub struct ImpactUncompiled {
     pub entity_id: Option<String>,
     /// 含む関数の名前。関数の外と、名前が決まらない関数ではnull。
     pub symbol: Option<String>,
+    /// その行に書かれたマクロの名前で、置換リストをたどると指定した名前に着くもの（ADR-114）。
+    /// 名前そのものが書かれていればnull。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
     /// `path`のモジュール（`--config`の`[[modules]]`）。なければnull。
     pub module: Option<String>,
 }

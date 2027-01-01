@@ -87,6 +87,15 @@ pub(crate) fn check_source(result: &SourceOnlyResult) -> Checked {
             .all(|function| (function as usize) < result.functions.len()),
         || "a written identifier is in an unknown function".into(),
     )?;
+    let bodies = &result.macro_bodies;
+    ensure(
+        bodies.iter().all(|body| body.1 < body.2)
+            && bodies.is_sorted_by(|before, after| before.2 <= after.1)
+            && bodies
+                .last()
+                .is_none_or(|body| body.2 as usize <= result.written_identifiers.len()),
+        || "macro_bodies are not runs of the written identifiers in order".into(),
+    )?;
     for definition in &result.macros {
         ensure(
             definition.function_like == definition.parameter_count.is_some()

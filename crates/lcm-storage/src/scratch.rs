@@ -480,6 +480,29 @@ const SCHEMA: &str = "
     CREATE TABLE n_undefined (
         name_id INTEGER PRIMARY KEY
     );
+    CREATE TABLE n_unit (
+        file INTEGER PRIMARY KEY
+    );
+    CREATE TABLE n_macro (
+        name_id INTEGER NOT NULL,
+        file INTEGER NOT NULL,
+        written_id INTEGER NOT NULL,
+        PRIMARY KEY (name_id, file, written_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE n_own (
+        file INTEGER PRIMARY KEY
+    );
+    CREATE TABLE n_walked (
+        own INTEGER NOT NULL,
+        macro_id INTEGER NOT NULL,
+        PRIMARY KEY (own, macro_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE n_reached (
+        own INTEGER NOT NULL,
+        macro_id INTEGER NOT NULL,
+        name_id INTEGER NOT NULL,
+        PRIMARY KEY (own, macro_id, name_id)
+    ) WITHOUT ROWID;
 
     CREATE TABLE f_state (
         profile INTEGER NOT NULL,

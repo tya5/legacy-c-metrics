@@ -309,6 +309,13 @@
           "format": "uint32",
           "minimum": 0
         },
+        "macro": {
+          "description": "その行に書かれたマクロの名前で、置換リストをたどると指定した名前に着くもの（ADR-114）。\n名前そのものが書かれていればnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "module": {
           "description": "`path`のモジュール（`--config`の`[[modules]]`）。なければnull。",
           "type": [
@@ -333,6 +340,7 @@
         "line",
         "entity_id",
         "symbol",
+        "macro",
         "module"
       ]
     },

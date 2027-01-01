@@ -229,6 +229,14 @@ struct WrittenIdentifier {
   std::optional<uint32_t> function;
 };
 
+// ADR-114: the written identifiers `[begin, end)` (indices in `identifiers`)
+// are the ones in the replacement list of one `#define` of `name`.
+struct MacroBody {
+  std::string name;
+  uint32_t begin;
+  uint32_t end;
+};
+
 struct SourceIndex {
   LineMetrics lines;
   ConditionalLines conditional;
@@ -243,6 +251,7 @@ struct SourceIndex {
   // no record, so the file's record set is not known (ADR-054).
   bool recordsUndetermined = false;
   std::vector<WrittenIdentifier> identifiers; // in source order
+  std::vector<MacroBody> macroBodies; // in source order, none empty
   std::vector<SourceDiagnostic> diagnostics;
 };
 

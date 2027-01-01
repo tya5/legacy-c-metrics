@@ -37,6 +37,13 @@
       "description": "`sha256:<hex>` of the file content.",
       "type": "string"
     },
+    "macro_bodies": {
+      "description": "ADR-114: the `#define`s with such identifiers in their replacement list,\nin source order (all arms).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MacroBody"
+      }
+    },
     "macros": {
       "description": "ADR-026: every `#define` with a name, in source order (all arms).",
       "type": "array",
@@ -67,7 +74,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 62
+      "const": 63
     },
     "values": {
       "type": "array",
@@ -97,7 +104,8 @@
     "record_count",
     "records",
     "diagnostics",
-    "written_identifiers"
+    "written_identifiers",
+    "macro_bodies"
   ],
   "$defs": {
     "Access": {
@@ -1271,6 +1279,27 @@
       "required": [
         "attributes",
         "ignored_attribute"
+      ]
+    },
+    "MacroBody": {
+      "description": "ADR-114: one `#define`: the macro's name and the run `[begin, end)` of\n`written_identifiers` in its replacement list, never empty.",
+      "type": "array",
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
       ]
     },
     "MacroPoints": {

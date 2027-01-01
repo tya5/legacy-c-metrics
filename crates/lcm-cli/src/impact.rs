@@ -174,6 +174,7 @@ fn written(
                 line: one.line,
                 entity_id,
                 symbol: symbol.flatten(),
+                macro_name: one.macro_name,
                 module: None,
             }
         })
@@ -519,13 +520,18 @@ pub(crate) fn each_html_row<E>(
 /// A use as text: `PATH:LINE: USAGE`, then the macro written there, if any.
 fn use_text(one: &ImpactPosition) -> String {
     let usage = serde_json::to_value(one.usage).expect("a usage serializes");
-    let mut text = format!(
+    let text = format!(
         "{}:{}: {}",
         one.path,
         one.line,
         usage.as_str().expect("a usage is a string")
     );
-    if let Some(name) = &one.macro_name {
+    through(text, &one.macro_name)
+}
+
+/// The text of a place with the macro written there, if any.
+fn through(mut text: String, macro_name: &Option<String>) -> String {
+    if let Some(name) = macro_name {
         text.push_str(&format!(" ({name})"));
     }
     text
@@ -573,7 +579,8 @@ fn limit_text(limit: &ImpactLimit) -> String {
 pub(crate) fn stderr_warnings(impact: &Impact) -> Vec<String> {
     let uncompiled = (!impact.uncompiled.is_empty()).then(|| {
         format!(
-            "uncompiled: {} places with the name that no build profile compiles \
+            "uncompiled: {} places with the name, or a macro that leads to it, that no \
+             build profile compiles \
              (listed in the JSON and HTML output)",
             impact.uncompiled.len()
         )
@@ -616,7 +623,7 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
                     .map(|one| {
                         crate::html::texts([
                             one.path.clone(),
-                            one.line.to_string(),
+                            through(one.line.to_string(), &one.macro_name),
                             cell(&one.entity_id),
                             cell(&one.symbol),
                             cell(&one.module),

@@ -2,12 +2,13 @@
 //! profile gave them to the compiler: an inactive arm, a discarded macro
 //! argument, a file no profile compiles. A unit gives the runs of a file's
 //! written identifiers it did not see; what no unit saw is known after the last
-//! one, and only then compared with the names.
+//! one, and only then compared with the names. ADR-114: a macro's name there
+//! stands for the names its replacement list leads to.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 
 use lcm_core::{FileSnapshot, UncompiledName};
-use lcm_cpp_bridge::{ProfileResult, WrittenIdentifier};
+use lcm_cpp_bridge::{MacroBody, ProfileResult, WrittenIdentifier};
 use lcm_storage::{NameLinkage, Scratch};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -31,6 +32,9 @@ pub(crate) fn observe_unit(
     result: &ProfileResult,
 ) -> Result<(), AnalyzeError> {
     let unit = files.first().copied().flatten();
+    if let Some(unit) = unit {
+        scratch.name_unit(unit)?;
+    }
     let unit_files = std::iter::once((
         &result.functions,
         &result.effective_only,
@@ -88,13 +92,23 @@ pub(crate) fn observe_unit(
 }
 
 /// The file numbered `number` is stored as `file`, with the identifiers
-/// `written` in it.
+/// `written` in it and the `#define`s some of them are in.
 pub(crate) fn stored(
     scratch: &Scratch,
     number: u32,
     file: &FileSnapshot,
     written: &[WrittenIdentifier],
+    macros: &[MacroBody],
 ) -> Result<(), AnalyzeError> {
+    for MacroBody(name, begin, end) in macros {
+        let names: BTreeSet<&str> = written[*begin as usize..*end as usize]
+            .iter()
+            .map(|one| one.0.as_str())
+            .collect();
+        for written in names {
+            scratch.define_macro(number, name, written)?;
+        }
+    }
     for function in &file.functions {
         for name in function
             .name
@@ -124,23 +138,20 @@ pub(crate) fn into_values(
             Some(runs) => decode(&runs)?,
             None => vec![all],
         };
-        let mut known: HashMap<&str, bool> = HashMap::new();
-        let mut found: BTreeSet<(u32, &str, Option<u32>)> = BTreeSet::new();
+        // By written name, the names it stands for here, each with the macro.
+        let mut known: HashMap<&str, Vec<(String, Option<&str>)>> = HashMap::new();
+        let mut found: BTreeSet<(u32, String, Option<&str>, Option<u32>)> = BTreeSet::new();
         for [begin, end] in runs {
             let unseen = written.get(begin as usize..end as usize).ok_or_else(|| {
                 AnalyzeError::Analysis(format!("{path}: a unit names an unknown identifier"))
             })?;
             for WrittenIdentifier(name, line, function) in unseen {
-                let candidate = match known.get(name.as_str()) {
-                    Some(&candidate) => candidate,
-                    None => {
-                        let candidate = scratch.names_a_definition(file, name)?;
-                        known.insert(name, candidate);
-                        candidate
-                    }
+                let names = match known.entry(name) {
+                    Entry::Occupied(names) => names.into_mut(),
+                    Entry::Vacant(new) => new.insert(stands_for(scratch, file, name)?),
                 };
-                if candidate {
-                    found.insert((*line, name, *function));
+                for (name, through) in names {
+                    found.insert((*line, name.clone(), *through, *function));
                 }
             }
         }
@@ -155,10 +166,11 @@ pub(crate) fn into_values(
         };
         let names = found
             .into_iter()
-            .map(|(line, name, function)| UncompiledName {
+            .map(|(line, name, through, function)| UncompiledName {
                 line,
                 function_id: function.map(|index| functions[index as usize].id.clone()),
-                name: name.to_owned(),
+                name,
+                macro_name: through.map(str::to_owned),
             })
             .collect();
         if !emit(FileUncompiled { ordinal, names }) {
@@ -166,6 +178,25 @@ pub(crate) fn into_values(
         }
     }
     Ok(true)
+}
+
+/// The names that `written` in the file `file` can be a use of: itself, and the
+/// ones it leads to as a macro, with its name.
+fn stands_for<'a>(
+    scratch: &Scratch,
+    file: u32,
+    written: &'a str,
+) -> Result<Vec<(String, Option<&'a str>)>, AnalyzeError> {
+    let mut names = Vec::new();
+    if scratch.names_a_definition(file, written)? {
+        names.push((written.to_owned(), None));
+    }
+    for name in scratch.names_reached(file, written)? {
+        if scratch.names_a_definition(file, &name)? {
+            names.push((name, Some(written)));
+        }
+    }
+    Ok(names)
 }
 
 /// What both have.

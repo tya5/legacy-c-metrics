@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 46;
+    pub const SCHEMA_VERSION: u32 = 47;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -328,13 +328,17 @@ pub struct VariablePosition {
     pub macro_name: Option<String>,
 }
 
-/// ADR-102: コンパイラが見なかった所に書かれた名前一つ（行、含む関数、名前ごとに1つ）。
+/// ADR-102: コンパイラが見なかった所に書かれた名前一つ（行、含む関数、名前、マクロごとに1つ）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct UncompiledName {
     pub line: u32,
     /// 含む関数のID。関数の外ならnull。
     pub function_id: Option<String>,
     pub name: String,
+    /// ADR-114: その行に書かれたマクロの名前で、置換リストをたどると`name`に着くもの。`name`
+    /// そのものが書かれていればnull。
+    #[serde(rename = "macro")]
+    pub macro_name: Option<String>,
 }
 
 /// ADR-085: 変数の使い方。`address_const`は、`const`の付いた型へのポインタとしてアドレスを

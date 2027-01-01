@@ -58,12 +58,17 @@ void collectIdentifiers(llvm::ArrayRef<SourceToken> tokens,
     if (directive->kind != DirectiveKind::Define || operands.empty())
       continue;
     const auto head = macroHead(operands);
+    const auto begin = result.identifiers.size();
     auto inBody = tok::unknown;
     for (const auto &token : operands.drop_front(head.body)) {
       if (!llvm::is_contained(head.names, token.spelling))
         add(token, inBody);
       inBody = token.kind;
     }
+    if (const auto end = result.identifiers.size(); begin < end)
+      result.macroBodies.push_back({operands.front().spelling.str(),
+                                    static_cast<uint32_t>(begin),
+                                    static_cast<uint32_t>(end)});
   }
 }
 

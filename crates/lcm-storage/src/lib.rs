@@ -36,7 +36,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 35;
+const SCHEMA_VERSION: u32 = 36;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -916,12 +916,18 @@ fn insert_uncompiled(
     names: &[UncompiledName],
 ) -> Result<(), Error> {
     let mut insert = connection.prepare_cached(
-        "INSERT INTO uncompiled_name (source_file_id, function_record_id, line, name) \
+        "INSERT INTO uncompiled_name (source_file_id, function_record_id, line, name, macro) \
          VALUES (?1, (SELECT id FROM function_record WHERE source_file_id = ?1 \
-                      AND function_id = ?2), ?3, ?4)",
+                      AND function_id = ?2), ?3, ?4, ?5)",
     )?;
     for one in names {
-        insert.execute(params![file_id, one.function_id, one.line, one.name])?;
+        insert.execute(params![
+            file_id,
+            one.function_id,
+            one.line,
+            one.name,
+            one.macro_name
+        ])?;
     }
     Ok(())
 }
@@ -2029,7 +2035,7 @@ impl StoredSnapshot {
         }
         let mut uncompiled = Vec::new();
         let mut select = connection.prepare_cached(
-            "SELECT u.line, r.function_id, u.name FROM uncompiled_name AS u \
+            "SELECT u.line, r.function_id, u.name, u.macro FROM uncompiled_name AS u \
              LEFT JOIN function_record AS r ON r.id = u.function_record_id \
              WHERE u.source_file_id = ?1 ORDER BY u.id",
         )?;
@@ -2039,6 +2045,7 @@ impl StoredSnapshot {
                 line: row.get(0)?,
                 function_id: row.get(1)?,
                 name: row.get(2)?,
+                macro_name: row.get(3)?,
             });
         }
         let mut findings = Vec::new();

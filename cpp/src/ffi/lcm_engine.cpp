@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 62;
+constexpr int64_t kResultVersion = 63;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -1170,6 +1170,15 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
     });
     j.attribute("input_hash",
                 "sha256:" + llvm::toHex(digest, /*LowerCase=*/true));
+    // ADR-114.
+    j.attributeArray("macro_bodies", [&] {
+      for (const auto &body : source.macroBodies)
+        j.array([&] {
+          j.value(body.name);
+          j.value(static_cast<int64_t>(body.begin));
+          j.value(static_cast<int64_t>(body.end));
+        });
+    });
     // ADR-026: every #define with a name, in source order.
     j.attributeArray("macros", [&] {
       for (const auto &macro : source.macros)

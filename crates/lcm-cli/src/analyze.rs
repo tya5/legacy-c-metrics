@@ -1598,6 +1598,7 @@ impl<'a> Analyzer<'a> {
     ) -> Result<FileResult, AnalyzeError> {
         self.record_points(&runs)?;
         let written = std::mem::take(&mut source.written_identifiers);
+        let macro_bodies = std::mem::take(&mut source.macro_bodies);
         let clang_version = source.clang_version.clone();
         let units = UnitPaths::of(&self.scratch, &runs)?;
         let targets = TargetPaths::of(&self.scratch, &runs)?;
@@ -1646,7 +1647,7 @@ impl<'a> Analyzer<'a> {
             .stored(&self.scratch, number, &file.functions, &keys)?;
         self.symbol_deps
             .stored(&self.scratch, number, &file.variables, &variable_states)?;
-        uncompiled::stored(&self.scratch, number, &file, &written)?;
+        uncompiled::stored(&self.scratch, number, &file, &written, &macro_bodies)?;
         let ids: Vec<String> = file
             .macros
             .iter()

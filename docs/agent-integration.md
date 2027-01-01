@@ -303,7 +303,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 - ヘッダーの参照と宣言は、読んだ翻訳単位の和。
 - 値が決まらないとき: その名前への`ambiguous`の参照があれば`ambiguous_definition`、参照し得る翻訳単位の解析が完全でなければ`incomplete_symbol_references`、内部リンケージかどうかが翻訳単位で違えば`translation_unit_dependent`（どれも`unknown`）。
 - 関数の参照のうち呼び出しでないもの（関数のアドレス）は`symbol_references`、呼び出しは関数の`calls`にある。
-- `result.files[].uncompiled`（ADR-102）: 解析したファイルの変数・関数の名前のうち、どの構成のどの翻訳単位でもコンパイラが見なかった所に書かれたもの。どの構成も通らないアーム、マクロが捨てた引数、展開されないマクロの置換リスト、構成のデータベースにないファイル、Eを出せなかった翻訳単位のどれかで、原因は区別しない。`line`、`function_id`（関数の外ならnull）、`name`の異なる組を1件とし、行、名前の順。**名前の一致であり、参照ではない。** 指標の値、`kind`、`lcm gate`には使わない。
+- `result.files[].uncompiled`（ADR-102）: 解析したファイルの変数・関数の名前のうち、どの構成のどの翻訳単位でもコンパイラが見なかった所に書かれたもの。どの構成も通らないアーム、マクロが捨てた引数、展開されないマクロの置換リスト、構成のデータベースにないファイル、Eを出せなかった翻訳単位のどれかで、原因は区別しない。`line`、`function_id`（関数の外ならnull）、`name`、`macro`の異なる組を1件とし、行、名前、`macro`（nullが先）の順。`macro`（ADR-114）は、その行に書かれたマクロの名前で、置換リストをたどると`name`に着くもの。`name`そのものが書かれていればnull。同じ名前の`#define`が複数あれば全部をたどり、どれがその場所で有効かは見ない。ただし、自分のエントリを持つ翻訳単位で、どの翻訳単位もヘッダーとして読まないファイルの`#define`は、そのファイルの中だけで使う。`##`で作られる名前と、解析していないファイル（一覧にも渡していないヘッダーなど）の`#define`は、たどらない。コンパイルされた所で展開されたマクロは、解析した構成では`name`に着かず、別のアームの`#define`なら着くとしても、コンパイラが見たので出ない。**名前の一致であり、参照ではない。** 指標の値、`kind`、`lcm gate`には使わない。
   - 対象の名前は、解析したファイルに定義のある変数・関数と、定義が見つからない変数への参照の名前。`static`のもの（ヘッダーにあるものを除く）は、定義のあるファイルと、その翻訳単位が読むヘッダーの中だけで探す。
   - 対象にしない字句: コメント、文字列、`#define`の置換リスト以外の指示の行、`.`・`->`の直後、置換リストの中の仮引数、展開前の走査が見つけた関数の頭の名前。
   - `sizeof`の中や同じ名前のローカル変数のように、コンパイラが見て参照でないと決めたものは入らない。どの構成も通らないアームの宣言や、同じ名前のローカル変数は、字句だけでは区別できないので入る。`##`・`#`だけで使われた名前も入る。
@@ -472,17 +472,17 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `FILE`はルート相対のパス。名前が2つ以上のファイルにあれば`ambiguous_entity`、どこにもなければ`unknown_entity`（どちらも終了10）。構成のないスナップショットは`build_profile_required`（終了10。`variables`も同じ。ADR-103）。
 - `rows`の各行: `relation`、`build_profile_id`、`path`、`entity_id`・`symbol`（初期化子ならnull）、`module`（`--config`の`[[modules]]`。なければnull）、`variable`・`variable_path`（定義のあるファイル。解析したファイルになければnull）、`usages`（この行の関数・初期化子の使い方）、`uses`（この行の関数・初期化子が変数を使う所。下）、`changed_usages`（指定した関数の使い方）。`caller`の行の後ろの5つと、`--variable`の行の`changed_usages`はnull。順は構成ID、`relation`、変数、パス、関数。
 - `uses`（ADR-109）: 見るべき行の一覧。1件は`path`、`line`、`usage`、`macro`で、パス、行、使い方、マクロ名の順。位置の決め方は§2.5.10の`positions`と同じ。`macro`がnullでない行には、変数の名前でなくそのマクロの名前が書かれている（名前で検索しても見つからない）。`--function`では、影響を受ける側の位置だけを出す。指定した関数の側の行は、その変数を`--variable`で引く。行は解析した時のソースのものなので、ソースを変えたら解析し直す。
-- `uncompiled`: 指定した名前が、どの構成でもコンパイラが見なかった所に書かれた場所（§2.5.10の`result.files[].uncompiled`。ADR-102）。`path`、`line`、`entity_id`・`symbol`（含む関数。関数の外ならnull）、`module`を持ち、パス、行の順。名前の一致で、使用とは限らないので、`rows`・`counts`に入れない。同じ名前の定義（変数なら変数、関数なら関数）を自分で持つほかのファイルの記録は除く。解析していないファイルの中は出ないので、変更の影響を調べるときは、`analyze`に`--source-list`で`git ls-files '*.c'`の一覧を渡す（§2.5）。
+- `uncompiled`: 指定した名前か、置換リストをたどるとその名前に着くマクロが、どの構成でもコンパイラが見なかった所に書かれた場所（§2.5.10の`result.files[].uncompiled`。ADR-102、ADR-114）。`path`、`line`、`entity_id`・`symbol`（含む関数。関数の外ならnull）、`macro`（そこに書かれたマクロの名前。nullでなければ、その記録は名前そのものではない。§2.5.10）、`module`を持ち、パス、行の順。同じ行に名前とマクロの両方があれば、別の件になる。名前の一致で、使用とは限らないので、`rows`・`counts`に入れない。同じ名前の定義（変数なら変数、関数なら関数）を自分で持つほかのファイルの記録は除く。解析していないファイルの中は出ないので、変更の影響を調べるときは、`analyze`に`--source-list`で`git ls-files '*.c'`の一覧を渡す（§2.5）。
 - `counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数と、`incomplete_translation_units`（その構成の`limits`の`incomplete_translation_unit`の数）。これが0でなければ、ほかの数は見つかった分で、全部とは限らない（ADR-106）。
 - `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う）。
 - たどるのは1段だけ。次の段は、行の関数を指定してもう一度調べる。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`uses`、`variable`、`variable_path`（配列はJSONテキスト。HTMLの`uses`は1件1行で、`PATH:LINE: USAGE`の後に、`macro`があれば`(MACRO)`）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`、`counts`はHTMLの`<table id="counts">`だけに出す。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`uses`、`variable`、`variable_path`（配列はJSONテキスト。HTMLの`uses`は1件1行で、`PATH:LINE: USAGE`の後に、`macro`があれば`(MACRO)`）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`（`macro`があれば、行番号の後に`(MACRO)`）、`counts`はHTMLの`<table id="counts">`だけに出す。
 
 ### 2.13 `variables --db PATH [--snapshot ID] [--base ID [--allow-incompatible]] [--config PATH] [--kind KIND]... [--format json|csv|html]`（ADR-086）
 
 保存済みのスナップショット（既定はDBで最後のもの）のファイルスコープの変数を、減らすのに要る作業の種類で重なりなく分ける。解析は再実行しない。`result`は`schemas/variables.schema.json`。総合点は出さない。
 
-分類は候補であり、変えて安全であることの証明ではない。アセンブリ、リンカスクリプト、解析していない構成からの使用は、分類に入らない。解析したファイルの中で、どの構成でもコンパイラが見なかった所に名前が書かれていれば、`uncompiled_files`にファイルが出る。`never_read`・`unreferenced`などは解析した範囲のことなので、`declared_files`にヘッダーがあれば、解析していない利用者が使い得る。消す前に、公開しているヘッダーかどうかを確かめる（`lcm`は公開かどうかを判断しない）。
+分類は候補であり、変えて安全であることの証明ではない。アセンブリ、リンカスクリプト、解析していない構成からの使用は、分類に入らない。解析したファイルの中で、どの構成でもコンパイラが見なかった所に、名前か、その名前に着くマクロが書かれていれば、`uncompiled_files`にファイルが出る。`never_read`・`unreferenced`などは解析した範囲のことなので、`declared_files`にヘッダーがあれば、解析していない利用者が使い得る。消す前に、公開しているヘッダーかどうかを確かめる（`lcm`は公開かどうかを判断しない）。
 
 - `rows`: 変数一つにつき1行。定義のファイルをコンパイルしたすべての構成の参照の和で決める。`kind`は次の表の上から見て最初に当たったもの一つ。「書く」は`write`・`read_write`の参照。
 
@@ -514,7 +514,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 
   行ごとの事情（`ambiguous_definition`・`copied`の変数など）でnullになるものは、ここではなく行の`kind`と`reasons`で分かる。
 - `group`: 参照のあるファイルの集合が同じ変数の組のID。参照がないか、`kind`が`constant`・`file_private`なら（直す作業がないので）null。`groups`に、組ごとのファイルの一覧（`files`）、変数の数（`variables`）、`kind`ごとの数（`kinds`）、変数の一覧（`members`。`path`・`symbol`・`kind`をパスと名前の順）を、変数の多い順に持つ。組から変数名へは`members`で進む。
-- ほかのキー: `path`、`line`、`entity_id`、`symbol`、`module`（`--config`の`[[modules]]`。なければnull）、`internal_linkage`（構成で違えばnull）、`volatile`（どれかの構成で付けばtrue）、`macro`（変数の名前を作るマクロ。§2.5.10の`macro`のうち構成の順で最初のnullでないもの。なければnull。nullでない変数は一つずつ`static`にしたり消したりできず、直す場所はマクロである。`kind`は変わらない）、`writer_files`、`files`、`declared_files`（ADR-105。変数の、定義でない`extern`宣言が書かれたファイル。§2.5.10の`variable_declarations`の構成の和で、パスの順。ヘッダーも`.c`も入る。`kind`・`files`・`group`には使わない。内部リンケージの変数では空。どの定義のものか決まらない宣言（宣言を読んだ翻訳単位に定義がなく、構成に同じ名前の定義が2つ以上ある）が、一覧にないファイルに一つでもあればnullで、`static`にすると残った`extern`とぶつかり得る。どの構成もコンパイルしない所の宣言は、ここでなく`uncompiled_files`に出る）、`uncompiled_files`（どの構成でもコンパイラが見なかった所に変数の名前が書かれたファイル。§2.12の`uncompiled`と同じ記録で、使用とは限らず、`kind`・`files`・`group`には使わない）、`function_count`、`status`、`base_kind`。順は、書くファイルの数、参照のあるファイルの数、関数の数の多い順、次にパスと名前。
+- ほかのキー: `path`、`line`、`entity_id`、`symbol`、`module`（`--config`の`[[modules]]`。なければnull）、`internal_linkage`（構成で違えばnull）、`volatile`（どれかの構成で付けばtrue）、`macro`（変数の名前を作るマクロ。§2.5.10の`macro`のうち構成の順で最初のnullでないもの。なければnull。nullでない変数は一つずつ`static`にしたり消したりできず、直す場所はマクロである。`kind`は変わらない）、`writer_files`、`files`、`declared_files`（ADR-105。変数の、定義でない`extern`宣言が書かれたファイル。§2.5.10の`variable_declarations`の構成の和で、パスの順。ヘッダーも`.c`も入る。`kind`・`files`・`group`には使わない。内部リンケージの変数では空。どの定義のものか決まらない宣言（宣言を読んだ翻訳単位に定義がなく、構成に同じ名前の定義が2つ以上ある）が、一覧にないファイルに一つでもあればnullで、`static`にすると残った`extern`とぶつかり得る。どの構成もコンパイルしない所の宣言は、ここでなく`uncompiled_files`に出る）、`uncompiled_files`（どの構成でもコンパイラが見なかった所に、変数の名前か、その名前に着くマクロが書かれたファイル。§2.12の`uncompiled`と同じ記録で、使用とは限らず、`kind`・`files`・`group`には使わない）、`function_count`、`status`、`base_kind`。順は、書くファイルの数、参照のあるファイルの数、関数の数の多い順、次にパスと名前。
 - `counts`: 全体（`level`が`repository`）と、`--config`に`[[modules]]`があればモジュールごと（`module`。どのモジュールにも属さない変数は`module`がnull）の、`kind`ごとの変数の数と、そのうち`isr_shared`がtrueの数。0の`kind`は出さない。
 - `external_names`: 定義の見つからない構成が一つでもある名前の数。その構成の参照は`rows`に入らない。
 - `build_profile_ids`: 解析した構成。

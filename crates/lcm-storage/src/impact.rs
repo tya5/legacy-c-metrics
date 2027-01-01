@@ -39,6 +39,8 @@ pub struct ImpactUncompiled {
     pub line: u32,
     /// 含む関数の（ID、名前）。関数の外なら`None`。
     pub function: Option<(String, Option<String>)>,
+    /// 名前に着くマクロ（ADR-114）。名前そのものが書かれていれば`None`。
+    pub macro_name: Option<String>,
 }
 
 /// 一つの構成での変数の定義。`None`は翻訳単位で違うもの。
@@ -135,7 +137,7 @@ impl StoredSnapshot {
     /// コンパイラが見なかった所に書かれた名前`name`すべて。パス、行の順（ADR-102）。
     pub fn uncompiled_named(&self, name: &str) -> Result<Vec<ImpactUncompiled>, Error> {
         let mut select = self.connection.prepare_cached(
-            "SELECT f.path, u.line, r.function_id, r.name FROM uncompiled_name AS u \
+            "SELECT f.path, u.line, r.function_id, r.name, u.macro FROM uncompiled_name AS u \
              JOIN source_file AS f ON f.id = u.source_file_id \
              LEFT JOIN function_record AS r ON r.id = u.function_record_id \
              WHERE f.snapshot_id = ?1 AND u.name = ?2 ORDER BY f.path, u.id",
@@ -147,6 +149,7 @@ impl StoredSnapshot {
                 path: row.get(0)?,
                 line: row.get(1)?,
                 function: id.map(|id| (id, name)),
+                macro_name: row.get(4)?,
             })
         })?;
         Ok(found.collect::<Result<_, _>>()?)

@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 46
+      "const": 47
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -1813,7 +1813,7 @@
       ]
     },
     "UncompiledName": {
-      "description": "ADR-102: コンパイラが見なかった所に書かれた名前一つ（行、含む関数、名前ごとに1つ）。",
+      "description": "ADR-102: コンパイラが見なかった所に書かれた名前一つ（行、含む関数、名前、マクロごとに1つ）。",
       "type": "object",
       "properties": {
         "function_id": {
@@ -1828,6 +1828,13 @@
           "format": "uint32",
           "minimum": 0
         },
+        "macro": {
+          "description": "ADR-114: その行に書かれたマクロの名前で、置換リストをたどると`name`に着くもの。`name`\nそのものが書かれていればnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         }
@@ -1835,7 +1842,8 @@
       "required": [
         "line",
         "function_id",
-        "name"
+        "name",
+        "macro"
       ]
     },
     "VariableDeclaration": {

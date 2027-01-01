@@ -220,8 +220,9 @@ a unit analyzed only in part, a call through a pointer). Where the `counts` of a
 have `incomplete_translation_units` other than 0, its numbers are what was found: do not
 read 0 functions as "nothing uses it".
 
-`result.uncompiled` lists where the name is written and no profile compiles it (`path`,
-`line`, the function): a disabled `#if` arm, an argument that an empty macro drops (an
+`result.uncompiled` lists where the name, or a macro whose replacement list leads to it, is
+written and no profile compiles it (`path`, `line`, the function, and `macro`, the macro to
+look for on that line; null: the name itself is there): a disabled `#if` arm, an argument that an empty macro drops (an
 assert that is off), a file outside the databases. The compiler never saw these, so each is
 a matching name, not a proven use: open every one and read it, report them apart from
 `rows`, and add a profile that compiles the ones that matter. Files that were not analyzed
@@ -271,9 +272,9 @@ Each variable has one `kind`, the first that applies:
 - A kind is a candidate, never proof that the change is safe: uses from assembly, linker
   scripts and build profiles that were not analyzed do not count. Say so, and check the
   variable with `lcm impact --variable` and in the code before changing it.
-  `uncompiled_files` names the files where the variable's name is written and no profile
-  compiles it (as `uncompiled` of `lcm impact`): when it is not empty, read those places
-  first, also for `unreferenced` and `never_read`.
+  `uncompiled_files` names the files where the variable's name, or a macro that leads to it,
+  is written and no profile compiles it (as `uncompiled` of `lcm impact`): when it is not
+  empty, read those places first, also for `unreferenced` and `never_read`.
 - `macro` names the macro that makes the variable's name (null: none does). Such a variable
   cannot be made `static`, moved or removed by itself, whatever its `kind`: the place to
   change is the macro and its uses.

@@ -326,7 +326,7 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
 fn a_result_that_cannot_be_contained_is_an_error() {
     let sound = &*SOUND;
     type Break = fn(&mut Value);
-    let cases: [(&str, Break); 7] = [
+    let cases: [(&str, Break); 8] = [
         ("the headers are not sorted by path, each once", |result| {
             repeat(result, "/profile/headers");
         }),
@@ -348,6 +348,12 @@ fn a_result_that_cannot_be_contained_is_an_error() {
         ("a written identifier is in an unknown function", |result| {
             set(result, "/written_identifiers", json!([["name", 1, 99]]));
         }),
+        (
+            "macro_bodies are not runs of the written identifiers in order",
+            |result| {
+                set(result, "/macro_bodies", json!([["NAME", 0, 9999]]));
+            },
+        ),
         ("has parameter counts only if function-like", |result| {
             set(result, "/macros/0/function_like", json!(true));
         }),
