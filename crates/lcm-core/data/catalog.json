@@ -3,13 +3,13 @@
   "metrics": [
     {
       "id": "LOC",
-      "name": "総行数",
+      "name": "Total lines",
       "scopes": [
         "S"
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "ファイルの物理行数",
+      "definition": "Number of physical lines in the file",
       "formula_version": "LOC/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -23,13 +23,13 @@
     },
     {
       "id": "BLOC",
-      "name": "空行を除く行数",
+      "name": "Non-blank lines",
       "scopes": [
         "S"
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "空白文字だけで、かつトークンに覆われない行を除く物理行数（ADR-004）",
+      "definition": "Number of physical lines, excluding lines that are whitespace only and not covered by any token (ADR-004)",
       "formula_version": "BLOC/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -43,13 +43,13 @@
     },
     {
       "id": "CLOC",
-      "name": "コメント行数",
+      "name": "Comment lines",
       "scopes": [
         "S"
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "コメントトークンに覆われる物理行数（コードとの混在を含む、ADR-004）",
+      "definition": "Number of physical lines covered by comment tokens (including lines that mix them with code; ADR-004)",
       "formula_version": "CLOC/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -63,13 +63,13 @@
     },
     {
       "id": "SLOC",
-      "name": "ソース行数",
+      "name": "Source lines",
       "scopes": [
         "S"
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "コードトークンに覆われる物理行数（コメントとの混在を含む、ADR-004）",
+      "definition": "Number of physical lines covered by code tokens (including lines that mix them with comments; ADR-004)",
       "formula_version": "SLOC/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -83,14 +83,14 @@
     },
     {
       "id": "STATEMENT_COUNT",
-      "name": "文数",
+      "name": "Statement count",
       "scopes": [
         "S",
         "E"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "関数本体のCの文の数。宣言文・式文・if・switch・while・do・for・goto・continue・break・return・asmを数え、複合文・空文・ラベル・elseは数えない（ADR-030）",
+      "definition": "Number of C statements in the function body. Counts declaration statements, expression statements, if, switch, while, do, for, goto, continue, break, return and asm; does not count compound statements, null statements, labels or else (ADR-030)",
       "formula_version": "STATEMENT_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -106,14 +106,14 @@
     },
     {
       "id": "FUNCTION_COUNT",
-      "name": "関数数",
+      "name": "Function count",
       "scopes": [
         "S",
         "E"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "定義を検出した関数数",
+      "definition": "Number of functions whose definitions were detected",
       "formula_version": "FUNCTION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -129,13 +129,13 @@
     },
     {
       "id": "AVG_FUNCTION_LOC",
-      "name": "平均関数LOC",
+      "name": "Average function LOC",
       "scopes": [
         "S"
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "関数LOC合計 / 関数数",
+      "definition": "Sum of function LOC / number of functions",
       "formula_version": "AVG_FUNCTION_LOC/v1",
       "aggregation_class": "defined_max_mean",
       "catalog_status": "implemented",
@@ -149,13 +149,13 @@
     },
     {
       "id": "MAX_FUNCTION_LOC",
-      "name": "最大関数LOC",
+      "name": "Maximum function LOC",
       "scopes": [
         "S"
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "最大関数LOC",
+      "definition": "Largest function LOC",
       "formula_version": "MAX_FUNCTION_LOC/v1",
       "aggregation_class": "defined_max_mean",
       "catalog_status": "implemented",
@@ -169,13 +169,13 @@
     },
     {
       "id": "FUNCTION_LOC",
-      "name": "関数LOC",
+      "name": "Function LOC",
       "scopes": [
         "S"
       ],
       "unit": "lines",
       "phase": "P1",
-      "definition": "関数の開始宣言トークンから対応する終端`}`までのinclusive物理行数（ADR-004）",
+      "definition": "Inclusive number of physical lines from the first declaration token of the function to the matching closing `}` (ADR-004)",
       "formula_version": "FUNCTION_LOC/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -189,13 +189,13 @@
     },
     {
       "id": "S_COMPLEXITY",
-      "name": "展開前分岐複雑度",
+      "name": "Branch complexity before macro expansion",
       "scopes": [
         "S"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "全条件アームの直接記述を`LCM-BC-v1`で計数",
+      "definition": "Direct text of all conditional arms, counted with `LCM-BC-v1`",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -209,13 +209,13 @@
     },
     {
       "id": "S_MAX",
-      "name": "最大展開前複雑度",
+      "name": "Maximum complexity before macro expansion",
       "scopes": [
         "S"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "関数Sの最大値",
+      "definition": "Maximum of the functions' S values",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "defined_max_mean",
       "catalog_status": "implemented",
@@ -229,13 +229,13 @@
     },
     {
       "id": "S_AVERAGE",
-      "name": "平均展開前複雑度",
+      "name": "Average complexity before macro expansion",
       "scopes": [
         "S"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "関数Sの算術平均",
+      "definition": "Arithmetic mean of the functions' S values",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "defined_max_mean",
       "catalog_status": "implemented",
@@ -249,13 +249,13 @@
     },
     {
       "id": "S_TOTAL",
-      "name": "展開前複雑度合計",
+      "name": "Total complexity before macro expansion",
       "scopes": [
         "S"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "関数Sの合計",
+      "definition": "Sum of the functions' S values",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -269,13 +269,13 @@
     },
     {
       "id": "S_BRANCH_COUNT",
-      "name": "展開前分岐数",
+      "name": "Branch count before macro expansion",
       "scopes": [
         "S"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "if文数 + switch内case/defaultラベル数 + 三項演算子数",
+      "definition": "Number of if statements + number of case/default labels in switch + number of ternary operators",
       "formula_version": "S_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -289,13 +289,13 @@
     },
     {
       "id": "S_LOOP_COUNT",
-      "name": "展開前ループ数",
+      "name": "Loop count before macro expansion",
       "scopes": [
         "S"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "while文数 + do文数 + for文数",
+      "definition": "Number of while statements + number of do statements + number of for statements",
       "formula_version": "S_LOOP_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -309,13 +309,13 @@
     },
     {
       "id": "S_CONDITION_COUNT",
-      "name": "展開前条件数",
+      "name": "Condition count before macro expansion",
       "scopes": [
         "S"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "論理演算子（&&と論理OR）の数。S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT",
+      "definition": "Number of logical operators (&& and logical OR). S_COMPLEXITY = 1 + S_BRANCH_COUNT + S_LOOP_COUNT + S_CONDITION_COUNT",
       "formula_version": "S_CONDITION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -329,13 +329,13 @@
     },
     {
       "id": "E_COMPLEXITY",
-      "name": "展開後実効分岐複雑度",
+      "name": "Effective branch complexity after macro expansion",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "ビルド構成ごとに展開後ASTを`LCM-BC-v1`で計数",
+      "definition": "The AST after macro expansion, counted with `LCM-BC-v1` for each build profile",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -351,13 +351,13 @@
     },
     {
       "id": "E_SOURCE",
-      "name": "ソース記述トークン由来分岐",
+      "name": "Branches from source-written tokens",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "判定トークンが入力ソースに記述されている",
+      "definition": "The deciding token is written in the input source",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -373,13 +373,13 @@
     },
     {
       "id": "E_MACRO_BODY",
-      "name": "マクロ置換リスト由来分岐",
+      "name": "Branches from macro replacement lists",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "判定トークンがマクロ置換リストから生成",
+      "definition": "The deciding token is generated from a macro replacement list",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -395,13 +395,13 @@
     },
     {
       "id": "E_BUILTIN_OR_GENERATED",
-      "name": "組み込み/生成起源分岐",
+      "name": "Branches of built-in or generated origin",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "コンパイラ組み込み等から生成され、別起源へ分類不能",
+      "definition": "Generated by compiler built-ins and the like, and not classifiable as another origin",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -417,13 +417,13 @@
     },
     {
       "id": "E_UNRESOLVED",
-      "name": "起源未解決分岐",
+      "name": "Branches of unresolved origin",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "判定トークンの起源を確定できない",
+      "definition": "The origin of the deciding token cannot be determined",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -439,13 +439,13 @@
     },
     {
       "id": "E_CONDITIONAL_ACTIVE_COUNT",
-      "name": "条件アーム内の実効分岐",
+      "name": "Effective branches inside conditional arms",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "選択された条件アーム内の分岐。E加算内訳ではない",
+      "definition": "Branches inside the selected conditional arms. Not a term of the E sum breakdown",
       "formula_version": "E_CONDITIONAL_ACTIVE_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -461,13 +461,13 @@
     },
     {
       "id": "E_MAX",
-      "name": "最大実効複雑度",
+      "name": "Maximum effective complexity",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "構成間の最大値",
+      "definition": "Maximum across build profiles",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
       "catalog_status": "implemented",
@@ -483,13 +483,13 @@
     },
     {
       "id": "E_MIN",
-      "name": "最小実効複雑度",
+      "name": "Minimum effective complexity",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "構成間の最小値",
+      "definition": "Minimum across build profiles",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
       "catalog_status": "implemented",
@@ -505,13 +505,13 @@
     },
     {
       "id": "E_AVERAGE",
-      "name": "平均実効複雑度",
+      "name": "Average effective complexity",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "構成間の算術平均",
+      "definition": "Arithmetic mean across build profiles",
       "formula_version": "LCM-BC-v1",
       "aggregation_class": "profile_statistic",
       "catalog_status": "implemented",
@@ -527,7 +527,7 @@
     },
     {
       "id": "E_RANGE",
-      "name": "実効複雑度幅",
+      "name": "Effective complexity range",
       "scopes": [
         "D"
       ],
@@ -549,13 +549,13 @@
     },
     {
       "id": "E_CONFIG_COUNT",
-      "name": "異なるE値の数",
+      "name": "Number of distinct E values",
       "scopes": [
         "D"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "対象関数のE_COMPLEXITYが構成間で取る異なる値の数。全構成で一致すれば1",
+      "definition": "Number of distinct values the E_COMPLEXITY of the function takes across build profiles. 1 if all profiles agree",
       "formula_version": "E_CONFIG_COUNT/v1",
       "aggregation_class": "profile_statistic",
       "catalog_status": "implemented",
@@ -571,7 +571,7 @@
     },
     {
       "id": "D_COMPLEXITY",
-      "name": "展開差分",
+      "name": "Expansion difference",
       "scopes": [
         "D"
       ],
@@ -593,13 +593,13 @@
     },
     {
       "id": "D_POSITIVE_COUNT",
-      "name": "増加構成数",
+      "name": "Profiles with an increase",
       "scopes": [
         "D"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "D > 0の構成数",
+      "definition": "Number of build profiles where D > 0",
       "formula_version": "D_POSITIVE_COUNT/v1",
       "aggregation_class": "profile_statistic",
       "catalog_status": "implemented",
@@ -615,13 +615,13 @@
     },
     {
       "id": "D_NEGATIVE_COUNT",
-      "name": "減少構成数",
+      "name": "Profiles with a decrease",
       "scopes": [
         "D"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "D < 0の構成数",
+      "definition": "Number of build profiles where D < 0",
       "formula_version": "D_NEGATIVE_COUNT/v1",
       "aggregation_class": "profile_statistic",
       "catalog_status": "implemented",
@@ -637,13 +637,13 @@
     },
     {
       "id": "D_MACRO_SHARE",
-      "name": "マクロ由来比率",
+      "name": "Macro-origin share",
       "scopes": [
         "D"
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "同じエンティティ・構成のE_MACRO_BODY / E_COMPLEXITY。両方がavailableのときだけ値を出し、どちらかが利用不可なら同じ可用性（分母、分子の順に最初のもの）。E_COMPLEXITYが0ならnot_applicable（ADR-053）",
+      "definition": "E_MACRO_BODY / E_COMPLEXITY of the same entity and profile. Has a value only when both are available; if either is unavailable, it has that same availability (that of the first one in the order denominator, then numerator). not_applicable if E_COMPLEXITY is 0 (ADR-053)",
       "formula_version": "D_MACRO_SHARE/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -659,13 +659,13 @@
     },
     {
       "id": "D_CONDITION_SHARE",
-      "name": "条件選択比率",
+      "name": "Conditional-selection share",
       "scopes": [
         "D"
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "同じエンティティ・構成のE_CONDITIONAL_ACTIVE_COUNT / E_COMPLEXITY。可用性と分母0はD_MACRO_SHAREと同じ。起源別内訳と重複するため、D_MACRO_SHAREと加算不可（ADR-053）",
+      "definition": "E_CONDITIONAL_ACTIVE_COUNT / E_COMPLEXITY of the same entity and profile. Availability and a zero denominator as for D_MACRO_SHARE. It overlaps the breakdown by origin, so it cannot be added to D_MACRO_SHARE (ADR-053)",
       "formula_version": "D_CONDITION_SHARE/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -681,14 +681,14 @@
     },
     {
       "id": "COGNITIVE_COMPLEXITY",
-      "name": "認知複雑度",
+      "name": "Cognitive complexity",
       "scopes": [
         "S",
         "E"
       ],
       "unit": "points",
       "phase": "P2",
-      "definition": "`LCM-COG-v1`。制御構造は1+深さ、`else`は1、論理演算子（&&と論理OR）の列は1つの式ごとに最初と種類の変わり目で加算（ADR-039）",
+      "definition": "`LCM-COG-v1`. A control structure adds 1 + depth and `else` adds 1; a sequence of logical operators (&& and logical OR) adds, per expression, at its first operator and at each change of kind (ADR-039)",
       "formula_version": "LCM-COG-v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -704,14 +704,14 @@
     },
     {
       "id": "NESTING_DEPTH",
-      "name": "最大ネスト深度",
+      "name": "Maximum nesting depth",
       "scopes": [
         "S",
         "E"
       ],
       "unit": "depth",
       "phase": "P1",
-      "definition": "if/switch/while/do/forの本体の最大入れ子数。関数本体直下の制御構造が1。else ifは同じ深さ。制御構造がなければ0",
+      "definition": "Maximum number of nested bodies of if/switch/while/do/for. A control structure directly in the function body is 1. else if stays at the same depth. 0 if there is no control structure",
       "formula_version": "NESTING_DEPTH/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -727,13 +727,13 @@
     },
     {
       "id": "PARAMETER_COUNT",
-      "name": "引数数",
+      "name": "Parameter count",
       "scopes": [
         "S"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "関数定義の仮引数数。`(void)`は0、`...`は数えない",
+      "definition": "Number of formal parameters of the function definition. `(void)` is 0; `...` is not counted",
       "formula_version": "PARAMETER_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -747,13 +747,13 @@
     },
     {
       "id": "LOCAL_VARIABLE_COUNT",
-      "name": "ローカル変数数",
+      "name": "Local variable count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "関数本体のSTATEMENT_COUNTのEと同じ走査で出会う宣言文（forの初期化部と文式の中を含む）が定義するブロックスコープの変数の数。staticのローカル変数は数え、externのブロックスコープの宣言・関数の宣言・typedef・タグ・列挙子・仮引数は数えない。複数の宣言子はそれぞれ1つ。マクロの展開から来た宣言も数える（ADR-049）",
+      "definition": "Number of block-scope variables defined by the declaration statements met in the same traversal of the function body as the E of STATEMENT_COUNT (including for initializers and statement expressions). static local variables are counted; block-scope extern declarations, function declarations, typedefs, tags, enumerators and formal parameters are not. Each declarator of a multiple declaration counts as one. Declarations that come from macro expansion are counted (ADR-049)",
       "formula_version": "LOCAL_VARIABLE_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -769,13 +769,13 @@
     },
     {
       "id": "GLOBAL_ACCESS_COUNT",
-      "name": "グローバル参照数",
+      "name": "Global access count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ファイルスコープの変数（externとファイルスコープのstaticを含み、関数内のstaticを除く）を参照する式の出現数。読み書きを区別しない（ADR-044）",
+      "definition": "Number of occurrences of expressions that refer to file-scope variables (including extern and file-scope static, excluding function-local static). Reads and writes are not distinguished (ADR-044)",
       "formula_version": "GLOBAL_ACCESS_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -791,13 +791,13 @@
     },
     {
       "id": "STATE_MUTATION_COUNT",
-      "name": "状態変更数",
+      "name": "State mutation count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "代入演算子（=と複合代入）と前置・後置の++・--の数。初期化子つきの宣言は数えない（ADR-044）",
+      "definition": "Number of assignment operators (= and compound assignment) and prefix and postfix ++ and --. Declarations with initializers are not counted (ADR-044)",
       "formula_version": "STATE_MUTATION_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -813,13 +813,13 @@
     },
     {
       "id": "RETURN_COUNT",
-      "name": "return数",
+      "name": "Return count",
       "scopes": [
         "S"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "関数内return文数",
+      "definition": "Number of return statements in the function",
       "formula_version": "RETURN_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -833,13 +833,13 @@
     },
     {
       "id": "EXIT_POINT_COUNT",
-      "name": "終了地点数",
+      "name": "Exit point count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "展開後のASTのReturnStmtの数、呼び先が戻らない関数呼び出し（宣言または呼び先の式の関数型がnoreturn。sizeof等の評価されない式の中は除く）の数、本体の終わりまで落ちて戻る経路があれば1の和（Clang 18のCFGで判定）。break・continue・gotoは数えない。到達できないreturnと戻らない呼び出しも数える。構成ごと、Eだけ（ADR-061）",
+      "definition": "Sum of the number of ReturnStmt in the AST after macro expansion, the number of calls to functions that do not return (the function type of the declaration or of the callee expression is noreturn; those inside unevaluated expressions such as sizeof are excluded), and 1 if some path falls through to the end of the body and returns (determined with the CFG of Clang 18). break, continue and goto are not counted. Unreachable returns and non-returning calls are counted too. Per profile, E only (ADR-061)",
       "formula_version": "EXIT_POINT_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -855,14 +855,14 @@
     },
     {
       "id": "CONTINUATION_COUNT",
-      "name": "継続制御数",
+      "name": "Continuation count",
       "scopes": [
         "S",
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "関数本体のreturn・break・continue・goto（計算型gotoも）の文の数。Sは展開前の字句、Eは構成ごとの展開後のAST（マクロ由来も数える）（ADR-043）",
+      "definition": "Number of return, break, continue and goto (computed goto too) statements in the function body. S uses the tokens before macro expansion, E the AST after macro expansion for each profile (macro-origin ones included) (ADR-043)",
       "formula_version": "CONTINUATION_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -878,13 +878,13 @@
     },
     {
       "id": "POINTER_DEREFERENCE_COUNT",
-      "name": "ポインタ間接参照数",
+      "name": "Pointer dereference count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "単項*（関数を指すポインタへのものを除く）、->、ポインタ型の値への添字の数。配列型への添字と関数ポインタの呼び出しは数えない（ADR-044）",
+      "definition": "Number of unary * (except on pointers to functions), ->, and subscripts of values of pointer type. Subscripts of array type and calls through function pointers are not counted (ADR-044)",
       "formula_version": "POINTER_DEREFERENCE_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -900,13 +900,13 @@
     },
     {
       "id": "FAN_OUT",
-      "name": "ファンアウト",
+      "name": "Fan-out",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成の呼び出しグラフで、関数から直接の辺がある異なる呼び出し先のノード（解析した関数、名前だけの外部ノード、外部リンケージの定義が2つ以上ある名前）の数。関数ポインタを通した間接呼び出しは含めない（ADR-046）",
+      "definition": "Number of distinct callee nodes (analyzed functions, name-only external nodes, names with two or more definitions of external linkage) to which the function has a direct edge in the profile's call graph. Indirect calls through function pointers are not included (ADR-046)",
       "formula_version": "FAN_OUT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -922,13 +922,13 @@
     },
     {
       "id": "FAN_IN",
-      "name": "ファンイン",
+      "name": "Fan-in",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成で解析したすべての関数から、この関数への直接の呼び出しの数（呼び出し箇所の数）（ADR-046）",
+      "definition": "Number of direct calls to this function (number of call sites) from all functions analyzed in the profile (ADR-046)",
       "formula_version": "FAN_IN/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -944,13 +944,13 @@
     },
     {
       "id": "HALSTEAD_VOLUME",
-      "name": "Halstead量",
+      "name": "Halstead volume",
       "scopes": [
         "S"
       ],
       "unit": "score",
       "phase": "P2",
-      "definition": "関数の範囲（頭部の始まりから本体の`}`まで）にある書かれたままのトークン（ディレクティブとコメントを除く）を演算子とオペランドに分け、標準のvolume式で求める。条件グループの各アームを1回ずつ数え、マクロの呼び出しは書かれたとおりに読む。演算子は綴りで区別し（`(`は呼び出しのときだけ、`[`は`[]`、`?`は`?:`、`,`・`;`・`{`・`}`・`...`は数えない）、リテラルは型と正規化した値で区別する。可用性はS_COMPLEXITYと同じ、n=0ならnot_applicable（ADR-052）",
+      "definition": "The tokens as written (excluding directives and comments) in the function's range (from the start of the head to the `}` of the body), split into operators and operands, by the standard volume formula. Each arm of a conditional group is counted once, and macro calls are read as written. Operators are distinguished by spelling (`(` only for a call, `[` is `[]`, `?` is `?:`; `,`, `;`, `{`, `}` and `...` are not counted), literals by type and normalized value. Availability as for S_COMPLEXITY; not_applicable if n=0 (ADR-052)",
       "formula_version": "HALSTEAD_VOLUME/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -964,13 +964,13 @@
     },
     {
       "id": "MAINTAINABILITY_INDEX",
-      "name": "保守性指数",
+      "name": "Maintainability index",
       "scopes": [
         "C"
       ],
       "unit": "index_0_100",
       "phase": "P2",
-      "definition": "`MAINTAINABILITY_INDEX_V1`の式（Volumeは同じ関数のHALSTEAD_VOLUME、BCは同じ関数のS_COMPLEXITY、SLOCは関数の範囲の中のSLOCの行数）を関数ごとに0-100へ丸めずに求める。入力が利用不可なら同じ可用性、Volume<=0またはSLOC<=0ならnot_applicable。集約は関数の分布（ADR-052）",
+      "definition": "The formula `MAINTAINABILITY_INDEX_V1` (Volume is the HALSTEAD_VOLUME of the same function, BC its S_COMPLEXITY, SLOC the number of SLOC lines in the function's range), computed per function without clamping to 0-100. Same availability as an unavailable input; not_applicable if Volume<=0 or SLOC<=0. Aggregated as a function distribution (ADR-052)",
       "formula_version": "MAINTAINABILITY_INDEX_V1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -984,13 +984,13 @@
     },
     {
       "id": "P_COMPLEXITY",
-      "name": "プリプロセッサ複雑度",
+      "name": "Preprocessor complexity",
       "scopes": [
         "P"
       ],
       "unit": "points",
       "phase": "P1",
-      "definition": "`LCM-PC-v1`で条件ディレクティブと論理演算子を算出",
+      "definition": "Computed with `LCM-PC-v1` from conditional directives and logical operators",
       "formula_version": "LCM-PC-v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1005,13 +1005,13 @@
     },
     {
       "id": "PP_BRANCH_COUNT",
-      "name": "プリプロセッサ分岐数",
+      "name": "Preprocessor branch count",
       "scopes": [
         "P"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "if/ifdef/ifndef数",
+      "definition": "Number of if/ifdef/ifndef",
       "formula_version": "PP_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1026,13 +1026,13 @@
     },
     {
       "id": "PP_ELIF_COUNT",
-      "name": "elif数",
+      "name": "elif count",
       "scopes": [
         "P"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "#elif・#elifdef・#elifndefディレクティブ数（ADR-034）",
+      "definition": "Number of #elif, #elifdef and #elifndef directives (ADR-034)",
       "formula_version": "PP_ELIF_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1047,13 +1047,13 @@
     },
     {
       "id": "PP_DEPENDENCY_COUNT",
-      "name": "条件依存マクロ数",
+      "name": "Condition-dependency macro count",
       "scopes": [
         "P"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "ファイル内の#if/#elifの式に現れる識別子と#ifdef/#ifndef/#elifdef/#elifndefの対象名の異なり数。definedと、__has_で始まる組み込み演算子名は除く（条件が依存するマクロ）",
+      "definition": "Number of distinct identifiers appearing in the expressions of #if/#elif and target names of #ifdef/#ifndef/#elifdef/#elifndef in the file. Excludes defined and the built-in operator names that begin with __has_ (the macros the conditions depend on)",
       "formula_version": "PP_DEPENDENCY_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
@@ -1067,13 +1067,13 @@
     },
     {
       "id": "PP_DEPTH",
-      "name": "プリプロセッサネスト深度",
+      "name": "Preprocessor nesting depth",
       "scopes": [
         "P"
       ],
       "unit": "depth",
       "phase": "P1",
-      "definition": "条件グループの最大入れ子数。関数の値は関数の範囲内で始まったグループだけを数える",
+      "definition": "Maximum number of nested conditional groups. The value of a function counts only groups that begin within the function's range",
       "formula_version": "PP_DEPTH/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -1088,13 +1088,13 @@
     },
     {
       "id": "PP_ACTIVE_BRANCH_COUNT",
-      "name": "有効分岐数",
+      "name": "Active branch count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "その構成のどれかの翻訳単位で選ばれた条件アーム（#if/#ifdef/#ifndef/#elif/#elifdef/#elifndef/#elseが始める範囲）の異なる数（ADR-027）",
+      "definition": "Number of distinct conditional arms (ranges started by #if/#ifdef/#ifndef/#elif/#elifdef/#elifndef/#else) selected in any translation unit of the profile (ADR-027)",
       "formula_version": "PP_ACTIVE_BRANCH_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1111,13 +1111,13 @@
     },
     {
       "id": "PP_VARIANT_COUNT",
-      "name": "プリプロセッサバリアント数",
+      "name": "Preprocessor variant count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "その構成でファイルを読んだ翻訳単位ごとに、ファイルの条件グループで選ばれたアームの集合（PP_ACTIVE_BRANCH_COUNTが和集合を取る前の翻訳単位ごとの集合。同じ翻訳単位で何度読んでも和集合）を作り、その異なる集合の数。条件グループのないファイルと、1つの翻訳単位だけが読むファイルは1。値が2以上のヘッダーは、同じ構成の中で翻訳単位によって違う形にコンパイルされている。可用性はPP_ACTIVE_BRANCH_COUNTと同じ（ADR-063）",
+      "definition": "For each translation unit of the profile that read the file, form the set of arms selected in the file's conditional groups (the per-unit set before PP_ACTIVE_BRANCH_COUNT takes the union; the union over repeated reads within one unit), and count the distinct sets. 1 for a file without conditional groups and for a file read by only one translation unit. A header with a value of 2 or more is compiled differently by different translation units within the same profile. Availability as for PP_ACTIVE_BRANCH_COUNT (ADR-063)",
       "formula_version": "PP_VARIANT_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
@@ -1133,13 +1133,13 @@
     },
     {
       "id": "PP_UNDEFINED_MACRO_COUNT",
-      "name": "未定義参照数",
+      "name": "Undefined reference count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "その構成で評価された#if/#elifの式に現れ、評価の時点でマクロとして定義されていなかった識別子の、異なる名前の数。definedの被演算子と__has_で始まる組み込み演算子は除く（ADR-027）",
+      "definition": "Number of distinct names of identifiers that appear in #if/#elif expressions evaluated in the profile and were not defined as macros at the time of evaluation. Excludes the operands of defined and the built-in operators that begin with __has_ (ADR-027)",
       "formula_version": "PP_UNDEFINED_MACRO_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
@@ -1155,13 +1155,13 @@
     },
     {
       "id": "PP_DIRECTIVE_DENSITY",
-      "name": "ディレクティブ密度",
+      "name": "Directive density",
       "scopes": [
         "P"
       ],
       "unit": "ratio",
       "phase": "P1",
-      "definition": "ディレクティブ数 / SLOC",
+      "definition": "Number of directives / SLOC",
       "formula_version": "PP_DIRECTIVE_DENSITY/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -1175,13 +1175,13 @@
     },
     {
       "id": "M_REFERENCE_COUNT",
-      "name": "マクロ参照数",
+      "name": "Macro reference count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "その構成でClangがこの定義を展開した呼び出しのうち、名前トークンが解析対象ファイルに書かれている位置の異なる数（ADR-026）",
+      "definition": "Among the calls for which Clang expanded this definition in the profile, the number of distinct positions where the name token is written in an analyzed file (ADR-026)",
       "formula_version": "M_REFERENCE_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1197,13 +1197,13 @@
     },
     {
       "id": "M_DEFINITION_COUNT",
-      "name": "マクロ定義数",
+      "name": "Macro definition count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "ファイル内の#defineディレクティブ数。全条件アームを数え、同名の再定義も1件ずつ数える。#undefは数えない",
+      "definition": "Number of #define directives in the file. Counts all conditional arms, and each redefinition of the same name separately. #undef is not counted",
       "formula_version": "M_DEFINITION_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
@@ -1217,13 +1217,13 @@
     },
     {
       "id": "M_REDEFINITION_COUNT",
-      "name": "再定義数",
+      "name": "Redefinition count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ファイル内の#defineのうち、構成のどれかの翻訳単位で処理された時点で同名の別の定義が有効で、置換リストが同一でなかったものの数（-Wmacro-redefinedの対象）",
+      "definition": "Number of #define directives in the file for which, when processed by some translation unit of the profile, another definition of the same name was in effect and the replacement lists were not identical (what -Wmacro-redefined reports)",
       "formula_version": "M_REDEFINITION_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
@@ -1239,13 +1239,13 @@
     },
     {
       "id": "M_PARAMETER_COUNT",
-      "name": "マクロ引数数",
+      "name": "Macro parameter count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "function-likeマクロの仮引数の数。...とname...は1つと数える。object-likeはnot_applicable（ADR-026）",
+      "definition": "Number of formal parameters of a function-like macro. ... and name... count as one. Object-like macros are not_applicable (ADR-026)",
       "formula_version": "M_PARAMETER_COUNT/v1",
       "aggregation_class": "macro_distribution",
       "catalog_status": "implemented",
@@ -1259,13 +1259,13 @@
     },
     {
       "id": "M_EXPANSION_TOKENS",
-      "name": "展開トークン数",
+      "name": "Expansion token count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "定義のソース呼び出しごとに、その呼び出しが最終的に生成したトークン数の和（ADR-029）",
+      "definition": "Sum, over the source calls of the definition, of the number of tokens each call finally produced (ADR-029)",
       "formula_version": "M_EXPANSION_TOKENS/v1",
       "aggregation_class": "macro_distribution",
       "catalog_status": "implemented",
@@ -1281,13 +1281,13 @@
     },
     {
       "id": "M_EXPANSION_DEPTH",
-      "name": "展開ネスト深度",
+      "name": "Expansion nesting depth",
       "scopes": [
         "M"
       ],
       "unit": "depth",
       "phase": "P1",
-      "definition": "定義のソース呼び出しの展開ネストの最大。定義の展開を1とする（ADR-029）",
+      "definition": "Maximum expansion nesting of the source calls of the definition. The expansion of the definition is 1 (ADR-029)",
       "formula_version": "M_EXPANSION_DEPTH/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -1303,13 +1303,13 @@
     },
     {
       "id": "M_CONTROL_CONTRIBUTION",
-      "name": "制御寄与数",
+      "name": "Control contribution",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "その構成の関数のE点のうち、起源がmacro_replacementでspelling locationが定義の置換リストの中にある点の数（ADR-029）",
+      "definition": "Among the E points of the profile's functions, the number of points whose origin is macro_replacement and whose spelling location is inside the definition's replacement list (ADR-029)",
       "formula_version": "M_CONTROL_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1325,13 +1325,13 @@
     },
     {
       "id": "M_EXPRESSION_CONTRIBUTION",
-      "name": "式寄与数",
+      "name": "Expression contribution",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "その構成の関数本体の演算子の式のうち、演算子のトークンのspelling locationが定義の置換リストの中にあるものの数（ADR-030）",
+      "definition": "Among the operator expressions in the function bodies of the profile, the number whose operator token has its spelling location inside the definition's replacement list (ADR-030)",
       "formula_version": "M_EXPRESSION_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1347,13 +1347,13 @@
     },
     {
       "id": "M_STATEMENT_CONTRIBUTION",
-      "name": "文寄与数",
+      "name": "Statement contribution",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "その構成の関数のEのSTATEMENT_COUNTに数えた文のうち、最初のトークンのspelling locationが定義の置換リストの中にあるものの数（ADR-030）",
+      "definition": "Among the statements counted in the E STATEMENT_COUNT of the profile's functions, the number whose first token has its spelling location inside the definition's replacement list (ADR-030)",
       "formula_version": "M_STATEMENT_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1369,13 +1369,13 @@
     },
     {
       "id": "M_CONTINUATION_CONTRIBUTION",
-      "name": "継続制御寄与数",
+      "name": "Continuation contribution",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "その構成の関数のEのCONTINUATION_COUNTに数えた文のうち、キーワードのspelling locationが定義の置換リストの中にあるものの数（ADR-043）",
+      "definition": "Among the statements counted in the E CONTINUATION_COUNT of the profile's functions, the number whose keyword has its spelling location inside the definition's replacement list (ADR-043)",
       "formula_version": "M_CONTINUATION_CONTRIBUTION/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1391,13 +1391,13 @@
     },
     {
       "id": "M_SOURCE_EXPANSION_RATIO",
-      "name": "展開比率",
+      "name": "Expansion ratio",
       "scopes": [
         "M"
       ],
       "unit": "ratio",
       "phase": "P1",
-      "definition": "M_EXPANSION_TOKENS / 同じソース呼び出しの書かれたトークン数の和。ソース呼び出しがなければnull（ADR-029）",
+      "definition": "M_EXPANSION_TOKENS / sum of the number of written tokens of the same source calls. null if there is no source call (ADR-029)",
       "formula_version": "M_SOURCE_EXPANSION_RATIO/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -1413,14 +1413,14 @@
     },
     {
       "id": "M_UNRESOLVED_EXPANSION_COUNT",
-      "name": "未解決展開数",
+      "name": "Unresolved expansion count",
       "scopes": [
         "M",
         "E"
       ],
       "unit": "count",
       "phase": "P1",
-      "definition": "展開元・展開先のソース位置対応を確定できないマクロ展開数",
+      "definition": "Number of macro expansions for which the correspondence between the source positions of the expansion origin and the expansion destination cannot be determined",
       "formula_version": "M_UNRESOLVED_EXPANSION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1437,14 +1437,14 @@
     },
     {
       "id": "MACRO_TRACE_COVERAGE",
-      "name": "マクロ起源追跡率",
+      "name": "Macro origin trace coverage",
       "scopes": [
         "M",
         "E"
       ],
       "unit": "ratio",
       "phase": "P1",
-      "definition": "resolved_macro_origin_points / (resolved + unresolved_macro_origin_points)。分母0はnull（ADR-002）",
+      "definition": "resolved_macro_origin_points / (resolved + unresolved_macro_origin_points). null if the denominator is 0 (ADR-002)",
       "formula_version": "MACRO_TRACE_COVERAGE/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -1461,13 +1461,13 @@
     },
     {
       "id": "M_UNUSED_COUNT",
-      "name": "未使用マクロ数",
+      "name": "Unused macro count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ファイル内のマクロ定義のうち、構成で参照が0で、defined・#ifdef・#ifndef・#elifdef・#elifndefのどれでも調べられず、include guardでもないものの数",
+      "definition": "Number of macro definitions in the file that have zero references in the profile, are not tested by any of defined, #ifdef, #ifndef, #elifdef or #elifndef, and are not include guards",
       "formula_version": "M_UNUSED_COUNT/v1",
       "aggregation_class": "distinct_set",
       "catalog_status": "implemented",
@@ -1483,13 +1483,13 @@
     },
     {
       "id": "M_SIDE_EFFECT_COUNT",
-      "name": "副作用疑い数",
+      "name": "Suspected side effect count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ソース呼び出しのうち、2回以上展開される仮引数の実引数に代入・複合代入・++・--・呼び出しの形があるものの数",
+      "definition": "Number of source calls in which the argument of a parameter that is expanded two or more times has the form of an assignment, compound assignment, ++, -- or a call",
       "formula_version": "M_SIDE_EFFECT_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1505,13 +1505,13 @@
     },
     {
       "id": "M_MULTIPLE_EVALUATION_COUNT",
-      "name": "多重評価数",
+      "name": "Multiple evaluation count",
       "scopes": [
         "M"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "function-likeマクロの仮引数のうち、置換リストの#・##の被演算子でない位置に2回以上現れるものの数",
+      "definition": "Number of parameters of a function-like macro that appear two or more times in the replacement list in positions that are not operands of # or ##",
       "formula_version": "M_MULTIPLE_EVALUATION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1525,13 +1525,13 @@
     },
     {
       "id": "PP_CONDITIONAL_RATIO",
-      "name": "条件付き行比率",
+      "name": "Conditional line ratio",
       "scopes": [
         "P"
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "SLOCの行のうち、条件グループのアームの中にある行の数 / SLOC。アームの中は、アームを始めるディレクティブの最後の物理行より後で、同じグループの次のディレクティブの最初の物理行より前。入れ子のグループのディレクティブの行も外側のアームの行。include guardはアームとみなさず、#if 0のアームは数える。SLOCが0ならnot_applicable（ADR-047）",
+      "definition": "Number of SLOC lines that are inside an arm of a conditional group / SLOC. Inside an arm means after the last physical line of the directive that starts the arm and before the first physical line of the next directive of the same group. Directive lines of nested groups are also lines of the outer arm. Include guards are not regarded as arms; #if 0 arms are counted. not_applicable if SLOC is 0 (ADR-047)",
       "formula_version": "PP_CONDITIONAL_RATIO/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -1545,13 +1545,13 @@
     },
     {
       "id": "INCLUDE_COUNT",
-      "name": "直接include数",
+      "name": "Direct include count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成で処理された、ファイルに書かれた#include・#include_nextディレクティブの異なる位置の数",
+      "definition": "Number of distinct positions of #include and #include_next directives written in the file that were processed in the profile",
       "formula_version": "INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1567,13 +1567,13 @@
     },
     {
       "id": "RECURSIVE_INCLUDE_COUNT",
-      "name": "再帰到達ヘッダー数",
+      "name": "Recursively reached header count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成のincludeグラフで、ファイルから辺をたどって到達する自分以外の異なるノードの数（解析対象ファイルの先だけたどる）",
+      "definition": "Number of distinct nodes other than the file itself reached from the file by following edges of the profile's include graph (followed only beyond analyzed files)",
       "formula_version": "RECURSIVE_INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1589,13 +1589,13 @@
     },
     {
       "id": "INCLUDE_FAN_OUT",
-      "name": "includeファンアウト",
+      "name": "Include fan-out",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成のincludeグラフで、ファイルから直接の辺がある異なるノード（ルート外のファイルは書かれた名前ごとの外部ノード）の数",
+      "definition": "Number of distinct nodes to which the file has a direct edge in the profile's include graph (files outside the root are external nodes, one per written name)",
       "formula_version": "INCLUDE_FAN_OUT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1611,13 +1611,13 @@
     },
     {
       "id": "INCLUDE_FAN_IN",
-      "name": "includeファンイン",
+      "name": "Include fan-in",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成のincludeグラフで、ファイルへ直接の辺を持つ異なる解析対象ファイルの数",
+      "definition": "Number of distinct analyzed files that have a direct edge to the file in the profile's include graph",
       "formula_version": "INCLUDE_FAN_IN/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1633,13 +1633,13 @@
     },
     {
       "id": "EXTERNAL_SYMBOL_COUNT",
-      "name": "外部シンボル数",
+      "name": "External symbol count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、ファイルに書かれたコード（関数の本体とファイルスコープの変数の初期化子）が名前で参照するファイルスコープの関数・変数（call・address・data）のうち、外部リンケージで、参照先の定義がこのファイルにないものの異なる名前の数（外部ノード・ambiguous・他の解析したファイルの定義を含む）（ADR-055）",
+      "definition": "Per profile, the number of distinct names, among the file-scope functions and variables referred to by name (call, address, data) by the code written in the file (function bodies and initializers of file-scope variables), that have external linkage and whose referenced definition is not in this file (including external nodes, ambiguous ones and definitions in other analyzed files) (ADR-055)",
       "formula_version": "EXTERNAL_SYMBOL_COUNT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1655,13 +1655,13 @@
     },
     {
       "id": "HEADER_COUPLING",
-      "name": "ヘッダー結合数",
+      "name": "Header coupling count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、その構成の翻訳単位のうち、プリプロセスでこのファイルを読んだもの（このファイルが主ファイルである翻訳単位を除く）の数。主ファイルとしてだけ使われるファイルは0（ADR-060）",
+      "definition": "Per profile, the number of translation units of the profile that read this file during preprocessing (excluding translation units whose main file is this file). 0 for a file used only as a main file (ADR-060)",
       "formula_version": "HEADER_COUPLING/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1677,13 +1677,13 @@
     },
     {
       "id": "DATA_COUPLING",
-      "name": "データ結合数",
+      "name": "Data coupling count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、ファイルに書かれたコードのdataの参照（変数の読み書き・アドレス取得）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055）",
+      "definition": "Per profile, the number of distinct analyzed files other than this one that hold the definitions referred to by the data references (variable reads, writes and address-taking) of the code written in the file (ambiguous ones are not counted) (ADR-055)",
       "formula_version": "DATA_COUPLING/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1699,13 +1699,13 @@
     },
     {
       "id": "CONTROL_COUPLING",
-      "name": "制御結合数",
+      "name": "Control coupling count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、ファイルに書かれたコードのaddressの参照（関数を直接呼び出し以外で使う）の参照先の定義を持つ、このファイル以外の解析したファイルの異なる数（ambiguousは数えない）（ADR-055）",
+      "definition": "Per profile, the number of distinct analyzed files other than this one that hold the definitions referred to by the address references (use of a function other than by a direct call) of the code written in the file (ambiguous ones are not counted) (ADR-055)",
       "formula_version": "CONTROL_COUPLING/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1721,13 +1721,13 @@
     },
     {
       "id": "VARIABLE_FUNCTION_COUNT",
-      "name": "変数を参照する関数数",
+      "name": "Functions referring to the variable",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、ファイルスコープの変数を名前で参照する異なる関数の数（変数の初期化子は数えない）（ADR-085）",
+      "definition": "Per profile, the number of distinct functions that refer to the file-scope variable by name (variable initializers are not counted) (ADR-085)",
       "formula_version": "VARIABLE_FUNCTION_COUNT/v1",
       "aggregation_class": "variable_distribution",
       "catalog_status": "implemented",
@@ -1743,13 +1743,13 @@
     },
     {
       "id": "VARIABLE_FILE_COUNT",
-      "name": "変数を参照するファイル数",
+      "name": "Files referring to the variable",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、ファイルスコープの変数への参照が書かれている異なるファイルの数（変数の初期化子を含む）（ADR-085）",
+      "definition": "Per profile, the number of distinct files in which references to the file-scope variable are written (including variable initializers) (ADR-085)",
       "formula_version": "VARIABLE_FILE_COUNT/v1",
       "aggregation_class": "variable_distribution",
       "catalog_status": "implemented",
@@ -1765,13 +1765,13 @@
     },
     {
       "id": "VARIABLE_WRITER_FILE_COUNT",
-      "name": "変数に書くファイル数",
+      "name": "Files writing the variable",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、ファイルスコープの変数へのwriteかread_writeの参照が書かれている異なるファイルの数（アドレスを通した書き込みは含まない）（ADR-085）",
+      "definition": "Per profile, the number of distinct files in which write or read_write references to the file-scope variable are written (writes through an address are not included) (ADR-085)",
       "formula_version": "VARIABLE_WRITER_FILE_COUNT/v1",
       "aggregation_class": "variable_distribution",
       "catalog_status": "implemented",
@@ -1787,13 +1787,13 @@
     },
     {
       "id": "MACRO_COUPLING",
-      "name": "マクロ結合数",
+      "name": "Macro coupling count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、このファイルに書かれた位置（呼び出しの名前トークンの位置。#if/#elifの式の中を含む）で展開されたマクロのうち、定義が別の解析したファイルにあるものの、定義のファイルの異なる数（-D・組み込み・--rootの外のマクロは数えない）（ADR-060）",
+      "definition": "Per profile, among the macros expanded at positions written in this file (the position of the name token of the call; including inside #if/#elif expressions), the number of distinct definition files for those whose definition is in another analyzed file (-D, built-in and macros outside --root are not counted) (ADR-060)",
       "formula_version": "MACRO_COUPLING/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1809,13 +1809,13 @@
     },
     {
       "id": "CIRCULAR_INCLUDE_COUNT",
-      "name": "include循環数",
+      "name": "Circular include count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成のincludeグラフで、ファイルが2つ以上の解析対象ファイルからなる強連結成分に属するか自分への辺を持てば1、そうでなければ0",
+      "definition": "1 if, in the profile's include graph, the file belongs to a strongly connected component of two or more analyzed files or has an edge to itself, otherwise 0",
       "formula_version": "CIRCULAR_INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1831,13 +1831,13 @@
     },
     {
       "id": "CIRCULAR_DEPENDENCY_COUNT",
-      "name": "モジュール循環数",
+      "name": "Module cycle count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとのモジュールの依存グラフ（モジュールのファイルが、`#include`・関数の呼び出し・関数のaddress参照・変数のdata参照で別のモジュールのファイルを指す辺）で、そのモジュールと同じ強連結成分にあるほかのモジュールの数（循環がなければ0）。値はファイルではなくモジュールのグループに付き、`lcm report --group-by module`だけが出す（ADR-057）",
+      "definition": "In the per-profile dependency graph of modules (edges where a file of a module refers to a file of another module by `#include`, function call, function address reference or variable data reference), the number of other modules in the same strongly connected component as the module (0 if there is no cycle). The value is attached to module groups, not to files, and only `lcm report --group-by module` emits it (ADR-057)",
       "formula_version": "CIRCULAR_DEPENDENCY_COUNT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -1852,13 +1852,13 @@
     },
     {
       "id": "PUBLIC_API_COUNT",
-      "name": "公開API数",
+      "name": "Public API count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ファイルに書かれた定義のうち、構成でClangが外部リンケージとする関数の定義（FUNCTION_COUNTのEで数える関数）と、ファイルスコープの変数の定義の数。extern だけの宣言は数えない。仮定義はその翻訳単位の定義として1つ。マクロで隠れるリンケージ（#define PRIVATE static）は展開後の判定で見る。ヘッダーの定義は翻訳単位をまたいでADR-024のまとめ方で1つ（ADR-051）",
+      "definition": "Among the definitions written in the file, the number of function definitions that Clang gives external linkage in the profile (the functions counted by the E of FUNCTION_COUNT) and of file-scope variable definitions. Declarations with only extern are not counted. A tentative definition counts as one definition of its translation unit. Linkage hidden by macros (#define PRIVATE static) is seen by the judgment after expansion. Definitions in headers are merged into one across translation units as in ADR-024 (ADR-051)",
       "formula_version": "PUBLIC_API_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1874,13 +1874,13 @@
     },
     {
       "id": "STATIC_FUNCTION_RATIO",
-      "name": "static関数比率",
+      "name": "Static function ratio",
       "scopes": [
         "I"
       ],
       "unit": "ratio",
       "phase": "P2",
-      "definition": "ファイルの関数の定義のうち、構成でClangが内部リンケージとするもの（static。static inlineを含む）の数 / 関数の定義の数（FUNCTION_COUNTのEで数えるものと同じ集合）。関数の定義が0ならnot_applicable（ADR-051）",
+      "definition": "Among the function definitions of the file, the number that Clang gives internal linkage in the profile (static, including static inline) / the number of function definitions (the same set counted by the E of FUNCTION_COUNT). not_applicable if there are no function definitions (ADR-051)",
       "formula_version": "STATIC_FUNCTION_RATIO/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -1896,14 +1896,14 @@
     },
     {
       "id": "RECORD_TYPE_COUNT",
-      "name": "record型定義数",
+      "name": "Record type definition count",
       "scopes": [
       "S",
       "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "ファイルに書かれた、本体を持つstruct/unionの定義の数。全条件アームの定義を数え、匿名・入れ子・関数の本体の中の定義も含む。typedef aliasは数えない。定義の本体の波括弧の対応がアームによって決まらないときはunknown（ADR-054）。Eは、その構成でClangが定義として読んだ、そのファイルの定義の数（ADR-059）",
+      "definition": "Number of struct/union definitions with a body written in the file. Counts the definitions of all conditional arms, including anonymous, nested and in-function-body definitions. typedef aliases are not counted. unknown when which braces of a definition body match depends on the arm (ADR-054). E is the number of definitions of that file that Clang read as definitions in the profile (ADR-059)",
       "formula_version": "RECORD_TYPE_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -1919,14 +1919,14 @@
     },
     {
       "id": "TYPE_MEMBER_COUNT",
-      "name": "member数",
+      "name": "Member count",
       "scopes": [
       "S",
       "E"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "recordの直接のmember宣言子の数（`int a, b;`は2）。全条件アームに書かれたものを一度ずつ数える。宣言子のない匿名の入れ子struct/unionは1 memberで、その中身は入れ子のrecordに帰属する。名前のないビットフィールドは数えない（ADR-054）。Eは、その構成でClangが読んだ定義のFieldDeclの数（匿名の入れ子は1、名前のないビットフィールドは数えない。ADR-059）",
+      "definition": "Number of direct member declarators of the record (`int a, b;` is 2). Those written in all conditional arms are counted once each. An anonymous nested struct/union without a declarator is 1 member, and its contents belong to the nested record. Unnamed bit-fields are not counted (ADR-054). E is the number of FieldDecl of the definition Clang read in the profile (an anonymous nested one is 1; unnamed bit-fields are not counted; ADR-059)",
       "formula_version": "TYPE_MEMBER_COUNT/v1",
       "aggregation_class": "type_distribution",
       "catalog_status": "implemented",
@@ -1942,13 +1942,13 @@
     },
     {
       "id": "TYPE_NESTING_DEPTH",
-      "name": "by-value入れ子深度",
+      "name": "By-value nesting depth",
       "scopes": [
         "E"
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "1 + by-value record member（配列を含む）の最大深度。record memberがなければ1。pointerは辿らない。memberの型の定義が解析対象の外でもClangの定義から求める（ADR-059）",
+      "definition": "1 + the maximum depth of by-value record members (including arrays). 1 if there is no record member. Pointers are not followed. A member's type defined outside the analyzed files is also taken from Clang's definition (ADR-059)",
       "formula_version": "TYPE_NESTING_DEPTH/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -1964,14 +1964,14 @@
     },
     {
       "id": "TYPE_POINTER_INDIRECTION_MAX",
-      "name": "最大pointer段数",
+      "name": "Maximum pointer indirection",
       "scopes": [
       "S",
       "E"
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "memberの宣言子に書かれた`*`の数の最大。関数ポインタの仮引数リストの中の`*`と、typedef名の後ろに隠れたポインタは数えない。memberがなければ0（ADR-054）。Eは、memberの正準型（typedefをたどる）を外側からポインタと配列をたどったときのポインタの段数の最大（配列は透過、関数型で止める。`int **(*q)[2]`は3。ADR-059）",
+      "definition": "Maximum number of `*` written in a member declarator. `*` inside the parameter list of a function pointer and pointers hidden behind a typedef name are not counted. 0 if there is no member (ADR-054). E is the maximum number of pointer levels found when the member's canonical type (following typedefs) is traversed from the outside through pointers and arrays (arrays are transparent; stops at function types. `int **(*q)[2]` is 3; ADR-059)",
       "formula_version": "TYPE_POINTER_INDIRECTION_MAX/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -1987,14 +1987,14 @@
     },
     {
       "id": "TYPE_ARRAY_DIMENSION_MAX",
-      "name": "最大配列次元",
+      "name": "Maximum array dimension",
       "scopes": [
       "S",
       "E"
       ],
       "unit": "depth",
       "phase": "P2",
-      "definition": "memberの宣言子に書かれた`[ … ]`の数の最大（`[]`も1）。仮引数リストの中は数えない。memberがなければ0（ADR-054）。Eは、memberの正準型の外側から続く配列の段数の最大（ポインタで止める。`int a[2][3]`は2、`int (*p)[3]`は0。ADR-059）",
+      "definition": "Maximum number of `[ … ]` written in a member declarator (`[]` also counts as 1). Those inside parameter lists are not counted. 0 if there is no member (ADR-054). E is the maximum number of array levels continuing from the outside of the member's canonical type (stops at pointers. `int a[2][3]` is 2, `int (*p)[3]` is 0; ADR-059)",
       "formula_version": "TYPE_ARRAY_DIMENSION_MAX/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -2010,13 +2010,13 @@
     },
     {
       "id": "TYPE_FAN_OUT",
-      "name": "型ファンアウト",
+      "name": "Type fan-out",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、recordのmember（FieldDecl。匿名の入れ子を含む）の正準型を外側から配列とポインタでたどった先（関数型で止める）の定義がrecordエンティティであるものの異なる数（自分を含む）。ヘッダーのrecordは読んだ翻訳単位ごとのmemberの行き先の和集合（定義の見えない翻訳単位は辺を否定しない）。root外・定義の見えない型は数えない（ADR-062）",
+      "definition": "Per profile, the number of distinct record entities that are the definitions reached by following the canonical type of the record's members (FieldDecl, including anonymous nested ones) from the outside through arrays and pointers (stopping at function types), including itself. For a record in a header, the union of the member targets of each translation unit that read it (a translation unit that cannot see a definition does not negate the edge). Types outside the root or whose definition is not seen are not counted (ADR-062)",
       "formula_version": "TYPE_FAN_OUT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -2032,13 +2032,13 @@
     },
     {
       "id": "TYPE_FAN_IN",
-      "name": "型ファンイン",
+      "name": "Type fan-in",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、型依存グラフでこのrecordへの辺を持つ、このrecord以外のrecordの異なる数（ADR-062）",
+      "definition": "Per profile, the number of distinct records other than this record that have an edge to this record in the type dependency graph (ADR-062)",
       "formula_version": "TYPE_FAN_IN/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -2054,13 +2054,13 @@
     },
     {
       "id": "TYPE_CYCLE_COUNT",
-      "name": "型依存循環数",
+      "name": "Type dependency cycle count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "構成ごとに、型依存グラフで、このファイルのrecordを含む2つ以上のrecordからなる強連結成分の数と、このファイルのrecordで自分への辺を持ち、ほかのrecordと強連結成分をなさないものの数の和（ADR-062）",
+      "definition": "Per profile, the sum of the number of strongly connected components of two or more records in the type dependency graph that contain records of this file, and the number of records of this file that have an edge to themselves and form no strongly connected component with another record (ADR-062)",
       "formula_version": "TYPE_CYCLE_COUNT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
@@ -2076,13 +2076,13 @@
     },
     {
       "id": "ISR_COUNT",
-      "name": "割込みハンドラ数",
+      "name": "Interrupt handler count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "その構成でそのファイルに定義のある関数のうち、ISRと判定したものの数。ISRは、その構成のターゲットでClangが割り込みハンドラの属性（ARM・RISC-V・x86・MSP430・AVRのinterrupt、AVRのsignal、M68kのinterrupt）として受け付けたものがあるか、関数のClangの名前がlcm.tomlの[embedded]のisr_names（*だけを特殊文字とするパターン）のどれかに合う関数。判定はEの値によらない（Eが利用不可・未解決の関数も判定する）。判定がunknownの関数、ヘッダーで翻訳単位により判定が違う関数、コンパイルされるか分からない関数（unmatched_function）があれば、その理由でunknown。構成がファイルを解析も読みもしないとき、エラーでEが出ないときはFUNCTION_COUNTのEと同じ。構成ごと、Eだけ（ADR-068）",
+      "definition": "Among the functions with a definition in the file in the profile, the number judged to be ISRs. An ISR is a function that Clang accepted, for the target of the profile, as having an interrupt handler attribute (interrupt of ARM, RISC-V, x86, MSP430 and AVR, signal of AVR, interrupt of M68k), or whose Clang name matches one of isr_names of [embedded] in lcm.toml (patterns in which only * is special). The judgment does not depend on E values (functions whose E is unavailable or unresolved are judged too). If there is a function whose judgment is unknown, a function in a header whose judgment differs between translation units, or a function that may or may not be compiled (unmatched_function), it is unknown for that reason. When the profile neither analyzes nor reads the file, or E is not produced because of an error, the same as the E of FUNCTION_COUNT. Per profile, E only (ADR-068)",
       "formula_version": "ISR_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -2100,13 +2100,13 @@
     },
     {
       "id": "ISR_COMPLEXITY",
-      "name": "ISR複雑度",
+      "name": "ISR complexity",
       "scopes": [
         "E"
       ],
       "unit": "points",
       "phase": "P3",
-      "definition": "ISRと判定した関数（判定はISR_COUNTと同じ）の、その構成のE_COMPLEXITYの値と可用性（Eが利用不可でも、ISRなら根拠を持つ）。ISRでなければnot_applicable。関数の宣言（定義では本体の前まで）に書かれた属性をClangが知らない・そのターゲットでは無視したと警告した（-Wunknown-attributes・-Wignored-attributes）関数はunknown/unsupported_language_extension、ヘッダーの関数で読んだ翻訳単位により判定が違えばunknown/translation_unit_dependent、一つの翻訳単位が同じ定義を複数回読み、読み込みにより判定が違えばunknown/inclusion_dependent（ADR-083）。判定の根拠（attribute・nameと詳細）をスナップショットに持つ。構成ごと、Eだけ（ADR-068）",
+      "definition": "For a function judged to be an ISR (judged as in ISR_COUNT), the value and availability of its E_COMPLEXITY in the profile (an ISR keeps the grounds even when E is unavailable). not_applicable if it is not an ISR. A function for which Clang warned that an attribute written on its declaration (up to the body, for a definition) is unknown or ignored for the target (-Wunknown-attributes, -Wignored-attributes) is unknown/unsupported_language_extension; a header function whose judgment differs between the translation units that read it is unknown/translation_unit_dependent; one translation unit reading the same definition several times with a judgment that differs by read is unknown/inclusion_dependent (ADR-083). The grounds of the judgment (attribute or name, and details) are kept in the snapshot. Per profile, E only (ADR-068)",
       "formula_version": "ISR_COMPLEXITY/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -2124,13 +2124,13 @@
     },
     {
       "id": "VOLATILE_ACCESS_COUNT",
-      "name": "volatile参照数",
+      "name": "Volatile access count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "関数本体の評価される式（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除き、文式の中とマクロ由来を含む）のアクセスのうち、対象の型がvolatile修飾されているものの数。アクセスは、値の読み出し（左辺値から値への変換）、単純代入の左辺への書き込み、複合代入の左辺と++・--の対象への読み書き（演算子1つで1アクセス）。volatileな構造体のmemberを含む。アクセスの列挙（位置・種類・マクロ）をスナップショットに持つ。構成ごと、Eだけ（ADR-065）",
+      "definition": "Among the accesses of the evaluated expressions of the function body (the same tree as STATE_MUTATION_COUNT; excluding the inside of unevaluated expressions, including statement expressions and macro-origin code), the number whose accessed object has a volatile-qualified type. An access is a read of a value (conversion from lvalue to value), a write to the left side of a simple assignment, and the read-and-write of the left side of a compound assignment and of the operand of ++ and -- (one access per operator). Includes members of volatile structs. The list of accesses (position, kind, macro) is kept in the snapshot. Per profile, E only (ADR-065)",
       "formula_version": "VOLATILE_ACCESS_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -2146,13 +2146,13 @@
     },
     {
       "id": "REGISTER_ACCESS_COUNT",
-      "name": "レジスタ操作数",
+      "name": "Register operation count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "関数本体の評価される式のアクセス（VOLATILE_ACCESS_COUNTと同じ）のうち、対象がレジスタであるものの数（volatileかどうかは問わない）。対象から、メンバー参照の左辺、添字のポインタ・配列の側、単項*の被演算子、型がポインタの+・-のポインタの側を、括弧とキャストを外してたどった先が整数の定数式なら固定アドレス（((T *) BASE)->member、*(volatile uint32_t *)0x40021000、((volatile uint32_t *)0x4000)[i]、*((volatile uint32_t *)0x4000 + 1)。アドレス0も含む）。lcm.tomlの[embedded]のregister_types（isr_namesと同じパターン）に合う名前の型（typedefの連なりのtypedef名か、構造体・共用体のタグ名。->の左辺ではポインタが指す型）のオブジェクトをたどる途中で通るもの、register_variablesに合う名前の変数にたどり着くものもレジスタ（既定の登録はない。GPIO_TypeDef *gpio = GPIOA; gpio->ODR = 1;、extern volatile uint32_t PORTA;）。登録がなければ、ポインタの変数・memberを通したアクセス、リンカやコンパイラ固有の配置で置いた変数は数えない。どの規則（address・type・variable）とパターンで当たったかを列挙に持つ。構成ごと、Eだけ（ADR-065、ADR-071）",
+      "definition": "Among the accesses of the evaluated expressions of the function body (as in VOLATILE_ACCESS_COUNT), the number whose object is a register (whether or not volatile). From the object, following the left side of member references, the pointer or array side of subscripts, the operand of unary *, and the pointer side of +/- whose type is a pointer, with parentheses and casts removed, if what is reached is an integer constant expression, it is a fixed address (((T *) BASE)->member, *(volatile uint32_t *)0x40021000, ((volatile uint32_t *)0x4000)[i], *((volatile uint32_t *)0x4000 + 1); address 0 included). Also registers are objects passed through on the way whose type name matches register_types of [embedded] in lcm.toml (patterns as for isr_names; a typedef name in a chain of typedefs, or a struct or union tag name; on the left of ->, the pointed-to type), and objects that end at a variable whose name matches register_variables (there are no default registrations. GPIO_TypeDef *gpio = GPIOA; gpio->ODR = 1;, extern volatile uint32_t PORTA;). Without registrations, accesses through pointer variables and members, and variables placed by linker- or compiler-specific placement, are not counted. The list records which rule (address, type, variable) and pattern matched. Per profile, E only (ADR-065, ADR-071)",
       "formula_version": "REGISTER_ACCESS_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -2171,13 +2171,13 @@
     },
     {
       "id": "BIT_FIELD_COUNT",
-      "name": "ビットフィールド数",
+      "name": "Bit-field count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "その構成でClangが読んだstruct/unionの定義の、ビットフィールドのFieldDeclの数。名前のないビットフィールド（unsigned : 3; や : 0）も数える。匿名の入れ子の中のビットフィールドは入れ子のrecordに属する。構成ごと、Eだけ（ADR-064）",
+      "definition": "Number of bit-field FieldDecl in the struct/union definitions Clang read in the profile. Unnamed bit-fields (unsigned : 3; and : 0) are counted too. Bit-fields inside anonymous nested ones belong to the nested record. Per profile, E only (ADR-064)",
       "formula_version": "BIT_FIELD_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -2193,13 +2193,13 @@
     },
     {
       "id": "BITWISE_EXPRESSION_COUNT",
-      "name": "ビット演算式数",
+      "name": "Bitwise expression count",
       "scopes": [
         "E"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "関数本体の、ビットAND・ビットOR・ビットXORと左シフト・右シフトの二項演算子、それらの複合代入、単項のビットNOT（~）の数（STATE_MUTATION_COUNTと同じ木。評価しない式の中は除く。マクロ由来も数える）。論理演算子（論理AND・論理OR・論理NOT）とアドレス取得の&は数えない。構成ごと、Eだけ（ADR-064）",
+      "definition": "Number, in the function body, of binary operators bitwise AND, bitwise OR, bitwise XOR and left and right shift, their compound assignments, and unary bitwise NOT (~) (the same tree as STATE_MUTATION_COUNT; excluding the inside of unevaluated expressions; macro-origin ones counted). Logical operators (logical AND, logical OR, logical NOT) and the address-of & are not counted. Per profile, E only (ADR-064)",
       "formula_version": "BITWISE_EXPRESSION_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -2215,13 +2215,13 @@
     },
     {
       "id": "FIXED_WIDTH_TYPE_RATIO",
-      "name": "固定幅型比率",
+      "name": "Fixed-width type ratio",
       "scopes": [
         "E"
       ],
       "unit": "ratio",
       "phase": "P3",
-      "definition": "そのファイルに書かれた整数型の宣言（変数・関数の仮引数・struct/unionのmember。配列は要素型。_Bool・enum・ポインタは除き、charは含む）のうち、書かれた型のtypedefの連鎖にint8_t〜uint64_tの8つの名前のどれかがあるものの割合。整数型の宣言が0ならnot_applicable。構成ごと、Eだけ（ADR-064）",
+      "definition": "Among the integer-type declarations written in the file (variables, function parameters, struct/union members; arrays by element type; excluding _Bool, enum and pointers, including char), the share whose written type has one of the eight names int8_t to uint64_t in its typedef chain. not_applicable if there are no integer-type declarations. Per profile, E only (ADR-064)",
       "formula_version": "FIXED_WIDTH_TYPE_RATIO/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -2237,13 +2237,13 @@
     },
     {
       "id": "HEAP_API_COUNT",
-      "name": "heap API使用数",
+      "name": "Heap API use count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先が標準のmalloc・calloc・realloc・free・aligned_allocか、lcm.tomlの[embedded]のheap_apisにある名前のものの数（呼び出し箇所の数）。プロジェクトが同じ名前の関数を定義していても数える。可用性はFAN_OUTと同じ（ADR-067）",
+      "definition": "Among the calls of the function (edges of ADR-046; looked at by callee name; for macros the name after expansion; calls through function pointers are not counted), the number (of call sites) whose callee is the standard malloc, calloc, realloc, free or aligned_alloc, or a name in heap_apis of [embedded] in lcm.toml. Counted even if the project defines a function of the same name. Availability as for FAN_OUT (ADR-067)",
       "formula_version": "HEAP_API_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -2261,13 +2261,13 @@
     },
     {
       "id": "RECURSIVE_CALL_COUNT",
-      "name": "再帰呼び出し数",
+      "name": "Recursive call count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "この関数から、構成の呼び出しグラフで同じ強連結成分の関数（自分を含む）への直接の呼び出しの数（呼び出し箇所の数）。直接再帰と間接再帰を含み、成分に入らない関数は0。関数ポインタを通した呼び出しは数えない（ADR-066）",
+      "definition": "Number of direct calls (number of call sites) from this function to functions (including itself) in the same strongly connected component of the profile's call graph. Includes direct and indirect recursion; 0 for a function not in a component. Calls through function pointers are not counted (ADR-066)",
       "formula_version": "RECURSIVE_CALL_COUNT/v1",
       "aggregation_class": "function_distribution",
       "catalog_status": "implemented",
@@ -2283,13 +2283,13 @@
     },
     {
       "id": "BLOCKING_CALL_COUNT",
-      "name": "ブロッキング呼び出し数",
+      "name": "Blocking call count",
       "scopes": [
         "I"
       ],
       "unit": "count",
       "phase": "P3",
-      "definition": "その関数の呼び出し（ADR-046の辺。呼び出し先の名前で見る。マクロは展開後の名前。関数ポインタを通す呼び出しは数えない）のうち、呼び出し先がlcm.tomlの[embedded]のblocking_apisにある名前のものの数（呼び出し箇所の数）。既定の一覧はなく、可用性はFAN_OUTと同じで、blocking_apisがなければ値が数になる関数でnot_available/missing_api_list、空の配列は0（ADR-067）",
+      "definition": "Among the calls of the function (edges of ADR-046; looked at by callee name; for macros the name after expansion; calls through function pointers are not counted), the number (of call sites) whose callee is a name in blocking_apis of [embedded] in lcm.toml. There is no default list, and availability is as for FAN_OUT; without blocking_apis, a function that would have a number is not_available/missing_api_list, and an empty array gives 0 (ADR-067)",
       "formula_version": "BLOCKING_CALL_COUNT/v1",
       "aggregation_class": "unique_source_additive",
       "catalog_status": "implemented",
@@ -2306,13 +2306,13 @@
     },
     {
       "id": "CALL_CHAIN_DEPTH",
-      "name": "コールチェーン深度",
+      "name": "Call chain depth",
       "scopes": [
         "I"
       ],
       "unit": "depth",
       "phase": "P4",
-      "definition": "この関数から、構成の呼び出しグラフ（ADR-046の辺。functionの辺で解析した関数をたどり、externalの行き先は葉）をたどる経路のうち、最も長いものの辺の数。呼び出しのない関数は0、ライブラリ関数を呼ぶだけの関数は1。たどり着く関数（自分を含む）のどれかがambiguousの辺を持てばunknown/ambiguous_call_target、再帰の強連結成分（RECURSIVE_CALL_COUNTと同じ）に入ればunknown/recursive_call_path、関数ポインタを通して呼べばunknown/indirect_call_path（この順）。E_COMPLEXITYが利用不可ならその可用性と理由、構成に不完全な翻訳単位があればunknown/incomplete_call_graphが先（ADR-075）",
+      "definition": "Number of edges of the longest path among those that follow the profile's call graph from this function (edges of ADR-046; function edges lead to analyzed functions, external targets are leaves). A function without calls is 0, a function that only calls library functions is 1. If any reached function (including itself) has an ambiguous edge it is unknown/ambiguous_call_target; if it enters a recursive strongly connected component (as in RECURSIVE_CALL_COUNT) unknown/recursive_call_path; if it calls through a function pointer unknown/indirect_call_path (in this order). If E_COMPLEXITY is unavailable, its availability and reason; if the profile has an incomplete translation unit, unknown/incomplete_call_graph comes first (ADR-075)",
       "formula_version": "CALL_CHAIN_DEPTH/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -2328,13 +2328,13 @@
     },
     {
       "id": "REALTIME_PATH_DEPTH",
-      "name": "リアルタイム経路深度",
+      "name": "Realtime path depth",
       "scopes": [
         "EMB"
       ],
       "unit": "depth",
       "phase": "P4",
-      "definition": "ISRと判定した関数（判定はISR_COUNTと同じ）の、その構成のCALL_CHAIN_DEPTHの値と可用性（ISRから到達する経路の長さを、ISRの関数の値として持つ）。ISRでなければnot_applicable、判定が決められなければISR_COMPLEXITYと同じ理由（ADR-075）",
+      "definition": "For a function judged to be an ISR (judged as in ISR_COUNT), the value and availability of its CALL_CHAIN_DEPTH in the profile (the length of the path reached from the ISR, held as a value of the ISR function). not_applicable if it is not an ISR; if the judgment cannot be made, the same reason as ISR_COMPLEXITY (ADR-075)",
       "formula_version": "REALTIME_PATH_DEPTH/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -2352,13 +2352,13 @@
     },
     {
       "id": "STACK_ALLOCATION_ESTIMATE",
-      "name": "推定スタック量",
+      "name": "Estimated stack allocation",
       "scopes": [
         "EXT"
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "関数自身のスタックフレームの大きさ（呼び先を含めない）の推定。コンパイラの`-fstack-usage`が書く`.su`（`[[profiles]]`の`stack_usage`・`--stack-usage`）の、その構成の行から読む。`static`と`dynamic,bounded`はその数（推定値）、`dynamic`（上限なし）はunknown/unbounded_dynamic_stack。その構成に`stack_usage`の指定がない、または指定したが関数に対応する行がなければnot_available/missing_evidence。関数のE_COMPLEXITYが利用できない構成はE_COMPLEXITYと同じ可用性と理由。ヘッダーの関数は、同じ構成の複数の`.su`の行がすべて同じ値なら値、違えばunknown/translation_unit_dependent（一つの`.su`の中で違えばunknown/inclusion_dependent。ADR-083）。値は証跡の入力（`evidence_inputs`）を指す（ADR-074）",
+      "definition": "Estimate of the size of the function's own stack frame (callees not included). Read from the rows of the profile in the `.su` files that the compiler's `-fstack-usage` writes (`stack_usage` of `[[profiles]]`, `--stack-usage`). `static` and `dynamic,bounded` give that number (an estimate), `dynamic` (no bound) is unknown/unbounded_dynamic_stack. not_available/missing_evidence if the profile has no `stack_usage` or has one but no row for the function. For a profile where the function's E_COMPLEXITY is not available, the same availability and reason as E_COMPLEXITY. For a header function, the value if all the rows of several `.su` files of the same profile agree, otherwise unknown/translation_unit_dependent (unknown/inclusion_dependent if they differ within one `.su`; ADR-083). The value refers to the evidence inputs (`evidence_inputs`) (ADR-074)",
       "formula_version": "STACK_ALLOCATION_ESTIMATE/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -2375,13 +2375,13 @@
     },
     {
       "id": "STACK_PATH_ESTIMATE",
-      "name": "推定経路スタック量",
+      "name": "Estimated path stack usage",
       "scopes": [
         "EXT"
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "関数自身のスタックフレーム（STACK_ALLOCATION_ESTIMATE）と、構成の呼び出しグラフ（CALL_CHAIN_DEPTHと同じ）のfunctionの辺の呼び出し先それぞれのSTACK_PATH_ESTIMATEのうち最大のものの和。呼び出しのない関数は自分のフレーム。推定値で、`evidence_inputs`はたどり着く関数（自分を含む）の値の証跡の入力の和集合。自分のSTACK_ALLOCATION_ESTIMATEが利用不可ならその可用性と理由。次にCALL_CHAIN_DEPTHと同じ規則のunknown/incomplete_call_graph、ambiguous_call_target、recursive_call_path、indirect_call_path。次に、たどり着く関数（自分を含む）のどれかがexternalの辺を持てばunknown/external_call_path。次に、たどり着く関数のどれかのSTACK_ALLOCATION_ESTIMATEが利用不可なら、unknown/unbounded_dynamic_stack、not_available/missing_evidence、それ以外の理由のunknown/incomplete_stack_evidenceの順で当たる最初のもの。割り込みの入れ子による重なりは含めない（ADR-078）",
+      "definition": "Sum of the function's own stack frame (STACK_ALLOCATION_ESTIMATE) and the largest STACK_PATH_ESTIMATE among the callees of the function edges of the profile's call graph (as in CALL_CHAIN_DEPTH). A function without calls has its own frame. An estimate; `evidence_inputs` is the union of the evidence inputs of the values of the reached functions (including itself). If its own STACK_ALLOCATION_ESTIMATE is unavailable, that availability and reason. Next, by the same rules as CALL_CHAIN_DEPTH, unknown/incomplete_call_graph, ambiguous_call_target, recursive_call_path, indirect_call_path. Next, unknown/external_call_path if any reached function (including itself) has an external edge. Next, if the STACK_ALLOCATION_ESTIMATE of any reached function is unavailable, the first that applies in the order unknown/unbounded_dynamic_stack, not_available/missing_evidence, and unknown/incomplete_stack_evidence for other reasons. Overlap due to interrupt nesting is not included (ADR-078)",
       "formula_version": "STACK_PATH_ESTIMATE/v1",
       "aggregation_class": "extrema",
       "catalog_status": "implemented",
@@ -2398,40 +2398,40 @@
     },
     {
       "id": "STACK_ALLOCATION_MEASURED",
-      "name": "測定スタック量",
+      "name": "Measured stack usage",
       "scopes": [
         "EXT"
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "実行時計測",
+      "definition": "Runtime measurement",
       "formula_version": "STACK_ALLOCATION_MEASURED/v1",
       "aggregation_class": "artifact_size",
       "catalog_status": "planned"
     },
     {
       "id": "RECURSIVE_CALL_FEASIBLE",
-      "name": "再帰実行可能性",
+      "name": "Recursion feasibility",
       "scopes": [
         "EXT",
         "I"
       ],
       "unit": "boolean",
       "phase": "P4",
-      "definition": "コールグラフ",
+      "definition": "Call graph",
       "formula_version": "RECURSIVE_CALL_FEASIBLE/v1",
       "aggregation_class": "boolean_evidence",
       "catalog_status": "planned"
     },
     {
       "id": "BINARY_SIZE",
-      "name": "バイナリサイズ",
+      "name": "Binary size",
       "scopes": [
         "EXT"
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "TEXT_SIZE + DATA_SIZE。ファイルの中身から実機に置かれる量で、ELFファイル自体の大きさではない。測定値（`measured`）で証跡の入力を指す（ADR-079）",
+      "definition": "TEXT_SIZE + DATA_SIZE. The amount placed on the device out of the file's contents, not the size of the ELF file itself. A measured value (`measured`) that refers to the evidence inputs (ADR-079)",
       "formula_version": "BINARY_SIZE/v1",
       "aggregation_class": "no_group_aggregate",
       "catalog_status": "implemented",
@@ -2448,13 +2448,13 @@
     },
     {
       "id": "TEXT_SIZE",
-      "name": "text領域サイズ",
+      "name": "Text section size",
       "scopes": [
         "EXT"
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "リンク後のELF（`[[profiles]]`の`artifacts`・`--artifact`）の`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`でなく、`SHF_EXECINSTR`が付くか`SHF_WRITE`が付かないものの大きさの和（読み取り専用データを含む）。名前は使わない。測定値（`measured`）で証跡の入力を指す（ADR-079）",
+      "definition": "Sum of the sizes of the `SHF_ALLOC` sections of the linked ELF (`artifacts` of `[[profiles]]`, `--artifact`) that are not `SHT_NOBITS` and have `SHF_EXECINSTR` or lack `SHF_WRITE` (includes read-only data). Names are not used. A measured value (`measured`) that refers to the evidence inputs (ADR-079)",
       "formula_version": "TEXT_SIZE/v1",
       "aggregation_class": "no_group_aggregate",
       "catalog_status": "implemented",
@@ -2471,13 +2471,13 @@
     },
     {
       "id": "BSS_SIZE",
-      "name": "BSS領域サイズ",
+      "name": "BSS section size",
       "scopes": [
         "EXT"
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "リンク後のELFの`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`のものの大きさの和（ADR-079）",
+      "definition": "Sum of the sizes of the `SHF_ALLOC` sections of the linked ELF that are `SHT_NOBITS` (ADR-079)",
       "formula_version": "BSS_SIZE/v1",
       "aggregation_class": "no_group_aggregate",
       "catalog_status": "implemented",
@@ -2494,13 +2494,13 @@
     },
     {
       "id": "DATA_SIZE",
-      "name": "data領域サイズ",
+      "name": "Data section size",
       "scopes": [
         "EXT"
       ],
       "unit": "bytes",
       "phase": "P4",
-      "definition": "リンク後のELFの`SHF_ALLOC`のセクションのうち、`SHT_NOBITS`でなく、`SHF_WRITE`が付き`SHF_EXECINSTR`が付かないものの大きさの和（ADR-079）",
+      "definition": "Sum of the sizes of the `SHF_ALLOC` sections of the linked ELF that are not `SHT_NOBITS`, have `SHF_WRITE` and lack `SHF_EXECINSTR` (ADR-079)",
       "formula_version": "DATA_SIZE/v1",
       "aggregation_class": "no_group_aggregate",
       "catalog_status": "implemented",
@@ -2517,13 +2517,13 @@
     },
     {
       "id": "COVERAGE_LINES",
-      "name": "行カバレッジ",
+      "name": "Line coverage",
       "scopes": [
         "EXT"
       ],
       "unit": "ratio",
       "phase": "P4",
-      "definition": "実行行数 / 計測した行の数。LCOVのトレースファイル（`[[profiles]]`の`coverage`・`--coverage`）の、その構成の`DA`のある行が分母、回数が1以上の行が分子。関数は開始から本体の終わりまでの行、ファイルは全行。E（関数はE_COMPLEXITY、ファイルはFUNCTION_COUNT）が利用できない構成は同じ可用性と理由、`coverage`の指定がないか範囲に`DA`がなければnot_available/missing_evidence。測定値（`measured`）で証跡の入力を指す（ADR-077）",
+      "definition": "Number of executed lines / number of measured lines. From an LCOV tracefile (`coverage` of `[[profiles]]`, `--coverage`), the lines with `DA` of the profile are the denominator and those with a count of 1 or more the numerator. A function covers the lines from its start to the end of its body, a file all lines. For a profile where E (E_COMPLEXITY for a function, FUNCTION_COUNT for a file) is not available, the same availability and reason; not_available/missing_evidence if `coverage` is not given or there is no `DA` in the range. A measured value (`measured`) that refers to the evidence inputs (ADR-077)",
       "formula_version": "COVERAGE_LINES/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
@@ -2541,13 +2541,13 @@
     },
     {
       "id": "COVERAGE_BRANCHES",
-      "name": "分岐カバレッジ",
+      "name": "Branch coverage",
       "scopes": [
         "EXT"
       ],
       "unit": "ratio",
       "phase": "P4",
-      "definition": "通った分岐の数 / 分岐の数。`BRDA`の枝（行・ブロック・位置・枝）のうち`U`の付かないものが分母、回数が1以上のものが分子。範囲と可用性はCOVERAGE_LINESと同じ。範囲に`DA`があり枝がなければ、ファイルに`BRDA`が一つもないときnot_available/missing_evidence、あるときnot_applicable（ADR-077）",
+      "definition": "Number of branches taken / number of branches. The branches of `BRDA` (line, block, position, branch) without `U` are the denominator and those with a count of 1 or more the numerator. Range and availability as for COVERAGE_LINES. If the range has `DA` but no branch, not_available/missing_evidence when the file has no `BRDA` at all, and not_applicable when it has some (ADR-077)",
       "formula_version": "COVERAGE_BRANCHES/v1",
       "aggregation_class": "ratio",
       "catalog_status": "implemented",
