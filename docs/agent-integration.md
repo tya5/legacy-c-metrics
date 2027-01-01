@@ -124,6 +124,7 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
   - `diagnostics`: （`build_profile_id`、`severity`、`code`）ごとの`count`と、その最初の診断`first`（封筒の`diagnostics`の要素と同じ形で、スナップショットの順。残りは保存したスナップショットにある。ADR-106）。同じ順。
   - `missing_headers`: 診断`missing_header`のヘッダーの名前（`header`）ごとの、当たった翻訳単位（構成とファイルの組）の数`translation_units`。数の多い順、次に名前。件数は切らない（ADR-103）。
   - `incomplete`: `status`を`partial`にしたもの（`--require-complete`と同じ規則。§2.2）の、理由`reason`ごとの`values`と`files`。理由の順で、空なら`complete`。`unavailable`との違いは、§2.2で`partial`に数えない理由がないことと、値を持たないものがあること: 使えないデータベースのエントリと結果のないファイルは診断の`code`（`values`は0のことがある）、値に理由が出ないのに`analysis_status`がcompleteでないファイルは`analysis_status`（ADR-103）。
+  - `incomplete_translation_units`: 解析が完全でない翻訳単位のある構成ごとの`build_profile_id`、その数`count`（`lcm impact`の`counts`の`incomplete_translation_units`と同じ数え方）、最初のものの`first`（解析した単位のうち入力順で最初のもののパス。使えないデータベースのエントリだけなら、保存した診断の順で最初のものの`path`）。構成ID順で、なければ空（ADR-115）。失敗した翻訳単位の数はこれで見る。`unavailable`の`files`は、その理由の値を持つファイルの数で、失敗した数ではない。
 - 封筒の`diagnostics`は空（内容は保存したスナップショットにある）。
 - 変わった値だけを見るのは`lcm compare`、指標を選ぶのは`lcm report --metric`・`lcm compare --metric`。
 
@@ -314,7 +315,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 解析するファイルをデータベースから選んだとき、ファイルが使えないエントリはそのエントリだけの失敗にし、ほかを解析する（`status`は`partial`・終了0、`--require-complete`では終了30）。
 
 - `diagnostics`に、エントリごとに`severity`が`error`、`code`が`source_path_invalid`の診断が一件出る。`path`はデータベースの`file`の文字列、`build_profile_id`が構成、`message`は`理由: `で始まり、`directory`と結合したパスを示す。このファイルは`result.files`に入らない。
-- その構成には解析が完全でない翻訳単位があるものとする。呼び出しをまたぐ値（`FAN_IN`など）は`unknown/incomplete_call_graph`、includeをまたぐ値（`INCLUDE_FAN_IN`、`HEADER_COUPLING`など）は`not_available/frontend_error`、`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`・`CIRCULAR_DEPENDENCY_COUNT`は`unknown/incomplete_dependency_graph`、外部リンケージの変数の`VARIABLE_*`は`unknown/incomplete_symbol_references`（内部リンケージの変数は定義を読む単位だけを見る）。
+- その構成には解析が完全でない翻訳単位があるものとする。呼び出しをまたぐ値（`FAN_IN`など）は`unknown/incomplete_call_graph`、includeをまたぐ値（`INCLUDE_FAN_IN`、`HEADER_COUPLING`など）は`unknown/incomplete_translation_unit`（§2.5.13）、`TYPE_FAN_IN`・`TYPE_CYCLE_COUNT`・`CIRCULAR_DEPENDENCY_COUNT`は`unknown/incomplete_dependency_graph`、外部リンケージの変数の`VARIABLE_*`は`unknown/incomplete_symbol_references`（内部リンケージの変数は定義を読む単位だけを見る）。
 - `lcm impact`の`result.limits`には、エントリごとに`incomplete_translation_unit`が出る（`path`はデータベースの`file`の文字列）。
 - 直し方: データベースを作り直す、`--root`を広げる、または対象外のファイルなら`exclude`に入れる（`exclude`に当たるエントリは診断を出さず、完全さにも数えない）。
 
@@ -329,10 +330,12 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 見つからないヘッダー、前処理の誤り、解析を始められない失敗（`directory`が無い、受け付けないコンパイル引数、使えないデータベースのエントリ）、エンジンの異常終了があると、その単位がどのヘッダーを読むかは全部は分からない。構成にそのような単位があれば、その構成で自分のエントリを持たないファイル（ヘッダー）の次の値を利用不可にする。
 
-- マクロ定義の構成ごとの値と`M_UNUSED_COUNT`: 入力順で最初のその単位の理由（使えないエントリは`frontend_error`）。
+- マクロ定義の構成ごとの値と`M_UNUSED_COUNT`: `unknown/incomplete_translation_unit`。
 - 内部リンケージの関数の`FAN_IN`は`unknown/incomplete_call_graph`、内部リンケージの変数の`VARIABLE_*`は`unknown/incomplete_symbol_references`。
 
 構文や型の誤りだけの失敗のように、読んだファイルが全部分かる場合は、その単位が読んだファイルの値だけに影響する。
+
+**抜けた値の理由（ADR-115）。** 構成の翻訳単位が全部そろわないと決まらない値は、抜けた原因が、そのファイル自身を主ファイルとする翻訳単位の失敗なら、その単位の理由（`frontend_error`・`missing_header`など）を持つ。原因が別の翻訳単位だけ（使えないエントリ、読んだファイルが全部は分からない単位、そのファイルを読んで失敗した単位）なら`unknown/incomplete_translation_unit`。両方あれば自分の単位の理由。当てる値は、マクロ定義の構成ごとの値（`MACRO_TRACE_COVERAGE`を含む）、`M_UNUSED_COUNT`、`INCLUDE_FAN_IN`、`RECURSIVE_INCLUDE_COUNT`、`CIRCULAR_INCLUDE_COUNT`、`HEADER_COUPLING`。`INCLUDE_COUNT`・`INCLUDE_FAN_OUT`、ヘッダーの関数やrecordのEなど、読んだ翻訳単位の間で決まる値は、読んで失敗した単位の理由のままにする。呼び出し・依存・シンボルの値は`incomplete_call_graph`などを持つ。
 
 残る見落とし: 自分のエントリを持つ`.c`を、別の単位が`#include "x.c"`で取り込んでいて（unity build、テストの取り込み）、その単位が失敗した場合、`x.c`の値は読めた単位だけで決まる。
 

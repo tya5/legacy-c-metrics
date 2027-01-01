@@ -6,11 +6,12 @@ use std::path::Path;
 
 use lcm_core::{
     Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactPosition, ImpactRelation,
-    ImpactRow, ImpactUncompiled, SymbolTargetKind, VariableUsage, unusable_entries,
+    ImpactRow, ImpactUncompiled, SymbolTargetKind, VariableUsage,
 };
 use lcm_storage::{Error, ImpactFunction, ImpactUse, StoredSnapshot};
 use serde_json::{Value, json};
 
+use crate::completeness::incomplete_units;
 use crate::csv::{Column, keys};
 use crate::failure::Failure;
 use crate::report::Modules;
@@ -98,21 +99,10 @@ pub(crate) fn prepare(
             uncompiled.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
         }
     }
-    for (profile, path) in stored.partial_units().map_err(unreadable)? {
+    for (profile, path) in incomplete_units(&stored).map_err(unreadable)? {
         found.limits.insert(ImpactLimit {
             path: Some(path),
             ..limit(profile, ImpactLimitReason::IncompleteTranslationUnit)
-        });
-    }
-    // ADR-091: a database entry that could not be analyzed is such a unit too.
-    let diagnostics = stored.snapshot_diagnostics().map_err(unreadable)?;
-    for (profile, entry) in unusable_entries(&diagnostics) {
-        found.limits.insert(ImpactLimit {
-            path: Some(entry.path.clone()),
-            ..limit(
-                profile.to_owned(),
-                ImpactLimitReason::IncompleteTranslationUnit,
-            )
         });
     }
     let mut rows: Vec<ImpactRow> = found.rows.into_values().collect();

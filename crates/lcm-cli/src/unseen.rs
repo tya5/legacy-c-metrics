@@ -4,11 +4,9 @@
 
 use std::collections::HashSet;
 
-use lcm_cpp_bridge::EffectiveUnavailableReason;
-
 pub(crate) struct UnseenReads {
-    /// By profile number: the reason of the first such unit.
-    first: Vec<Option<EffectiveUnavailableReason>>,
+    /// By profile number: it has such a unit.
+    unseen: Vec<bool>,
     /// (profile number, file number): the file is a unit of the profile.
     units: HashSet<(usize, u32)>,
 }
@@ -16,35 +14,28 @@ pub(crate) struct UnseenReads {
 impl UnseenReads {
     pub(crate) fn new(profiles: usize) -> Self {
         Self {
-            first: vec![None; profiles],
+            unseen: vec![false; profiles],
             units: HashSet::new(),
         }
     }
 
     /// The unit of the file numbered `own` in profile number `profile`;
-    /// `unseen`: why it may not have recorded every file it read.
-    pub(crate) fn unit(
-        &mut self,
-        profile: usize,
-        own: u32,
-        unseen: Option<EffectiveUnavailableReason>,
-    ) {
+    /// `unseen`: it may not have recorded every file it read.
+    pub(crate) fn unit(&mut self, profile: usize, own: u32, unseen: bool) {
         self.units.insert((profile, own));
-        if let Some(reason) = unseen {
-            self.first[profile].get_or_insert(reason);
-        }
+        self.unseen[profile] |= unseen;
     }
 
     /// A database entry of profile number `profile` that could not be analyzed
     /// (ADR-091) read nothing that is known.
     pub(crate) fn lost_entry(&mut self, profile: usize) {
-        self.first[profile].get_or_insert(EffectiveUnavailableReason::FrontendError);
+        self.unseen[profile] = true;
     }
 
-    /// Why a unit of the profile may have read the file numbered `file`
-    /// unnoticed. `None` for a file that is a unit of the profile itself: it is
+    /// Whether a unit of the profile may have read the file numbered `file`
+    /// unnoticed. Not for a file that is a unit of the profile itself: it is
     /// decided by the units known to read it.
-    pub(crate) fn of(&self, profile: usize, file: u32) -> Option<EffectiveUnavailableReason> {
-        self.first[profile].filter(|_| !self.units.contains(&(profile, file)))
+    pub(crate) fn hides(&self, profile: usize, file: u32) -> bool {
+        self.unseen[profile] && !self.units.contains(&(profile, file))
     }
 }

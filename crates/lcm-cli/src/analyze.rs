@@ -1435,8 +1435,7 @@ impl<'a> Analyzer<'a> {
         // the target of an include edge.
         let mut nodes = Vec::with_capacity(result.headers.len() + 1);
         let own = self.scratch.file(relative)?;
-        let unseen = (!result.reads_complete).then(|| withheld.expect(RECEIVED));
-        self.unseen.unit(profile, own, unseen);
+        self.unseen.unit(profile, own, !result.reads_complete);
         files.push(Some(own));
         nodes.push(own);
         for path in headers {

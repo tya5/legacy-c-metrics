@@ -141,9 +141,10 @@ fn a_summary_counts_the_snapshot_it_stores() {
     assert_eq!(result["profiles"], full["result"]["profiles"]);
     assert_eq!(result["cache"], Value::Null);
     assert_eq!(result["files"], 2);
-    // missing_header: the 63 values require_complete.rs derives, 59 of them in
-    // missing.c and 4 in update.c, whose RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_IN,
-    // CIRCULAR_INCLUDE_COUNT and HEADER_COUPLING need the whole include graph.
+    // The 63 values require_complete.rs derives: 59 in missing.c say
+    // missing_header; 4 in update.c, whose RECURSIVE_INCLUDE_COUNT, INCLUDE_FAN_IN,
+    // CIRCULAR_INCLUDE_COUNT and HEADER_COUPLING need the whole include graph,
+    // say incomplete_translation_unit (ADR-115).
     // update.c: the two stack estimates and two coverage values of `update` and
     // the two coverage values of the file have no evidence, its
     // BLOCKING_CALL_COUNT has no list, and FAN_IN, RECURSIVE_CALL_COUNT,
@@ -152,21 +153,20 @@ fn a_summary_counts_the_snapshot_it_stores() {
     let row = |reason: &str, values: u64| json!({"build_profile_id": "p", "unavailable_reason": reason, "values": values, "files": 1});
     let mut call_graph = row("incomplete_call_graph", 4);
     call_graph["files"] = json!(2);
-    let mut header = row("missing_header", 63);
-    header["files"] = json!(2);
     assert_eq!(
         result["unavailable"],
         json!([
             call_graph,
             row("incomplete_symbol_references", 6),
+            row("incomplete_translation_unit", 4),
             row("missing_api_list", 1),
             row("missing_evidence", 6),
-            header,
+            row("missing_header", 59),
         ])
     );
     let values = &result["values"];
-    assert_eq!(values["not_available"], 1 + 6 + 63);
-    assert_eq!(values["unknown"], 10);
+    assert_eq!(values["not_available"], 1 + 6 + 59);
+    assert_eq!(values["unknown"], 14);
     let total: u64 = ["available", "not_applicable", "not_available", "unknown"]
         .iter()
         .map(|key| values[key].as_u64().unwrap())
@@ -199,8 +199,13 @@ fn a_summary_counts_the_snapshot_it_stores() {
         json!([
             {"reason": "incomplete_call_graph", "values": 4, "files": 2},
             {"reason": "incomplete_symbol_references", "values": 6, "files": 1},
-            {"reason": "missing_header", "values": 63, "files": 2},
+            {"reason": "incomplete_translation_unit", "values": 4, "files": 1},
+            {"reason": "missing_header", "values": 59, "files": 1},
         ])
+    );
+    assert_eq!(
+        result["incomplete_translation_units"],
+        json!([{"build_profile_id": "p", "count": 1, "first": "missing.c"}])
     );
 
     // --require-complete refuses the same input, with or without the summary.

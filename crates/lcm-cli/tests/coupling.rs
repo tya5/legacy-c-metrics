@@ -76,7 +76,8 @@ fn cell(file: &Value, metric: &str, profile: &str) -> String {
 
 /// 契約: ADR-060と補足。`HEADER_COUPLING`はその構成でファイルを読んだ翻訳単位（主
 /// ファイルの翻訳単位を除く）の数で、どの翻訳単位も読まなければ`missing_build_profile`、
-/// それ以外で構成の翻訳単位のどれかが失敗していればその理由（`INCLUDE_FAN_IN`と同じ）。
+/// それ以外で構成の翻訳単位のどれかが失敗していれば利用不可（`INCLUDE_FAN_IN`と同じ。理由は
+/// ADR-115: 自分の単位の失敗ならその理由、ほかは`incomplete_translation_unit`）。
 /// `MACRO_COUPLING`はファイルに書かれた位置（`#if`の式・置換リストを含む）で展開された、
 /// 別の解析したファイルに定義があるマクロの定義のファイルの異なる数で（`-D`・組み込み・
 /// rootの外は数えない）、可用性は`FUNCTION_COUNT`のE、翻訳単位で集合が違うヘッダーは
@@ -117,21 +118,22 @@ fn coupling_per_profile() {
     values.sort();
     let missing = "missing_build_profile";
     let failed = "frontend_error";
+    let other = "incomplete_translation_unit";
     let expected = [
         "a.c p | 0, 1".to_owned(),
-        format!("a.c q | {failed}, 1"),
+        format!("a.c q | {other}, 1"),
         "b.c p | 0, 1".to_owned(),
-        format!("b.c q | {failed}, 1"),
+        format!("b.c q | {other}, 1"),
         format!("bad.c p | {missing}, {missing}"),
         format!("bad.c q | {failed}, {failed}"),
         "c.c p | 0, 2".to_owned(),
         format!("c.c q | {missing}, {missing}"),
         "config.h p | 3, 0".to_owned(),
-        format!("config.h q | {failed}, {failed}"),
+        format!("config.h q | {other}, {failed}"),
         "tagged.h p | 2, translation_unit_dependent".to_owned(),
-        format!("tagged.h q | {failed}, 1"),
+        format!("tagged.h q | {other}, 1"),
         "util.h p | 2, 1".to_owned(),
-        format!("util.h q | {failed}, {failed}"),
+        format!("util.h q | {other}, {failed}"),
     ];
     assert_eq!(values, expected);
 
@@ -166,19 +168,19 @@ fn coupling_per_profile() {
     rows.sort();
     let expected: Vec<String> = [
         "HEADER_COUPLING a.c p | 0",
-        "HEADER_COUPLING a.c q | frontend_error",
+        "HEADER_COUPLING a.c q | incomplete_translation_unit",
         "HEADER_COUPLING b.c p | 0",
-        "HEADER_COUPLING b.c q | frontend_error",
+        "HEADER_COUPLING b.c q | incomplete_translation_unit",
         "HEADER_COUPLING bad.c p | missing_build_profile",
         "HEADER_COUPLING bad.c q | frontend_error",
         "HEADER_COUPLING c.c p | 0",
         "HEADER_COUPLING c.c q | missing_build_profile",
         "HEADER_COUPLING config.h p | 3",
-        "HEADER_COUPLING config.h q | frontend_error",
+        "HEADER_COUPLING config.h q | incomplete_translation_unit",
         "HEADER_COUPLING tagged.h p | 2",
-        "HEADER_COUPLING tagged.h q | frontend_error",
+        "HEADER_COUPLING tagged.h q | incomplete_translation_unit",
         "HEADER_COUPLING util.h p | 2",
-        "HEADER_COUPLING util.h q | frontend_error",
+        "HEADER_COUPLING util.h q | incomplete_translation_unit",
         "MACRO_COUPLING a.c p | 1",
         "MACRO_COUPLING a.c q | 1",
         "MACRO_COUPLING b.c p | 1",

@@ -737,8 +737,7 @@ impl CallLedger {
         } else {
             // ADR-093: a caller in a header may be in a unit that did not
             // record it.
-            !scratch.call_file_partial(profile, file)?
-                && unseen.of(profile as usize, file).is_none()
+            !scratch.call_file_partial(profile, file)? && !unseen.hides(profile as usize, file)
         };
         if !complete {
             return Ok(Reading::unknown(UnavailableReason::IncompleteCallGraph));

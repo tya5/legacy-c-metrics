@@ -5,12 +5,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
-    AnalyzeSummary, Availability, CacheReport, Diagnostic, DiagnosticCount, MetricValue,
-    MissingHeaderCount, UnavailableCount, UnavailableReason, ValueCounts,
+    AnalyzeSummary, Availability, CacheReport, Diagnostic, DiagnosticCount, IncompleteUnits,
+    MetricValue, MissingHeaderCount, UnavailableCount, UnavailableReason, ValueCounts,
 };
 use lcm_storage::{Error, StoredSnapshot};
 
-use crate::completeness::Completeness;
+use crate::completeness::{Completeness, incomplete_units};
 
 /// The name a value of these enums is written with, the order of the lists.
 fn name(value: impl serde::Serialize) -> String {
@@ -125,6 +125,10 @@ pub(crate) fn read(
         .collect();
     // By name already; the sort is stable.
     missing_headers.sort_by_key(|missing| Reverse(missing.translation_units));
+    let mut incomplete_by_profile: BTreeMap<String, (u64, String)> = BTreeMap::new();
+    for (profile, path) in incomplete_units(stored)? {
+        incomplete_by_profile.entry(profile).or_insert((0, path)).0 += 1;
+    }
     Ok(AnalyzeSummary {
         snapshot_id: Some(stored.snapshot_id()),
         profiles: stored.profiles()?,
@@ -154,6 +158,14 @@ pub(crate) fn read(
             .collect(),
         missing_headers,
         incomplete: completeness.reasons(),
+        incomplete_translation_units: incomplete_by_profile
+            .into_iter()
+            .map(|(build_profile_id, (count, first))| IncompleteUnits {
+                build_profile_id,
+                count,
+                first,
+            })
+            .collect(),
     })
 }
 

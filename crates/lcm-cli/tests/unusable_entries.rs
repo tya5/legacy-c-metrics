@@ -178,7 +178,7 @@ fn an_unusable_entry_fails_only_itself() {
         every_unit_values(&envelope["result"]),
         [
             unavailable("unknown", "incomplete_call_graph"),
-            unavailable("not_available", "frontend_error"),
+            unavailable("unknown", "incomplete_translation_unit"),
             unavailable("unknown", "incomplete_dependency_graph"),
         ]
     );

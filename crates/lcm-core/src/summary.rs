@@ -26,6 +26,19 @@ pub struct AnalyzeSummary {
     /// `status`を`partial`にしたものの理由ごとの数（`--require-complete`と同じ規則）。理由の順。
     /// 空なら`complete`（ADR-103）。
     pub incomplete: Vec<IncompleteCount>,
+    /// 解析が完全でない翻訳単位のある構成ごとの、その数と最初のもの（ADR-115）。構成ID順。
+    /// なければ空。
+    pub incomplete_translation_units: Vec<IncompleteUnits>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct IncompleteUnits {
+    pub build_profile_id: String,
+    /// `lcm impact`の`counts`の`incomplete_translation_units`と同じ数。
+    pub count: u64,
+    /// 解析した単位のうち入力順で最初のもののパス。使えないデータベースのエントリだけなら、
+    /// 保存した診断の順で最初のものの`path`。
+    pub first: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]

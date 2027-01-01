@@ -47,8 +47,8 @@ pub use snapshot::{
     profiles_with_unusable_entries, unusable_entries,
 };
 pub use summary::{
-    AnalyzeSummary, DiagnosticCount, IncompleteCount, MissingHeaderCount, UnavailableCount,
-    ValueCounts,
+    AnalyzeSummary, DiagnosticCount, IncompleteCount, IncompleteUnits, MissingHeaderCount,
+    UnavailableCount, ValueCounts,
 };
 pub use variables::{
     IsrLimit, IsrLimitReason, RemovedVariable, VariableCount, VariableGroup, VariableGroupKind,

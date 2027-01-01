@@ -144,6 +144,7 @@ lcm report --db lcm.sqlite --group-by function --metric E_COMPLEXITY,S_COMPLEXIT
 | `missing_build_profile` | そのファイルのコンパイルの指定がない | `compile_commands.json` を作り直すか、`--compile-commands` を指定します。どの構成でもビルドしないファイルなら、そのままで構いません（これだけでは `partial` になりません） |
 | `unsupported_compiler_flag` | Clang が知らないコンパイルオプションがある | `message` に出たオプションを除いた `compile_commands.json` を作ります |
 | `frontend_error` | Clang が解析に失敗した | `diagnostics` のエラーを直します。多くはヘッダーやマクロの指定の不足です |
+| `incomplete_translation_unit` | ほかの翻訳単位の解析が完全でないので、マクロやincludeの値を決められない（失敗したのはこのファイルではない） | `--summary` の `incomplete_translation_units` に数と最初のファイルが出ます。そちらを直して解析し直します |
 | `source_path_invalid`（`diagnostics`） | データベースにあるファイルを使えない | `compile_commands.json` を作り直すか、`--root` を広げるか、除外します |
 | `incomplete_call_graph`、`incomplete_symbol_references`、`incomplete_dependency_graph` | 解析できなかったファイルがあるので、全体にまたがる値を決められない | 上の理由を先に直します |
 | `missing_evidence` | 外部の結果（スタック使用量、カバレッジなど）を渡していない | 必要なら `--stack-usage`・`--coverage`・`--artifact` などで渡します（`partial` にはなりません） |

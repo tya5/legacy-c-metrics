@@ -124,7 +124,8 @@ fn a_header_macro_is_the_union_over_the_units_that_read_it() {
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
     let (rows, unused) = header(&json);
     let tud = "translation_unit_dependent";
-    let failed = "missing_header";
+    // Neither failed unit is the header's own (ADR-115).
+    let failed = "incomplete_translation_unit";
     assert_eq!(
         rows,
         [
@@ -139,25 +140,32 @@ fn a_header_macro_is_the_union_over_the_units_that_read_it() {
     assert_eq!(unused, ["p 1", &format!("x {failed}")]);
 }
 
-/// 契約: ADR-026。構成の中で、ファイルを読んだ翻訳単位が失敗していれば、入力順で最初の
-/// 失敗の理由がそのファイルの値の理由になる。単位の並びを入れ替えれば理由も入れ替わる。
+/// 契約: ADR-035。ヘッダーの`INCLUDE_COUNT`は読んだ単位の値なので、読んだ単位が失敗して
+/// いれば入力順で最初の失敗の理由を持ち、単位の並びを入れ替えれば理由も入れ替わる。マクロの
+/// 値は、どちらもヘッダー自身の単位ではないので、並びによらない（ADR-115）。
 #[test]
 fn the_first_failed_unit_in_input_order_gives_the_reason() {
-    let reason = |failed: [&str; 2]| {
+    for (failed, reason) in [
+        (["bad1.c", "bad2.c"], "missing_header"),
+        (["bad2.c", "bad1.c"], "frontend_error"),
+    ] {
         let tree = Fixture::new();
         let out = analyze(&tree, failed, "4");
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-        header(&json).0[1].clone()
-    };
-    assert_eq!(
-        reason(["bad1.c", "bad2.c"]),
-        "TWICE x | missing_header | missing_header | missing_header | missing_header"
-    );
-    assert_eq!(
-        reason(["bad2.c", "bad1.c"]),
-        "TWICE x | frontend_error | frontend_error | frontend_error | frontend_error"
-    );
+        let file = json["result"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["path"] == "mh.h")
+            .unwrap();
+        assert_eq!(cell(file, "INCLUDE_COUNT", "x"), reason);
+        let other = "incomplete_translation_unit";
+        assert_eq!(
+            header(&json).0[1],
+            format!("TWICE x | {other} | {other} | {other} | {other}")
+        );
+    }
 }
 
 /// 契約: 台帳の値は`--jobs`にもジョブの完了順にもよらない（NFR-004）。

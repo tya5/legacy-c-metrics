@@ -2544,3 +2544,5 @@ expires = "2027-03-31"  # 必須。この日（UTC）を過ぎたら適用しな
 - `lcm analyze --summary`の`result`に`incomplete_translation_units`を足す。解析が完全でない翻訳単位のある構成ごとに、`build_profile_id`、その数`count`、入力順で最初のもののパス`first`を持つ。数え方は`lcm impact`の`counts`の`incomplete_translation_units`と同じ判定を使い、二つ目の判定を作らない。なければ空の配列。
 - `unavailable`・`incomplete`の`files`の意味（その理由の値を一つでも持つファイルの数）は変えない。
 - 版: スナップショットのスキーマと`schemas/analyze-summary.schema.json`を上げる。式の版は変えない（値の式は同じ）。SQLiteの表の形は変えないが、理由の語彙が増えるので版を上げる。ガイド`build-inputs.md`の`files`の説明は、新しい出力に合わせて書き直す。
+- 補足（2027-01-01、E61の質問から）: `INCLUDE_COUNT`と`INCLUDE_FAN_OUT`の理由は変えない。読んだ単位の間で一致する値（ADR-024）で、全単位にわたる数ではないので、見落としはない。
+- 補足（2027-01-01、E61の質問から）: `first`は、解析が完全でない解析対象の単位のうち入力順で最初のもの、それがなければ保存した診断の順で最初の使えないエントリ。`count`は`lcm impact`と同じ（構成、パス）の集合。

@@ -44,14 +44,16 @@ use crate::unseen::UnseenReads;
 struct ProfileUse {
     /// The units of the profile that read the file and have an E.
     units: u32,
-    /// ADR-093: a unit of the profile may have read the file unnoticed, and
-    /// why: what its definitions are used by is then not known.
-    unseen: Option<EffectiveUnavailableReason>,
+    /// ADR-093: a unit of the profile may have read the file unnoticed: what
+    /// its definitions are used by is then not known.
+    unseen: bool,
     /// A unit of the profile read the file.
     read: bool,
     /// The first unit, in input order, that read the file and whose error
     /// withheld its E.
     unavailable: Option<EffectiveUnavailableReason>,
+    /// The error of the file's own unit, the one whose main file it is.
+    own_unavailable: Option<EffectiveUnavailableReason>,
     /// By definition index; one no unit used has the default.
     definitions: Vec<MacroDefinition>,
     /// ADR-035: the include edges written in the file, as (position of the
@@ -76,15 +78,13 @@ struct Coupled {
 }
 
 impl ProfileUse {
-    fn new(
-        file: MacroFile,
-        unseen: Option<EffectiveUnavailableReason>,
-    ) -> Result<Self, AnalyzeError> {
+    fn new(file: MacroFile, unseen: bool) -> Result<Self, AnalyzeError> {
         Ok(Self {
             units: file.units,
             unseen,
             read: file.read,
             unavailable: file.unavailable.map(reason_from_code).transpose()?,
+            own_unavailable: file.own_unavailable.map(reason_from_code).transpose()?,
             definitions: file.definitions,
             includes: file
                 .includes
@@ -98,6 +98,20 @@ impl ProfileUse {
                 read_dependent: file.read_dependent,
             },
         })
+    }
+
+    /// ADR-115: a value that needs every unit of the profile, while one that
+    /// it needs is not complete: the reason of the file's own unit if that
+    /// failed, else that another unit is not complete.
+    fn undecided(&self) -> Reading {
+        let (availability, reason) = match self.own_unavailable {
+            Some(reason) => unavailable(reason),
+            None => (
+                Availability::Unknown,
+                UnavailableReason::IncompleteTranslationUnit,
+            ),
+        };
+        Reading::unavailable(availability, reason)
     }
 }
 
@@ -176,8 +190,7 @@ impl MacroLedger {
     /// (ADR-091) fails the values that need every unit, as a unit whose E was
     /// withheld for `frontend_error` does.
     pub(crate) fn lost_unit(&self, scratch: &Scratch, profile: usize) -> Result<(), AnalyzeError> {
-        let reason = EffectiveUnavailableReason::FrontendError;
-        scratch.macro_failed(number(profile), reason_code(reason))?;
+        scratch.macro_failed(number(profile))?;
         Ok(())
     }
 
@@ -200,7 +213,8 @@ impl MacroLedger {
             scratch.macro_read(profile_number, file, at != 0 && Some(file) != own)?;
             let Some(uses) = uses else {
                 let reason = withheld.expect(RECEIVED);
-                scratch.macro_withheld(profile_number, file, reason_code(reason))?;
+                let is_own = Some(file) == own;
+                scratch.macro_withheld(profile_number, file, reason_code(reason), is_own)?;
                 continue;
             };
             let view = view(files, uses);
@@ -272,8 +286,8 @@ impl MacroLedger {
         withheld: Option<EffectiveUnavailableReason>,
     ) -> Result<(), AnalyzeError> {
         let profile_number = number(profile);
-        if let Some(reason) = withheld {
-            scratch.macro_failed(profile_number, reason_code(reason))?;
+        if withheld.is_some() {
+            scratch.macro_failed(profile_number)?;
         }
         for (file, includes) in files.iter().zip(includes) {
             // The directives of an excluded file are not recorded.
@@ -387,11 +401,7 @@ impl MacroLedger {
         let profiles = &self.profiles;
         let files = scratch.file_count()?;
         let externals = scratch.macro_external_names()?;
-        let failed: Vec<Option<EffectiveUnavailableReason>> = scratch
-            .macro_failures(profiles.len())?
-            .into_iter()
-            .map(|code| code.map(reason_from_code).transpose())
-            .collect::<Result<_, _>>()?;
+        let failed = scratch.macro_failures(profiles.len())?;
         let graphs: Vec<Graph> = (0..profiles.len())
             .map(|profile| {
                 let targets = scratch.macro_include_targets(number(profile), files)?;
@@ -424,7 +434,7 @@ impl MacroLedger {
             let uses: Vec<ProfileUse> = (0..profiles.len())
                 .map(|profile| {
                     let read = scratch.macro_file(number(profile), number_of_file)?;
-                    ProfileUse::new(read, unseen.of(profile, number_of_file))
+                    ProfileUse::new(read, unseen.hides(profile, number_of_file))
                 })
                 .collect::<Result<_, AnalyzeError>>()?;
             let mut values = profiles
@@ -581,13 +591,9 @@ const INCLUDE_METRICS: [&str; 5] = [
 
 /// ADR-035: the include values of the file numbered `file` in one profile.
 /// Unavailable as `PP_ACTIVE_BRANCH_COUNT` is; the values that use the graph
-/// also when any unit of the profile (`failed`: the first) withheld its E.
-fn include_readings(
-    read: &ProfileUse,
-    failed: Option<EffectiveUnavailableReason>,
-    graph: &Graph,
-    file: u32,
-) -> [Reading; 5] {
+/// also when any unit of the profile (`failed`) withheld its E, and with the
+/// reason of ADR-115.
+fn include_readings(read: &ProfileUse, failed: bool, graph: &Graph, file: u32) -> [Reading; 5] {
     let all = |availability, reason| [(); 5].map(|()| Reading::unavailable(availability, reason));
     if !read.read {
         return all(
@@ -597,7 +603,15 @@ fn include_readings(
     }
     if let Some(reason) = read.unavailable {
         let (availability, reason) = unavailable(reason);
-        return all(availability, reason);
+        let read_by = Reading::unavailable(availability, reason);
+        let graph = read.undecided();
+        return [
+            read_by.clone(),
+            read_by,
+            graph.clone(),
+            graph.clone(),
+            graph,
+        ];
     }
     let count = |count: usize| Reading::available((count as i64).into());
     let positions: BTreeSet<_> = read
@@ -605,16 +619,14 @@ fn include_readings(
         .iter()
         .map(|&(position, _)| position)
         .collect();
-    let [recursive, fan_in, circular] = match failed {
-        Some(reason) => {
-            let (availability, reason) = unavailable(reason);
-            [(); 3].map(|()| Reading::unavailable(availability, reason))
-        }
-        None => [
+    let [recursive, fan_in, circular] = if failed {
+        [(); 3].map(|()| read.undecided())
+    } else {
+        [
             count(graph.reachable(file)),
             count(graph.fan_in(file) as usize),
             count(usize::from(graph.circular(file))),
-        ],
+        ]
     };
     [
         count(positions.len()),
@@ -632,18 +644,17 @@ const COUPLING_METRICS: [&str; 2] = ["HEADER_COUPLING", "MACRO_COUPLING"];
 /// ADR-060 `HEADER_COUPLING` of a file in one profile: the units that read it
 /// other than as their main file. Unavailable as `INCLUDE_FAN_IN` is (ADR-060
 /// supplement): `missing_build_profile` when no unit read the file; otherwise
-/// a failed unit that read it, then any failed unit of the profile (`failed`:
-/// the first, which may have stopped before reading it), gives its reason.
-fn header_coupling(read: &ProfileUse, failed: Option<EffectiveUnavailableReason>) -> Reading {
+/// a failed unit that read it, or any failed unit of the profile (`failed`,
+/// which may have stopped before reading it), withholds it (ADR-115).
+fn header_coupling(read: &ProfileUse, failed: bool) -> Reading {
     if !read.read {
         return Reading::unavailable(
             Availability::NotAvailable,
             UnavailableReason::MissingBuildProfile,
         );
     }
-    if let Some(reason) = read.unavailable.or(failed) {
-        let (availability, reason) = unavailable(reason);
-        return Reading::unavailable(availability, reason);
+    if read.unavailable.is_some() || failed {
+        return read.undecided();
     }
     Reading::available(i64::from(read.readers).into())
 }
@@ -688,10 +699,8 @@ fn macro_coupling(
 /// profile: those the profile does not skip that no unit referenced or tested.
 /// Unavailable as their `M_REFERENCE_COUNT` is.
 fn unused(read: &ProfileUse, definitions: usize) -> Reading {
-    // A failed unit known to have read the file gives its reason first.
-    if let Some(reason) = read.unavailable.or(read.unseen) {
-        let (availability, reason) = unavailable(reason);
-        return Reading::unavailable(availability, reason);
+    if read.unavailable.is_some() || read.unseen {
+        return read.undecided();
     }
     if !read.read {
         return Reading::unavailable(
@@ -757,10 +766,8 @@ const METRICS: [&str; 11] = [
 /// first one's reason), every unit skipped the definition, or the counts.
 fn readings(read: &ProfileUse, used: &MacroDefinition) -> [Reading; 11] {
     let all = |availability, reason| [(); 11].map(|()| Reading::unavailable(availability, reason));
-    // A failed unit known to have read the file gives its reason first.
-    if let Some(reason) = read.unavailable.or(read.unseen) {
-        let (availability, reason) = unavailable(reason);
-        return all(availability, reason);
+    if read.unavailable.is_some() || read.unseen {
+        return [(); 11].map(|()| read.undecided());
     }
     if !read.read {
         return all(

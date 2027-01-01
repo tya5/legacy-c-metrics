@@ -50,7 +50,7 @@ lcm analyze --compile-commands build/compile_commands.json --db lcm.sqlite --sum
    - 標準ヘッダー（`stdio.h`など）なら、`--system-include DIR`を足します（[場所の調べ方](../user-guide.md#partial-のとき)）。
    - プロジェクトのヘッダーなら、`compile_commands.json`の`-I`を直します。
 2. `status`が`partial`なら、`result.incomplete`に理由と件数が出ます。[手引きの表](../user-guide.md#partial-のとき)にある理由は直せます。ほかはコードの書き方で決まる理由で、`partial`のままで構いません。`partial`は「出せなかった値が一つでもある」という意味です。変数の調査に響くときは、`lcm variables`の分類が`undetermined`になり、`lcm impact`の`limits`に`incomplete_translation_unit`が出ます。どちらもなければ、響いていません。
-3. `frontend_error`が出たら、`result.diagnostics`の`first`に、最初の一つのファイル（`path`）とエラーの文（`message`）が出ます。直して解析し直してください。要約の`files`は、値が一つでも抜けたファイルの数で、解析に失敗したファイルの数ではありません。一つの`.c`が失敗しただけで、全部の`.c`がそろわないと決まらない値（マクロの使われた回数、ヘッダーを読むファイルの数など）が、ほかのファイルでも抜けるためです。関数の値が抜けるのは、失敗した`.c`とそれが読むヘッダーだけです。
+3. `frontend_error`が出たら、`result.diagnostics`の`first`に、最初の一つのファイル（`path`）とエラーの文（`message`）が出ます。直して解析し直してください。解析が完全でなかった翻訳単位の数と最初のファイルは、要約の`incomplete_translation_units`に出ます。一つの`.c`が失敗すると、全部の`.c`がそろわないと決まらない値（マクロの使われた回数、ヘッダーを読むファイルの数など）がほかのファイルでも抜けますが、その理由は`incomplete_translation_unit`です。要約の`files`は、その理由の値が一つでも抜けたファイルの数です。関数の値が抜けるのは、失敗した`.c`とそれが読むヘッダーだけです。
 
 ファイルを引数で指定するときのパスは、今いるディレクトリから見たものです。`--root`は、出力に書くパスの基準を変えるだけです。
 

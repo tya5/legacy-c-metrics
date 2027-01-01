@@ -140,12 +140,14 @@ fn all_known() -> [Value; 5] {
     ]
 }
 
-/// `b.h` after a unit that may not have recorded every file, for `reason`.
-fn unseen(reason: &str) -> [Value; 5] {
+const OTHER_UNIT: &str = "incomplete_translation_unit";
+
+/// `b.h` after a unit that may not have recorded every file.
+fn unseen() -> [Value; 5] {
     [
-        json!(reason),
-        json!(reason),
-        json!(reason),
+        json!(OTHER_UNIT),
+        json!(OTHER_UNIT),
+        json!(OTHER_UNIT),
         json!("incomplete_call_graph"),
         json!("incomplete_symbol_references"),
     ]
@@ -162,32 +164,23 @@ fn every_unit_analyzed_gives_every_value() {
 fn a_unit_that_read_nothing_known_hides_the_uses_of_every_header() {
     for second in [Second::NoDirectory, Second::NoFile] {
         let result = analyze(second);
-        assert_eq!(
-            of_a_h(&result),
-            [json!("frontend_error"), json!("frontend_error")]
-        );
-        assert_eq!(of_b_h(&result), unseen("frontend_error"));
+        assert_eq!(of_a_h(&result), [json!(OTHER_UNIT), json!(OTHER_UNIT)]);
+        assert_eq!(of_b_h(&result), unseen());
     }
 }
 
 #[test]
 fn a_missing_header_or_a_preprocessor_error_hides_the_uses_too() {
-    for (first_line, reason) in [
-        ("#include \"nothere.h\"\n", "missing_header"),
-        ("#include NOT_DEFINED\n", "frontend_error"),
-    ] {
+    for first_line in ["#include \"nothere.h\"\n", "#include NOT_DEFINED\n"] {
         let result = analyze(Second::Source(&format!("{first_line}{B_C}")));
-        assert_eq!(of_a_h(&result), [json!(reason), json!(reason)]);
-        assert_eq!(of_b_h(&result), unseen(reason));
+        assert_eq!(of_a_h(&result), [json!(OTHER_UNIT), json!(OTHER_UNIT)]);
+        assert_eq!(of_b_h(&result), unseen());
     }
 }
 
 #[test]
 fn an_error_after_every_file_was_read_stays_with_those_files() {
     let result = analyze(Second::Source(&format!("{B_C}int broken( {{\n")));
-    assert_eq!(
-        of_a_h(&result),
-        [json!("frontend_error"), json!("frontend_error")]
-    );
+    assert_eq!(of_a_h(&result), [json!(OTHER_UNIT), json!(OTHER_UNIT)]);
     assert_eq!(of_b_h(&result), all_known());
 }

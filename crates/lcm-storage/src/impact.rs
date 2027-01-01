@@ -205,13 +205,13 @@ impl StoredSnapshot {
         Ok(found.collect::<Result<_, _>>()?)
     }
 
-    /// 解析が完全でない翻訳単位の（構成、ファイル）。
+    /// 解析が完全でない翻訳単位の（構成、ファイル）。ファイルの入力順。
     pub fn partial_units(&self) -> Result<Vec<(String, String)>, Error> {
         let mut select = self.connection.prepare(
             "SELECT p.build_profile_id, f.path FROM file_profile AS p \
              JOIN source_file AS f ON f.id = p.source_file_id \
              WHERE f.snapshot_id = ?1 AND p.analysis_status = 'partial' \
-             AND p.command_hash IS NOT NULL",
+             AND p.command_hash IS NOT NULL ORDER BY f.ordinal, p.build_profile_id",
         )?;
         let found = select.query_map([self.snapshot_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(found.collect::<Result<_, _>>()?)

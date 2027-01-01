@@ -137,6 +137,9 @@ pub struct MacroFile {
     pub readers: u32,
     /// The reason code of the first unit that read it and had no E.
     pub unavailable: Option<u8>,
+    /// The reason code of its own unit, the one whose main file it is, if that
+    /// had no E.
+    pub own_unavailable: Option<u8>,
     /// By definition index; one without uses has the default.
     pub definitions: Vec<MacroDefinition>,
     /// The include edges written in the file, by position then target.
@@ -173,14 +176,21 @@ impl Scratch {
     }
 
     /// The unit that read `file` had no E, for the reason `reason`; the first
-    /// one's stays.
-    pub fn macro_withheld(&self, profile: u32, file: u32, reason: u8) -> Result<(), Error> {
+    /// one's stays. `own`: `file` is that unit's main file.
+    pub fn macro_withheld(
+        &self,
+        profile: u32,
+        file: u32,
+        reason: u8,
+        own: bool,
+    ) -> Result<(), Error> {
         self.connection
             .prepare_cached(
-                "UPDATE m_file SET unavailable = COALESCE(unavailable, ?3) \
+                "UPDATE m_file SET unavailable = COALESCE(unavailable, ?3), \
+                 own_unavailable = COALESCE(own_unavailable, IIF(?4, ?3, NULL)) \
                  WHERE profile = ?1 AND file = ?2",
             )?
-            .execute(params![profile, file, reason])?;
+            .execute(params![profile, file, reason, own])?;
         Ok(())
     }
 
@@ -431,22 +441,20 @@ impl Scratch {
         Ok(names)
     }
 
-    /// A unit of `profile` had no E, for the reason `reason`; the first one's
-    /// stays.
-    pub fn macro_failed(&self, profile: u32, reason: u8) -> Result<(), Error> {
+    /// A unit of `profile` had no E.
+    pub fn macro_failed(&self, profile: u32) -> Result<(), Error> {
         self.connection
-            .prepare_cached("INSERT OR IGNORE INTO m_failed (profile, reason) VALUES (?1, ?2)")?
-            .execute(params![profile, reason])?;
+            .prepare_cached("INSERT OR IGNORE INTO m_failed (profile) VALUES (?1)")?
+            .execute(params![profile])?;
         Ok(())
     }
 
-    /// For each of `profiles` profiles, the reason code of the first unit that
-    /// had no E.
-    pub fn macro_failures(&self, profiles: usize) -> Result<Vec<Option<u8>>, Error> {
-        let mut failed = vec![None; profiles];
+    /// By profile number, of `profiles`: a unit of it had no E.
+    pub fn macro_failures(&self, profiles: usize) -> Result<Vec<bool>, Error> {
+        let mut failed = vec![false; profiles];
         let mut statement = self
             .connection
-            .prepare_cached("SELECT profile, reason FROM m_failed")?;
+            .prepare_cached("SELECT profile FROM m_failed")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let profile: i64 = row.get(0)?;
@@ -454,7 +462,7 @@ impl Scratch {
                 .ok()
                 .and_then(|profile| failed.get_mut(profile))
                 .ok_or_else(|| Error::Corrupt(format!("the profile number {profile}")))?;
-            *slot = Some(row.get(1)?);
+            *slot = true;
         }
         Ok(failed)
     }
@@ -503,22 +511,24 @@ impl Scratch {
     /// The units' uses of the file `file`'s definitions in `profile`.
     pub fn macro_file(&self, profile: u32, file: u32) -> Result<MacroFile, Error> {
         let mut out = MacroFile::default();
-        let read: Option<(u32, u32, Option<u8>)> = self
+        let read: Option<(u32, u32, Option<u8>, Option<u8>)> = self
             .connection
             .prepare_cached(
-                "SELECT units, readers, unavailable FROM m_file WHERE profile = ?1 AND file = ?2",
+                "SELECT units, readers, unavailable, own_unavailable FROM m_file \
+                 WHERE profile = ?1 AND file = ?2",
             )?
             .query_row(params![profile, file], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
             })
             .optional()?;
-        let Some((units, readers, unavailable)) = read else {
+        let Some((units, readers, unavailable, own_unavailable)) = read else {
             return Ok(out);
         };
         out.read = true;
         out.units = units;
         out.readers = readers;
         out.unavailable = unavailable;
+        out.own_unavailable = own_unavailable;
 
         let mut statement = self.connection.prepare_cached(
             "SELECT def, skipped, tested, resolved, unresolved, statements, expressions, \

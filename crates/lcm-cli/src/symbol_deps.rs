@@ -433,7 +433,7 @@ impl SymbolLedger {
         // Only a unit that reads the definition can use an internal one.
         let incomplete = if internal {
             // ADR-093: or a unit that did not record the file it reads.
-            scratch.file_read_partially(profile, file)? || unseen.of(number, file).is_some()
+            scratch.file_read_partially(profile, file)? || unseen.hides(number, file)
         } else {
             self.partial[number]
         };

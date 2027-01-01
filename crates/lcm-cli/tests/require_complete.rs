@@ -176,7 +176,7 @@ fn an_incomplete_result_is_refused_with_exit_30_and_not_stored() {
     // REALTIME_PATH_DEPTH is not_applicable.
     assert_eq!(
         envelope["error"]["details"],
-        json!({"not_available": 63, "unknown": 10, "files": ["update.c", "missing.c"], "unusable_profiles": []})
+        json!({"not_available": 59, "unknown": 14, "files": ["update.c", "missing.c"], "unusable_profiles": []})
     );
     assert!(!out.stderr.is_empty());
     assert_eq!(snapshots(&store), 1, "nothing was published");

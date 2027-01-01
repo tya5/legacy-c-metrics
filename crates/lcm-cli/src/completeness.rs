@@ -21,12 +21,29 @@
 //! though no file or value shows it. So is a file the engine gave not even S/P
 //! for (ADR-097), which is not in the result.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use lcm_core::{
     AnalysisStatus, Availability, Diagnostic, FileSnapshot, IncompleteCount, MetricValue,
     UnavailableReason, profiles_with_unusable_entries, unusable_entries,
 };
+use lcm_storage::{Error, StoredSnapshot};
+
+/// The translation units whose analysis is not complete, as (profile, path),
+/// each once: the analyzed units in input order, then the database entries
+/// that could not be analyzed (ADR-091) and the files without a result
+/// (ADR-097). What `lcm impact` and `--summary` (ADR-115) count.
+pub(crate) fn incomplete_units(stored: &StoredSnapshot) -> Result<Vec<(String, String)>, Error> {
+    let mut units = stored.partial_units()?;
+    let diagnostics = stored.snapshot_diagnostics()?;
+    units.extend(
+        unusable_entries(&diagnostics)
+            .map(|(profile, entry)| (profile.to_owned(), entry.path.clone())),
+    );
+    let mut seen = HashSet::new();
+    units.retain(|unit| seen.insert(unit.clone()));
+    Ok(units)
+}
 
 /// The reason of a file whose `analysis_status` is not `complete` while none
 /// of its values says why.

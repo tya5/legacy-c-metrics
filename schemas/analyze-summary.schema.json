@@ -35,6 +35,13 @@
         "$ref": "#/$defs/IncompleteCount"
       }
     },
+    "incomplete_translation_units": {
+      "description": "解析が完全でない翻訳単位のある構成ごとの、その数と最初のもの（ADR-115）。構成ID順。\nなければ空。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/IncompleteUnits"
+      }
+    },
     "missing_headers": {
       "description": "診断`missing_header`のヘッダーの名前ごとに、当たった翻訳単位の数。数の多い順、次に名前（ADR-103）。",
       "type": "array",
@@ -77,7 +84,8 @@
     "unavailable",
     "diagnostics",
     "missing_headers",
-    "incomplete"
+    "incomplete",
+    "incomplete_translation_units"
   ],
   "$defs": {
     "CacheReport": {
@@ -242,6 +250,29 @@
         "reason",
         "values",
         "files"
+      ]
+    },
+    "IncompleteUnits": {
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "count": {
+          "description": "`lcm impact`の`counts`の`incomplete_translation_units`と同じ数。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "first": {
+          "description": "解析した単位のうち入力順で最初のもののパス。使えないデータベースのエントリだけなら、\n保存した診断の順で最初のものの`path`。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "count",
+        "first"
       ]
     },
     "MissCounts": {
@@ -451,7 +482,8 @@
         "recursive_call_path",
         "indirect_call_path",
         "external_call_path",
-        "incomplete_stack_evidence"
+        "incomplete_stack_evidence",
+        "incomplete_translation_unit"
       ]
     },
     "ValueCounts": {

@@ -188,6 +188,7 @@ fn cells(definition: &Value, profiles: &[&str]) -> Vec<String> {
 const NA: &str = "not_applicable/not_applicable";
 const MISSING: &str = "not_available/missing_build_profile";
 const FAILED: &str = "not_available/frontend_error";
+const OTHER: &str = "unknown/incomplete_translation_unit";
 const DEPENDENT: &str = "unknown/translation_unit_dependent";
 
 /// (path, name token [line, col], name, kind, source range end, values as
@@ -211,7 +212,7 @@ type Expected = (
 /// `MACRO_TRACE_COVERAGE`は置換リストに綴られたE点と帰属した未解決点の比率で、
 /// 関数の寄与が翻訳単位で違えば unknown/translation_unit_dependent。
 /// 前処理の誤りがある単位の構成では、読んだと記録のないヘッダーも
-/// missing_build_profile でなくその単位の理由（ADR-093）。
+/// missing_build_profile でなく incomplete_translation_unit（ADR-093、ADR-115）。
 #[test]
 fn macro_definitions_carry_their_values_per_profile() {
     let tree = Fixture::new();
@@ -253,7 +254,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "object_like",
             [1, 11],
             [
-                NA, "0", "0", NA, MISSING, MISSING, MISSING, FAILED, FAILED, FAILED,
+                NA, "0", "0", NA, MISSING, MISSING, MISSING, OTHER, OTHER, OTHER,
             ],
         ),
         (
@@ -262,7 +263,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "LIMITS_H",
             "object_like",
             [2, 16],
-            [NA, "0", "0", NA, "0", "0", NA, FAILED, FAILED, FAILED],
+            [NA, "0", "0", NA, "0", "0", NA, OTHER, OTHER, OTHER],
         ),
         (
             "include/limits.h",
@@ -270,7 +271,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "WIDTH",
             "object_like",
             [5, 16],
-            [NA, "2", "0", NA, NA, NA, NA, FAILED, FAILED, FAILED],
+            [NA, "2", "0", NA, NA, NA, NA, OTHER, OTHER, OTHER],
         ),
         (
             "include/limits.h",
@@ -278,7 +279,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "WIDTH",
             "object_like",
             [7, 16],
-            [NA, NA, NA, NA, "2", "0", NA, FAILED, FAILED, FAILED],
+            [NA, NA, NA, NA, "2", "0", NA, OTHER, OTHER, OTHER],
         ),
         (
             "include/limits.h",
@@ -286,9 +287,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "INNER",
             "function_like",
             [10, 30],
-            [
-                "1", "1", "0", "2/2", "1", "0", "2/2", FAILED, FAILED, FAILED,
-            ],
+            ["1", "1", "0", "2/2", "1", "0", "2/2", OTHER, OTHER, OTHER],
         ),
         (
             "include/limits.h",
@@ -296,7 +295,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "OUTER",
             "function_like",
             [11, 25],
-            ["1", "2", "0", NA, "2", "0", NA, FAILED, FAILED, FAILED],
+            ["1", "2", "0", NA, "2", "0", NA, OTHER, OTHER, OTHER],
         ),
         (
             "include/limits.h",
@@ -304,7 +303,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "LOG",
             "function_like",
             [12, 46],
-            ["2", "1", "0", NA, "1", "0", NA, FAILED, FAILED, FAILED],
+            ["2", "1", "0", NA, "1", "0", NA, OTHER, OTHER, OTHER],
         ),
         (
             "include/limits.h",
@@ -312,7 +311,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "NAMED",
             "function_like",
             [13, 35],
-            ["1", "1", "0", NA, "1", "0", NA, FAILED, FAILED, FAILED],
+            ["1", "1", "0", NA, "1", "0", NA, OTHER, OTHER, OTHER],
         ),
         (
             "include/limits.h",
@@ -320,7 +319,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "UNUSED_MACRO",
             "object_like",
             [14, 22],
-            [NA, "0", "0", NA, "0", "0", NA, FAILED, FAILED, FAILED],
+            [NA, "0", "0", NA, "0", "0", NA, OTHER, OTHER, OTHER],
         ),
         (
             "shared.h",
@@ -329,7 +328,7 @@ fn macro_definitions_carry_their_values_per_profile() {
             "function_like",
             [1, 26],
             [
-                "1", "4", "0", DEPENDENT, MISSING, MISSING, MISSING, FAILED, FAILED, FAILED,
+                "1", "4", "0", DEPENDENT, MISSING, MISSING, MISSING, OTHER, OTHER, OTHER,
             ],
         ),
     ];

@@ -261,6 +261,7 @@ const SCHEMA: &str = "
         units INTEGER NOT NULL,
         readers INTEGER NOT NULL,
         unavailable INTEGER,
+        own_unavailable INTEGER,
         PRIMARY KEY (profile, file)
     ) WITHOUT ROWID;
     CREATE TABLE m_def (
@@ -323,8 +324,7 @@ const SCHEMA: &str = "
         name TEXT NOT NULL UNIQUE
     );
     CREATE TABLE m_failed (
-        profile INTEGER PRIMARY KEY,
-        reason INTEGER NOT NULL
+        profile INTEGER PRIMARY KEY
     );
     CREATE TABLE m_coupled (
         profile INTEGER NOT NULL,

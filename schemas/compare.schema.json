@@ -390,7 +390,8 @@
         "recursive_call_path",
         "indirect_call_path",
         "external_call_path",
-        "incomplete_stack_evidence"
+        "incomplete_stack_evidence",
+        "incomplete_translation_unit"
       ]
     }
   }

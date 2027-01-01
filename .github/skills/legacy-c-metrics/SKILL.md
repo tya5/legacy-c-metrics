@@ -62,7 +62,9 @@ lcm analyze --db lcm.sqlite --compile-commands build/compile_commands.json --sum
 and values, the unavailable values per profile and reason, and the numbers of
 diagnostics. `missing_headers` names each header that was not found, with the number of
 translation units it stopped, and `incomplete` says by reason what made `status`
-`partial`. Each entry of `diagnostics` has the `first` diagnostic of its kind, with its
+`partial`. `incomplete_translation_units` gives per profile the number of translation
+units that are not complete and the first of them; the `files` of an unavailable reason
+is not the number of failed units. Each entry of `diagnostics` has the `first` diagnostic of its kind, with its
 `path` and `message`. Use it when your shell cuts long output, and read the values from the
 database with `lcm report`. The stored snapshot, `status` and the exit code are the same
 without it.
@@ -132,6 +134,7 @@ When a value is not available, `unavailable_reason` tells what to pass next:
 | `missing_build_profile` | A compilation database that has an entry for the file (`--compile-commands`) |
 | `missing_header` | The include path in the compile command, or `--system-include NAME=DIR` for system headers |
 | `unsupported_compiler_flag`, `frontend_error` | Read `diagnostics`; correct the compile command or the code, then analyze again |
+| `incomplete_translation_unit` | Nothing for this file: another translation unit is not complete (`incomplete_translation_units` of `--summary`). Fix that unit and analyze again |
 | `internal_error` | Nothing: it is a defect of `lcm`, and no further input helps. Report the `message` of its entry in `diagnostics` at <https://github.com/tya5/legacy-c-metrics/issues>. The issues are public: first remove private names (paths, files, functions, code) from the message |
 | `missing_evidence` | The evidence of the metric: `--stack-usage` for stack, `--coverage` for coverage (for branches, a tracefile with `BRDA` lines) |
 | `missing_api_list` | `[embedded] blocking_apis` in `lcm.toml` (an empty array counts 0) |

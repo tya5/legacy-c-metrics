@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 47;
+    pub const SCHEMA_VERSION: u32 = 48;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -924,6 +924,10 @@ pub enum UnavailableReason {
     // ADR-078: 関数からたどり着く関数の`STACK_ALLOCATION_ESTIMATE`が、`dynamic`でも行が
     // ないのでもない理由で利用不可（`STACK_PATH_ESTIMATE`）。
     IncompleteStackEvidence,
+    // ADR-115: 構成の翻訳単位が全部そろわないと決まらないマクロとincludeの値を、ほかの
+    // 翻訳単位の解析が完全でなく見落とし得るので決められない。そのファイル自身の単位が
+    // 失敗したときは、その理由を持つ。
+    IncompleteTranslationUnit,
 }
 
 /// ADR-091: the diagnostic of a database entry whose file cannot be analyzed.

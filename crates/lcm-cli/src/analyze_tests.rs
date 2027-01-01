@@ -701,7 +701,7 @@ fn a_result_that_breaks_its_contract_withholds_its_unit_only() {
     assert_eq!(files(&broken), files(&failed));
 
     // Values of the whole profile's calls are unknown while a unit is incomplete;
-    // those of its include graph have the reason of the unit (ADR-035, ADR-060).
+    // those of its include graph say that another unit is not complete (ADR-115).
     let of_the_graph = [
         "CIRCULAR_INCLUDE_COUNT",
         "HEADER_COUPLING",
@@ -727,7 +727,7 @@ fn a_result_that_breaks_its_contract_withholds_its_unit_only() {
         for (with, without) in with.iter().zip(&without) {
             let reason = with["unavailable_reason"].as_str().unwrap_or_default();
             if of_the_graph.contains(&with["metric_id"].as_str().unwrap()) {
-                assert_eq!(reason, "internal_error", "{with}");
+                assert_eq!(reason, "incomplete_translation_unit", "{with}");
             } else {
                 let incomplete = reason.starts_with("incomplete_");
                 assert!(incomplete || with == without, "{with} {without}");

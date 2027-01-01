@@ -235,7 +235,8 @@ fn include_graph_per_profile() {
 }
 
 /// 契約: ADR-035の可否。ファイルを読んだ翻訳単位が失敗すれば5つともその理由、
-/// 構成の中のどれかが失敗すれば、グラフを使う3つ（再帰・ファンイン・循環）もその理由。
+/// 構成の中のどれかが失敗すれば、グラフを使う3つ（再帰・ファンイン・循環）も利用不可で、
+/// 理由は自分の単位の失敗ならその理由、ほかは`incomplete_translation_unit`（ADR-115）。
 /// 失敗した翻訳単位の辺は記録しない。
 #[test]
 fn a_failed_unit_leaves_the_graph_values_unavailable() {
@@ -263,16 +264,18 @@ fn a_failed_unit_leaves_the_graph_values_unavailable() {
     let (values, edges) = tables(&json, &["r"]);
     let failed = "missing_header | missing_header | missing_header | missing_header \
                   | missing_header";
+    let other = "incomplete_translation_unit | incomplete_translation_unit \
+                 | incomplete_translation_unit";
+    let read_by_failed = format!("missing_header | missing_header | {other}");
     assert_eq!(
         values,
         [
-            "main.c r | 2 | 2 | missing_header | missing_header | missing_header".to_owned(),
+            format!("main.c r | 2 | 2 | {other}"),
             format!("broken.c r | {failed}"),
-            format!("include/a.h r | {failed}"),
-            format!("include/b.h r | {failed}"),
-            "include/self.h r | 1 | 1 | missing_header | missing_header | missing_header"
-                .to_owned(),
-            format!("port/one/port.h r | {failed}"),
+            format!("include/a.h r | {read_by_failed}"),
+            format!("include/b.h r | {read_by_failed}"),
+            format!("include/self.h r | 1 | 1 | {other}"),
+            format!("port/one/port.h r | {read_by_failed}"),
         ]
     );
     assert_eq!(
