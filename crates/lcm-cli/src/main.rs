@@ -127,7 +127,7 @@ fn parse_size(text: &str) -> Result<u64, String> {
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum CacheAction {
-    /// Print how much of the cache is in use.
+    /// Print how much space the cache uses.
     Info,
     /// Check the artifact of every entry (changes nothing).
     Verify,
