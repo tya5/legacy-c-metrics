@@ -13,7 +13,7 @@ lwIP keeps the packet it is processing in a global variable, `ip_data`. Most of 
 lcm impact --db lcm.sqlite --variable src/core/ip.c:ip_data --format html > impact.html
 ```
 
-It lists each line with the function, whether it reads or writes, and the macro that is written there. Lines the compiler did not see, such as those in an inactive `#if`, are listed separately, without a guess about what they do.
+It lists each line with the function, whether it reads or writes, and the macro that is written there. Add `--callers` to also get the functions between the top of the call graph and those uses. Lines the compiler did not see, such as those in an inactive `#if`, are listed separately, without a guess about what they do.
 
 ## What you can ask
 
@@ -28,7 +28,7 @@ It lists each line with the function, whether it reads or writes, and the macro 
 | What is the biggest technical debt? | `lcm report` | [Debt ranking](docs/guides/debt-ranking.md) |
 | How do I show the results to others? | | [Presenting results](docs/guides/presenting-results.md), [gallery](https://tya5.github.io/legacy-c-metrics/gallery/) |
 
-The guides, the other documents and the text of `--help` are in Japanese for now. Command names, options, JSON and CSV fields and the HTML output are in English.
+The guides and the other documents are in Japanese for now. The commands, their `--help` and their output are in English.
 
 ## Get started
 
@@ -71,7 +71,7 @@ Tell the agent what you want to decide and who will read the result, which confi
 4. Macro uses and their expansions are linked by source position.
 5. A value that could not be determined is never shown as 0. It is missing, with the reason.
 
-`lcm catalog` prints the definition of every metric (in Japanese for now).
+`lcm catalog` prints the definition of every metric.
 
 ## More
 

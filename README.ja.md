@@ -18,7 +18,7 @@
 
 ![lwIPの変数ip_dataの名前がある行は39、使う行は235。19ファイルのうち12には名前が出てこない](docs/images/ip_data.svg)
 
-lwIPの`ip_data`は、ほとんどの所で`ip_current_netif()`などのマクロを通して使われるので、名前で検索すると19ファイルのうち12を見落とします。`lcm impact`はマクロをたどります（[変更の影響を調べる](docs/guides/change-impact.md)）。
+lwIPの`ip_data`は、ほとんどの所で`ip_current_netif()`などのマクロを通して使われるので、名前で検索すると19ファイルのうち12を見落とします。`lcm impact`はマクロをたどります。`--callers`を付けると、そこへ着くまでに呼ばれる途中の関数も出ます（[変更の影響を調べる](docs/guides/change-impact.md)）。
 
 たとえば、公開されているTCP/IPスタックのlwIP（コミット`af676ca4`）を、付属の例の構成で調べると、`lcm variables`は484個の変数を、直すのに要る作業で分けます（[同じ結果を出す手順](docs/guides/global-variables.md#lwipで試す)）。
 
