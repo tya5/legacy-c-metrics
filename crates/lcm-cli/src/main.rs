@@ -49,6 +49,8 @@ mod variables;
 mod variables_command;
 
 #[cfg(test)]
+mod help_tests;
+#[cfg(test)]
 mod output_tests;
 
 #[cfg(test)]
@@ -88,13 +90,13 @@ struct Cli {
 /// Where the translation-unit cache is and how large it may grow (ADR-009).
 #[derive(clap::Args)]
 struct CacheArgs {
-    /// キャッシュのディレクトリ（既定: OSのユーザーキャッシュディレクトリの`lcm`。
-    /// macOS `~/Library/Caches/lcm`、Linux `$XDG_CACHE_HOME/lcm`、Windows `%LOCALAPPDATA%\lcm\cache`）。
-    /// `lcm analyze`は`--no-cache`でキャッシュを作らない
+    /// Cache directory (default: `lcm` in the user cache directory of the OS: macOS
+    /// `~/Library/Caches/lcm`, Linux `$XDG_CACHE_HOME/lcm`, Windows `%LOCALAPPDATA%\lcm\cache`).
+    /// `lcm analyze` does not create a cache with `--no-cache`.
     #[arg(long, value_name = "DIR")]
     cache_dir: Option<PathBuf>,
-    /// キャッシュの上限。整数に`KiB`・`MiB`・`GiB`・`TiB`（省略でバイト）を付ける（既定: 2GiB）。
-    /// 超えたら最後に使った時刻の古いエントリから消す
+    /// Size limit of the cache: an integer with `KiB`, `MiB`, `GiB` or `TiB` (bytes if no unit;
+    /// default: 2GiB). Above the limit, the entries used least recently are deleted first.
     #[arg(long, value_name = "SIZE", value_parser = parse_size)]
     cache_max_size: Option<u64>,
 }
@@ -125,265 +127,299 @@ fn parse_size(text: &str) -> Result<u64, String> {
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum CacheAction {
-    /// 使っているキャッシュの量を出す
+    /// Print how much of the cache is in use.
     Info,
-    /// 全エントリのartifactを調べる（何も変更しない）
+    /// Check the artifact of every entry (changes nothing).
     Verify,
-    /// 全エントリとartifactを消す（スナップショットには影響しない）
+    /// Delete all entries and artifacts (snapshots are not affected).
     Clean,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// エンジンを動かす子プロセス（ADR-097）。`analyze`が自分で起動する
+    /// Child process that runs the engine (ADR-097). `analyze` starts it itself.
     #[command(name = engine_process::COMMAND, hide = true)]
     EngineProcess,
-    /// メトリクスカタログ（実装状態を含む）をJSONで出力する
+    /// Print the metric catalog, including implementation status, as JSON.
     Catalog,
-    /// 保存済みスナップショットを集計する（解析は再実行しない）
+    /// Aggregate a saved snapshot (does not analyze again).
     Report {
-        /// `lcm analyze --db`で保存したSQLiteファイル
+        /// SQLite file saved by `lcm analyze --db`.
         #[arg(long, value_name = "PATH")]
         db: PathBuf,
-        /// 集計するスナップショットID（省略時はDBで最後に公開したもの）
+        /// ID of the snapshot to aggregate (default: the one published last in the DB).
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// 集計単位（function、macro、record、variable、file、directory、module、repository、
-        /// translation-unitのどれか1つ）。各行は常にscopeとビルド構成で分かれる
+        /// Level to aggregate by: one of function, macro, record, variable, file, directory,
+        /// module, repository, translation-unit. Each row is always separated by scope and build
+        /// profile.
         #[arg(long, required = true, value_name = "LEVEL")]
         group_by: String,
-        /// 集計するmetric ID
+        /// Metric IDs to aggregate.
         #[arg(long, value_delimiter = ',', required = true, value_name = "ID[,...]")]
         metric: Vec<String>,
-        /// 統計（sum、min、max、mean、median、p90、p95。median・p90・p95は最近順位）。
-        /// 比率の指標は常にratio（分子の和/分母の和）だけを出す
+        /// Statistics: sum, min, max, mean, median, p90, p95 (median, p90 and p95 use the nearest
+        /// rank). A ratio metric always gives only ratio (sum of numerators / sum of denominators).
         #[arg(long, value_delimiter = ',', default_value = "sum,min,max,mean")]
         stats: Vec<String>,
-        /// ビルド構成ごとの値を持つ指標に、統計ごとの最大の構成を付ける
+        /// For a metric with a value per build profile, add the profile with the largest value of
+        /// each statistic.
         #[arg(long)]
         worst_profile: bool,
-        /// `[[modules]]`を持つlcm.toml（`--group-by module`のときだけ、必須）
+        /// lcm.toml with `[[modules]]` (only with `--group-by module`, where it is required).
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
-        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr。htmlは表・警告・要約を1つのHTML文書に出す）
+        /// Output format (csv: only the rows, as RFC 4180, with warnings on stderr; html: one HTML
+        /// document with the table, warnings and summary).
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
-    /// 変数か関数一つの変更の影響範囲を、根拠とともに一覧にする（解析は再実行しない）。たどるのは
-    /// 1段だけ。行に出ないものがあり得る理由をlimitsに出す。usesの行は解析した時のソースのもので、
-    /// usesのmacroがあれば、その行には変数の名前でなくマクロの名前が書かれている
+    /// List what a change to one variable or function affects, with the evidence (does not analyze
+    /// again). It follows one step only. `limits` says why something may be missing from the rows.
+    /// The lines in `uses` are from the source as it was analyzed; if `uses` has a macro, the line
+    /// shows the macro name, not the variable name.
     #[command(group = clap::ArgGroup::new("changed").required(true))]
     Impact {
-        /// `lcm analyze --db`で保存したSQLiteファイル
+        /// SQLite file saved by `lcm analyze --db`.
         #[arg(long, value_name = "PATH")]
         db: PathBuf,
-        /// 調べるスナップショットID（省略時はDBで最後に公開したもの）
+        /// ID of the snapshot to look in (default: the one published last in the DB).
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// ファイルスコープの変数。それを参照する関数と初期化子を、参照する行（uses）とともに出す
+        /// A file-scope variable. Lists the functions and initializers that refer to it, with the
+        /// lines that refer to it (`uses`).
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         variable: Option<String>,
-        /// 関数。その関数を呼ぶ関数と、この関数が書く変数を参照するほかの関数・初期化子を、参照する行（uses）とともに出す
+        /// A function. Lists the functions that call it, and the other functions and initializers
+        /// that refer to variables this function writes, with the lines that refer to them
+        /// (`uses`).
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         function: Option<String>,
-        /// `[[modules]]`を持つlcm.toml（行にモジュールを付ける）
+        /// lcm.toml with `[[modules]]` (adds the module to each row).
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
-        /// 出力の形式（csvは行だけをRFC 4180で出す。limitsはstderr。htmlは表・件数・limitsを1つのHTML文書に出す）
+        /// Output format (csv: only the rows, as RFC 4180, with limits on stderr; html: one HTML
+        /// document with the table, counts and limits).
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
-    /// ファイルスコープの変数を、減らすのに要る作業の種類（kind）で分け、件数・組・一覧を出す（解析は
-    /// 再実行しない）。分類は候補で、変えて安全であることの証明ではない（アセンブリ、リンカスクリプト、
-    /// 解析していない構成からの使用は見えない）
+    /// Split file-scope variables by the kind of work needed to remove them (`kind`), and print
+    /// counts, groups and a list (does not analyze again). The classes are candidates, not proof
+    /// that a change is safe (uses from assembly, linker scripts and build profiles that were not
+    /// analyzed are not seen).
     Variables {
-        /// `lcm analyze --db`で保存したSQLiteファイル
+        /// SQLite file saved by `lcm analyze --db`.
         #[arg(long, value_name = "PATH")]
         db: PathBuf,
-        /// 調べるスナップショットID（省略時はDBで最後に公開したもの）
+        /// ID of the snapshot to look in (default: the one published last in the DB).
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// 比べる前のスナップショットID。新しい変数、分類の変わった変数、なくなった変数が分かる
+        /// ID of an earlier snapshot to compare with. Shows new variables, variables whose class
+        /// changed and variables that are gone.
         #[arg(long, value_name = "ID")]
         base: Option<i64>,
-        /// 式・スキーマの版が違っても、警告を付けて比べる
+        /// Compare even if the formula or schema versions differ, with a warning.
         #[arg(long, requires = "base")]
         allow_incompatible: bool,
-        /// `[[modules]]`を持つlcm.toml（モジュールごとの件数を出し、行にモジュールを付ける）
+        /// lcm.toml with `[[modules]]` (prints counts per module and adds the module to each row).
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
-        /// この分類の変数の行だけを出す（繰り返せる。件数と組は全体のまま）: constant、
-        /// multiple_writer_files、undetermined、unreferenced、never_written、never_read、
-        /// single_function、file_private、single_file、single_writer_file、writer_unknown
+        /// Print only the variable rows of this class (repeatable; counts and groups still cover
+        /// all): constant, multiple_writer_files, undetermined, unreferenced, never_written,
+        /// never_read, single_function, file_private, single_file, single_writer_file,
+        /// writer_unknown.
         #[arg(long, value_name = "KIND", value_parser = variables_command::kind)]
         kind: Vec<lcm_core::VariableKind>,
-        /// 出力の形式（csvは変数の行だけをRFC 4180で出す。htmlは件数・組・変数の表を1つのHTML文書に出す）
+        /// Output format (csv: only the variable rows, as RFC 4180; html: one HTML document with
+        /// the counts, groups and variable table).
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
-    /// 同じDBの二つのスナップショットを比べ、変わった値と追加・削除を出す（解析は再実行しない）
+    /// Compare two snapshots in the same DB and print changed values, additions and removals (does
+    /// not analyze again).
     Compare {
-        /// `lcm analyze --db`で保存したSQLiteファイル
+        /// SQLite file saved by `lcm analyze --db`.
         #[arg(long, value_name = "PATH")]
         db: PathBuf,
-        /// 比較元（変更前）のスナップショットID
+        /// ID of the snapshot to compare from (before the change).
         #[arg(long, value_name = "ID")]
         base: i64,
-        /// 比較先（変更後）のスナップショットID
+        /// ID of the snapshot to compare to (after the change).
         #[arg(long, value_name = "ID")]
         head: i64,
-        /// 比べるmetric ID（省略時はすべて）
+        /// Metric IDs to compare (default: all).
         #[arg(long, value_delimiter = ',', value_name = "ID[,...]")]
         metric: Vec<String>,
-        /// 式・スキーマの版が違っても、警告を付けて比べる
+        /// Compare even if the formula or schema versions differ, with a warning.
         #[arg(long)]
         allow_incompatible: bool,
-        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr。htmlは表・警告・要約を1つのHTML文書に出す）
+        /// Output format (csv: only the rows, as RFC 4180, with warnings on stderr; html: one HTML
+        /// document with the table, warnings and summary).
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
-    /// 保存済みスナップショットの値を、設定ファイルの閾値で検査する（解析は再実行しない）。
-    /// 失敗に数える違反が一つでもあれば終了30
+    /// Check the values of a saved snapshot against the thresholds in a config file (does not
+    /// analyze again). Exits with code 30 if there is at least one violation that counts as a
+    /// failure.
     Gate {
-        /// `lcm analyze --db`で保存したSQLiteファイル
+        /// SQLite file saved by `lcm analyze --db`.
         #[arg(long, value_name = "PATH")]
         db: PathBuf,
-        /// `[[gate.rules]]`と`[[gate.exceptions]]`を持つlcm.toml
+        /// lcm.toml with `[[gate.rules]]` and `[[gate.exceptions]]`.
         #[arg(long, value_name = "PATH")]
         config: PathBuf,
-        /// 検査するスナップショットID（省略時はDBで最後に公開したもの）
+        /// ID of the snapshot to check (default: the one published last in the DB).
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// このスナップショットと比べ、新しい違反と悪化した違反だけを失敗に数える
+        /// Compare with this snapshot and count only new and worsened violations as failures.
         #[arg(long, value_name = "ID")]
         base: Option<i64>,
-        /// 式・スキーマの版が違っても、警告を付けて比べる（--baseのとき）
+        /// Compare even if the formula or schema versions differ, with a warning (with --base).
         #[arg(long, requires = "base")]
         allow_incompatible: bool,
-        /// 出力の形式（csvは違反の行だけをRFC 4180で、htmlは表・警告・規則ごとの集計を1つのHTML文書で出す。警告はstderr（csv）または文書内（html））
+        /// Output format (csv: only the violation rows, as RFC 4180; html: one HTML document with
+        /// the table, warnings and totals per rule. Warnings go to stderr (csv) or into the
+        /// document (html)).
         #[arg(long, value_enum, default_value = "json")]
         format: gate::Format,
     },
-    /// 保存済みスナップショットのfinding（ADR-069）を一覧・集計し、`--config`の`[rules] fail_on`で
-    /// 判定する（解析は再実行しない）。失敗に数えるfindingが一つでもあれば終了30
+    /// List and count the findings (ADR-069) of a saved snapshot and judge them by `[rules]
+    /// fail_on` of `--config` (does not analyze again). Exits with code 30 if there is at least one
+    /// finding that counts as a failure.
     Findings {
-        /// `lcm analyze --db`で保存したSQLiteファイル
+        /// SQLite file saved by `lcm analyze --db`.
         #[arg(long, value_name = "PATH")]
         db: PathBuf,
-        /// `[rules] fail_on`を持つlcm.toml（なければ何も失敗に数えない）
+        /// lcm.toml with `[rules] fail_on` (without it nothing counts as a failure).
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
-        /// 読むスナップショットID（省略時はDBで最後に公開したもの）
+        /// ID of the snapshot to read (default: the one published last in the DB).
         #[arg(long, value_name = "ID")]
         snapshot: Option<i64>,
-        /// このスナップショットと比べ、足したfindingだけを`new`とし、それだけを失敗に数える
+        /// Compare with this snapshot, mark only added findings as `new` and count only those as
+        /// failures.
         #[arg(long, value_name = "ID")]
         base: Option<i64>,
-        /// 規則の版・スキーマの版が違っても、警告を付けて比べる（--baseのとき）
+        /// Compare even if the rule or schema versions differ, with a warning (with --base).
         #[arg(long, requires = "base")]
         allow_incompatible: bool,
-        /// 出力の形式（sarifはSARIF 2.1.0のログ。csvはfindingの行だけをRFC 4180で、htmlは表・警告・集計を1つのHTML文書で出す）
+        /// Output format (sarif: a SARIF 2.1.0 log; csv: only the finding rows, as RFC 4180; html:
+        /// one HTML document with the table, warnings and totals).
         #[arg(long, value_enum, default_value = "json")]
         format: gate::Format,
     },
-    /// 二つのスナップショットで、struct/unionの配置が変わったかを調べる（解析は再実行しない）。
-    /// 値の意味や、手で組み立てたバイト列は見えない。「互換である」とは言わない
+    /// Check whether the layout of structs and unions changed between two snapshots (does not
+    /// analyze again). It does not see the meaning of values or byte sequences built by hand, and
+    /// never says that two layouts are "compatible".
     Layout {
-        /// `lcm analyze --db`で保存したSQLiteファイル
+        /// SQLite file saved by `lcm analyze --db`.
         #[arg(long, value_name = "PATH")]
         db: PathBuf,
-        /// 比較元のスナップショットID。製品に入っている版にする
+        /// ID of the snapshot to compare from. Use the version that is in the product.
         #[arg(long, value_name = "ID")]
         base: i64,
-        /// 比較先のスナップショットID
+        /// ID of the snapshot to compare to.
         #[arg(long, value_name = "ID")]
         head: i64,
-        /// 調べる型（タグかtypedefの名前。複数可）。省略すると名前のあるstruct/unionの全部
+        /// Types to check (tag or typedef name; repeatable). Default: every named struct and union.
         #[arg(long = "type", value_name = "[FILE:]NAME")]
         types: Vec<String>,
-        /// `[persistent]`を持つlcm.toml。その`types`を比べて判定し、除外のない`extended`・
-        /// `changed`・`removed`・`undecided`があれば終了コード30。`--type`とは併用できない
+        /// lcm.toml with `[persistent]`. Compares and judges its `types`; exits with code 30 if any
+        /// is `extended`, `changed`, `removed` or `undecided` without an exception. Cannot be used
+        /// with `--type`.
         #[arg(long, value_name = "PATH", conflicts_with = "types")]
         config: Option<PathBuf>,
-        /// スキーマの版が違っても、警告を付けて比べる
+        /// Compare even if the schema versions differ, with a warning.
         #[arg(long)]
         allow_incompatible: bool,
-        /// 出力の形式（csvは行だけをRFC 4180で出す。警告はstderr。htmlは表・警告・要約を1つのHTML文書に出す）
+        /// Output format (csv: only the rows, as RFC 4180, with warnings on stderr; html: one HTML
+        /// document with the table, warnings and summary).
         #[arg(long, value_enum, default_value = "json")]
         format: csv::TableFormat,
     },
-    /// 翻訳単位のキャッシュ（ADR-056）を調べる・消す。スナップショットの`--db`とは別のもの
+    /// Inspect or delete the translation unit cache (ADR-056). It is separate from the `--db` of
+    /// snapshots.
     Cache {
         #[arg(value_enum)]
         action: CacheAction,
         #[command(flatten)]
         cache: CacheArgs,
     },
-    /// ソースファイルを解析し、スナップショットをJSONで出力する
+    /// Analyze source files and print a snapshot as JSON.
     Analyze {
-        /// 出力のパスの基準ディレクトリ（既定: カレントディレクトリ）。引数のファイルは、この指定に
-        /// よらず現在のディレクトリからたどる
+        /// Base directory of the paths in the output (default: the current directory). File
+        /// arguments are still resolved from the current directory, whatever this is set to.
         #[arg(long)]
         root: Option<PathBuf>,
-        /// UTF-8の入力文書（1行につきroot相対ファイル名1件）
+        /// UTF-8 input document with one file name per line, relative to the root.
         #[arg(long)]
         source_list: Option<PathBuf>,
-        /// 設定ファイル（既定: --root直下のlcm.toml、あれば）。CLIで同じ項目を指定したらCLIが優先し、
-        /// 項目ごとに丸ごと置き換える。--source-listでは[[profiles]]を使わない
+        /// Config file (default: lcm.toml directly under --root, if there is one). An item given on
+        /// the command line wins and replaces the whole item of the file. With --source-list,
+        /// [[profiles]] is not used.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
-        /// スナップショットを追加保存するSQLiteファイル（なければ作る）
+        /// SQLite file to add the snapshot to (created if it does not exist).
         #[arg(long, value_name = "PATH")]
         db: Option<PathBuf>,
-        /// entityごとのレコードを省き、値と診断の件数だけを出力する（ADR-088）。保存するスナップショットと
-        /// 終了コードは付けないときと同じ
+        /// Leave out the record of each entity and print only values and diagnostic counts
+        /// (ADR-088). The saved snapshot and the exit code are the same as without this option.
         #[arg(long, requires = "db")]
         summary: bool,
-        /// ビルド構成を与えるcompile_commands.json（複数可）。NAMEの既定は親ディレクトリ名
+        /// compile_commands.json that gives a build profile (repeatable). NAME defaults to the name
+        /// of the parent directory.
         #[arg(long, value_name = "[NAME=]PATH")]
         compile_commands: Vec<String>,
-        /// システムヘッダーの場所（複数可）。NAMEを付けるとその構成だけ、付けなければ全構成に適用
+        /// Directory of system headers (repeatable). With NAME it applies only to that build
+        /// profile, without it to all profiles.
         #[arg(long, value_name = "[NAME=]DIR")]
         system_include: Vec<String>,
-        /// 構成のスタック使用量（`-fstack-usage`の`.su`）があるディレクトリ（複数可）。その下の`*.su`をすべて読む
-        /// （ADR-074）。指定した構成の設定の`stack_usage`を置き換える
+        /// Directory with the stack usage of a build profile (`.su` files of `-fstack-usage`;
+        /// repeatable). All `*.su` under it are read (ADR-074). Replaces `stack_usage` of the
+        /// config for that profile.
         #[arg(long, value_name = "NAME=DIR")]
         stack_usage: Vec<String>,
-        /// 構成のカバレッジ（LCOVのトレースファイル）があるディレクトリ（複数可）。その下の`*.info`を
-        /// すべて読む（ADR-077）。指定した構成の設定の`coverage`を置き換える
+        /// Directory with the coverage of a build profile (LCOV tracefiles; repeatable). All
+        /// `*.info` under it are read (ADR-077). Replaces `coverage` of the config for that
+        /// profile.
         #[arg(long, value_name = "NAME=DIR")]
         coverage: Vec<String>,
-        /// 構成に取り込む外部ツールの検出（SARIF 2.1.0）があるディレクトリ（複数可）。STANDARDは利用者が付ける
-        /// 規格の名前（取り込んだfindingの`rule.standard`）。その下の`*.sarif`をすべて読む（ADR-076）。
-        /// 指定した構成の設定の`sarif`を置き換える
+        /// Directory with the results of an external tool (SARIF 2.1.0) to import into a build
+        /// profile (repeatable). STANDARD is the name you give to the standard (`rule.standard` of
+        /// the imported findings). All `*.sarif` under it are read (ADR-076). Replaces `sarif` of
+        /// the config for that profile.
         #[arg(long, value_name = "NAME=STANDARD=DIR")]
         sarif: Vec<String>,
-        /// 構成のリンク後のELF（複数可）。`TEXT_SIZE`・`DATA_SIZE`・`BSS_SIZE`・`BINARY_SIZE`を出す（ADR-079）。
-        /// 指定した構成の設定の`artifacts`を置き換える
+        /// Linked ELF of a build profile (repeatable). Gives `TEXT_SIZE`, `DATA_SIZE`, `BSS_SIZE`
+        /// and `BINARY_SIZE` (ADR-079). Replaces `artifacts` of the config for that profile.
         #[arg(long, value_name = "NAME=FILE")]
         artifact: Vec<String>,
-        /// 関数ごとにビルド構成をまたぐ統計（E_MAX、E_MIN、E_AVERAGE等）も出す
+        /// Also print statistics of each function across build profiles (E_MAX, E_MIN, E_AVERAGE
+        /// and so on).
         #[arg(long)]
         profile_stats: bool,
-        /// not_availableまたはunknownの値が一つでもあれば、公開・出力せず終了30にする
+        /// If any value is not_available or unknown, publish and print nothing and exit with code
+        /// 30.
         #[arg(long)]
         require_complete: bool,
-        /// 同時に走らせるジョブ（翻訳単位×ビルド構成、構成なしならファイル）の数。
-        /// 結果はこの値に依らない
+        /// Number of jobs to run at the same time. A job is a translation unit in one build
+        /// profile, or one file without build profiles. The results do not depend on this number.
         #[arg(long, value_name = "N", default_value_t = DEFAULT_JOBS)]
         jobs: NonZeroUsize,
         // Boxed so this variant stays near the size of the others (Windows paths are
         // larger, where clippy's `large_enum_variant` otherwise fails).
         #[command(flatten)]
         cache: Box<CacheArgs>,
-        /// キャッシュを読みも書きもせず、すべて解析する（値・可用性・診断はキャッシュありと同じ）
+        /// Analyze everything without reading or writing the cache (values, availability and
+        /// diagnostics are the same as with the cache).
         #[arg(long, conflicts_with_all = ["cache_dir", "cache_max_size"])]
         no_cache: bool,
-        /// すべての翻訳単位を解析し直し、キャッシュが返すはずだった結果と比べる。違えば
-        /// verification_mismatchで終了31（キャッシュの結果はエンジンの結果に置き換える）
+        /// Analyze every translation unit again and compare with what the cache would have
+        /// returned. A difference ends with verification_mismatch and exit code 31 (the cached
+        /// result is replaced by the engine result).
         #[arg(long, conflicts_with = "no_cache")]
         cache_verify: bool,
-        /// 解析するファイル（指定順に出力する）。省略時は--compile-commandsの全ファイル
+        /// Files to analyze (output in the given order). Default: all files of --compile-commands.
         // The explicit conflict also waives the positional requirement in
         // list mode, while retaining the legacy argv usage diagnostics.
         #[arg(conflicts_with = "source_list")]
