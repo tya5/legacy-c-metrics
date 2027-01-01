@@ -1573,7 +1573,7 @@
       ],
       "unit": "count",
       "phase": "P2",
-      "definition": "Number of distinct nodes other than the file itself reached from the file by following edges of the profile's include graph (followed only beyond analyzed files)",
+      "definition": "Number of distinct nodes other than the file itself reached from the file by following edges of the profile's include graph (only the includes of analyzed files are followed)",
       "formula_version": "RECURSIVE_INCLUDE_COUNT/v1",
       "aggregation_class": "graph_derived",
       "catalog_status": "implemented",
