@@ -1,9 +1,13 @@
 //! `lcm impact` (ADR-085): what a change of one variable or function may
-//! reach, from the stored call edges and uses of variables, one step.
+//! reach, from the stored call edges and uses of variables, one step; with
+//! `--callers` the calls are followed to the top (ADR-117).
+
+mod callers;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use callers::Graph;
 use lcm_core::{
     Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactPosition, ImpactRelation,
     ImpactRow, ImpactUncompiled, SymbolTargetKind, VariableUsage,
@@ -33,7 +37,8 @@ pub(crate) fn prepare(
     snapshot: Option<i64>,
     changed: Changed,
     config: Option<&Path>,
-) -> Result<Impact, Failure> {
+    callers: bool,
+) -> Result<(Impact, Vec<Vec<String>>), Failure> {
     let unreadable = |err| crate::report::unreadable(db, err);
     let modules = Modules::load(config)?;
     let stored = StoredSnapshot::open(db, snapshot).map_err(unreadable)?;
@@ -46,6 +51,13 @@ pub(crate) fn prepare(
     }
     let mut found = Found::default();
     let mut uncompiled = Vec::new();
+    // The calls of the whole snapshot, read once, where the calls are followed.
+    let graph = (callers || matches!(changed, Changed::Function(_)))
+        .then(|| Graph::load(&stored))
+        .transpose()
+        .map_err(unreadable)?;
+    // By profile: the functions whose callers `--callers` follows.
+    let mut starts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     match changed {
         Changed::Variable(given) => {
             let (path, name) = split(given);
@@ -66,6 +78,12 @@ pub(crate) fn prepare(
                 .variable(&stored, path.map(str::to_owned), name, uses, &files)
                 .map_err(unreadable)?;
             uncompiled = written(&stored, name, path, &files).map_err(unreadable)?;
+            for row in found.rows.values() {
+                if let Some(id) = &row.entity_id {
+                    let ids = starts.entry(row.build_profile_id.clone()).or_default();
+                    ids.insert(id.clone());
+                }
+            }
         }
         Changed::Function(given) => {
             let (path, name) = split(given);
@@ -79,7 +97,18 @@ pub(crate) fn prepare(
                 return Err(ambiguous("function", name, &files));
             }
             let path = files.first().map(|path| path.as_str());
-            found.function(&stored, &functions).map_err(unreadable)?;
+            let graph = graph.as_ref().expect("a function's calls are read");
+            found
+                .function(&stored, graph, &functions)
+                .map_err(unreadable)?;
+            if callers {
+                let own: BTreeSet<&String> = functions.iter().map(|one| &one.id).collect();
+                for (profile, id) in stored.compiled_functions().map_err(unreadable)? {
+                    if own.contains(&id) {
+                        starts.entry(profile).or_default().insert(id);
+                    }
+                }
+            }
             let names: BTreeSet<&str> = functions
                 .iter()
                 .flat_map(|one| [&one.name, &one.effective_name])
@@ -88,17 +117,20 @@ pub(crate) fn prepare(
                 .chain([name])
                 .collect();
             for name in names {
-                let defining: Vec<String> = stored
-                    .functions_named(name, None)
-                    .map_err(unreadable)?
-                    .into_iter()
-                    .map(|one| one.path)
-                    .collect();
-                uncompiled.extend(written(&stored, name, path, &defining).map_err(unreadable)?);
+                let defining = graph.defining(name);
+                uncompiled.extend(written(&stored, name, path, defining).map_err(unreadable)?);
             }
             uncompiled.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
         }
     }
+    let mut followed = match (&graph, callers) {
+        (Some(graph), true) => Some(
+            graph
+                .follow(&stored, starts, &mut found)
+                .map_err(unreadable)?,
+        ),
+        _ => None,
+    };
     for (profile, path) in incomplete_units(&stored).map_err(unreadable)? {
         found.limits.insert(ImpactLimit {
             path: Some(path),
@@ -110,6 +142,12 @@ pub(crate) fn prepare(
     for row in &mut rows {
         row.module = modules.get(&row.path).cloned();
     }
+    let breaks = followed.as_mut().map(|followed| {
+        for (one, _) in followed.iter_mut() {
+            one.module = modules.get(&one.path).cloned();
+        }
+        followed.iter().map(|(_, why)| why.clone()).collect()
+    });
     for one in &mut uncompiled {
         one.module = modules.get(&one.path).cloned();
     }
@@ -135,13 +173,15 @@ pub(crate) fn prepare(
             }
         })
         .collect();
-    Ok(Impact {
+    let impact = Impact {
         snapshot_id: stored.snapshot_id(),
         rows,
+        callers: followed.map(|followed| followed.into_iter().map(|(one, _)| one).collect()),
         uncompiled,
         counts,
         limits: found.limits.into_iter().collect(),
-    })
+    };
+    Ok((impact, breaks.unwrap_or_default()))
 }
 
 /// ADR-102: where `name` is written and no unit gave it to the compiler. A
@@ -282,18 +322,19 @@ impl Found {
     fn function(
         &mut self,
         stored: &StoredSnapshot,
+        graph: &Graph,
         functions: &[ImpactFunction],
     ) -> Result<(), Error> {
         // By profile and variable: how the functions use it.
         let mut changed: BTreeMap<(String, Variable), BTreeSet<VariableUsage>> = BTreeMap::new();
         for function in functions {
-            for (profile, caller) in stored.callers_of(&function.id)? {
+            for (profile, caller) in graph.callers_of(&function.id) {
                 self.add(ImpactRow {
-                    build_profile_id: profile,
+                    build_profile_id: profile.to_owned(),
                     relation: ImpactRelation::Caller,
-                    path: caller.path,
-                    entity_id: Some(caller.id),
-                    symbol: caller.name,
+                    path: caller.path.clone(),
+                    entity_id: Some(caller.id.clone()),
+                    symbol: caller.name.clone(),
                     module: None,
                     variable: None,
                     variable_path: None,
@@ -302,21 +343,7 @@ impl Found {
                     changed_usages: None,
                 });
             }
-            for name in [&function.name, &function.effective_name]
-                .into_iter()
-                .flatten()
-            {
-                for profile in stored.ambiguous_functions(name)? {
-                    self.ambiguous(profile, name.clone());
-                }
-                for (profile, path) in stored.address_users(name, &function.path)? {
-                    self.limits.insert(ImpactLimit {
-                        path: Some(path),
-                        symbol: Some(name.clone()),
-                        ..limit(profile, ImpactLimitReason::CalledThroughPointer)
-                    });
-                }
-            }
+            graph.breaks(function, None, &mut self.limits);
             for one in stored.uses_by(function)? {
                 let variable = (one.variable, one.target);
                 if one.target_kind == SymbolTargetKind::Ambiguous {
@@ -584,7 +611,7 @@ pub(crate) fn stderr_warnings(impact: &Impact) -> Vec<String> {
 }
 
 /// The document around the table of `--format html` (ADR-048).
-pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
+pub(crate) fn html_document(impact: &Impact, breaks: &[Vec<String>]) -> crate::html::Document {
     let cell = |value: &Option<String>| value.clone().unwrap_or_default();
     let tag = |reason: ImpactLimitReason| {
         serde_json::to_value(reason)
@@ -593,7 +620,7 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
             .unwrap_or_default()
             .to_owned()
     };
-    crate::html::Document {
+    let mut document = crate::html::Document {
         command: "lcm impact",
         rows_title: None,
         summary: vec![
@@ -672,5 +699,11 @@ pub(crate) fn html_document(impact: &Impact) -> crate::html::Document {
                     .collect(),
             },
         ],
+    };
+    if let Some(followed) = &impact.callers {
+        document
+            .sections
+            .insert(0, callers::section(followed, breaks));
     }
+    document
 }

@@ -195,6 +195,12 @@ enum Command {
         /// (`uses`).
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         function: Option<String>,
+        /// Also follow the callers, per build profile, until there are no new ones (`callers` in
+        /// the result). It starts from the functions in the rows of --variable, or from
+        /// --function, and follows direct calls only; `limits` and `uncompiled_files` say where
+        /// there may be more. Cannot be used with --format csv.
+        #[arg(long)]
+        callers: bool,
         /// lcm.toml with `[[modules]]` (adds the module to each row).
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
@@ -515,15 +521,24 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             snapshot,
             variable,
             function,
+            callers,
             config,
             format,
         } => {
+            if callers && format == csv::TableFormat::Csv {
+                use clap::CommandFactory;
+                return Err(Failure::usage(&Cli::command().error(
+                    clap::error::ErrorKind::InvalidValue,
+                    "--callers cannot be used with --format csv: the table has one kind of row",
+                )));
+            }
             let changed = match (&variable, &function) {
                 (Some(variable), _) => impact::Changed::Variable(variable),
                 (None, Some(function)) => impact::Changed::Function(function),
                 (None, None) => unreachable!("one of the group `changed` is required"),
             };
-            let impact = impact::prepare(&db, snapshot, changed, config.as_deref())?;
+            let (impact, breaks) =
+                impact::prepare(&db, snapshot, changed, config.as_deref(), callers)?;
             Ok(match format {
                 csv::TableFormat::Json => print_envelope("impact", &impact, &[], true),
                 csv::TableFormat::Csv => write_csv(
@@ -534,7 +549,7 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                 ),
                 csv::TableFormat::Html => write_html(
                     &impact::columns(),
-                    &impact::html_document(&impact),
+                    &impact::html_document(&impact, &breaks),
                     0,
                     |visit| impact::each_html_row(&impact, visit),
                 ),

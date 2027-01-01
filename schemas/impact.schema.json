@@ -4,6 +4,16 @@
   "description": "変数か関数一つの変更の影響範囲。封筒の`result`。",
   "type": "object",
   "properties": {
+    "callers": {
+      "description": "`--callers`で呼び出し元をたどった関数（始まりを含む）。構成ごとに1件で、構成ID・`step`・\nパス・関数の順。`--callers`がなければnull（ADR-117）。",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ImpactCaller"
+      }
+    },
     "counts": {
       "description": "構成ごとの、行に現れるものの数。スナップショットの構成すべて。",
       "type": "array",
@@ -41,11 +51,72 @@
   "required": [
     "snapshot_id",
     "rows",
+    "callers",
     "uncompiled",
     "counts",
     "limits"
   ],
   "$defs": {
+    "ImpactCaller": {
+      "description": "呼び出し元をたどった関数一つ（ADR-117）。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "callers": {
+          "description": "この関数を直接呼ぶ関数。パス、関数の順。空でも入口とは限らない（`limits`と\n`uncompiled_files`を見る）。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImpactFunctionRef"
+          }
+        },
+        "entity_id": {
+          "type": "string"
+        },
+        "module": {
+          "description": "`path`のモジュール（`--config`の`[[modules]]`）。なければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "関数のあるファイル（ルート相対パス）。",
+          "type": "string"
+        },
+        "step": {
+          "description": "始まりからの最も少ない段数。始まりは0。",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "symbol": {
+          "description": "関数の名前。名前が決まらない関数ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uncompiled_files": {
+          "description": "この関数の名前か、その名前に着くマクロが、コンパイラの見なかった所に書かれているファイル\n（ADR-102・ADR-114）。",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "path",
+        "entity_id",
+        "symbol",
+        "module",
+        "step",
+        "callers",
+        "uncompiled_files"
+      ]
+    },
     "ImpactCounts": {
       "description": "一つの構成の行に現れる、異なる関数・ファイル・モジュールの数と、解析が完全でない翻訳単位の数。",
       "type": "object",
@@ -83,6 +154,30 @@
         "incomplete_translation_units"
       ]
     },
+    "ImpactFunctionRef": {
+      "description": "関数一つの指し方。",
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "symbol": {
+          "description": "関数の名前。名前が決まらない関数ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "entity_id",
+        "symbol"
+      ]
+    },
     "ImpactLimit": {
       "description": "見落としがあり得る理由と、それに当たるもの一つ。",
       "type": "object",
@@ -91,7 +186,7 @@
           "type": "string"
         },
         "entity_id": {
-          "description": "`address_taken`の関数のID。初期化子とほかの理由ではnull。",
+          "description": "`address_taken`の関数のID（初期化子ではnull）と、`called_through_pointer`のポインタで\n呼ばれ得る関数のID。ほかの理由ではnull。",
           "type": [
             "string",
             "null"

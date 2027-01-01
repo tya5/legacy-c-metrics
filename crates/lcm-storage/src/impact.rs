@@ -155,53 +155,85 @@ impl StoredSnapshot {
         Ok(found.collect::<Result<_, _>>()?)
     }
 
-    /// 関数`id`を直接呼ぶ関数と、その構成。
-    pub fn callers_of(&self, id: &str) -> Result<Vec<(String, ImpactFunction)>, Error> {
+    /// 保存した関数すべてと、アームの名前。
+    pub fn functions(&self) -> Result<Vec<(ImpactFunction, Vec<String>)>, Error> {
         let mut select = self.connection.prepare(
-            "SELECT c.build_profile_id, f.path, r.function_id, r.name, r.effective_name \
-             FROM function_call AS c JOIN function_record AS r ON r.id = c.function_record_id \
-             JOIN source_file AS f ON f.id = r.source_file_id \
-             WHERE f.snapshot_id = ?1 AND c.target_kind = 'function' AND c.target = ?2",
+            "SELECT f.path, r.function_id, r.name, r.effective_name, r.arm_names \
+             FROM function_record AS r JOIN source_file AS f ON f.id = r.source_file_id \
+             WHERE f.snapshot_id = ?1",
         )?;
-        let found = select.query_map(params![self.snapshot_id, id], |row| {
-            Ok((
-                row.get(0)?,
-                ImpactFunction {
-                    path: row.get(1)?,
-                    id: row.get(2)?,
-                    name: row.get(3)?,
-                    effective_name: row.get(4)?,
-                },
-            ))
-        })?;
-        Ok(found.collect::<Result<_, _>>()?)
+        let mut rows = select.query([self.snapshot_id])?;
+        let mut functions = Vec::new();
+        while let Some(row) = rows.next()? {
+            let function = ImpactFunction {
+                path: row.get(0)?,
+                id: row.get(1)?,
+                name: row.get(2)?,
+                effective_name: row.get(3)?,
+            };
+            let arms: Option<String> = row.get(4)?;
+            let arms = match arms {
+                Some(arms) => serde_json::from_str(&arms)
+                    .map_err(|err| Error::Corrupt(format!("arm names: {err}")))?,
+                None => Vec::new(),
+            };
+            functions.push((function, arms));
+        }
+        Ok(functions)
     }
 
-    /// 関数の名前`name`への`ambiguous`の呼び出しか使用のある構成。
-    pub fn ambiguous_functions(&self, name: &str) -> Result<Vec<String>, Error> {
+    /// 関数をコンパイルした（構成、関数ID）。
+    pub fn compiled_functions(&self) -> Result<Vec<(String, String)>, Error> {
+        self.pairs(
+            "SELECT u.build_profile_id, r.function_id FROM function_translation_unit AS u \
+             JOIN function_record AS r ON r.id = u.function_record_id \
+             JOIN source_file AS f ON f.id = r.source_file_id WHERE f.snapshot_id = ?1",
+        )
+    }
+
+    /// 直接の呼び出しの辺すべて: （構成、呼ぶ関数のID、呼ばれる関数のID）。
+    pub fn calls(&self) -> Result<Vec<(String, String, String)>, Error> {
         let mut select = self.connection.prepare(
-            "SELECT c.build_profile_id FROM function_call AS c \
+            "SELECT c.build_profile_id, r.function_id, c.target FROM function_call AS c \
              JOIN function_record AS r ON r.id = c.function_record_id \
              JOIN source_file AS f ON f.id = r.source_file_id \
-             WHERE f.snapshot_id = ?1 AND c.target_kind = 'ambiguous' AND c.target = ?2 \
-             UNION SELECT s.build_profile_id FROM symbol_reference AS s \
-             JOIN source_file AS f ON f.id = s.source_file_id \
-             WHERE f.snapshot_id = ?1 AND s.target_kind = 'ambiguous' AND s.name = ?2",
+             WHERE f.snapshot_id = ?1 AND c.target_kind = 'function'",
         )?;
-        let found = select.query_map(params![self.snapshot_id, name], |row| row.get(0))?;
+        let found = select.query_map([self.snapshot_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
         Ok(found.collect::<Result<_, _>>()?)
     }
 
-    /// ファイル`path`の関数`name`を値として使う（構成、ファイル）。
-    pub fn address_users(&self, name: &str, path: &str) -> Result<Vec<(String, String)>, Error> {
-        let mut select = self.connection.prepare(
-            "SELECT s.build_profile_id, f.path FROM symbol_reference AS s \
+    /// `ambiguous`の呼び出しか使用のある（構成、関数の名前）すべて。
+    pub fn ambiguous_names(&self) -> Result<Vec<(String, String)>, Error> {
+        self.pairs(
+            "SELECT c.build_profile_id, c.target FROM function_call AS c \
+             JOIN function_record AS r ON r.id = c.function_record_id \
+             JOIN source_file AS f ON f.id = r.source_file_id \
+             WHERE f.snapshot_id = ?1 AND c.target_kind = 'ambiguous' \
+             UNION SELECT s.build_profile_id, s.name FROM symbol_reference AS s \
              JOIN source_file AS f ON f.id = s.source_file_id \
-             WHERE f.snapshot_id = ?1 AND s.name = ?2 AND s.target_kind = 'file' AND s.target = ?3",
+             WHERE f.snapshot_id = ?1 AND s.target_kind = 'ambiguous'",
+        )
+    }
+
+    /// 関数を値として使う所すべて: （構成、使うファイル、関数の名前、関数のファイル）。
+    pub fn function_values(&self) -> Result<Vec<(String, String, String, String)>, Error> {
+        let mut select = self.connection.prepare(
+            "SELECT s.build_profile_id, f.path, s.name, s.target FROM symbol_reference AS s \
+             JOIN source_file AS f ON f.id = s.source_file_id \
+             WHERE f.snapshot_id = ?1 AND s.target_kind = 'file'",
         )?;
-        let found = select.query_map(params![self.snapshot_id, name, path], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+        let found = select.query_map([self.snapshot_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?;
+        Ok(found.collect::<Result<_, _>>()?)
+    }
+
+    fn pairs(&self, sql: &str) -> Result<Vec<(String, String)>, Error> {
+        let mut select = self.connection.prepare(sql)?;
+        let found = select.query_map([self.snapshot_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(found.collect::<Result<_, _>>()?)
     }
 

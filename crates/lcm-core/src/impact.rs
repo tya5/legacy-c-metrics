@@ -12,6 +12,9 @@ pub struct Impact {
     pub snapshot_id: i64,
     /// 構成ID・`relation`・変数・パス・関数の順。
     pub rows: Vec<ImpactRow>,
+    /// `--callers`で呼び出し元をたどった関数（始まりを含む）。構成ごとに1件で、構成ID・`step`・
+    /// パス・関数の順。`--callers`がなければnull（ADR-117）。
+    pub callers: Option<Vec<ImpactCaller>>,
     /// 解析したどの構成でもコンパイラが見なかった所（通らないアーム、マクロが捨てた引数、構成の
     /// データベースにないファイルなど）に書かれた、指定した変数・関数の名前。パス、行の順。名前の
     /// 一致であり、使用とは限らないので、`rows`と`counts`には入れない。解析していないファイルの
@@ -48,6 +51,36 @@ pub struct ImpactRow {
     pub uses: Option<Vec<ImpactPosition>>,
     /// `--function`で指定した関数が変数を使う使い方の一覧。`--variable`と`caller`ではnull。
     pub changed_usages: Option<Vec<VariableUsage>>,
+}
+
+/// 呼び出し元をたどった関数一つ（ADR-117）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImpactCaller {
+    pub build_profile_id: String,
+    /// 関数のあるファイル（ルート相対パス）。
+    pub path: String,
+    pub entity_id: String,
+    /// 関数の名前。名前が決まらない関数ではnull。
+    pub symbol: Option<String>,
+    /// `path`のモジュール（`--config`の`[[modules]]`）。なければnull。
+    pub module: Option<String>,
+    /// 始まりからの最も少ない段数。始まりは0。
+    pub step: u64,
+    /// この関数を直接呼ぶ関数。パス、関数の順。空でも入口とは限らない（`limits`と
+    /// `uncompiled_files`を見る）。
+    pub callers: Vec<ImpactFunctionRef>,
+    /// この関数の名前か、その名前に着くマクロが、コンパイラの見なかった所に書かれているファイル
+    /// （ADR-102・ADR-114）。
+    pub uncompiled_files: Vec<String>,
+}
+
+/// 関数一つの指し方。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct ImpactFunctionRef {
+    pub path: String,
+    pub entity_id: String,
+    /// 関数の名前。名前が決まらない関数ではnull。
+    pub symbol: Option<String>,
 }
 
 /// 変数を使う所一つ（ADR-109）。行は解析した時のソースのもの。
@@ -109,7 +142,8 @@ pub struct ImpactLimit {
     pub reason: ImpactLimitReason,
     /// 当たるもののあるファイル。`ambiguous_name`ではnull。
     pub path: Option<String>,
-    /// `address_taken`の関数のID。初期化子とほかの理由ではnull。
+    /// `address_taken`の関数のID（初期化子ではnull）と、`called_through_pointer`のポインタで
+    /// 呼ばれ得る関数のID。ほかの理由ではnull。
     pub entity_id: Option<String>,
     /// `address_taken`の関数の名前、`ambiguous_name`の名前、`called_through_pointer`の関数の
     /// 名前。ほかの理由ではnull。

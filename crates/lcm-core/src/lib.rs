@@ -21,8 +21,8 @@ pub use compare::{Compare, CompareRow, DeltaType, Incompatibility, Incompatibili
 pub use findings::{FindingCount, FindingRow, FindingStatus, Findings, Unexamined};
 pub use gate::{AppliedException, Gate, GateRule, Violation, ViolationStatus};
 pub use impact::{
-    Impact, ImpactCounts, ImpactLimit, ImpactLimitReason, ImpactPosition, ImpactRelation,
-    ImpactRow, ImpactUncompiled,
+    Impact, ImpactCaller, ImpactCounts, ImpactFunctionRef, ImpactLimit, ImpactLimitReason,
+    ImpactPosition, ImpactRelation, ImpactRow, ImpactUncompiled,
 };
 pub use layout::{
     ArrayLevel, Layout, LayoutChange, LayoutDifference, LayoutSide, LayoutStatus, LayoutType,

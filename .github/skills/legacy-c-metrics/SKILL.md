@@ -206,11 +206,15 @@ lcm compare --db lcm.sqlite --base 1 --head 2
 
 `lcm impact` lists what a change of one function or one file-scope variable may reach: the
 functions that call the function, and the other functions that read the variables it
-writes, each with the variable that connects them. It goes one step; run it again on a
-function of the result for the next one:
+writes, each with the variable that connects them. Through variables it goes one step; run it
+again on a function of the result for the next one. `--callers` also follows the callers of
+the function (with `--variable`, of every function in the rows) to the top, per build profile,
+in `result.callers` (`step`, the direct `callers`, `uncompiled_files`). An empty `callers` is
+not proof of an entry point: read `limits` (a call through a pointer, an ambiguous name) and
+`uncompiled_files`. Not with `--format csv`:
 
 ```sh
-lcm impact --db lcm.sqlite --snapshot 2 --function clamp
+lcm impact --db lcm.sqlite --snapshot 2 --function clamp --callers
 ```
 
 `--variable NAME` lists the functions that use a variable and how. Write `FILE:NAME` when

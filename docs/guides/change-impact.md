@@ -32,7 +32,13 @@ lcm impact --db lcm.sqlite --function src/net.c:net_send --format html > impact-
    ```sh
    git grep -n -w net_state -- '*.s' '*.S' '*.ld'
    ```
-7. **次の段は、もう一度調べる。** たどるのは一段だけです。一覧の関数が大事なら、その関数を`--function`に指定します。
+7. **呼び出し元は`--callers`で上までたどる。** 変数を引数渡しに変えるときは、値を作る所から使う所までの間の関数にも引数が要ります。`--callers`を付けると、一覧の関数（`--function`ならその関数）を呼ぶ関数を、構成ごとに、新しい関数がなくなるまでたどります。
+
+   ```sh
+   lcm impact --db lcm.sqlite --variable src/net.c:net_state --callers --format html > impact.html
+   ```
+
+   呼ぶ関数が空（`callers`が`[]`）でも、**そこが入口とは限りません**。関数ポインタで呼ばれる（`called_through_pointer`）、名前から呼び先が決まらない（`ambiguous_name`）、コンパイラが見なかった所に名前が書かれている（`uncompiled_files`）、アセンブリや渡していないファイルから呼ばれる、という場合があります。変数を通したつながりは一段だけです。ほかの関数の先を調べるときは、その関数を`--function`に指定します。
 
 ## 割り込みとの関係
 

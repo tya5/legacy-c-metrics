@@ -466,7 +466,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `--format sarif`: 規則ごとに`rules`（`id`は`standard/rule_id`）、findingごとに`result`（`region.startLine`だけ、列なし）。失敗に数えるものの`level`は`error`、ほかは`severity`のまま。除外済みは`suppressions`（`kind: "external"`）、`--base`のときだけ`baselineState`（`new`・`unchanged`）。ほかは§2.7のSARIFと同じ。
 - `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`arm_names`、`build_profile_id`、`column`、`entity_id`、`evidence_input`、`failing`、`line`、`macro`、`message`、`path`、`rule_edition`、`rule_rule_id`、`rule_standard`、`severity`、`status`、`suppression_exclusion`、`suppression_reason`、`symbol`。`counts`・`unexamined`はCSVに出さず、HTMLでは行の表の後に`<table id="counts">`・`<table id="unexamined">`で出す。
 
-### 2.12 `impact --db PATH [--snapshot ID] (--variable [FILE:]NAME | --function [FILE:]NAME) [--config PATH] [--format json|csv|html]`（ADR-085）
+### 2.12 `impact --db PATH [--snapshot ID] (--variable [FILE:]NAME | --function [FILE:]NAME) [--callers] [--config PATH] [--format json|csv|html]`（ADR-085、ADR-117）
 
 保存済みのスナップショット（既定はDBで最後のもの）から、変数か関数一つの変更の影響範囲を、根拠とともに一覧にする。解析は再実行しない。`result`は`schemas/impact.schema.json`。
 
@@ -477,9 +477,10 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `uses`（ADR-109）: 見るべき行の一覧。1件は`path`、`line`、`usage`、`macro`で、パス、行、使い方、マクロ名の順。位置の決め方は§2.5.10の`positions`と同じ。`macro`がnullでない行には、変数の名前でなくそのマクロの名前が書かれている（名前で検索しても見つからない）。`--function`では、影響を受ける側の位置だけを出す。指定した関数の側の行は、その変数を`--variable`で引く。行は解析した時のソースのものなので、ソースを変えたら解析し直す。
 - `uncompiled`: 指定した名前か、置換リストをたどるとその名前に着くマクロが、どの構成でもコンパイラが見なかった所に書かれた場所（§2.5.10の`result.files[].uncompiled`。ADR-102、ADR-114）。`path`、`line`、`entity_id`・`symbol`（含む関数。関数の外ならnull）、`macro`（そこに書かれたマクロの名前。nullでなければ、その記録は名前そのものではない。§2.5.10）、`module`を持ち、パス、行の順。同じ行に名前とマクロの両方があれば、別の件になる。名前の一致で、使用とは限らないので、`rows`・`counts`に入れない。同じ名前の定義（変数なら変数、関数なら関数）を自分で持つほかのファイルの記録は除く。解析していないファイルの中は出ないので、変更の影響を調べるときは、`analyze`に`--source-list`で`git ls-files '*.c'`の一覧を渡す（§2.5）。
 - `counts`: 構成ごとの、行に現れる異なる関数・ファイル・モジュールの数と、`incomplete_translation_units`（その構成の`limits`の`incomplete_translation_unit`の数）。これが0でなければ、ほかの数は見つかった分で、全部とは限らない（ADR-106）。
-- `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う）。
-- たどるのは1段だけ。次の段は、行の関数を指定してもう一度調べる。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`uses`、`variable`、`variable_path`（配列はJSONテキスト。HTMLの`uses`は1件1行で、`PATH:LINE: USAGE`の後に、`macro`があれば`(MACRO)`）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`（`macro`があれば、行番号の後に`(MACRO)`）、`counts`はHTMLの`<table id="counts">`だけに出す。
+- `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う。`entity_id`はポインタで呼ばれ得るその関数）。
+- 変数を通したつながりは1段だけ。呼び出し元を上までたどるには`--callers`（下）。
+- `callers`（ADR-117）: `--callers`がなければnull。あれば、始まりの関数（`--variable`なら`rows`の関数、`--function`ならその関数）から、構成ごとに直接の呼び出しを新しい関数がなくなるまで呼び出し元へたどった関数を、始まりを含めて構成ごとに1件ずつ持つ。1件は`build_profile_id`、`path`、`entity_id`、`symbol`、`module`、`step`（始まりからの最も少ない段数。始まりは0）、`callers`（直接呼ぶ関数の`path`・`entity_id`・`symbol`。パス、関数の順）、`uncompiled_files`（この関数の名前か、それに着くマクロが、コンパイラの見なかった所に書かれているファイル。`lcm variables`の同じ名前の列と同じ意味）。順は構成ID、`step`、パス、関数。再帰は同じ関数を二度たどらないことで止まる。経路は並べない。このとき`limits`の`called_through_pointer`と`ambiguous_name`は、たどった関数すべてについて出る。`callers`が空でも入口とは限らない。理由がなければ、解析した範囲では呼ぶ関数がないと言えるだけである。`rows`・`counts`・`uncompiled`は変わらない。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`uses`、`variable`、`variable_path`（配列はJSONテキスト。HTMLの`uses`は1件1行で、`PATH:LINE: USAGE`の後に、`macro`があれば`(MACRO)`）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`（`macro`があれば、行番号の後に`(MACRO)`）、`counts`はHTMLの`<table id="counts">`だけに出す。`--callers`を付けたHTMLには`<table id="callers">`（構成、`step`、関数、呼ぶ関数、ほかにも呼ぶ所があり得る理由）が加わる。CSVは行の種類が一つだけなので、`--callers`と`--format csv`は併用できない（`usage_error`、終了10）。
 
 ### 2.13 `variables --db PATH [--snapshot ID] [--base ID [--allow-incompatible]] [--config PATH] [--kind KIND]... [--format json|csv|html]`（ADR-086）
 
