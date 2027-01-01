@@ -144,6 +144,30 @@ fn bad_recognized_input_never_produces_a_success_envelope() {
 }
 
 #[test]
+fn a_refused_name_is_reported_as_written_with_what_is_wrong_with_it() {
+    let tree = Fixture::new();
+    let args = ["--root", ".", "--source-list", "list.txt"];
+    for (name, problem) in [
+        ("", "is empty"),
+        ("/work/src/a.c", "is an absolute path"),
+        (r"C:\src\a.c", "is an absolute path"),
+        ("src/../a.c", "has a `..` part"),
+        ("src//a.c", "is not a valid relative name"),
+    ] {
+        tree.write("list.txt", format!("{name}\n").as_bytes());
+        let out = run(&tree.0, &args);
+        let message = format!(
+            "source list line 1: `{name}` {problem}; \
+             entries are paths relative to the --root directory"
+        );
+        let stderr = String::from_utf8(out.stderr.clone()).unwrap();
+        assert_eq!(stderr, format!("lcm: {message}\n"));
+        assert_eq!(data(&out, 10)["error"]["message"], message.as_str());
+        assert_error(out, "invalid_source_list", Some(1), None);
+    }
+}
+
+#[test]
 fn clap_and_argv_errors_exit_10_and_name_the_usage_on_stderr() {
     let tree = Fixture::new();
     for args in [

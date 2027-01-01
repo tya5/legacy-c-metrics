@@ -140,7 +140,14 @@ fn prepare_reader(
     let mut paths_left = limits.paths;
     read_records(&mut reader, list, limits, |line, name| {
         let logical = logical_path(name).ok_or_else(|| {
-            InputError::invalid(Some(line), "invalid relative name in source list")
+            let problem = name_problem(name);
+            InputError::invalid(
+                Some(line),
+                format!(
+                    "source list line {line}: `{name}` {problem}; \
+                     entries are paths relative to the --root directory"
+                ),
+            )
         })?;
         // The configuration's `exclude` is judged on the logical name, before the
         // file is looked at (ADR-023).
@@ -289,6 +296,22 @@ fn logical_path(name: &str) -> Option<String> {
         parts.push(part);
     }
     (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// What to call a name that `logical_path` refused.
+fn name_problem(name: &str) -> &'static str {
+    // Judged on the text, so a list reads the same on every host.
+    let drive_absolute =
+        matches!(name.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic());
+    if name.is_empty() {
+        "is empty"
+    } else if name.starts_with(['/', '\\']) || drive_absolute {
+        "is an absolute path"
+    } else if name.split('/').any(|part| part == "..") {
+        "has a `..` part"
+    } else {
+        "is not a valid relative name"
+    }
 }
 
 fn reserved_name(part: &str) -> bool {
