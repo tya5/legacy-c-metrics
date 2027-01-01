@@ -59,5 +59,5 @@ ctest --test-dir target/native-tests --output-on-failure --no-tests=error
 ## 5. CI
 
 `.github/workflows/ci.yml`。Windows x86_64、Linux x86_64、macOS x86_64、macOS arm64でClippyと全テスト（Rustのテストと`tests/cpp`のC++単体テスト）を実行する（NFR-006）。Windowsでは、C++単体テストもエンジンと同じMSVCでビルドする。`cargo fmt --all --check`はLinuxジョブで実行する。
-文書だけの変更（`docs/**`、`README.md`、`AGENTS.md`）では走らない。ただしテストが読む文書（現在は`docs/metric-catalog.md`）は対象に残す。
+文書だけの変更（`docs/**`、`README.md`、`README.ja.md`、`AGENTS.md`）では走らない。ただしテストが読む文書（現在は`docs/metric-catalog.md`）は対象に残す。
 テストが新しく文書を読むようにしたら、その文書をCIの対象へ戻すこと。

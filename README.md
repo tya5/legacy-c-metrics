@@ -1,90 +1,86 @@
-# legacy-c-metrics（`lcm`）
+# legacy-c-metrics (`lcm`)
 
-`#if`とマクロの多いCコードを調べ、**どこから直すか、変えると何に響くか、前より悪くなっていないか**を答えるコマンドです。
-書かれたままのコードと、ビルド構成ごとに実際にコンパイルされるコードを、分けて数えます。
+[日本語](README.ja.md)
 
-| 知りたいこと | コマンド | ガイド |
+`lcm` tells you **what a change really touches** in C code full of `#if` and macros.
+It reads the code as written and as each build configuration compiles it, and keeps the two apart.
+
+![lwIP: 39 lines contain the name ip_data, 235 lines use it. 12 of the 19 files never contain the name.](docs/images/ip_data.svg)
+
+lwIP keeps the packet it is processing in a global variable, `ip_data`. Most of the code reaches it through macros such as `ip_current_netif()`, so searching for the name misses 12 of the 19 files. `lcm impact` follows the macros:
+
+```sh
+lcm impact --db lcm.sqlite --variable src/core/ip.c:ip_data --format html > impact.html
+```
+
+It lists each line with the function, whether it reads or writes, and the macro that is written there. Lines the compiler did not see, such as those in an inactive `#if`, are listed separately, without a guess about what they do.
+
+## What you can ask
+
+| Question | Command | Guide (Japanese) |
 |---|---|---|
-| 古くて手を入れにくい。何から見ればよいか分からない | `lcm report`、`lcm variables` | [何から見ればよいか分からないとき](docs/guides/first-look.md) |
-| グローバル変数が多すぎる。どれを、どう減らせるか | `lcm variables` | [グローバル変数を減らす](docs/guides/global-variables.md) |
-| この変数や関数を変えると、どこに響くか | `lcm impact` | [変更の影響を調べる](docs/guides/change-impact.md) |
-| `#if`が多く、構成ごとに動きが違う関数はどれか | `lcm report` | [`#if`の多いコードを読む](docs/guides/conditional-code.md) |
-| 今より悪くなる変更を、CIで止めたい | `lcm gate` | [悪化をCIで止める](docs/guides/ci-gate.md) |
-| 前の版が保存したデータを、新しい版が読めるか心配 | `lcm layout` | [保存データの互換性を守る](docs/guides/stored-data.md) |
-| 技術的負債の大きい順に並べたい | `lcm report` | [負債の順位を付ける](docs/guides/debt-ranking.md) |
-| 結果を、ほかの人に見せたい | | [結果を見せる](docs/guides/presenting-results.md)、[分析ギャラリー](https://tya5.github.io/legacy-c-metrics/gallery/) |
+| The code is old and hard to change. Where do I start? | `lcm report`, `lcm variables` | [First look](docs/guides/first-look.md) |
+| There are too many global variables. Which can go, and how? | `lcm variables` | [Global variables](docs/guides/global-variables.md) |
+| What is affected if I change this variable or function? | `lcm impact` | [Change impact](docs/guides/change-impact.md) |
+| Which functions behave differently in each configuration? | `lcm report` | [Conditional code](docs/guides/conditional-code.md) |
+| How do I stop changes that make the code worse, in CI? | `lcm gate` | [CI gate](docs/guides/ci-gate.md) |
+| Can the new version read the data the old one stored? | `lcm layout` | [Stored data](docs/guides/stored-data.md) |
+| What is the biggest technical debt? | `lcm report` | [Debt ranking](docs/guides/debt-ranking.md) |
+| How do I show the results to others? | | [Presenting results](docs/guides/presenting-results.md), [gallery](https://tya5.github.io/legacy-c-metrics/gallery/) |
 
-たとえば、公開されているTCP/IPスタックのlwIP（コミット`af676ca4`）を、付属の例の構成で調べると、`lcm variables`は484個の変数を、直すのに要る作業で分けます（[同じ結果を出す手順](docs/guides/global-variables.md#lwipで試す)）。
+The guides, the other documents and the text of `--help` are in Japanese for now. Command names, options, JSON and CSV fields and the HTML output are in English.
 
-| 分類 | 個数 | 要る作業 |
-|---|--:|---|
-| `constant` | 196 | なし（`const`が付いている） |
-| `file_private` | 188 | なし（すでに`static`） |
-| `never_written` | 13 | `const`を付ける |
-| `never_read` | 2 | 書き込みごと消す |
-| `single_function` | 32 | 関数の中へ移す |
-| `single_file` | 37 | `static`にする |
-| `single_writer_file` | 7 | 読む側を関数経由にする |
-| `multiple_writer_files` | 7 | 持ち主のファイルを決める |
-| `writer_unknown` | 2 | 誰が書くかを人が確かめる |
+## Get started
 
-## 使い始める
-
-1. [GitHub Releases](https://github.com/tya5/legacy-c-metrics/releases)から、使う環境の実行ファイルと`SHA256SUMS`を取ります。Linux x86_64（glibc 2.28以上）、macOS arm64・x86_64（11.0以上）、Windows x86_64があります。ほかのインストールは要りません。
+1. Download the executable for your system and `SHA256SUMS` from [GitHub Releases](https://github.com/tya5/legacy-c-metrics/releases): Linux x86_64 (glibc 2.28 or later), macOS arm64 and x86_64 (11.0 or later), or Windows x86_64. Nothing else needs to be installed. On a Mac with Apple silicon:
 
    ```sh
    shasum -a 256 -c SHA256SUMS --ignore-missing
-   chmod +x lcm-0.7.0-macos-arm64
-   mv lcm-0.7.0-macos-arm64 lcm
+   mv lcm-*-macos-arm64 lcm
+   chmod +x lcm
    ```
 
-   実行ファイルは署名していません。起動を止められたときの手順、上げ方、消し方は[利用の手引き](docs/user-guide.md)にあります。
+   The executables are not signed. If your system refuses to start them, see the [user guide](docs/user-guide.md).
 
-2. 解析して、保存します。
+2. Analyze your code and store the result:
 
    ```sh
    ./lcm analyze --compile-commands build/compile_commands.json --db lcm.sqlite --summary
    ```
 
-   `compile_commands.json`の作り方と、ないときの方法は[解析の準備](docs/guides/build-inputs.md)にあります。
+   CMake writes `compile_commands.json` with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. For other build systems, see [preparing the input](docs/guides/build-inputs.md).
 
-   - `missing_header`が出たら、標準ヘッダーの場所を足します。macOSではほとんどの場合に要ります: `--system-include "$(xcrun --show-sdk-path)/usr/include"`
-   - 2回目を速くするためのキャッシュを、ホームディレクトリの下に作ります。場所を変えるには`--cache-dir DIR`、作らないなら`--no-cache`を付けます。
+   - If you see `missing_header`, add the place of the standard headers. On macOS this is almost always needed: `--system-include "$(xcrun --show-sdk-path)/usr/include"`
+   - `lcm` keeps a cache under your home directory to make the next run faster. Use `--cache-dir DIR` to move it or `--no-cache` to turn it off.
 
-3. 上の表から、知りたいことのガイドを選びます。
+3. Pick a question from the table above.
 
-v0.7.0は技術プレビューです。変更は[リリースノート](release-notes/v0.7.0.md)、公開ファームウェアを実際に解析した記録（`lcm`に不利な結果も含みます）は[Betaflightの実例](docs/case-study-betaflight.md)にあります。
+`lcm` is a technical preview, and its output may change between versions. See the [release notes](https://github.com/tya5/legacy-c-metrics/releases) for changes, and the [Betaflight case study](docs/case-study-betaflight.md) for a real firmware, including the results that do not favor `lcm`.
 
-## AIエージェントに任せる
+## Use it with an AI agent
 
-エージェント用の説明書[`SKILL.md`](.github/skills/legacy-c-metrics/SKILL.md)があります。スキルに対応したエージェントには、`legacy-c-metrics`のディレクトリごと、エージェントがスキルを読む場所に置きます（Claude Codeなら、プロジェクトの`.claude/skills/`）。対応していなければ、「このファイルを読んでから始めて」と渡します。
+Give your agent [`SKILL.md`](.github/skills/legacy-c-metrics/SKILL.md). If it supports skills, put the whole `legacy-c-metrics` directory where it reads them (for Claude Code, `.claude/skills/` in your project). If not, tell it to read the file first.
 
-頼むときは、次を伝えると手戻りが減ります。
+Tell the agent what you want to decide and who will read the result, which configurations matter (where `compile_commands.json` is), and what code it can leave out. `lcm` does the counting. The agent asks, explains and draws. What counts as debt is for you to decide with it.
 
-- 何を決めたいか（「最初に直す変数を5つ選びたい」など）と、結果を誰が見るか
-- どの製品のどの構成か（`compile_commands.json`の場所）と、除いてよいコード
+## How it counts
 
-数えるのは`lcm`、質問と説明と見せ方はエージェントの仕事です。何を負債と考えるかは、エージェントと相談して人が決めてください。
+1. A deterministic parser and the Clang AST produce every value. The same input always gives the same value, and no AI is involved.
+2. Values before expansion, from the preprocessor and after expansion are kept apart.
+3. Each build configuration has its own values.
+4. Macro uses and their expansions are linked by source position.
+5. A value that could not be determined is never shown as 0. It is missing, with the reason.
 
-## 数え方の原則
+`lcm catalog` prints the definition of every metric (in Japanese for now).
 
-1. 値は決定的なパーサーとASTの処理で求めます。同じ入力なら、いつも同じ値です。AIは値を作りません
-2. 展開前、プリプロセッサ、展開後の値を、別のものとして持ちます
-3. ビルド構成ごとに値を分けます
-4. マクロの展開元と展開先を、ソースの位置で対応させます
-5. 出せなかった値は、0にせず、理由を付けて「ない」と言います
+## More
 
-おもな指標は、書かれたままの分岐の複雑さ`S_COMPLEXITY`、`#if`の複雑さ`P_COMPLEXITY`、構成ごとに実際にコンパイルされる分岐の複雑さ`E_COMPLEXITY`、その差`D_COMPLEXITY`です。すべての定義は`lcm catalog`か[メトリクスカタログ](docs/metric-catalog.md)で読めます。
+- [Compared with other tools](docs/competitive-analysis.md), [license audit](docs/license-audit.md)
+- For programs that read the output: [output, exit codes and JSON](docs/agent-integration.md), [JSON schemas](schemas), [CI examples](examples/ci)
+- To build or change `lcm`: [AGENTS.md](AGENTS.md)
 
-## 詳しい資料
+Please report problems in [GitHub Issues](https://github.com/tya5/legacy-c-metrics/issues), in English or Japanese. They are public, so leave out your company's code and names.
 
-- 使う人: [ガイドの一覧](docs/guides/README.md)、[利用の手引き](docs/user-guide.md)、[設定ファイルの例](lcm.toml.example)、[CIの例](examples/ci)
-- 出力を読むプログラムを書く人: [出力・終了コード・JSONの仕様](docs/agent-integration.md)、[JSONスキーマ](schemas)、[集計](docs/aggregation.md)、[差分](docs/diff-analysis.md)
-- 選ぶ人: [ほかのツールとの比較](docs/competitive-analysis.md)、[ライセンスの監査](docs/license-audit.md)
-- 開発する人: 入口は[AGENTS.md](AGENTS.md)（ビルド、規則、設計文書の一覧）
-
-不具合の報告は[GitHub Issues](https://github.com/tya5/legacy-c-metrics/issues)へお願いします。公開の場なので、会社のコードや名前を貼らないでください（[報告の書き方](docs/user-guide.md#6-不具合を報告する)）。
-
-## ライセンス
+## License
 
 [MIT License](LICENSE)

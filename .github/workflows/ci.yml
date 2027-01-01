@@ -6,6 +6,7 @@ on:
       - '**'
       - '!docs/**'
       - '!README.md'
+      - '!README.ja.md'
       - '!AGENTS.md'
       # Read by the catalog doc-sync test (crates/lcm-core/tests/catalog_contract.rs).
       - 'docs/metric-catalog.md'
@@ -14,6 +15,7 @@ on:
       - '**'
       - '!docs/**'
       - '!README.md'
+      - '!README.ja.md'
       - '!AGENTS.md'
       # Read by the catalog doc-sync test (crates/lcm-core/tests/catalog_contract.rs).
       - 'docs/metric-catalog.md'

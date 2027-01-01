@@ -14,7 +14,7 @@
 | 技術的負債の大きい順に並べたい | `lcm report`と短いスクリプト | [負債の順位を付ける](debt-ranking.md) |
 | 結果を、`lcm`を知らない人に見せたい | （自由） | [結果を見せる](presenting-results.md) |
 
-AIエージェントに任せるときは、[エージェントに渡す](https://github.com/tya5/legacy-c-metrics/blob/main/README.md#aiエージェントに任せる)を見てください。
+AIエージェントに任せるときは、[エージェントに渡す](https://github.com/tya5/legacy-c-metrics/blob/main/README.ja.md#aiエージェントに任せる)を見てください。
 
 ## どのガイドでも同じこと
 
