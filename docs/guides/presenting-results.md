@@ -4,7 +4,7 @@
 
 このページにあるのは、見た人が間違えないための条件だけです。
 
-実際に作った例は[分析ギャラリー](../gallery/README.md)にあります。
+実際に作った例は[分析ギャラリー](https://github.com/tya5/legacy-c-metrics/blob/main/docs/gallery/README.md)にあります。
 
 ## 作る前に
 
