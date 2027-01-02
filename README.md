@@ -5,6 +5,10 @@
 `lcm` tells you **what a change really touches** in C code full of `#if` and macros.
 It reads the code as written and as each build configuration compiles it, and keeps the two apart.
 
+https://github.com/user-attachments/assets/7454f413-e657-4427-b6b2-9f71c74dcb15
+
+The film (32 s, no sound) shows lwIP 2.2.0. An AI agent drew the screens from `lcm`'s output; they are not screens of `lcm` itself.
+
 ![lwIP: 39 lines contain the name ip_data, 235 lines use it. 12 of the 19 files never contain the name.](docs/images/ip_data.svg)
 
 lwIP keeps the packet it is processing in a global variable, `ip_data`. Most of the code reaches it through macros such as `ip_current_netif()`, so searching for the name misses 12 of the 19 files. `lcm impact` follows the macros:
