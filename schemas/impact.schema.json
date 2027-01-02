@@ -33,7 +33,7 @@
       }
     },
     "counts": {
-      "description": "構成ごとの、行に現れるものの数。スナップショットの構成すべて。",
+      "description": "構成ごとの、行に現れるものの数。スナップショットの構成すべて（`--base`では、両方の\nスナップショットにある構成）。",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ImpactCounts"

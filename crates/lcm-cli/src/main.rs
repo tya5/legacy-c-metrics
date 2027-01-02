@@ -206,9 +206,9 @@ enum Command {
         #[arg(long, requires = "base")]
         allow_incompatible: bool,
         /// Also follow the callers, per build profile, until there are no new ones (`callers` in
-        /// the result). It starts from the functions in the rows of --variable, from
-        /// --function, or with --base from the changed functions, and follows direct calls only; `limits` and `uncompiled_files` say where
-        /// there may be more. Cannot be used with --format csv.
+        /// the result). It starts from the functions in the rows of --variable, from --function,
+        /// or with --base from the changed functions, and follows direct calls only; `limits` and
+        /// `uncompiled_files` say where there may be more. Cannot be used with --format csv.
         #[arg(long)]
         callers: bool,
         /// lcm.toml with `[[modules]]` (adds the module to each row).

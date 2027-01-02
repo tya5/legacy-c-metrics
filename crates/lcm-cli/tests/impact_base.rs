@@ -403,15 +403,24 @@ fn the_profiles_and_options_that_cannot_be_compared() {
     let source = [("a.c", "int keep(void) { return 0; }\n")];
     let tree = Fixture::new();
     snapshot(&tree, "v1", &source, &[("p", &[]), ("old", &[])]);
-    snapshot(&tree, "v2", &source, P);
+    snapshot(&tree, "v2", &source, &[("p", &[]), ("new", &[])]);
     snapshot(&tree, "v3", &source, &[("q", &[])]);
     let result = result(&tree, &["--base", "1", "--snapshot", "2"]);
-    let limit = list(&result["limits"])
+    let one_sided: Vec<String> = list(&result["limits"])
         .iter()
-        .find(|limit| limit["reason"] == "profile_in_one_snapshot")
-        .unwrap();
-    assert_eq!(limit["build_profile_id"], "old");
-    assert_eq!(limit["side"], "base");
+        .filter(|limit| limit["reason"] == "profile_in_one_snapshot")
+        .map(|limit| {
+            let profile = word(&limit["build_profile_id"]);
+            format!("{} {profile}", word(&limit["side"]))
+        })
+        .collect();
+    assert_eq!(one_sided, ["head new", "base old"]);
+    // Only the profiles both have are counted.
+    let counted: Vec<&str> = list(&result["counts"])
+        .iter()
+        .map(|one| word(&one["build_profile_id"]))
+        .collect();
+    assert_eq!(counted, ["p"]);
     for (options, exit, code) in [
         (
             &["--base", "2", "--snapshot", "3"][..],
@@ -514,4 +523,42 @@ fn a_base_with_callers_and_as_tables() {
     let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
     assert!(at("<table id=\"changes\">") < at("<h2>Impact</h2>"));
     assert!(at("<h2>Impact</h2>") < at("<table id=\"unfollowed\">"));
+}
+
+#[test]
+fn a_unit_that_stops_to_build_does_not_change_what_no_profile_compiles() {
+    let before = "\
+int keep(void) { return 0; }
+#if 0
+int dead(void) { return 1; }
+#endif
+";
+    let after = format!("{before}#error broken\n");
+    let tree = versions(&[("a.c", before)], &[("a.c", &after)], P);
+    let result = based(&tree);
+    assert!(changes(&result).is_empty(), "{result}");
+    assert_eq!(incomplete(&result), ["head p a.c"]);
+}
+
+#[test]
+fn a_define_inside_a_struct_and_the_struct_are_told_apart() {
+    let before = "\
+struct regs {
+    int control;
+#define REGS_ENABLE 1
+    int status;
+};
+";
+    let member = before.replace("int status", "long status");
+    let tree = versions(&[("a.c", before)], &[("a.c", &member)], P);
+    assert_eq!(
+        unfollowed(&based(&tree)),
+        ["base a.c record regs", "head a.c record regs"]
+    );
+    let define = before.replace("ENABLE 1", "ENABLE 2");
+    let tree = versions(&[("a.c", before)], &[("a.c", &define)], P);
+    assert_eq!(
+        unfollowed(&based(&tree)),
+        ["base a.c macro REGS_ENABLE", "head a.c macro REGS_ENABLE"]
+    );
 }

@@ -212,7 +212,13 @@ pub(crate) fn prepare_base(
             ..change.out
         })
         .collect();
-    let counts = super::counts(head_profiles.clone(), &rows, &limits);
+    // A profile only one snapshot has is not compared: `limits` tells it.
+    let compared_profiles: Vec<String> = head_profiles
+        .iter()
+        .filter(|id| common.contains(id.as_str()))
+        .cloned()
+        .collect();
+    let counts = super::counts(compared_profiles, &rows, &limits);
     let breaks = followed.iter().map(|(_, why)| why.clone()).collect();
     let impact = Impact {
         snapshot_id: head.snapshot_id(),
@@ -474,7 +480,7 @@ impl Compared {
                 if told.iter().any(|&line| within(line)) {
                     continue;
                 }
-                let (kind, symbol) = defined_in(file, within);
+                let (kind, symbol) = defined_in(file, one);
                 self.unfollowed.push(ImpactUnfollowed {
                     side,
                     path: path.to_owned(),
@@ -488,36 +494,43 @@ impl Compared {
     }
 }
 
-/// What is defined on the lines `within` tells.
+/// What the element is the definition of: the macro on its first line (a
+/// `#define` inside a struct is an element of its own), else the record or enum
+/// written first in it.
 fn defined_in(
     file: &FileSnapshot,
-    within: impl Fn(u32) -> bool,
+    element: &OutsideText,
 ) -> (ImpactUnfollowedKind, Option<String>) {
-    if let Some(one) = file.macros.iter().find(|m| within(m.source_range.start[0])) {
+    let within = |line: u32| (element.start_line..=element.end_line).contains(&line);
+    if let Some(one) = file
+        .macros
+        .iter()
+        .find(|m| m.source_range.start[0] == element.start_line)
+    {
         return (ImpactUnfollowedKind::Macro, Some(one.name.clone()));
     }
-    if let Some(one) = file
-        .records
-        .iter()
-        .find(|r| within(r.source_range.start[0]))
-    {
-        return (
-            ImpactUnfollowedKind::Record,
-            one.known_as().map(str::to_owned),
-        );
-    }
-    let position = |id: &str| -> Option<u32> {
+    let position = |id: &str| -> Option<[u32; 2]> {
         let parts: Vec<serde_json::Value> = serde_json::from_str(id).ok()?;
-        parts.get(1)?.get(0)?.as_u64()?.try_into().ok()
+        serde_json::from_value(parts.get(1)?.clone()).ok()
     };
-    if let Some(one) = file
-        .enums
-        .iter()
-        .find(|e| position(&e.id).is_some_and(&within))
-    {
-        return (ImpactUnfollowedKind::Enum, one.name.clone());
-    }
-    (ImpactUnfollowedKind::Other, None)
+    let records = file.records.iter().map(|one| {
+        let name = one.known_as().map(str::to_owned);
+        (one.source_range.start, ImpactUnfollowedKind::Record, name)
+    });
+    let enums = file.enums.iter().filter_map(|one| {
+        Some((
+            position(&one.id)?,
+            ImpactUnfollowedKind::Enum,
+            one.name.clone(),
+        ))
+    });
+    records
+        .chain(enums)
+        .filter(|(start, ..)| within(start[0]))
+        .min_by_key(|(start, ..)| *start)
+        .map_or((ImpactUnfollowedKind::Other, None), |(_, kind, name)| {
+            (kind, name)
+        })
 }
 
 /// How a function that both sides have changed, and in which profiles.
@@ -541,12 +554,14 @@ fn changed_function(
     for id in common {
         match (of(before, id), of(after, id)) {
             (Some(Some(b)), Some(Some(h))) if b == h => {}
-            (Some(Some(_)), Some(Some(_))) | (Some(_), None) | (None, Some(_)) => {
+            (Some(Some(_)), Some(Some(_))) | (Some(Some(_)), None) | (None, Some(Some(_))) => {
                 compiled = true;
                 profiles.push((*id).to_owned());
             }
-            // Not available: it cannot be told apart from a change.
-            (Some(_), Some(_)) if written => profiles.push((*id).to_owned()),
+            (None, None) => {}
+            // A side is not available, which does not say it is compiled there:
+            // a written change cannot be told apart from a compiled one.
+            _ if written => profiles.push((*id).to_owned()),
             _ => {}
         }
     }

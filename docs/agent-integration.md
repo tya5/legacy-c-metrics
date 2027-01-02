@@ -499,6 +499,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
   - `rows`は、変わったもの一つごとの`--function`・`--variable`の行を、両方のスナップショットから求めて合わせたもので、変更後にある関数・初期化子だけを出す。`changed`（`entity`・`path`・`entity_id`・`symbol`）と`sides`（`base`・`head`）が付く。両側にあれば、事実は変更後のもの。`--base`がなければ`changed`と`sides`はnull。
   - `limits`と`uncompiled`の`side`は、その記録のあるスナップショット（`--base`がなければnull）。`limits`の理由に`profile_in_one_snapshot`（片方にしかない構成は比べない）が加わる。
   - `--callers`の始まりは、変わった関数のうち変更後にあるもの。
+  - `counts`は両方のスナップショットにある構成だけ（片方だけの構成は比べないので、`limits`に出る）。
   - CSVは`rows`だけで、`changes`と`unfollowed`の件数はstderrの警告。HTMLは、変わったもの（`<table id="changes">`）、影響、調べられなかった変更（`<table id="unfollowed">`）の順。
 
 ### 2.13 `variables --db PATH [--snapshot ID] [--base ID [--allow-incompatible]] [--config PATH] [--kind KIND]... [--format json|csv|html]`（ADR-086）
