@@ -2587,3 +2587,53 @@ expires = "2027-03-31"  # 必須。この日（UTC）を過ぎたら適用しな
   サイトでは`index.html`がある所の`README.md`はページにならないので、説明へのリンクはGitHubのURLで書く。
 - 画面はAIエージェントが作ったもので、`lcm`自体の画面ではないことを、ページに書く。元のコマンドも画面ごとに書き、出力するコマンドがないものは、そう書く。
 - ページは1つのHTMLファイルとし、外から何も読み込まない。サイト用の生成の手順は持たない（ADR-104のまま）。`lcm`に画面を作る機能は足さない。
+
+## ADR-119: 変更の前後を比べて、影響範囲を一度に出す（`lcm impact --base`、Issue #127。ADR-085・ADR-117の次）
+
+### 決定（2027-01-02。プロダクトオーナーが承認）
+
+- 背景: 変更をレビューする人は、変わった関数と変数を自分で拾い、`lcm impact`で一つずつ調べて、まとめる必要がある。
+- 形: `lcm impact --db PATH --base ID [--snapshot ID] [--callers] [--config PATH] [--allow-incompatible] [--format json|csv|html]`。`--variable`・`--function`・`--base`のどれか一つを指定する。`--base`は変更前、`--snapshot`は変更後（省けば最後に公開したもの）。`lcm variables`・`lcm gate`の`--base`と同じ形にする。解析は再実行しない。
+- 差分ファイルは入力にしない（FR-023・ADR-056のまま）。スナップショットはソースの文を持たないので、差分の行番号が解析した版とずれていても気付けず、消した関数と消した書き込みの影響も分からないため。ここで出すのは人とエージェントが読む一覧で、解析し直す範囲を決めるためには使わない（ADR-085と同じ）。
+
+**1. 保存する事実（エンジンとスナップショット）**
+
+指紋は、字句の並び（種類と綴り）のSHA-256。位置、空白、コメントを含まない。
+
+- 関数の`written_sha256`: 頭から本体の終わりまでの、書かれた字句。すべてのアームと、中の指示の行を含む。展開前の走査が頭を読めない関数（`effective_only`）はnull。
+- 関数の構成ごとの`compiled_sha256`: 同じ範囲の、プリプロセスの後の字句。組み込みの`__LINE__`・`__COUNTER__`・`__DATE__`・`__TIME__`・`__TIMESTAMP__`から来た字句は、値ではなくマクロの名前で数える。文字列化や連結を通った値は区別せず、余分に「変わった」とする側に倒す。ヘッダーの関数で翻訳単位により違えば、異なる指紋を並べ替えたもののSHA-256とする。その構成でコンパイルされなければ持たない。Eを出せなかった翻訳単位の関数は「利用不可」とし、コンパイルされないことと区別する。
+- 変数（ADR-085のentity）の構成ごとの`compiled_sha256`: 定義の宣言の、プリプロセスの後の字句。`int a = 1, b = 2;`の`b`に`a`の字句が入ってよい（余分に出る側）。
+- ファイルの`outside`: 関数の外の書かれた字句を、外側の宣言ごと（波括弧・丸括弧の外の`;`まで）と、指示の行ごとに分けたものの一覧。要素は`start_line`・`end_line`・`sha256`で、書かれた順。マクロ、`struct`、`typedef`、宣言を別々の仕組みにせず、この一つで扱う。
+- どれも指標ではないので、カタログ、`status`、`--require-complete`には入れない。走査の回数は増やさない。
+
+**2. 変わったもの（`result.changes`）**
+
+- 前後の対応は、関数はADR-033・ADR-100（`lcm-diff`の同じ対応）、変数は（ファイル、名前）。改名と、ファイルをまたぐ移動は推測せず、`removed`と`added`になる。
+- 要素: `entity`（`function`・`variable`）、`path`、`line`、`entity_id`、`base_entity_id`、`symbol`、`module`、`how`、`build_profile_ids`。片方にしかなければ、ない側のIDはnull、`path`・`line`はある側のもの。順は`path`、`line`、`entity`、ID。
+- `how`（一つ以上、この順）: `added`・`removed`（片方のスナップショットにしかない）、`written`（`written_sha256`が違う）、`compiled`（`build_profile_ids`の構成で、`compiled_sha256`が違うか、片方でだけコンパイルされる）。`written`がない`compiled`は、マクロの定義、ビルドの指定、囲む`#if`などが変わったためである。`compiled`がない`written`は、どの構成もコンパイルしない所の変更である。
+- 指紋が利用不可なら、変わったとも変わらないとも言わない。その翻訳単位を`limits`の`incomplete_translation_unit`に出す。
+- 比べる構成は、両方のスナップショットにあるものだけとする。片方だけの構成は`limits`に`profile_in_one_snapshot`として出す。共通の構成がなければ`base_snapshot_mismatch`（終了32）。
+
+**3. 影響（`result.rows`）**
+
+- 変わったもの一つごとに、`build_profile_ids`の構成（`added`・`removed`ならそれがコンパイルされた構成）について、今の`--function`・`--variable`と同じ規則で求める。変更前と変更後の両方のスナップショットから求めて合わせる。書き込みを消した関数では、変更前の書き込みに頼っていた関数が影響を受けるため。
+- `compiled`がない`written`だけのものは、その構成の動きを変えないので行を作らない。
+- 行は、変更後のスナップショットにある関数・初期化子だけを、変更後のIDで出す。行に`changed`（`entity`・`path`・`entity_id`・`symbol`。`removed`なら変更前のID）と、`sides`（関係がある側。`base`・`head`）を足す。`--variable`・`--function`ではどちらもnull。`uses`は、`head`があれば変更後の行、なければ変更前の行とする。
+- 同じ関数が複数の変更から影響を受ければ、変更ごとに行を出し、`counts`では1回だけ数える。変わったもの自身も、ほかの変更の影響を受ければ行に出す。
+- `limits`と`uncompiled`の要素に`side`（`base`・`head`。今の使い方ではnull）を足す。名前の候補（`uncompiled`）は、変更後のもの。`removed`のものだけは、変更後には記録がないので、変更前のもの。
+- `--callers`の始まりは、変わった関数のうち変更後にあるもの（ADR-117の`--function`と同じ）。変更後のスナップショットだけをたどる。
+
+**4. 調べられなかった変更（`result.unfollowed`）**
+
+- 両側の`outside`を、ファイルごとに指紋の個数で比べ、片方に多いものを出す。要素は`side`・`path`・`start_line`・`end_line`・`kind`・`symbol`。`kind`は、その範囲に定義のあるもので`macro`・`record`・`enum`、どれでもなければ`other`。順は`path`、`side`、`start_line`。
+- その範囲に、`changes`に出た変数か、`changes`に出た`written_sha256`がnullの関数の定義があれば出さない。ファイルが片方にしかないときも同じ規則で出す。
+- 空なら、変わった字句のすべてが`changes`で説明できるという意味になる。
+
+**5. 出力と版**
+
+- 結果に`base_snapshot_id`を足す（`--base`がなければnull）。`changes`・`unfollowed`も同じ。封筒、終了コード、版の照合（ADR-033）は今のまま。影響があっても終了0とし、合否は`lcm gate`に任せる。
+- CSVは`rows`だけとし、`changes`・`unfollowed`の件数を警告としてstderrに出す。HTMLは、変わったもの、影響、調べられなかった変更、の順に置く。
+- エンジンの結果、スナップショットのスキーマ、SQLiteの版を上げる。今の`--variable`・`--function`の行の数と値は変えない。
+
+- 作らないもの: 差分ファイル・PRのAPIの読み込み、Gitの操作、改名の推測、2段以上の変数の追跡、影響の点数や順位、合否の判定。`struct`・`union`・`enum`を使う関数の一覧は、型を使う所の記録が要るので、次の段とする（Issue #128）。
+- 完了条件: Issue #127。
