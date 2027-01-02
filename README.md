@@ -7,7 +7,7 @@ It reads the code as written and as each build configuration compiles it, and ke
 
 https://github.com/user-attachments/assets/7454f413-e657-4427-b6b2-9f71c74dcb15
 
-The film (32 s, no sound) shows lwIP 2.2.0. An AI agent drew the screens from `lcm`'s output; they are not screens of `lcm` itself.
+The film (32 s, no sound) shows lwIP 2.2.0. An AI agent drew the screens from `lcm`'s output; they are not screens of `lcm` itself. **[Open the screens in the gallery](https://tya5.github.io/legacy-c-metrics/gallery/)** to see the names and numbers behind them.
 
 ![lwIP: 39 lines contain the name ip_data, 235 lines use it. 12 of the 19 files never contain the name.](docs/images/ip_data.svg)
 
