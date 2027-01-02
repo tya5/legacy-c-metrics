@@ -118,6 +118,21 @@ impl Failure {
         }
     }
 
+    /// `lcm impact --base` of snapshots without a build profile of the same name
+    /// (ADR-119).
+    pub(crate) fn no_common_profile(base: i64, head: i64) -> Self {
+        Self {
+            exit: EXIT_BASE_MISMATCH,
+            code: "base_snapshot_mismatch",
+            message: format!("snapshots {base} and {head} have no build profile in common"),
+            details: json!({
+                "base_snapshot_id": base,
+                "head_snapshot_id": head,
+                "incompatibilities": [],
+            }),
+        }
+    }
+
     /// The engine's child process cannot be used, whatever the input (ADR-097).
     pub(crate) fn engine(message: impl Into<String>) -> Self {
         Self {

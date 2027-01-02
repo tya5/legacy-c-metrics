@@ -1,15 +1,22 @@
-//! `lcm impact` の出力（ADR-085）。
+//! `lcm impact` の出力（ADR-085、ADR-117、ADR-119）。
 
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::VariableUsage;
 
-/// 変数か関数一つの変更の影響範囲。封筒の`result`。
+/// 変数か関数一つの変更、または二つのスナップショットの間の変更の影響範囲。封筒の`result`。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Impact {
     /// 調べたスナップショットのID。
     pub snapshot_id: i64,
+    /// `--base`の、変更前のスナップショットのID。`--base`がなければnull（ADR-119）。
+    pub base_snapshot_id: Option<i64>,
+    /// `--base`で、変わった関数と変数。パス、行、`entity`、IDの順。`--base`がなければnull。
+    pub changes: Option<Vec<ImpactChange>>,
+    /// `--base`で、影響を求められない変更（関数の外に書かれた字句）。パス、`side`、行の順。空なら、
+    /// 変わった字句のすべてが`changes`で説明できる。`--base`がなければnull。
+    pub unfollowed: Option<Vec<ImpactUnfollowed>>,
     /// 構成ID・`relation`・変数・パス・関数の順。
     pub rows: Vec<ImpactRow>,
     /// `--callers`で呼び出し元をたどった関数（始まりを含む）。構成ごとに1件で、構成ID・`step`・
@@ -51,6 +58,90 @@ pub struct ImpactRow {
     pub uses: Option<Vec<ImpactPosition>>,
     /// `--function`で指定した関数が変数を使う使い方の一覧。`--variable`と`caller`ではnull。
     pub changed_usages: Option<Vec<VariableUsage>>,
+    /// `--base`で、この行の元になった変わったもの。ほかではnull。
+    pub changed: Option<ImpactChanged>,
+    /// `--base`で、この関係がある側。ほかではnull。
+    pub sides: Option<Vec<ImpactSide>>,
+}
+
+/// 二つのスナップショットの一方。`base`は変更前、`head`は変更後。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactSide {
+    Base,
+    Head,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactEntity {
+    Function,
+    Variable,
+}
+
+/// 変わり方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactHow {
+    /// 変更後のスナップショットにしかない。
+    Added,
+    /// 変更前のスナップショットにしかない。
+    Removed,
+    /// 書かれた字句が違う。
+    Written,
+    /// `build_profile_ids`の構成で、プリプロセスの後の字句が違うか、片方でだけコンパイルされる。
+    Compiled,
+}
+
+/// 変わった関数か変数一つ（ADR-119）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImpactChange {
+    pub entity: ImpactEntity,
+    pub path: String,
+    pub line: u32,
+    /// 変更後のID。変更後になければnull。
+    pub entity_id: Option<String>,
+    /// 変更前のID。変更前になければnull。
+    pub base_entity_id: Option<String>,
+    pub symbol: Option<String>,
+    /// `path`のモジュール（`--config`の`[[modules]]`）。なければnull。
+    pub module: Option<String>,
+    /// 一つ以上。`added`・`removed`・`written`・`compiled`の順。
+    pub how: Vec<ImpactHow>,
+    /// 影響を求めた構成。
+    pub build_profile_ids: Vec<String>,
+}
+
+/// 行の元になった変わったもの。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct ImpactChanged {
+    pub entity: ImpactEntity,
+    pub path: String,
+    /// 変更後のID。なくなったものは変更前のID。
+    pub entity_id: String,
+    pub symbol: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpactUnfollowedKind {
+    Macro,
+    Record,
+    Enum,
+    Other,
+}
+
+/// 影響を求められない変更一つ: 片方に多い、関数の外の宣言か指示の行。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImpactUnfollowed {
+    pub side: ImpactSide,
+    pub path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    /// その範囲に定義のあるもの。どれでもなければ`other`。
+    pub kind: ImpactUnfollowedKind,
+    /// 定義の名前。`other`と名前のないものはnull。
+    pub symbol: Option<String>,
 }
 
 /// 呼び出し元をたどった関数一つ（ADR-117）。
@@ -113,6 +204,8 @@ pub struct ImpactUncompiled {
     pub macro_name: Option<String>,
     /// `path`のモジュール（`--config`の`[[modules]]`）。なければnull。
     pub module: Option<String>,
+    /// `--base`で、この記録のあるスナップショット。ほかではnull。
+    pub side: Option<ImpactSide>,
 }
 
 /// 行のつながり。`caller`は指定した関数を直接呼ぶ関数、`variable`は変数を通したつながり。
@@ -150,6 +243,8 @@ pub struct ImpactLimit {
     pub symbol: Option<String>,
     /// `address_taken`・`copied_variable`の変数。ほかの理由ではnull。
     pub variable: Option<String>,
+    /// `--base`で、この理由のあるスナップショット。ほかではnull。
+    pub side: Option<ImpactSide>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
@@ -167,4 +262,6 @@ pub enum ImpactLimitReason {
     CopiedVariable,
     /// `path`のコードが関数`symbol`を値として使う。関数ポインタで呼ばれ得る。
     CalledThroughPointer,
+    /// 片方のスナップショットにしかない構成。比べない。
+    ProfileInOneSnapshot,
 }

@@ -2,7 +2,10 @@
 //! reach, from the stored call edges and uses of variables, one step; with
 //! `--callers` the calls are followed to the top (ADR-117).
 
+mod base;
 mod callers;
+
+pub(crate) use base::prepare_base;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -139,30 +142,16 @@ pub(crate) fn prepare(
     for one in &mut uncompiled {
         one.module = modules.get(&one.path).cloned();
     }
-    let counts = profiles
+    let profiles = profiles
         .into_iter()
-        .map(|profile| {
-            let id = profile.build_profile_id;
-            let rows = || rows.iter().filter(|row| row.build_profile_id == id);
-            let count = |values: BTreeSet<&String>| values.len() as u64;
-            ImpactCounts {
-                functions: count(rows().filter_map(|row| row.entity_id.as_ref()).collect()),
-                files: count(rows().map(|row| &row.path).collect()),
-                modules: count(rows().filter_map(|row| row.module.as_ref()).collect()),
-                incomplete_translation_units: found
-                    .limits
-                    .iter()
-                    .filter(|limit| {
-                        limit.build_profile_id == id
-                            && limit.reason == ImpactLimitReason::IncompleteTranslationUnit
-                    })
-                    .count() as u64,
-                build_profile_id: id,
-            }
-        })
+        .map(|profile| profile.build_profile_id)
         .collect();
+    let counts = counts(profiles, &rows, &found.limits);
     let impact = Impact {
         snapshot_id: stored.snapshot_id(),
+        base_snapshot_id: None,
+        changes: None,
+        unfollowed: None,
         rows,
         callers: followed.map(|followed| followed.into_iter().map(|(one, _)| one).collect()),
         uncompiled,
@@ -170,6 +159,36 @@ pub(crate) fn prepare(
         limits: found.limits.into_iter().collect(),
     };
     Ok((impact, breaks.unwrap_or_default()))
+}
+
+/// The counts of the rows in each profile.
+fn counts(
+    profiles: Vec<String>,
+    rows: &[ImpactRow],
+    limits: &BTreeSet<ImpactLimit>,
+) -> Vec<ImpactCounts> {
+    profiles
+        .into_iter()
+        .map(|id| {
+            let rows = || rows.iter().filter(|row| row.build_profile_id == id);
+            let count = |values: BTreeSet<&String>| values.len() as u64;
+            let incomplete = limits.iter().filter(|limit| {
+                limit.build_profile_id == id
+                    && limit.reason == ImpactLimitReason::IncompleteTranslationUnit
+            });
+            ImpactCounts {
+                functions: count(rows().filter_map(|row| row.entity_id.as_ref()).collect()),
+                files: count(rows().map(|row| &row.path).collect()),
+                modules: count(rows().filter_map(|row| row.module.as_ref()).collect()),
+                // A unit both snapshots have counts once.
+                incomplete_translation_units: incomplete
+                    .map(|limit| &limit.path)
+                    .collect::<BTreeSet<_>>()
+                    .len() as u64,
+                build_profile_id: id,
+            }
+        })
+        .collect()
 }
 
 /// ADR-102: where a name of `functions` (of one name in one file), or `given`, is
@@ -218,6 +237,7 @@ fn written(
                 symbol: symbol.flatten(),
                 macro_name: one.macro_name,
                 module: None,
+                side: None,
             }
         })
         .collect())
@@ -266,6 +286,7 @@ fn limit(profile: String, reason: ImpactLimitReason) -> ImpactLimit {
         entity_id: None,
         symbol: None,
         variable: None,
+        side: None,
     }
 }
 
@@ -353,6 +374,8 @@ impl Found {
                     usages: None,
                     uses: None,
                     changed_usages: None,
+                    changed: None,
+                    sides: None,
                 });
             }
             graph.breaks(function, None, &mut self.limits);
@@ -432,6 +455,8 @@ impl Found {
             usages: Some(Vec::new()),
             uses: Some(Vec::new()),
             changed_usages: changed.map(|usages| usages.iter().copied().collect()),
+            changed: None,
+            sides: None,
         });
         let usages = row.usages.as_mut().expect("a use has usages");
         if let Err(at) = usages.binary_search(&one.usage) {
@@ -570,17 +595,31 @@ fn through(mut text: String, macro_name: &Option<String>) -> String {
 pub(crate) fn columns() -> Vec<Column> {
     keys(&[
         &["build_profile_id"],
+        &["changed", "entity"],
+        &["changed", "entity_id"],
+        &["changed", "path"],
+        &["changed", "symbol"],
         &["changed_usages"],
         &["entity_id"],
         &["module"],
         &["path"],
         &["relation"],
+        &["sides"],
         &["symbol"],
         &["usages"],
         &["uses"],
         &["variable"],
         &["variable_path"],
     ])
+}
+
+/// A value of a tag enum as its text.
+fn tag_of(value: impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .expect("a tag serializes")
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// A limit as text: the reason and what it is about.
@@ -591,6 +630,9 @@ fn limit_text(limit: &ImpactLimit) -> String {
         tag.as_str().expect("a reason is a string"),
         limit.build_profile_id
     );
+    if let Some(side) = limit.side {
+        text.push_str(&format!(" of the {} snapshot", tag_of(side)));
+    }
     for (what, value) in [
         ("path", &limit.path),
         ("function", &limit.symbol),
@@ -614,10 +656,16 @@ pub(crate) fn stderr_warnings(impact: &Impact) -> Vec<String> {
             impact.uncompiled.len()
         )
     });
-    impact
-        .limits
-        .iter()
-        .map(limit_text)
+    let based = impact.changes.as_ref().map(|changes| {
+        format!(
+            "changes: {}, unfollowed: {} (listed in the JSON and HTML output)",
+            changes.len(),
+            impact.unfollowed.as_ref().map_or(0, Vec::len)
+        )
+    });
+    based
+        .into_iter()
+        .chain(impact.limits.iter().map(limit_text))
         .chain(uncompiled)
         .collect()
 }
@@ -625,13 +673,6 @@ pub(crate) fn stderr_warnings(impact: &Impact) -> Vec<String> {
 /// The document around the table of `--format html` (ADR-048).
 pub(crate) fn html_document(impact: &Impact, breaks: &[Vec<String>]) -> crate::html::Document {
     let cell = |value: &Option<String>| value.clone().unwrap_or_default();
-    let tag = |reason: ImpactLimitReason| {
-        serde_json::to_value(reason)
-            .expect("a reason serializes")
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
-    };
     let mut document = crate::html::Document {
         command: "lcm impact",
         rows_title: None,
@@ -701,7 +742,7 @@ pub(crate) fn html_document(impact: &Impact, breaks: &[Vec<String>]) -> crate::h
                     .map(|one| {
                         crate::html::texts([
                             one.build_profile_id.clone(),
-                            tag(one.reason),
+                            tag_of(one.reason),
                             cell(&one.path),
                             cell(&one.entity_id),
                             cell(&one.symbol),
@@ -712,6 +753,9 @@ pub(crate) fn html_document(impact: &Impact, breaks: &[Vec<String>]) -> crate::h
             },
         ],
     };
+    if let (Some(changes), Some(unfollowed)) = (&impact.changes, &impact.unfollowed) {
+        base::sections(&mut document, impact, changes, unfollowed);
+    }
     if let Some(followed) = &impact.callers {
         document
             .sections

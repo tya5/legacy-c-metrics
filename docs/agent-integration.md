@@ -479,7 +479,7 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `--format sarif`: 規則ごとに`rules`（`id`は`standard/rule_id`）、findingごとに`result`（`region.startLine`だけ、列なし）。失敗に数えるものの`level`は`error`、ほかは`severity`のまま。除外済みは`suppressions`（`kind: "external"`）、`--base`のときだけ`baselineState`（`new`・`unchanged`）。ほかは§2.7のSARIFと同じ。
 - `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`arm_names`、`build_profile_id`、`column`、`entity_id`、`evidence_input`、`failing`、`line`、`macro`、`message`、`path`、`rule_edition`、`rule_rule_id`、`rule_standard`、`severity`、`status`、`suppression_exclusion`、`suppression_reason`、`symbol`。`counts`・`unexamined`はCSVに出さず、HTMLでは行の表の後に`<table id="counts">`・`<table id="unexamined">`で出す。
 
-### 2.12 `impact --db PATH [--snapshot ID] (--variable [FILE:]NAME | --function [FILE:]NAME) [--callers] [--config PATH] [--format json|csv|html]`（ADR-085、ADR-117）
+### 2.12 `impact --db PATH [--snapshot ID] (--variable [FILE:]NAME | --function [FILE:]NAME) [--callers] [--config PATH] [--format json|csv|html]`、`impact --db PATH --base ID [--snapshot ID] [--allow-incompatible] …`（ADR-085、ADR-117、ADR-119）
 
 保存済みのスナップショット（既定はDBで最後のもの）から、変数か関数一つの変更の影響範囲を、根拠とともに一覧にする。解析は再実行しない。`result`は`schemas/impact.schema.json`。
 
@@ -493,7 +493,13 @@ PRやマージリクエストで「そのPRが足した違反だけで落とす�
 - `limits`: 行に出ていないものがあり得る理由。空なら、解析した範囲では見落としの原因が見つかっていない。`incomplete_translation_unit`（解析が完全でない翻訳単位`path`）、`ambiguous_name`（定義が2つ以上あって参照先が決まらない`symbol`）、`address_taken`（`path`の`symbol`が`variable`のアドレスを取る。その先は追わない）、`copied_variable`（翻訳単位ごとに別の実体になる変数）、`called_through_pointer`（`path`が関数`symbol`を値として使う。`entity_id`はポインタで呼ばれ得るその関数）。
 - 変数を通したつながりは1段だけ。呼び出し元を上までたどるには`--callers`（下）。
 - `callers`（ADR-117）: `--callers`がなければnull。あれば、始まりの関数（`--variable`なら`rows`の関数、`--function`ならその関数）から、構成ごとに直接の呼び出しを新しい関数がなくなるまで呼び出し元へたどった関数を、始まりを含めて構成ごとに1件ずつ持つ。1件は`build_profile_id`、`path`、`entity_id`、`symbol`、`module`、`step`（始まりからの最も少ない段数。始まりは0）、`callers`（直接呼ぶ関数の`path`・`entity_id`・`symbol`。パス、関数の順）、`uncompiled_files`（この関数の名前か、それに着くマクロが、コンパイラの見なかった所に書かれているファイル。`lcm variables`の同じ名前の列と同じ意味）。順は構成ID、`step`、パス、関数。再帰は同じ関数を二度たどらないことで止まる。経路は並べない。このとき`limits`の`called_through_pointer`と`ambiguous_name`は、たどった関数すべてについて出る。`callers`が空でも入口とは限らない。理由がなければ、解析した範囲では呼ぶ関数がないと言えるだけである。`rows`・`counts`・`uncompiled`は変わらない。
-- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`symbol`、`usages`、`uses`、`variable`、`variable_path`（配列はJSONテキスト。HTMLの`uses`は1件1行で、`PATH:LINE: USAGE`の後に、`macro`があれば`(MACRO)`）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`（`macro`があれば、行番号の後に`(MACRO)`）、`counts`はHTMLの`<table id="counts">`だけに出す。`--callers`を付けたHTMLには`<table id="callers">`（構成、`step`、関数、呼ぶ関数、ほかにも呼ぶ所があり得る理由）が加わる。CSVは行の種類が一つだけなので、`--callers`と`--format csv`は併用できない（`conflicting_options`、終了10）。
+- `--format csv`・`html`: §2.8・§2.8.1の規則で、列は`build_profile_id`、`changed_entity`、`changed_entity_id`、`changed_path`、`changed_symbol`、`changed_usages`、`entity_id`、`module`、`path`、`relation`、`sides`、`symbol`、`usages`、`uses`、`variable`、`variable_path`（配列はJSONテキスト。HTMLの`uses`は1件1行で、`PATH:LINE: USAGE`の後に、`macro`があれば`(MACRO)`）。`limits`はCSVではstderrの警告、HTMLでは`<table id="limits">`、`uncompiled`はCSVではstderrの警告に件数だけ、HTMLでは行の表の次の`<table id="uncompiled">`（`macro`があれば、行番号の後に`(MACRO)`）、`counts`はHTMLの`<table id="counts">`だけに出す。`--callers`を付けたHTMLには`<table id="callers">`（構成、`step`、関数、呼ぶ関数、ほかにも呼ぶ所があり得る理由）が加わる。CSVは行の種類が一つだけなので、`--callers`と`--format csv`は併用できない（`conflicting_options`、終了10）。
+- `--base ID`（ADR-119）: `--variable`・`--function`の代わりに指定する（併用は`conflicting_options`）。`--base`は変更前、`--snapshot`は変更後（省けば最後に公開したもの）。解析は再実行しない。版が違えば`base_snapshot_mismatch`（終了32）で、`--allow-incompatible`なら警告を付けて比べる。共通の構成がなければ`base_snapshot_mismatch`。影響があっても終了0。
+  - `base_snapshot_id`、`changes`（変わった関数と変数: `entity`、`path`、`line`、`entity_id`、`base_entity_id`、`symbol`、`module`、`how`（`added`・`removed`・`written`・`compiled`）、`build_profile_ids`）、`unfollowed`（影響を求められない、関数の外の変更: `side`、`path`、`start_line`、`end_line`、`kind`（`macro`・`record`・`enum`・`other`）、`symbol`）。`--base`がなければ、この三つはnull。
+  - `rows`は、変わったもの一つごとの`--function`・`--variable`の行を、両方のスナップショットから求めて合わせたもので、変更後にある関数・初期化子だけを出す。`changed`（`entity`・`path`・`entity_id`・`symbol`）と`sides`（`base`・`head`）が付く。両側にあれば、事実は変更後のもの。`--base`がなければ`changed`と`sides`はnull。
+  - `limits`と`uncompiled`の`side`は、その記録のあるスナップショット（`--base`がなければnull）。`limits`の理由に`profile_in_one_snapshot`（片方にしかない構成は比べない）が加わる。
+  - `--callers`の始まりは、変わった関数のうち変更後にあるもの。
+  - CSVは`rows`だけで、`changes`と`unfollowed`の件数はstderrの警告。HTMLは、変わったもの（`<table id="changes">`）、影響、調べられなかった変更（`<table id="unfollowed">`）の順。
 
 ### 2.13 `variables --db PATH [--snapshot ID] [--base ID [--allow-incompatible]] [--config PATH] [--kind KIND]... [--format json|csv|html]`（ADR-086）
 

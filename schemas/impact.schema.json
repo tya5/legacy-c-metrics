@@ -1,9 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Impact",
-  "description": "変数か関数一つの変更の影響範囲。封筒の`result`。",
+  "description": "変数か関数一つの変更、または二つのスナップショットの間の変更の影響範囲。封筒の`result`。",
   "type": "object",
   "properties": {
+    "base_snapshot_id": {
+      "description": "`--base`の、変更前のスナップショットのID。`--base`がなければnull（ADR-119）。",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
     "callers": {
       "description": "`--callers`で呼び出し元をたどった関数（始まりを含む）。構成ごとに1件で、構成ID・`step`・\nパス・関数の順。`--callers`がなければnull（ADR-117）。",
       "type": [
@@ -12,6 +20,16 @@
       ],
       "items": {
         "$ref": "#/$defs/ImpactCaller"
+      }
+    },
+    "changes": {
+      "description": "`--base`で、変わった関数と変数。パス、行、`entity`、IDの順。`--base`がなければnull。",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ImpactChange"
       }
     },
     "counts": {
@@ -46,10 +64,23 @@
       "items": {
         "$ref": "#/$defs/ImpactUncompiled"
       }
+    },
+    "unfollowed": {
+      "description": "`--base`で、影響を求められない変更（関数の外に書かれた字句）。パス、`side`、行の順。空なら、\n変わった字句のすべてが`changes`で説明できる。`--base`がなければnull。",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/ImpactUnfollowed"
+      }
     }
   },
   "required": [
     "snapshot_id",
+    "base_snapshot_id",
+    "changes",
+    "unfollowed",
     "rows",
     "callers",
     "uncompiled",
@@ -117,6 +148,103 @@
         "uncompiled_files"
       ]
     },
+    "ImpactChange": {
+      "description": "変わった関数か変数一つ（ADR-119）。",
+      "type": "object",
+      "properties": {
+        "base_entity_id": {
+          "description": "変更前のID。変更前になければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "build_profile_ids": {
+          "description": "影響を求めた構成。",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "entity": {
+          "$ref": "#/$defs/ImpactEntity"
+        },
+        "entity_id": {
+          "description": "変更後のID。変更後になければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "how": {
+          "description": "一つ以上。`added`・`removed`・`written`・`compiled`の順。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImpactHow"
+          }
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "module": {
+          "description": "`path`のモジュール（`--config`の`[[modules]]`）。なければnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entity",
+        "path",
+        "line",
+        "entity_id",
+        "base_entity_id",
+        "symbol",
+        "module",
+        "how",
+        "build_profile_ids"
+      ]
+    },
+    "ImpactChanged": {
+      "description": "行の元になった変わったもの。",
+      "type": "object",
+      "properties": {
+        "entity": {
+          "$ref": "#/$defs/ImpactEntity"
+        },
+        "entity_id": {
+          "description": "変更後のID。なくなったものは変更前のID。",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entity",
+        "path",
+        "entity_id",
+        "symbol"
+      ]
+    },
     "ImpactCounts": {
       "description": "一つの構成の行に現れる、異なる関数・ファイル・モジュールの数と、解析が完全でない翻訳単位の数。",
       "type": "object",
@@ -154,6 +282,13 @@
         "incomplete_translation_units"
       ]
     },
+    "ImpactEntity": {
+      "type": "string",
+      "enum": [
+        "function",
+        "variable"
+      ]
+    },
     "ImpactFunctionRef": {
       "description": "関数一つの指し方。",
       "type": "object",
@@ -176,6 +311,31 @@
         "path",
         "entity_id",
         "symbol"
+      ]
+    },
+    "ImpactHow": {
+      "description": "変わり方。",
+      "oneOf": [
+        {
+          "description": "変更後のスナップショットにしかない。",
+          "type": "string",
+          "const": "added"
+        },
+        {
+          "description": "変更前のスナップショットにしかない。",
+          "type": "string",
+          "const": "removed"
+        },
+        {
+          "description": "書かれた字句が違う。",
+          "type": "string",
+          "const": "written"
+        },
+        {
+          "description": "`build_profile_ids`の構成で、プリプロセスの後の字句が違うか、片方でだけコンパイルされる。",
+          "type": "string",
+          "const": "compiled"
+        }
       ]
     },
     "ImpactLimit": {
@@ -202,6 +362,17 @@
         "reason": {
           "$ref": "#/$defs/ImpactLimitReason"
         },
+        "side": {
+          "description": "`--base`で、この理由のあるスナップショット。ほかではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImpactSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "symbol": {
           "description": "`address_taken`の関数の名前、`ambiguous_name`の名前、`called_through_pointer`の関数の\n名前。ほかの理由ではnull。",
           "type": [
@@ -223,7 +394,8 @@
         "path",
         "entity_id",
         "symbol",
-        "variable"
+        "variable",
+        "side"
       ]
     },
     "ImpactLimitReason": {
@@ -252,6 +424,11 @@
           "description": "`path`のコードが関数`symbol`を値として使う。関数ポインタで呼ばれ得る。",
           "type": "string",
           "const": "called_through_pointer"
+        },
+        {
+          "description": "片方のスナップショットにしかない構成。比べない。",
+          "type": "string",
+          "const": "profile_in_one_snapshot"
         }
       ]
     },
@@ -301,6 +478,17 @@
         "build_profile_id": {
           "type": "string"
         },
+        "changed": {
+          "description": "`--base`で、この行の元になった変わったもの。ほかではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImpactChanged"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "changed_usages": {
           "description": "`--function`で指定した関数が変数を使う使い方の一覧。`--variable`と`caller`ではnull。",
           "type": [
@@ -331,6 +519,16 @@
         },
         "relation": {
           "$ref": "#/$defs/ImpactRelation"
+        },
+        "sides": {
+          "description": "`--base`で、この関係がある側。ほかではnull。",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ImpactSide"
+          }
         },
         "symbol": {
           "description": "関数の名前。初期化子と、名前が決まらない関数（アームごとに名前が違う）ではnull。",
@@ -385,7 +583,17 @@
         "variable_path",
         "usages",
         "uses",
-        "changed_usages"
+        "changed_usages",
+        "changed",
+        "sides"
+      ]
+    },
+    "ImpactSide": {
+      "description": "二つのスナップショットの一方。`base`は変更前、`head`は変更後。",
+      "type": "string",
+      "enum": [
+        "base",
+        "head"
       ]
     },
     "ImpactUncompiled": {
@@ -422,6 +630,17 @@
           "description": "書かれたファイル（ルート相対パス）。",
           "type": "string"
         },
+        "side": {
+          "description": "`--base`で、この記録のあるスナップショット。ほかではnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ImpactSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "symbol": {
           "description": "含む関数の名前。関数の外と、名前が決まらない関数ではnull。",
           "type": [
@@ -436,7 +655,58 @@
         "entity_id",
         "symbol",
         "macro",
-        "module"
+        "module",
+        "side"
+      ]
+    },
+    "ImpactUnfollowed": {
+      "description": "影響を求められない変更一つ: 片方に多い、関数の外の宣言か指示の行。",
+      "type": "object",
+      "properties": {
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "kind": {
+          "description": "その範囲に定義のあるもの。どれでもなければ`other`。",
+          "$ref": "#/$defs/ImpactUnfollowedKind"
+        },
+        "path": {
+          "type": "string"
+        },
+        "side": {
+          "$ref": "#/$defs/ImpactSide"
+        },
+        "start_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "symbol": {
+          "description": "定義の名前。`other`と名前のないものはnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "side",
+        "path",
+        "start_line",
+        "end_line",
+        "kind",
+        "symbol"
+      ]
+    },
+    "ImpactUnfollowedKind": {
+      "type": "string",
+      "enum": [
+        "macro",
+        "record",
+        "enum",
+        "other"
       ]
     },
     "VariableUsage": {

@@ -196,9 +196,18 @@ enum Command {
         /// (`uses`).
         #[arg(long, group = "changed", value_name = "[FILE:]NAME")]
         function: Option<String>,
+        /// ID of the snapshot before a change. Lists the functions and variables that changed up to
+        /// --snapshot (`changes`), what each change may reach, as --function and --variable tell
+        /// it, from both snapshots (`rows`), and the changed text outside functions that no
+        /// impact is told for (`unfollowed`). Does not analyze again.
+        #[arg(long, group = "changed", value_name = "ID")]
+        base: Option<i64>,
+        /// Compare even if the formula or schema versions differ, with a warning.
+        #[arg(long, requires = "base")]
+        allow_incompatible: bool,
         /// Also follow the callers, per build profile, until there are no new ones (`callers` in
-        /// the result). It starts from the functions in the rows of --variable, or from
-        /// --function, and follows direct calls only; `limits` and `uncompiled_files` say where
+        /// the result). It starts from the functions in the rows of --variable, from
+        /// --function, or with --base from the changed functions, and follows direct calls only; `limits` and `uncompiled_files` say where
         /// there may be more. Cannot be used with --format csv.
         #[arg(long)]
         callers: bool,
@@ -522,6 +531,8 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
             snapshot,
             variable,
             function,
+            base,
+            allow_incompatible,
             callers,
             config,
             format,
@@ -533,27 +544,59 @@ fn run(command: Command) -> Result<ExitCode, Failure> {
                     "--callers cannot be used with --format csv: the table has one kind of row",
                 )));
             }
-            let changed = match (&variable, &function) {
-                (Some(variable), _) => impact::Changed::Variable(variable),
-                (None, Some(function)) => impact::Changed::Function(function),
-                (None, None) => unreachable!("one of the group `changed` is required"),
+            let (impact, breaks, incompatibilities) = match base {
+                Some(base) => {
+                    let found = impact::prepare_base(
+                        &db,
+                        base,
+                        snapshot,
+                        config.as_deref(),
+                        callers,
+                        allow_incompatible,
+                    )?;
+                    (found.impact, found.breaks, found.incompatibilities)
+                }
+                None => {
+                    let changed = match (&variable, &function) {
+                        (Some(variable), _) => impact::Changed::Variable(variable),
+                        (None, Some(function)) => impact::Changed::Function(function),
+                        (None, None) => unreachable!("one of the group `changed` is required"),
+                    };
+                    let (impact, breaks) =
+                        impact::prepare(&db, snapshot, changed, config.as_deref(), callers)?;
+                    (impact, breaks, Vec::new())
+                }
             };
-            let (impact, breaks) =
-                impact::prepare(&db, snapshot, changed, config.as_deref(), callers)?;
+            let warnings = compare::version_warnings(&incompatibilities);
             Ok(match format {
-                csv::TableFormat::Json => print_envelope("impact", &impact, &[], true),
-                csv::TableFormat::Csv => write_csv(
-                    &impact::columns(),
-                    &impact::stderr_warnings(&impact),
-                    0,
-                    |visit| impact::each_row(&impact, visit),
-                ),
-                csv::TableFormat::Html => write_html(
-                    &impact::columns(),
-                    &impact::html_document(&impact, &breaks),
-                    0,
-                    |visit| impact::each_html_row(&impact, visit),
-                ),
+                csv::TableFormat::Json => {
+                    let diagnostics: Vec<serde_json::Value> = warnings
+                        .iter()
+                        .map(|(code, message)| compare::warning(code, message))
+                        .collect();
+                    write_envelope(&success_envelope("impact", &impact, &diagnostics, true), 0)
+                }
+                csv::TableFormat::Csv => {
+                    let mut stderr = impact::stderr_warnings(&impact);
+                    if !incompatibilities.is_empty() {
+                        stderr.insert(0, compare::describe(&incompatibilities));
+                    }
+                    write_csv(&impact::columns(), &stderr, 0, |visit| {
+                        impact::each_row(&impact, visit)
+                    })
+                }
+                csv::TableFormat::Html => {
+                    let mut document = impact::html_document(&impact, &breaks);
+                    document.warnings = warnings
+                        .iter()
+                        .map(|(code, _)| {
+                            ((*code).to_owned(), compare::describe(&incompatibilities))
+                        })
+                        .collect();
+                    write_html(&impact::columns(), &document, 0, |visit| {
+                        impact::each_html_row(&impact, visit)
+                    })
+                }
             })
         }
         Command::Variables {

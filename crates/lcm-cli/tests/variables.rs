@@ -502,13 +502,14 @@ fn impact_of_a_change() {
     let lines: Vec<&str> = table.split_terminator("\r\n").collect();
     assert_eq!(
         lines[0],
-        "build_profile_id,changed_usages,entity_id,module,path,relation,symbol,usages,uses,\
-         variable,variable_path"
+        "build_profile_id,changed_entity,changed_entity_id,changed_path,changed_symbol,\
+         changed_usages,entity_id,module,path,relation,sides,symbol,usages,uses,variable,\
+         variable_path"
     );
     assert_eq!(lines.len(), 2);
     assert!(
         lines[1].ends_with(
-            ",three.c,variable,three_get,\"[\"\"read\"\"]\",\"[{\"\"line\"\":9,\"\"macro\"\":null,\
+            ",three.c,variable,,three_get,\"[\"\"read\"\"]\",\"[{\"\"line\"\":9,\"\"macro\"\":null,\
              \"\"path\"\":\"\"three.c\"\",\"\"usage\"\":\"\"read\"\"}]\",missing,"
         ),
         "{}",

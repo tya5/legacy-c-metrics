@@ -259,6 +259,7 @@ fn an_unusable_entry_may_use_an_external_variable() {
             "entity_id": null,
             "symbol": null,
             "variable": null,
+            "side": null,
         }])
     );
 }
