@@ -1,6 +1,6 @@
 //! ADR-048: `--format html` of `lcm report`, `lcm compare` and `lcm gate`. The table of
-//! the document is the CSV's, cell for cell (the same columns and rows, ADR-038; ID
-//! columns last, ADR-121); every string is escaped; the header row is there without
+//! the document is the CSV's, cell for cell (the same columns and rows, ADR-038; in
+//! the order of ADR-121); every string is escaped; the header row is there without
 //! rows; the document is the same bytes on every run. The values come from the fixtures' READMEs through the CSV.
 
 #[path = "support/capture_fixture.rs"]
@@ -72,7 +72,7 @@ fn both(args: &[&str]) -> (Output, Output) {
 }
 
 /// The table of the document is the CSV's: the same columns and rows, cell for cell,
-/// with the columns of entity IDs after the others (ADR-121).
+/// with the file and the name first and the columns of entity IDs last (ADR-121).
 fn assert_same_table(html: &Output, csv: &Output) -> (String, usize) {
     let document = String::from_utf8(html.stdout.clone()).unwrap();
     assert!(document.starts_with("<!DOCTYPE html>\n"), "{document}");
@@ -85,11 +85,16 @@ fn assert_same_table(html: &Output, csv: &Output) -> (String, usize) {
     let mut order: Vec<usize> = (0..expected.header.len()).collect();
     order.sort_by_key(|&at| {
         let name = expected.header[at].as_str();
-        name.ends_with("entity_id")
+        let id = name.ends_with("entity_id")
             || name == "candidates"
             || ["function", "macro", "record", "variable"]
                 .iter()
-                .any(|level| name == format!("group_{level}_id"))
+                .any(|level| name == format!("group_{level}_id"));
+        (
+            !["path", "source"].contains(&name),
+            !["symbol", "name"].contains(&name),
+            id,
+        )
     });
     let moved =
         |cells: &[String]| -> Vec<String> { order.iter().map(|&at| cells[at].clone()).collect() };

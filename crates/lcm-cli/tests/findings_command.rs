@@ -855,10 +855,7 @@ fn csv_and_html_are_the_findings_table() {
     let document = String::from_utf8(out.stdout).unwrap();
     let rows = html_table::parse(&document, "rows").expect("a rows table");
     assert_eq!(rows.rows.len(), 9);
-    assert_eq!(
-        rows.header[..3],
-        ["arm_names", "build_profile_id", "column"]
-    );
+    assert_eq!(rows.header[..3], ["path", "symbol", "arm_names"]);
     let counts = html_table::parse(&document, "counts").expect("a counts table");
     assert_eq!(
         counts.rows,

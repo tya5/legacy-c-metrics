@@ -551,19 +551,21 @@ fn a_base_with_callers_and_as_tables() {
     let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
     assert!(at("<table id=\"changes\">") < at("<h2>Impact</h2>"));
     assert!(at("<h2>Impact</h2>") < at("<table id=\"unfollowed\">"));
-    // ADR-121: the names are before every column of IDs.
-    for name in ["changes", "rows"] {
-        let table = html_table::parse(&html, name).unwrap();
-        assert!(!table.rows.is_empty(), "{html}");
-        let place = |column: &str| table.header.iter().position(|one| one == column);
-        let first_id = table
-            .header
-            .iter()
-            .position(|one| one.ends_with("entity_id"))
-            .unwrap();
-        for column in ["path", "symbol"] {
-            assert!(place(column).unwrap() < first_id, "{:?}", table.header);
-        }
+    // ADR-121: the rows begin with the file and the name; in the other tables too
+    // they are before every column of IDs.
+    let rows = html_table::parse(&html, "rows").unwrap();
+    assert_eq!(rows.header[..2], ["path", "symbol"]);
+    assert!(!rows.rows.is_empty(), "{html}");
+    let changes = html_table::parse(&html, "changes").unwrap();
+    assert!(!changes.rows.is_empty(), "{html}");
+    let place = |column: &str| changes.header.iter().position(|one| one == column);
+    let first_id = changes
+        .header
+        .iter()
+        .position(|one| one.ends_with("entity_id"))
+        .unwrap();
+    for column in ["path", "symbol"] {
+        assert!(place(column).unwrap() < first_id, "{:?}", changes.header);
     }
 }
 

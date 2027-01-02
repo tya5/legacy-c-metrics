@@ -1,8 +1,9 @@
 //! HTML output (ADR-048): the table of the CSV (ADR-038) in one self-contained HTML5
 //! document. The columns, the rows and the cell strings are the CSV's own
-//! (`csv::Column`, `csv::field`); only the writer differs, and every table has its
-//! columns of entity IDs after the others (ADR-121). No script, no external
-//! resource, no link, no generation time: the same input gives the same bytes.
+//! (`csv::Column`, `csv::field`); only the writer differs: every table has its
+//! columns of entity IDs after the others, and the table of the rows begins with
+//! the file and the name (ADR-121). No script, no external resource, no link, no
+//! generation time: the same input gives the same bytes.
 
 use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
@@ -95,28 +96,33 @@ pub(crate) fn escape(text: &str) -> String {
     out
 }
 
-/// Whether the values of the column are entity IDs (ADR-121).
-fn is_entity_id(name: &str) -> bool {
-    matches!(
-        name,
-        "entity_id"
-            | "base_entity_id"
-            | "changed_entity_id"
-            | "group_function_id"
-            | "group_macro_id"
-            | "group_record_id"
-            | "group_variable_id"
-            | "candidates"
-    )
+/// Where a column of a table stands, the lower the further left: those of entity
+/// IDs are last (ADR-121).
+fn place(name: &str) -> u8 {
+    match name {
+        "entity_id" | "base_entity_id" | "changed_entity_id" | "group_function_id"
+        | "group_macro_id" | "group_record_id" | "group_variable_id" | "candidates" => 3,
+        _ => 2,
+    }
 }
 
-/// The columns of a table in the order they are written, as their positions: those
-/// of entity IDs last, otherwise as they are.
-fn order<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
-    let mut order: Vec<(bool, usize)> = names
+/// The same in the table of the rows, which begins with what the row is about: the
+/// file, then the name (ADR-121).
+fn place_in_rows(name: &str) -> u8 {
+    match name {
+        "path" | "source" => 0,
+        "symbol" | "name" => 1,
+        _ => place(name),
+    }
+}
+
+/// The columns of a table in the order they are written, as their positions: by
+/// `place`, and otherwise as they are.
+fn order<'a>(names: impl IntoIterator<Item = &'a str>, place: fn(&str) -> u8) -> Vec<usize> {
+    let mut order: Vec<(u8, usize)> = names
         .into_iter()
         .enumerate()
-        .map(|(at, name)| (is_entity_id(name), at))
+        .map(|(at, name)| (place(name), at))
         .collect();
     order.sort_unstable();
     order.into_iter().map(|(_, at)| at).collect()
@@ -164,7 +170,7 @@ fn section(out: &mut impl Write, section: &Section) -> io::Result<()> {
         escape(section.title),
         section.id
     )?;
-    let order = order(section.header.iter().copied());
+    let order = order(section.header.iter().copied(), place);
     header(out, order.iter().map(|&at| section.header[at]))?;
     for cells in &section.rows {
         row(out, order.iter().map(|&at| &cells[at]))?;
@@ -215,7 +221,7 @@ pub(crate) fn emit(
         }
         out.write_all(b"<table id=\"rows\">\n")
             .map_err(Stop::Visit)?;
-        let columns: Vec<&Column> = order(columns.iter().map(Column::name))
+        let columns: Vec<&Column> = order(columns.iter().map(Column::name), place_in_rows)
             .into_iter()
             .map(|at| &columns[at])
             .collect();
@@ -232,10 +238,10 @@ pub(crate) fn emit(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::{Cell, Document, Section, emit, escape, texts};
-    use crate::csv::keys;
+    use crate::csv::{Column, keys};
 
     /// ADR-048: every string is escaped, all five characters.
     #[test]
@@ -270,16 +276,18 @@ mod tests {
         );
     }
 
-    /// ADR-121: in the table of the rows and in any other table, the columns of
-    /// entity IDs come after the others, each group in its order, the cells with
-    /// their header.
+    /// ADR-121: the columns of entity IDs come after the others in every table; the
+    /// table of the rows begins with the file and the name, found by their exact
+    /// names; otherwise each group keeps its order, the cells with their header.
     #[test]
-    fn the_columns_of_entity_ids_are_last_in_every_table() {
+    fn the_columns_of_a_table_are_ordered_for_a_reader() {
         let columns = keys(&[
             &["build_profile_id"],
             &["changed", "entity_id"],
+            &["changed", "path"],
             &["changed", "symbol"],
             &["entity_id"],
+            &["path"],
             &["symbol"],
         ]);
         let document = Document {
@@ -290,35 +298,45 @@ mod tests {
             before: vec![Section {
                 id: "changes",
                 title: "Changes",
-                header: vec!["candidates", "path", "base_entity_id", "metric_id"],
-                rows: vec![texts(["c", "a.c", "b", "LOC"].map(str::to_owned))],
+                header: vec!["candidates", "entity", "base_entity_id", "path", "symbol"],
+                rows: vec![texts(["c", "e", "b", "a.c", "f"].map(str::to_owned))],
             }],
             sections: Vec::new(),
         };
         let row = json!({
             "build_profile_id": "p",
-            "changed": {"entity_id": "1", "symbol": "f"},
+            "changed": {"entity_id": "1", "path": "a.c", "symbol": "f"},
             "entity_id": "2",
+            "path": "b.c",
             "symbol": "g",
         });
-        let mut out = Vec::new();
-        emit(
-            &mut out,
-            Vec::new(),
-            &columns,
-            &document,
-            &mut |visit| visit(&row).map_err(crate::rows::Stop::Visit),
-            0,
-        );
-        let out = String::from_utf8(out).unwrap();
+        let written = |columns: &[Column], row: &Value| {
+            let mut out = Vec::new();
+            emit(
+                &mut out,
+                Vec::new(),
+                columns,
+                &document,
+                &mut |visit| visit(row).map_err(crate::rows::Stop::Visit),
+                0,
+            );
+            String::from_utf8(out).unwrap()
+        };
+        let out = written(&columns, &row);
         for table in [
-            "<tr><th>path</th><th>metric_id</th><th>candidates</th><th>base_entity_id</th></tr>\n\
-             <tr><td>a.c</td><td>LOC</td><td>c</td><td>b</td></tr>\n",
-            "<tr><th>build_profile_id</th><th>changed_symbol</th><th>symbol</th>\
-             <th>changed_entity_id</th><th>entity_id</th></tr>\n\
-             <tr><td>p</td><td>f</td><td>g</td><td>1</td><td>2</td></tr>\n",
+            "<tr><th>entity</th><th>path</th><th>symbol</th><th>candidates</th>\
+             <th>base_entity_id</th></tr>\n\
+             <tr><td>e</td><td>a.c</td><td>f</td><td>c</td><td>b</td></tr>\n",
+            "<tr><th>path</th><th>symbol</th><th>build_profile_id</th><th>changed_path</th>\
+             <th>changed_symbol</th><th>changed_entity_id</th><th>entity_id</th></tr>\n\
+             <tr><td>b.c</td><td>g</td><td>p</td><td>a.c</td><td>f</td><td>1</td><td>2</td></tr>\n",
         ] {
             assert!(out.contains(table), "{out}");
         }
+        // The file of compare and gate is `source`, the name of layout `name`.
+        let columns = keys(&[&["base_path"], &["name"], &["source"]]);
+        let out = written(&columns, &json!({}));
+        let header = "<tr><th>source</th><th>name</th><th>base_path</th></tr>";
+        assert!(out.contains(header), "{out}");
     }
 }
