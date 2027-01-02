@@ -666,6 +666,45 @@ pub fn compare_artifacts(
     rows
 }
 
+/// A function of the base and the same function of the head; one of the two where
+/// the other side does not have it.
+pub type FunctionPair<'a> = (Option<&'a FunctionSnapshot>, Option<&'a FunctionSnapshot>);
+
+/// The functions of one file of both snapshots, matched as `compare_file` matches
+/// them, whatever their values: the head's in its order, each with its base
+/// function, then those only the base has.
+pub fn function_pairs<'a>(
+    base: Option<&'a FileSnapshot>,
+    head: Option<&'a FileSnapshot>,
+) -> Vec<FunctionPair<'a>> {
+    let matches = matches_of(base, head);
+    let functions = |file: Option<&'a FileSnapshot>| file.map_or(&[][..], |f| &f.functions[..]);
+    // By the ID it is matched by.
+    let mut of_base: BTreeMap<(&str, bool), &FunctionSnapshot> = functions(base)
+        .iter()
+        .map(|function| {
+            let id = matches.matched_id(EntityKind::Function, &function.id);
+            (id, function)
+        })
+        .collect();
+    let mut pairs: Vec<FunctionPair> = functions(head)
+        .iter()
+        .map(|function| {
+            let base = of_base.remove(&(function.id.as_str(), false));
+            (base, Some(function))
+        })
+        .collect();
+    pairs.extend(
+        functions(base)
+            .iter()
+            .filter(|function| {
+                of_base.contains_key(&matches.matched_id(EntityKind::Function, &function.id))
+            })
+            .map(|function| (Some(function), None)),
+    );
+    pairs
+}
+
 /// A value of the head with the value of the same entity in the base: the entity is
 /// matched as `compare_file` does (by ID, or under another ID), and the value by (metric, scope, build profile).
 pub struct HeadValue<'a> {

@@ -50,7 +50,6 @@ pub(crate) fn prepare(
         ));
     }
     let mut found = Found::default();
-    let mut uncompiled = Vec::new();
     // The calls of the whole snapshot, read once, where the calls are followed.
     let graph = (callers || matches!(changed, Changed::Function(_)))
         .then(|| Graph::load(&stored))
@@ -58,7 +57,7 @@ pub(crate) fn prepare(
         .map_err(unreadable)?;
     // By profile: the functions whose callers `--callers` follows.
     let mut starts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    match changed {
+    let mut uncompiled = match changed {
         Changed::Variable(given) => {
             let (path, name) = split(given);
             let files = stored.files_defining(name).map_err(unreadable)?;
@@ -77,13 +76,14 @@ pub(crate) fn prepare(
             found
                 .variable(&stored, path.map(str::to_owned), name, uses, &files)
                 .map_err(unreadable)?;
-            uncompiled = written(&stored, name, path, &files).map_err(unreadable)?;
+            let uncompiled = written(&stored, name, path, &files).map_err(unreadable)?;
             for row in found.rows.values() {
                 if let Some(id) = &row.entity_id {
                     let ids = starts.entry(row.build_profile_id.clone()).or_default();
                     ids.insert(id.clone());
                 }
             }
+            uncompiled
         }
         Changed::Function(given) => {
             let (path, name) = split(given);
@@ -96,7 +96,6 @@ pub(crate) fn prepare(
                 let files: Vec<String> = files.into_iter().cloned().collect();
                 return Err(ambiguous("function", name, &files));
             }
-            let path = files.first().map(|path| path.as_str());
             let graph = graph.as_ref().expect("a function's calls are read");
             found
                 .function(&stored, graph, &functions)
@@ -109,20 +108,9 @@ pub(crate) fn prepare(
                     }
                 }
             }
-            let names: BTreeSet<&str> = functions
-                .iter()
-                .flat_map(|one| [&one.name, &one.effective_name])
-                .flatten()
-                .map(String::as_str)
-                .chain([name])
-                .collect();
-            for name in names {
-                let defining = graph.defining(name);
-                uncompiled.extend(written(&stored, name, path, defining).map_err(unreadable)?);
-            }
-            uncompiled.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+            functions_written(&stored, graph, &functions, Some(name)).map_err(unreadable)?
         }
-    }
+    };
     let mut followed = match (&graph, callers) {
         (Some(graph), true) => Some(
             graph
@@ -182,6 +170,30 @@ pub(crate) fn prepare(
         limits: found.limits.into_iter().collect(),
     };
     Ok((impact, breaks.unwrap_or_default()))
+}
+
+/// ADR-102: where a name of `functions` (of one name in one file), or `given`, is
+/// written and no unit gave it to the compiler. In the order of path and line.
+fn functions_written(
+    stored: &StoredSnapshot,
+    graph: &Graph,
+    functions: &[ImpactFunction],
+    given: Option<&str>,
+) -> Result<Vec<ImpactUncompiled>, Error> {
+    let path = functions.first().map(|function| function.path.as_str());
+    let names: BTreeSet<&str> = functions
+        .iter()
+        .flat_map(|one| [&one.name, &one.effective_name])
+        .flatten()
+        .map(String::as_str)
+        .chain(given)
+        .collect();
+    let mut uncompiled = Vec::new();
+    for name in names {
+        uncompiled.extend(written(stored, name, path, graph.defining(name))?);
+    }
+    uncompiled.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+    Ok(uncompiled)
 }
 
 /// ADR-102: where `name` is written and no unit gave it to the compiler. A
