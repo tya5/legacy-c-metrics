@@ -1,7 +1,7 @@
 //! ADR-048: `--format html` of `lcm report`, `lcm compare` and `lcm gate`. The table of
-//! the document is the CSV's, cell for cell (the same columns and rows, ADR-038);
-//! every string is escaped; the header row is there without rows; the document is the
-//! same bytes on every run. The values come from the fixtures' READMEs through the CSV.
+//! the document is the CSV's, cell for cell (the same columns and rows, ADR-038; ID
+//! columns last, ADR-121); every string is escaped; the header row is there without
+//! rows; the document is the same bytes on every run. The values come from the fixtures' READMEs through the CSV.
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
@@ -71,7 +71,8 @@ fn both(args: &[&str]) -> (Output, Output) {
     (html, csv)
 }
 
-/// The table of the document is the CSV's: the same header, the same rows, cell for cell.
+/// The table of the document is the CSV's: the same columns and rows, cell for cell,
+/// with the columns of entity IDs after the others (ADR-121).
 fn assert_same_table(html: &Output, csv: &Output) -> (String, usize) {
     let document = String::from_utf8(html.stdout.clone()).unwrap();
     assert!(document.starts_with("<!DOCTYPE html>\n"), "{document}");
@@ -81,8 +82,20 @@ fn assert_same_table(html: &Output, csv: &Output) -> (String, usize) {
     }
     let table = html_table::parse(&document, "rows").expect("a rows table");
     let expected = csv_table::parse(&csv.stdout);
-    assert_eq!(table.header, expected.header);
-    assert_eq!(table.rows, expected.rows);
+    let mut order: Vec<usize> = (0..expected.header.len()).collect();
+    order.sort_by_key(|&at| {
+        let name = expected.header[at].as_str();
+        name.ends_with("entity_id")
+            || name == "candidates"
+            || ["function", "macro", "record", "variable"]
+                .iter()
+                .any(|level| name == format!("group_{level}_id"))
+    });
+    let moved =
+        |cells: &[String]| -> Vec<String> { order.iter().map(|&at| cells[at].clone()).collect() };
+    assert_eq!(table.header, moved(&expected.header));
+    let rows: Vec<Vec<String>> = expected.rows.iter().map(|row| moved(row)).collect();
+    assert_eq!(table.rows, rows);
     (document, table.rows.len())
 }
 

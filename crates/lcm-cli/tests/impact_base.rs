@@ -3,6 +3,8 @@
 
 #[path = "support/capture_fixture.rs"]
 mod capture_fixture;
+#[path = "support/html_table.rs"]
+mod html_table;
 
 use std::process::{Command, Output};
 
@@ -523,6 +525,20 @@ fn a_base_with_callers_and_as_tables() {
     let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
     assert!(at("<table id=\"changes\">") < at("<h2>Impact</h2>"));
     assert!(at("<h2>Impact</h2>") < at("<table id=\"unfollowed\">"));
+    // ADR-121: the names are before every column of IDs.
+    for name in ["changes", "rows"] {
+        let table = html_table::parse(&html, name).unwrap();
+        assert!(!table.rows.is_empty(), "{html}");
+        let place = |column: &str| table.header.iter().position(|one| one == column);
+        let first_id = table
+            .header
+            .iter()
+            .position(|one| one.ends_with("entity_id"))
+            .unwrap();
+        for column in ["path", "symbol"] {
+            assert!(place(column).unwrap() < first_id, "{:?}", table.header);
+        }
+    }
 }
 
 #[test]

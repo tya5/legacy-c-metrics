@@ -171,7 +171,6 @@ fn uses_in_the_tables() {
     let args = ["impact", "--db", &db, "--function", "set_mode", "--format"];
     let csv = csv_table::parse(lcm(&[&args[..], &["csv"]].concat()).as_bytes());
     let html = html_table::parse(&lcm(&[&args[..], &["html"]].concat()), "rows").unwrap();
-    assert_eq!(csv.header, html.header);
     let at = html.header.iter().position(|name| name == "uses").unwrap();
     let html: Vec<&str> = html.rows.iter().map(|row| row[at].as_str()).collect();
     // The caller, `swap_mode` (other.c), `read_mode` (shared.h).

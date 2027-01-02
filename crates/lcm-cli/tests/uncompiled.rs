@@ -223,12 +223,12 @@ fn impact_lists_them_apart_from_the_rows() {
     let table = html_table::parse(&html, "uncompiled").unwrap();
     assert_eq!(
         table.header,
-        ["path", "line", "entity_id", "symbol", "module"]
+        ["path", "line", "symbol", "module", "entity_id"]
     );
     let cells: Vec<String> = table
         .rows
         .iter()
-        .map(|row| format!("{}:{} {} {}", row[0], row[1], row[3], row[4]))
+        .map(|row| format!("{}:{} {} {}", row[0], row[1], row[2], row[3]))
         .collect();
     assert_eq!(
         cells,
