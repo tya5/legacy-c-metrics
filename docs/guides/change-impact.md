@@ -41,7 +41,7 @@ lcm impact --db review.sqlite --base 1 --snapshot 2 --format html > impact.html
 1. **変わったもの（`changes`）。** 関数と変数です。コメント、空白、行のずれだけの違いは出ません。
    | `how` | 意味 |
    |---|---|
-   | `added`・`removed` | 片方の版にしかない。改名、ほかのファイルへの移動、引数や戻り値の型の変更は、`removed`と`added`の組で出る |
+   | `added`・`removed` | 片方の版にしかない。改名と、ほかのファイルへの移動は、`removed`と`added`の組で出る。引数や戻り値の型を変えた関数は、同じファイルに同じ名前の関数が前後で一つずつなら`written`・`compiled`で出る |
    | `written` | 書かれたコードが違う |
    | `compiled` | コンパイラが受け取るコードが違う。`written`がなければ、マクロの定義、ビルドの指定、囲む`#if`などが変わったためで、**関数の差分を見ても分からない変更**です |
 

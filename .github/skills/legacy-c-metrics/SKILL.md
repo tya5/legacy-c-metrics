@@ -247,8 +247,8 @@ lcm impact --db lcm.sqlite --snapshot 3 --base 2
 ```
 
 `result.changes` lists the functions and variables that changed (`how`: `added`, `removed`,
-`written`, `compiled`; a renamed function, or one whose parameters or return type changed, is
-`removed` and `added`); moved lines, comments and whitespace are not changes. `compiled`
+`written`, `compiled`; a renamed function, or one moved to
+another file, is `removed` and `added`); moved lines, comments and whitespace are not changes. `compiled`
 without `written` comes from a macro, a compiler option or an enclosing `#if`: point it out,
 the diff of the function does not show it. An empty `build_profile_ids` means that no given
 profile compiles what changed. `rows` has the impact of each (`changed`); `sides` of only

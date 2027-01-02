@@ -801,7 +801,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
     let after_candidates = r##""[""[\""move.c\"",[3,1],\""long helper ( int x )\"",[[2,1]],[[3,20],[5,1]]]"",""[\""move.c\"",[7,1],\""int helper ( int x , int y )\"",[[6,1]],[[7,26],[9,1]]]""]""##;
     let before_candidates =
         r##""[""[\""move.c\"",[1,1],\""int helper ( int x )\"",[],[[1,19],[3,1]]]""]""##;
-    // 30 fields per row, in the order of the header.
+    // 29 fields per row, in the order of the header.
     let line = |fields: [&str; 29]| fields.join(",");
     let expected = [
         header.to_owned(),
