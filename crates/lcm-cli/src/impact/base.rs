@@ -232,13 +232,16 @@ pub(crate) fn prepare_base(
     })
 }
 
-fn order(change: &ImpactChange) -> (&str, u32, ImpactEntity, &Option<String>, &Option<String>) {
+fn order(change: &ImpactChange) -> (&str, u32, ImpactEntity, &Option<String>) {
     (
         &change.path,
         change.line,
         change.entity,
-        &change.entity_id,
-        &change.base_entity_id,
+        // The ID it is shown by: the head's, or of a removed one the base's.
+        change
+            .entity_id
+            .as_ref()
+            .map_or(&change.base_entity_id, |_| &change.entity_id),
     )
 }
 

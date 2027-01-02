@@ -267,8 +267,8 @@ void boot(void) { tune(); }
     assert_eq!(
         changes(&result),
         [
-            "function a.c:tune written,compiled p",
             "function a.c:init removed p",
+            "function a.c:tune written,compiled p",
             "function a.c:boot written,compiled p",
         ]
     );
@@ -430,4 +430,88 @@ fn the_profiles_and_options_that_cannot_be_compared() {
         let json: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(json["error"]["code"], code, "{json}");
     }
+}
+
+/// The `limits` of units that are not whole: `SIDE PROFILE PATH`.
+fn incomplete(result: &Value) -> Vec<String> {
+    list(&result["limits"])
+        .iter()
+        .filter(|limit| limit["reason"] == "incomplete_translation_unit")
+        .map(|limit| {
+            format!(
+                "{} {} {}",
+                word(&limit["side"]),
+                word(&limit["build_profile_id"]),
+                word(&limit["path"])
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_record_a_failed_unit_could_not_give_is_not_removed() {
+    let tree = versions(
+        &[("a.c", "int x = 1;\n")],
+        &[("a.c", "#error broken\nint x = 1;\n")],
+        P,
+    );
+    let result = based(&tree);
+    assert!(changes(&result).is_empty(), "{result}");
+    assert_eq!(incomplete(&result), ["head p a.c"]);
+}
+
+#[test]
+fn a_written_change_where_the_compiled_text_is_not_available_has_its_profile() {
+    let before = "\
+static inline int f(void) { return 1; }
+static inline int g(void) { return f(); }
+";
+    let after = before.replace("return 1", "return 2");
+    // A header two units read, one of which fails: the fingerprint is not
+    // available, and the unit that does not fail has the call.
+    let good = (
+        "good.c",
+        "#include \"h.h\"\nint use(void) { return g(); }\n",
+    );
+    let bad = ("bad.c", "#include \"h.h\"\n#error broken\n");
+    let tree = versions(
+        &[good, bad, ("h.h", before)],
+        &[good, bad, ("h.h", &after)],
+        P,
+    );
+    let result = based(&tree);
+    // It cannot be told apart from a change that is not compiled, so the
+    // impact is looked for; `compiled` is not claimed.
+    assert_eq!(changes(&result), ["function h.h:f written p"]);
+    assert_eq!(incomplete(&result), ["base p bad.c", "head p bad.c"]);
+    assert_eq!(rows(&result), ["p f <- caller h.h:g base,head"]);
+}
+
+#[test]
+fn a_base_with_callers_and_as_tables() {
+    let after = USERS.replace("state = 1", "state = 2");
+    let tree = versions(&[("a.c", USERS)], &[("a.c", &after)], P);
+    // `--callers` starts from the changed function, which `run` calls.
+    let result = result(&tree, &["--base", "1", "--callers"]);
+    let followed: Vec<String> = list(&result["callers"])
+        .iter()
+        .map(|one| format!("{} {}", one["step"], word(&one["symbol"])))
+        .collect();
+    assert_eq!(followed, ["0 set", "1 run"]);
+
+    let out = run(&tree, &["--base", "1", "--format", "csv"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let table = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = table.split_terminator("\r\n").collect();
+    assert_eq!(lines.len(), 3, "{table}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("changes: 1, unfollowed: 0"), "{stderr}");
+
+    let out = run(&tree, &["--base", "1", "--format", "html"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let html = String::from_utf8(out.stdout).unwrap();
+    // What changed, the impact, then what no impact is told for.
+    let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
+    assert!(at("<table id=\"changes\">") < at("<h2>Impact</h2>"));
+    assert!(at("<h2>Impact</h2>") < at("<table id=\"unfollowed\">"));
 }
