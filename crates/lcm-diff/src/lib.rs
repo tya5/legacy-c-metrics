@@ -2,8 +2,8 @@
 //!
 //! 二つのスナップショットのファイルを、パスごとに[`compare_file`]へ渡す。entityはIDで、
 //! IDで対応しなかった関数・マクロ定義・recordは、同じファイルの中で、両側にちょうど一つずつあるものを
-//! 対応させる（関数は、IDから本体の波括弧の位置を除いた部分、次に署名。マクロ定義は名前。recordは
-//! 種類（struct/union）と名前で、名前のないrecordは対応させない）。値は（entityの種類、ID、
+//! 対応させる（関数は、IDから本体の波括弧の位置を除いた部分、次に署名、最後に名前（ADR-120）。
+//! マクロ定義は名前。recordは種類（struct/union）と名前で、名前のないrecordは対応させない）。値は（entityの種類、ID、
 //! metric、scope、ビルド構成）で対応させ、変わった値と追加・削除だけを行にする。
 //! ファイルをまたぐ状態は持たない。
 //!
@@ -216,7 +216,9 @@ fn by_key<'a, 'b>(
 /// The parts of a source function's ID, `["path",[line,column] of the head,
 /// "signature",[condition path],[[line,column] of `{`, [line,column] of `}`]]`
 /// (ADR-025), that match it under another ID: all but the braces, which an edit of
-/// the body moves, then the signature alone, which an inserted line leaves.
+/// the body moves, then the signature alone, which an inserted line leaves, then the
+/// name, which a changed return type or parameter leaves (ADR-120). A function that
+/// has no name has no third key.
 ///
 /// An `effective_only` function has no signature: it is matched by its Clang name
 /// (ADR-100). Its ID is `["effective_only","path",braces]` for the one record of all
@@ -228,10 +230,14 @@ fn function_candidate(function: &FunctionSnapshot) -> Candidate<'_> {
         FunctionOrigin::Source => (
             function.id.clone(),
             match parts.as_slice() {
-                [_, _, signature, _, ..] => vec![
-                    serde_json::Value::from(&parts[..4]).to_string(),
-                    signature.to_string(),
-                ],
+                [_, _, signature, _, ..] => [
+                    Some(serde_json::Value::from(&parts[..4]).to_string()),
+                    Some(signature.to_string()),
+                    function.name.clone(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
                 _ => Vec::new(),
             },
         ),

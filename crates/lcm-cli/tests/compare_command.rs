@@ -164,6 +164,15 @@ fn changed_added_removed_and_ambiguous_functions_are_the_rows() {
                 true
             ),
             (
+                "move.c",
+                "helper",
+                "added",
+                json!(null),
+                json!(1),
+                json!(null),
+                true
+            ),
+            (
                 "new.c",
                 "fresh",
                 "added",
@@ -220,20 +229,34 @@ fn changed_added_removed_and_ambiguous_functions_are_the_rows() {
     assert_eq!(old["head_availability"], Value::Null);
     assert_eq!(old["head_formula_version"], Value::Null);
 
-    // A function of the same name whose signature changed is a removal and an
-    // addition, each the other's candidate (nothing is matched by name alone).
-    let (before, after) = (
-        id("move.c", 1, "int helper ( int x )", 19, 3),
-        id("move.c", 2, "int helper ( int x , int y )", 26, 4),
+    // `helper` changed its signature and the head has two of that name, in the arms
+    // of an `#ifdef`: which one it is cannot be told (ADR-120), so it is a removal
+    // and two additions, the candidates of one another.
+    let before = id("move.c", 1, "int helper ( int x )", 19, 3);
+    let arm = |line: u32, declaration: &str, condition: u32, open: u32| {
+        json!([
+            "move.c",
+            [line, 1],
+            declaration,
+            [[condition, 1]],
+            [[line, open], [line + 2, 1]]
+        ])
+        .to_string()
+    };
+    let (wide, narrow) = (
+        arm(3, "long helper ( int x )", 2, 20),
+        arm(7, "int helper ( int x , int y )", 6, 26),
     );
     assert_eq!(rows[2]["entity_id"], before);
-    assert_eq!(rows[2]["candidates"], json!([after]));
-    assert_eq!(rows[3]["entity_id"], after);
-    assert_eq!(rows[3]["candidates"], json!([before]));
-    assert_eq!(rows[3]["base_availability"], Value::Null);
+    assert_eq!(rows[2]["candidates"], json!([wide, narrow]));
+    for (row, after) in [(&rows[3], &wide), (&rows[4], &narrow)] {
+        assert_eq!(row["entity_id"], *after);
+        assert_eq!(row["candidates"], json!([before]));
+        assert_eq!(row["base_availability"], Value::Null);
+    }
 
     // The value became available: no delta, both sides' availability and reason.
-    let settle = &rows[5];
+    let settle = &rows[6];
     assert_eq!(settle["base_availability"], "unknown");
     assert_eq!(
         settle["base_unavailable_reason"],
@@ -764,11 +787,18 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
         source_range_start_line,source_range_start_column,source_range_end_line,\
         source_range_end_column,symbol";
     let helper_before = quoted_id("move.c", 1, "int helper ( int x )", 19, 3);
-    let helper_after = quoted_id("move.c", 2, "int helper ( int x , int y )", 26, 4);
-    // `candidates` is the JSON text of the array of the other function's ID (itself a
+    let arm = |line: u32, declaration: &str, condition: u32, open: u32| {
+        format!(
+            "\"[\"\"move.c\"\",[{line},1],\"\"{declaration}\"\",[[{condition},1]],\
+             [[{line},{open}],[{end},1]]]\"",
+            end = line + 2
+        )
+    };
+    let helper_wide = arm(3, "long helper ( int x )", 2, 20);
+    let helper_narrow = arm(7, "int helper ( int x , int y )", 6, 26);
+    // `candidates` is the JSON text of the array of the other functions' IDs (each a
     // JSON string), and the whole field is quoted with its quotes doubled.
-    let after_candidates =
-        r##""[""[\""move.c\"",[2,1],\""int helper ( int x , int y )\"",[],[[2,26],[4,1]]]""]""##;
+    let after_candidates = r##""[""[\""move.c\"",[3,1],\""long helper ( int x )\"",[[2,1]],[[3,20],[5,1]]]"",""[\""move.c\"",[7,1],\""int helper ( int x , int y )\"",[[6,1]],[[7,26],[9,1]]]""]""##;
     let before_candidates =
         r##""[""[\""move.c\"",[1,1],\""int helper ( int x )\"",[],[[1,19],[3,1]]]""]""##;
     // 30 fields per row, in the order of the header.
@@ -871,7 +901,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "1",
             "helper",
         ]),
-        // move.c: helper (1) added at line 2, lines 2-4.
+        // move.c: helper (1) added in the first arm, lines 3-5.
         line([
             "true",
             "",
@@ -888,7 +918,7 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "added",
             "function",
-            &helper_after,
+            &helper_wide,
             "available",
             "LCM-BC-v1",
             "",
@@ -897,9 +927,41 @@ fn csv_is_the_rows_of_the_json_as_a_table() {
             "",
             "S",
             "move.c",
-            "2",
+            "3",
             "1",
-            "4",
+            "5",
+            "1",
+            "helper",
+        ]),
+        // move.c: helper (1) added in the second arm, lines 7-9.
+        line([
+            "true",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            before_candidates,
+            "",
+            "added",
+            "function",
+            &helper_narrow,
+            "available",
+            "LCM-BC-v1",
+            "",
+            "1",
+            "S_COMPLEXITY",
+            "",
+            "S",
+            "move.c",
+            "7",
+            "1",
+            "9",
             "1",
             "helper",
         ]),

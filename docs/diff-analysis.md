@@ -73,7 +73,7 @@ miss理由:  not_found, probe_changed, cache_corrupt, cache_stale, uncacheable
 
 差分の行の形は`lcm compare`（ADR-033）による。
 関数追加・削除は値を`null`にし、`added`または`removed`を付ける。
-関数・recordの移動や名前変更は推測しない（IDが変わっても、署名、種類と名前、または`effective_only`の関数ではClangの名前が同じで、ファイル内に一つずつなら同じものとして対応させる）。候補が複数あれば`ambiguous=true`を返す。
+関数・recordの移動や名前変更は推測しない（IDが変わっても、署名、種類と名前、または`effective_only`の関数ではClangの名前が同じで、ファイル内に一つずつなら同じものとして対応させる。`source`の関数は、署名でも対応せず残ったもので名前が同じものが一つずつなら、戻り値や引数を変えた同じ関数として対応させる。ADR-120）。候補が複数あれば`ambiguous=true`を返す。
 差分の集約は[グルーピング・集計仕様](aggregation.md)に従う。
 
 ## 7. 品質ゲート

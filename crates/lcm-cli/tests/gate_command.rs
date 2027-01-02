@@ -403,6 +403,56 @@ fn only_new_and_worsened_violations_fail_against_a_base() {
     assert_eq!(violations(&same).len(), 8);
 }
 
+/// 契約: ADR-036 `--base` + ADR-120。戻り値や引数が変わった関数も同じ関数として突き合わせる。
+/// 規則は`S_COMPLEXITY` 1まで。`same`は前後とも`if`が1つ（値2）で`existing`、`worse`は引数が
+/// 増えて`if`が2つ（値2→3）で`worsened`。
+#[test]
+fn a_changed_head_keeps_the_status_of_a_violation() {
+    let tree = Fixture::new();
+    let db = tree.0.join("heads.sqlite");
+    let db = db.to_str().unwrap();
+    for (version, source) in [
+        (
+            "base",
+            "int same(int a) { if (a) { return 1; } return 0; }\n\
+             int worse(int a) { if (a) { return 1; } return 0; }\n",
+        ),
+        (
+            "head",
+            "long same(int a) { if (a) { return 1; } return 0; }\n\
+             int worse(int a, int b) { if (a) { return 1; } if (b) { return 2; } return 0; }\n",
+        ),
+    ] {
+        tree.write(&format!("{version}/a.c"), source.as_bytes());
+        let root = tree.0.join(version);
+        let root = root.to_str().unwrap();
+        let file = format!("{root}/a.c");
+        let out = lcm(&["analyze", "--no-cache", "--db", db, "--root", root, &file]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+    let rules = tree.write(
+        "lcm.toml",
+        b"[[gate.rules]]\nmetric = \"S_COMPLEXITY\"\nentity = \"function\"\nmax = 1\n",
+    );
+    let rules = rules.to_str().unwrap();
+    let out = lcm(&["gate", "--db", db, "--config", rules, "--base", "1"]);
+    let one = |symbol, value, status| {
+        short(
+            "a.c",
+            Some(symbol),
+            "S_COMPLEXITY",
+            value,
+            Some(2),
+            Some(status),
+            None,
+        )
+    };
+    assert_eq!(
+        violations(&parsed(&out, 30)),
+        [one("same", 2, "existing"), one("worse", 3, "worsened")]
+    );
+}
+
 /// 契約: ADR-036 `--base` + ADR-033の補足（E23）。同じ署名の2つの`pick`（S 2、規則は1まで）の
 /// 1つ目の本体に1行足しても、両方の違反は`existing`のままで、終了0。
 #[test]

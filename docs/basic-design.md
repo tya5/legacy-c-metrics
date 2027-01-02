@@ -634,7 +634,7 @@ full解析と差分解析は`lcm-cache`の永続stage cacheを共有する（ADR
 
 ### Base/Head Comparison
 
-照合は`lcm compare`（ADR-033）が行う。entityはIDで対応させ、移動はIDの一部と署名で対応させる。
+照合は`lcm compare`（ADR-033）が行う。entityはIDで対応させ、移動はIDの一部と署名で、戻り値や引数を変えた関数は名前で対応させる（ADR-120）。
 名前の推定はしない。
 
 ### Verification Modes

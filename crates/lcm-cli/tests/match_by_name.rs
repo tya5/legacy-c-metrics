@@ -205,3 +205,68 @@ fn a_name_two_functions_have_is_not_matched() {
         assert_eq!(row["candidates"].as_array().unwrap().len(), 2, "{row}");
     }
 }
+
+/// 契約: ADR-120。同じ名前を2つの条件アームが定義し、両方の頭が変われば、どれがどれか決まら
+/// ないので`removed`と`added`（相手側の2つが候補）。片方の頭だけが変われば、残った一つずつを
+/// 名前で対応させる。
+#[test]
+fn arms_of_one_name_are_matched_only_when_one_is_left() {
+    let arms = |first: &str, second: &str, body: &str| {
+        format!(
+            "#ifdef A\n{first}(int x) {{ if (x) {{ return 1; }} {body}return 0; }}\n\
+             #else\n{second}(int x) {{ {body}return 0; }}\n#endif\n"
+        )
+    };
+    let more = "if (x > 1) { return 2; } ";
+    let (_tree, db) = snapshots(
+        &[("p", "-DA")],
+        &[
+            &arms("int pick", "short pick", ""),
+            &arms("long pick", "char pick", more),
+            &arms("long pick", "short pick", more),
+        ],
+    );
+    // (delta type, base value, head value, number of candidates), sorted.
+    let rows = |head: &str| {
+        let out = lcm(&[
+            "compare",
+            "--db",
+            &db,
+            "--base",
+            "1",
+            "--head",
+            head,
+            "--metric",
+            "S_COMPLEXITY",
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let envelope: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let mut rows: Vec<String> = envelope["result"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["entity"] == "function")
+            .map(|row| {
+                format!(
+                    "{} {} {} {}",
+                    row["delta_type"].as_str().unwrap(),
+                    row["base_value"],
+                    row["head_value"],
+                    row["candidates"].as_array().map_or(0, Vec::len)
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(
+        rows("2"),
+        [
+            "added null 2 2",
+            "added null 3 2",
+            "removed 1 null 2",
+            "removed 2 null 2",
+        ]
+    );
+    assert_eq!(rows("3"), ["modified 1 2 0", "modified 2 3 0"]);
+}

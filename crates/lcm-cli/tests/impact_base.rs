@@ -215,6 +215,32 @@ fn a_changed_body_has_the_rows_of_the_function() {
     }
 }
 
+/// ADR-120: a function whose return type or parameter changed is one function, not
+/// a removed and an added one.
+#[test]
+fn a_changed_head_is_one_change_with_one_row_for_both_sides() {
+    for (before, after) in [
+        (
+            "int f(int a) { return a; }\n",
+            "long f(int a) { return a; }\n",
+        ),
+        (
+            "int f(int a) { return a > 0; }\n",
+            "int f(long a) { return a > 0; }\n",
+        ),
+    ] {
+        let caller = "void run(void) { f(1); }\n";
+        let tree = versions(
+            &[("a.c", &format!("{before}{caller}"))],
+            &[("a.c", &format!("{after}{caller}"))],
+            P,
+        );
+        let result = based(&tree);
+        assert_eq!(changes(&result), ["function a.c:f written,compiled p"]);
+        assert_eq!(rows(&result), ["p f <- caller a.c:run base,head"]);
+    }
+}
+
 #[test]
 fn a_changed_initializer_has_the_rows_of_the_variable() {
     let after = USERS.replace("limit = 10", "limit = 20");
