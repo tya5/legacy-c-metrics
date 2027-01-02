@@ -99,6 +99,7 @@ pub(crate) fn variables(
                             kept: Some(one.kept),
                             macro_name: one.macro_name.clone(),
                             copied: Some(false),
+                            compiled_sha256: None,
                         },
                     );
                 }
@@ -141,6 +142,7 @@ pub(crate) fn variables(
                         macro_name: one.macro_name.clone(),
                         copied: internal_linkage
                             .map(|internal| internal && one.internal.given() >= 2),
+                        compiled_sha256: None,
                     };
                     add(at, name, one.position, profile);
                 }

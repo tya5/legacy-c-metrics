@@ -98,9 +98,33 @@ CREATE TABLE function_record (
     start_column INTEGER NOT NULL,
     end_line INTEGER NOT NULL,
     end_column INTEGER NOT NULL,
+    written_sha256 TEXT,
     UNIQUE (source_file_id, ordinal),
     UNIQUE (source_file_id, function_id)
 );
+
+-- ADR-119: the fingerprint of a function's preprocessed tokens in each profile that
+-- compiles it; NULL with the reason where it is not available. No row: not compiled.
+CREATE TABLE function_compiled (
+    function_record_id INTEGER NOT NULL REFERENCES function_record(id),
+    ordinal INTEGER NOT NULL,
+    build_profile_id TEXT NOT NULL,
+    compiled_sha256 TEXT,
+    unavailable_reason TEXT,
+    PRIMARY KEY (function_record_id, ordinal),
+    UNIQUE (function_record_id, build_profile_id),
+    CHECK ((compiled_sha256 IS NULL) = (unavailable_reason IS NOT NULL))
+) WITHOUT ROWID;
+
+-- ADR-119: the declarations and directives written outside the functions, in order.
+CREATE TABLE outside_text (
+    source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+    ordinal INTEGER NOT NULL,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (source_file_id, ordinal)
+) WITHOUT ROWID;
 
 -- ADR-026.
 CREATE TABLE macro_definition (
@@ -222,6 +246,8 @@ CREATE TABLE variable_profile (
     kept INTEGER,
     macro TEXT,
     copied INTEGER,
+    -- ADR-119; NULL where it is not available.
+    compiled_sha256 TEXT,
     PRIMARY KEY (variable_definition_id, ordinal)
 ) WITHOUT ROWID;
 

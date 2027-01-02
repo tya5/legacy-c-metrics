@@ -265,7 +265,7 @@ fn the_report_sums_the_stored_values_of_the_files() {
             "{metric}: {row}"
         );
     }
-    assert_eq!(analyzed["result"]["snapshot_schema_version"], 48);
+    assert_eq!(analyzed["result"]["snapshot_schema_version"], 49);
 }
 
 /// `--coverage` replaces the configuration's `coverage` of the profile it names

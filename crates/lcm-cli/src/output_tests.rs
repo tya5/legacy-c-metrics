@@ -466,6 +466,8 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
                         start: [k as u32 + 1, 1],
                         end: [k as u32 + 2, 1],
                     },
+                    written_sha256: None,
+                    compiled: Vec::new(),
                 }
             })
             .collect(),
@@ -480,6 +482,7 @@ fn stored_for_report(db: &std::path::Path, extra_files: usize, functions: usize)
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),
+        outside: Vec::new(),
     };
     let mut paths = vec!["z.c".to_owned(), "m/b.c".into(), "a.c".into()];
     paths.extend((0..extra_files).map(|k| format!("n{k}.c")));

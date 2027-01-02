@@ -2303,6 +2303,8 @@ fn project_source_with(
                 effective_name: effective_name.map(str::to_owned),
                 origin: FunctionOrigin::Source,
                 source_range: range,
+                written_sha256: None,
+                compiled: Vec::new(),
             })
         })
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
@@ -2664,6 +2666,7 @@ fn project_source_with(
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),
+        outside: Vec::new(),
     };
     Ok((snapshot, diagnostics, keys, probes, variable_states))
 }
@@ -3371,6 +3374,8 @@ fn effective_only_functions(
                         effective_name: None,
                         origin: FunctionOrigin::EffectiveOnly,
                         source_range: function.source_range,
+                        written_sha256: None,
+                        compiled: Vec::new(),
                     },
                     FunctionKey::Unit(u32::try_from(index).expect("fewer than 2^32 functions")),
                     vec![(profile_id.to_owned(), name.clone())],
@@ -3443,6 +3448,8 @@ fn effective_only_functions(
                         effective_name: None,
                         origin: FunctionOrigin::EffectiveOnly,
                         source_range: record.source_range,
+                        written_sha256: None,
+                        compiled: Vec::new(),
                     },
                     match &record.key {
                         OnlyKey::Written(braces) => FunctionKey::Written(*braces),
@@ -3589,6 +3596,8 @@ fn effective_only_functions(
                         origin: FunctionOrigin::EffectiveOnly,
                         // As written in the first profile it appears in.
                         source_range,
+                        written_sha256: None,
+                        compiled: Vec::new(),
                     },
                     FunctionKey::Written(braces),
                     names

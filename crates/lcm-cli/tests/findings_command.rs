@@ -69,6 +69,8 @@ fn function(path: &str, line: u32, name: Option<&str>, arms: Option<&[&str]>) ->
             end: [line + 5, 1],
         },
         values: Vec::new(),
+        written_sha256: None,
+        compiled: Vec::new(),
     }
 }
 
@@ -158,6 +160,7 @@ fn file(
         uncompiled: Vec::new(),
         findings,
         findings_availability,
+        outside: Vec::new(),
     }
 }
 

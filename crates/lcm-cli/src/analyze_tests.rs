@@ -178,6 +178,8 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
                     &format!("{path}#f"),
                     availability,
                 )],
+                written_sha256: None,
+                compiled: Vec::new(),
             }],
             macros: vec![],
             records: vec![],
@@ -190,6 +192,7 @@ fn analyzed(path: &str, availability: Availability) -> FileResult {
             uncompiled: Vec::new(),
             findings: Vec::new(),
             findings_availability: Vec::new(),
+            outside: Vec::new(),
         },
     }
 }

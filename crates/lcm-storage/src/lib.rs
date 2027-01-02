@@ -23,11 +23,11 @@ pub use scratch::{
 
 use lcm_core::{
     AccessRecord, ArtifactSection, ArtifactSnapshot, Availability, CallRecord, ClangRecordLayout,
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, EnumConstant, EnumProfile, EnumSnapshot,
-    EvidenceInput, FileProfile, FileSnapshot, FindingRecord, FindingsAvailability,
+    CompiledFunction, ConfigSnapshot, Diagnostic, DiagnosticLocation, EnumConstant, EnumProfile,
+    EnumSnapshot, EvidenceInput, FileProfile, FileSnapshot, FindingRecord, FindingsAvailability,
     FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IsrEvidence, LayoutMember,
-    MacroSnapshot, MemberType, MetricValue, ProfileSnapshot, RecordSnapshot, RuleRef, Snapshot,
-    SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
+    MacroSnapshot, MemberType, MetricValue, OutsideText, ProfileSnapshot, RecordSnapshot, RuleRef,
+    Snapshot, SourceRange, Suppression, SymbolReferenceRecord, ToolInfo, TranslationUnitValues,
     UncompiledName, VariableDeclaration, VariablePosition, VariableProfile,
     VariableReferenceRecord, VariableSnapshot,
 };
@@ -36,7 +36,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// `schema.sql`の版（`PRAGMA user_version`）。ほかの版のファイルは開かない（ADR-081）。
-const SCHEMA_VERSION: u32 = 37;
+const SCHEMA_VERSION: u32 = 38;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -202,8 +202,9 @@ impl SnapshotWriter {
             connection
                 .prepare_cached(
                     "INSERT INTO function_record (source_file_id, ordinal, function_id, name, \
-                 effective_name, origin, start_line, start_column, end_line, end_column, arm_names) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 effective_name, origin, start_line, start_column, end_line, end_column, arm_names, \
+                 written_sha256) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 )?
                 .execute(params![
                     file_id,
@@ -220,6 +221,7 @@ impl SnapshotWriter {
                         .arm_names
                         .as_ref()
                         .map(|names| serde_json::to_string(names).expect("strings serialize")),
+                    function.written_sha256,
                 ])
                 .map_err(|err| duplicate(err, &file.path, &function.id))?;
             let function_id = connection.last_insert_rowid();
@@ -231,6 +233,7 @@ impl SnapshotWriter {
                 &function.values,
             )
             .and_then(|()| insert_calls(connection, function_id, &function.calls))
+            .and_then(|()| insert_compiled(connection, function_id, &function.compiled))
             .and_then(|()| {
                 insert_translation_units(connection, function_id, &function.translation_units)
             })
@@ -322,8 +325,8 @@ impl SnapshotWriter {
                 connection
                     .prepare_cached(
                         "INSERT INTO variable_profile (variable_definition_id, ordinal, \
-                         build_profile_id, internal_linkage, const, volatile, kept, macro, copied) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                         build_profile_id, internal_linkage, const, volatile, kept, macro, copied, \
+                         compiled_sha256) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     )?
                     .execute(params![
                         variable_id,
@@ -335,6 +338,7 @@ impl SnapshotWriter {
                         profile.kept,
                         profile.macro_name,
                         profile.copied,
+                        profile.compiled_sha256,
                     ])?;
             }
             insert_values(
@@ -345,6 +349,7 @@ impl SnapshotWriter {
                 &variable.values,
             )?;
         }
+        insert_outside(connection, file_id, &file.outside)?;
         insert_includes(connection, file_id, &file.includes)?;
         insert_symbol_references(connection, file_id, &file.symbol_references)?;
         insert_variable_references(connection, file_id, &file.variable_references)?;
@@ -908,6 +913,52 @@ fn variable_positions(
         })
     })?;
     Ok(found.collect::<Result<_, _>>()?)
+}
+
+/// ADR-119.
+fn insert_compiled(
+    connection: &Connection,
+    function_id: i64,
+    compiled: &[CompiledFunction],
+) -> Result<(), Error> {
+    for (ordinal, one) in compiled.iter().enumerate() {
+        connection
+            .prepare_cached(
+                "INSERT INTO function_compiled (function_record_id, ordinal, build_profile_id, \
+                 compiled_sha256, unavailable_reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![
+                function_id,
+                int(ordinal)?,
+                one.build_profile_id,
+                one.compiled_sha256,
+                one.unavailable_reason.as_ref().map(tag),
+            ])?;
+    }
+    Ok(())
+}
+
+/// ADR-119.
+fn insert_outside(
+    connection: &Connection,
+    file_id: i64,
+    outside: &[OutsideText],
+) -> Result<(), Error> {
+    for (ordinal, one) in outside.iter().enumerate() {
+        connection
+            .prepare_cached(
+                "INSERT INTO outside_text (source_file_id, ordinal, start_line, end_line, \
+                 sha256) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute(params![
+                file_id,
+                int(ordinal)?,
+                one.start_line,
+                one.end_line,
+                one.sha256,
+            ])?;
+    }
+    Ok(())
 }
 
 fn insert_uncompiled(
@@ -1614,7 +1665,8 @@ impl StoredSnapshot {
         let mut function_rows = HashMap::new();
         let mut select = connection.prepare_cached(
             "SELECT id, function_id, name, origin, start_line, start_column, end_line, \
-             end_column, effective_name, arm_names FROM function_record WHERE source_file_id = ?1 ORDER BY ordinal",
+             end_column, effective_name, arm_names, written_sha256 FROM function_record \
+             WHERE source_file_id = ?1 ORDER BY ordinal",
         )?;
         let mut rows = select.query([file_id])?;
         while let Some(row) = rows.next()? {
@@ -1641,7 +1693,26 @@ impl StoredSnapshot {
                 translation_units: Vec::new(),
                 accesses: Vec::new(),
                 isr_evidence: Vec::new(),
+                written_sha256: row.get(10)?,
+                compiled: Vec::new(),
             });
+        }
+        let mut select = connection.prepare_cached(
+            "SELECT c.function_record_id, c.build_profile_id, c.compiled_sha256, \
+             c.unavailable_reason FROM function_record AS r \
+             JOIN function_compiled AS c ON c.function_record_id = r.id \
+             WHERE r.source_file_id = ?1 ORDER BY r.ordinal, c.ordinal",
+        )?;
+        let mut rows = select.query([file_id])?;
+        while let Some(row) = rows.next()? {
+            let reason: Option<String> = row.get(3)?;
+            functions[function_rows[&row.get::<_, i64>(0)?]]
+                .compiled
+                .push(CompiledFunction {
+                    build_profile_id: row.get(1)?,
+                    compiled_sha256: row.get(2)?,
+                    unavailable_reason: reason.as_deref().map(parse).transpose()?,
+                });
         }
         // ADR-058: the units per profile in the order they were written (the
         // profiles' order, each unit list ascending), and the values of a unit.
@@ -1902,7 +1973,7 @@ impl StoredSnapshot {
         }
         let mut select = connection.prepare_cached(
             "SELECT p.variable_definition_id, p.build_profile_id, p.internal_linkage, p.const, \
-             p.volatile, p.kept, p.macro, p.copied FROM variable_profile AS p \
+             p.volatile, p.kept, p.macro, p.copied, p.compiled_sha256 FROM variable_profile AS p \
              JOIN variable_definition AS v ON v.id = p.variable_definition_id \
              WHERE v.source_file_id = ?1 ORDER BY v.ordinal, p.ordinal",
         )?;
@@ -1917,6 +1988,7 @@ impl StoredSnapshot {
                 kept: row.get(5)?,
                 macro_name: row.get(6)?,
                 copied: row.get(7)?,
+                compiled_sha256: row.get(8)?,
             });
         }
         let mut values = Vec::new();
@@ -2102,6 +2174,19 @@ impl StoredSnapshot {
                 unavailable_reason: reason.as_deref().map(parse).transpose()?,
             });
         }
+        let mut select = connection.prepare_cached(
+            "SELECT start_line, end_line, sha256 FROM outside_text \
+             WHERE source_file_id = ?1 ORDER BY ordinal",
+        )?;
+        let outside = select
+            .query_map([file_id], |row| {
+                Ok(OutsideText {
+                    start_line: row.get(0)?,
+                    end_line: row.get(1)?,
+                    sha256: row.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
         Ok(FileSnapshot {
             path,
             input_hash,
@@ -2120,6 +2205,7 @@ impl StoredSnapshot {
             uncompiled,
             findings,
             findings_availability,
+            outside,
         })
     }
 }

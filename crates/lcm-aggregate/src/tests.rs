@@ -98,6 +98,8 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
                     end: [2, 1],
                 },
                 values,
+                written_sha256: None,
+                compiled: Vec::new(),
             }],
             macros: vec![],
             records: vec![],
@@ -110,6 +112,7 @@ fn snapshot(cells: [Cell; 2]) -> Snapshot {
             uncompiled: Vec::new(),
             findings: Vec::new(),
             findings_availability: Vec::new(),
+            outside: Vec::new(),
         }],
     }
 }
@@ -271,6 +274,8 @@ fn files(metric: &str, scope: Scope, files: &[(&str, Vec<MetricValue>)]) -> Snap
                             end: [2, 1],
                         },
                         values: vec![value.clone()],
+                        written_sha256: None,
+                        compiled: Vec::new(),
                     }
                 })
                 .collect();

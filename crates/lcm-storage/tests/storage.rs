@@ -4,13 +4,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use lcm_core::{
     AccessKind, AccessRecord, AnalysisStatus, ArtifactSection, ArtifactSectionClass,
     ArtifactSnapshot, Availability, ByteOrder, CallRecord, CallTargetKind, ClangRecordLayout,
-    ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity, EntityKind, EnumConstant,
-    EnumProfile, EnumSnapshot, EvidenceInput, EvidenceKind, FileProfile, FileSnapshot,
-    FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin, FunctionSnapshot,
-    FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence, IsrEvidenceKind,
-    LayoutMember, MacroKind, MacroSnapshot, MemberType, MetricValue, ProfileSnapshot, RecordKind,
-    RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope, Snapshot, SourceRange, Suppression,
-    ToolInfo, TypeKind, UnavailableReason,
+    CompiledFunction, ConfigSnapshot, Diagnostic, DiagnosticLocation, DiagnosticSeverity,
+    EntityKind, EnumConstant, EnumProfile, EnumSnapshot, EvidenceInput, EvidenceKind, FileProfile,
+    FileSnapshot, FindingRecord, FindingSeverity, FindingsAvailability, FunctionOrigin,
+    FunctionSnapshot, FunctionTranslationUnits, IncludeRecord, IncludeTargetKind, IsrEvidence,
+    IsrEvidenceKind, LayoutMember, MacroKind, MacroSnapshot, MemberType, MetricValue, OutsideText,
+    ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, RuleRef, RuleStandard, Scope,
+    Snapshot, SourceRange, Suppression, ToolInfo, TypeKind, UnavailableReason, VariableProfile,
+    VariableSnapshot,
 };
 use lcm_storage::{Error, SnapshotWriter, StoredSnapshot};
 use rusqlite::Connection;
@@ -121,7 +122,34 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         macros: vec![],
         records: vec![],
         includes: vec![],
-        variables: Vec::new(),
+        variables: vec![VariableSnapshot {
+            id: format!("v-{path}"),
+            name: "v".into(),
+            position: [1, 5],
+            profiles: vec![
+                VariableProfile {
+                    build_profile_id: "debug".into(),
+                    internal_linkage: Some(true),
+                    is_const: Some(false),
+                    is_volatile: None,
+                    kept: Some(false),
+                    macro_name: Some("M".into()),
+                    copied: Some(false),
+                    compiled_sha256: Some("sha256:v".into()),
+                },
+                VariableProfile {
+                    build_profile_id: "release".into(),
+                    internal_linkage: Some(true),
+                    is_const: Some(false),
+                    is_volatile: Some(false),
+                    kept: Some(false),
+                    macro_name: None,
+                    copied: Some(false),
+                    compiled_sha256: None,
+                },
+            ],
+            values: Vec::new(),
+        }],
         symbol_references: Vec::new(),
         variable_references: Vec::new(),
         variable_declarations: Vec::new(),
@@ -129,6 +157,18 @@ fn file(path: &str, values: Vec<MetricValue>, functions: Vec<FunctionSnapshot>) 
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),
+        outside: vec![
+            OutsideText {
+                start_line: 1,
+                end_line: 4,
+                sha256: format!("sha256:first of {path}"),
+            },
+            OutsideText {
+                start_line: 2,
+                end_line: 2,
+                sha256: format!("sha256:second of {path}"),
+            },
+        ],
     }
 }
 
@@ -174,6 +214,20 @@ fn snapshot() -> Snapshot {
                     Some(48.into()),
                     None,
                 )
+            },
+        ],
+        // ADR-119: a fingerprint, or why there is none.
+        written_sha256: Some("sha256:written".into()),
+        compiled: vec![
+            CompiledFunction {
+                build_profile_id: "debug".into(),
+                compiled_sha256: Some("sha256:compiled".into()),
+                unavailable_reason: None,
+            },
+            CompiledFunction {
+                build_profile_id: "release".into(),
+                compiled_sha256: None,
+                unavailable_reason: Some(UnavailableReason::FrontendError),
             },
         ],
     };
@@ -408,7 +462,7 @@ fn every_value_is_stored_once_and_a_second_save_appends() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 37);
+    assert_eq!(version, 38);
     drop(db);
 
     assert_eq!(save_snapshot(&temp.0, &snapshot).unwrap(), 2);
@@ -492,7 +546,7 @@ fn another_schema_version_is_refused_and_left_untouched() {
             match result {
                 Err(Error::OtherSchema {
                     found,
-                    supported: 37,
+                    supported: 38,
                 }) if found == version => {}
                 other => panic!("{version}: {other:?}"),
             }
@@ -578,6 +632,8 @@ fn profile_records_and_function_origin_are_stored() {
             end: [20, 9],
         },
         values: vec![],
+        written_sha256: None,
+        compiled: Vec::new(),
     });
     save_snapshot(&temp.0, &snapshot).unwrap();
     let db = temp.open();

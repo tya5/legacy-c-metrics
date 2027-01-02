@@ -69,7 +69,7 @@
     },
     "snapshot_schema_version": {
       "type": "integer",
-      "const": 48
+      "const": 49
     },
     "tool": {
       "$ref": "#/$defs/ToolInfo"
@@ -440,6 +440,38 @@
         "typedef_names"
       ]
     },
+    "CompiledFunction": {
+      "description": "ADR-119: 一つの構成での、関数のプリプロセスの後の字句の並びの指紋。",
+      "type": "object",
+      "properties": {
+        "build_profile_id": {
+          "type": "string"
+        },
+        "compiled_sha256": {
+          "description": "`sha256:<hex>`。ヘッダーの関数で翻訳単位により違えば、異なる指紋を並べ替えたものの\nSHA-256。利用不可（ファイルの翻訳単位がEを出せなかったなど）ならnull。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unavailable_reason": {
+          "description": "`compiled_sha256`がnullである理由。nullでなければnull。",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "build_profile_id",
+        "compiled_sha256",
+        "unavailable_reason"
+      ]
+    },
     "ConfigSnapshot": {
       "description": "解析に使った設定ファイル。同じ設定で解析したと分かるように記録する（ADR-023）。",
       "type": "object",
@@ -795,6 +827,13 @@
             "$ref": "#/$defs/MacroSnapshot"
           }
         },
+        "outside": {
+          "description": "ADR-119: 関数の外に書かれた字句を、外側の宣言ごとと指示の行ごとに分けたもの。全条件\nアームを含み、書かれた順。関数（`written_sha256`のあるもの）の外のどの字句も、ちょうど\n一つの要素に入る。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          }
+        },
         "path": {
           "description": "ルートからの相対パス（POSIX区切り）。",
           "type": "string"
@@ -872,7 +911,8 @@
         "variable_references",
         "uncompiled",
         "findings",
-        "findings_availability"
+        "findings_availability",
+        "outside"
       ]
     },
     "FindingRecord": {
@@ -1032,6 +1072,13 @@
             "$ref": "#/$defs/CallRecord"
           }
         },
+        "compiled": {
+          "description": "ADR-119: 構成ごとの、プリプロセスの後の字句の並びの指紋。構成の順。関数をコンパイルしない\n構成のものはない。",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CompiledFunction"
+          }
+        },
         "effective_name": {
           "description": "対応したE関数のClangの名前が`name`と異なり、関数をコンパイルする全構成で\n同じときのその名前。構成によって異なるとき（警告の診断が付く）と、\n`effective_only`レコードではnull（ADR-022）。",
           "type": [
@@ -1075,6 +1122,13 @@
           "items": {
             "$ref": "#/$defs/MetricValue"
           }
+        },
+        "written_sha256": {
+          "description": "ADR-119: 頭から本体の終わりまでの、書かれた字句の並びの指紋（`sha256:<hex>`）。全条件\nアームと、中の指示の行を含む。位置、空白、コメントを含まない。展開前の走査が頭を読めない\n関数（`effective_only`）ではnull。",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1088,7 +1142,9 @@
         "calls",
         "translation_units",
         "accesses",
-        "isr_evidence"
+        "isr_evidence",
+        "written_sha256",
+        "compiled"
       ]
     },
     "FunctionTranslationUnits": {
@@ -1450,6 +1506,33 @@
         "not_found",
         "probe_changed",
         "uncacheable"
+      ]
+    },
+    "OutsideText": {
+      "description": "ADR-119: 関数の外に書かれた宣言か指示の行一つ。",
+      "type": "object",
+      "properties": {
+        "end_line": {
+          "description": "最後の字句の行。宣言の途中にある指示の行は、別の要素になる。",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sha256": {
+          "description": "字句の並びの指紋（`sha256:<hex>`）。位置、空白、コメントを含まない。",
+          "type": "string"
+        },
+        "start_line": {
+          "description": "最初の字句の行。",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start_line",
+        "end_line",
+        "sha256"
       ]
     },
     "ProfileSnapshot": {
@@ -1910,6 +1993,13 @@
         "build_profile_id": {
           "type": "string"
         },
+        "compiled_sha256": {
+          "description": "ADR-119: 定義の宣言の、プリプロセスの後の字句の並びの指紋（`sha256:<hex>`）。同じ宣言に\n並ぶほかの変数の字句も含む。ヘッダーの変数で翻訳単位により違えば、異なる指紋を並べ替えた\nもののSHA-256で、読む翻訳単位のどれかがEを出せなければnull（利用不可）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "const": {
           "description": "型（配列は要素の型）に`const`が付いているか。",
           "type": [
@@ -1959,7 +2049,8 @@
         "volatile",
         "kept",
         "macro",
-        "copied"
+        "copied",
+        "compiled_sha256"
       ]
     },
     "VariableReferenceRecord": {

@@ -119,7 +119,7 @@ pub struct ConfigSnapshot {
 }
 
 impl Snapshot {
-    pub const SCHEMA_VERSION: u32 = 48;
+    pub const SCHEMA_VERSION: u32 = 49;
 }
 
 fn snapshot_schema_version(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -186,6 +186,21 @@ pub struct FileSnapshot {
     /// ADR-069: 構成ごとの、findingを調べたか。ファイル・構成の`FUNCTION_COUNT`のEの可用性と
     /// 理由に従う。調べていない構成のfindingは0件ではない。
     pub findings_availability: Vec<FindingsAvailability>,
+    /// ADR-119: 関数の外に書かれた字句を、外側の宣言ごとと指示の行ごとに分けたもの。全条件
+    /// アームを含み、書かれた順。関数（`written_sha256`のあるもの）の外のどの字句も、ちょうど
+    /// 一つの要素に入る。
+    pub outside: Vec<OutsideText>,
+}
+
+/// ADR-119: 関数の外に書かれた宣言か指示の行一つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct OutsideText {
+    /// 最初の字句の行。
+    pub start_line: u32,
+    /// 最後の字句の行。宣言の途中にある指示の行は、別の要素になる。
+    pub end_line: u32,
+    /// 字句の並びの指紋（`sha256:<hex>`）。位置、空白、コメントを含まない。
+    pub sha256: String,
 }
 
 /// ADR-069: 規則の検出（finding）一つ。解析の診断（`diagnostics`）とは別。
@@ -442,6 +457,24 @@ pub struct FunctionSnapshot {
     /// ADR-068: 構成ごとの、ISRと判定した根拠。ISRと判定した構成のものだけを、構成ID・
     /// 種類・詳細の順に並べる。
     pub isr_evidence: Vec<IsrEvidence>,
+    /// ADR-119: 頭から本体の終わりまでの、書かれた字句の並びの指紋（`sha256:<hex>`）。全条件
+    /// アームと、中の指示の行を含む。位置、空白、コメントを含まない。展開前の走査が頭を読めない
+    /// 関数（`effective_only`）ではnull。
+    pub written_sha256: Option<String>,
+    /// ADR-119: 構成ごとの、プリプロセスの後の字句の並びの指紋。構成の順。関数をコンパイルしない
+    /// 構成のものはない。
+    pub compiled: Vec<CompiledFunction>,
+}
+
+/// ADR-119: 一つの構成での、関数のプリプロセスの後の字句の並びの指紋。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CompiledFunction {
+    pub build_profile_id: String,
+    /// `sha256:<hex>`。ヘッダーの関数で翻訳単位により違えば、異なる指紋を並べ替えたものの
+    /// SHA-256。利用不可（ファイルの翻訳単位がEを出せなかったなど）ならnull。
+    pub compiled_sha256: Option<String>,
+    /// `compiled_sha256`がnullである理由。nullでなければnull。
+    pub unavailable_reason: Option<UnavailableReason>,
 }
 
 /// ADR-068: 関数をISRと判定した根拠の1つ。
@@ -777,6 +810,10 @@ pub struct VariableProfile {
     /// 内部リンケージの定義がヘッダーにあり、2つ以上の翻訳単位が読む（翻訳単位ごとに別の
     /// 実体になる）。`internal_linkage`がnullならnull。
     pub copied: Option<bool>,
+    /// ADR-119: 定義の宣言の、プリプロセスの後の字句の並びの指紋（`sha256:<hex>`）。同じ宣言に
+    /// 並ぶほかの変数の字句も含む。ヘッダーの変数で翻訳単位により違えば、異なる指紋を並べ替えた
+    /// もののSHA-256で、読む翻訳単位のどれかがEを出せなければnull（利用不可）。
+    pub compiled_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
