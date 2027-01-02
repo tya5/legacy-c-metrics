@@ -239,6 +239,26 @@ sources.txt` and add `--source-list sources.txt` to the command with `--compile-
 Assembly and linker scripts are never read: search them with
 `git grep -n -w NAME -- '*.s' '*.S' '*.ld'`.
 
+To review a change (a pull request, a branch), analyze the code before and after it into the
+same database and give the earlier snapshot as `--base`. There is no input for a diff file:
+
+```sh
+lcm impact --db lcm.sqlite --snapshot 3 --base 2
+```
+
+`result.changes` lists the functions and variables that changed (`how`: `added`, `removed`,
+`written`, `compiled`; a renamed function, or one whose parameters or return type changed, is
+`removed` and `added`); moved lines, comments and whitespace are not changes. `compiled`
+without `written` comes from a macro, a compiler option or an enclosing `#if`: point it out,
+the diff of the function does not show it. An empty `build_profile_ids` means that no given
+profile compiles what changed. `rows` has the impact of each (`changed`); `sides` of only
+`base` is a connection that the change removed, such as a write that a reader relied on.
+Always report `result.unfollowed` too: changed text outside functions and variables (struct,
+enum and macro definitions, typedefs, declarations) for which no impact was looked up. It
+does not mean "no impact": search for the users of a changed struct yourself. `limits` and
+`uncompiled` have the `side` they are about. The exit code is 0 whatever the impact; to fail
+a build use `lcm gate`.
+
 `lcm variables` sorts every file-scope variable by the work it takes to have fewer of
 them. Start here when a project has too many global variables to look at one by one:
 

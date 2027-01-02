@@ -1,6 +1,6 @@
 # 変更の影響を調べる
 
-一つの変数か関数を変えたとき、どの関数に響くかを一覧にします。準備は[解析の準備](build-inputs.md)を見てください。`compile_commands.json`が要ります。
+一つの変数か関数を変えたとき、どの関数に響くかを一覧にします。変更の前後を比べて、変わったもの全部の影響を一度に出すこともできます（[下](#変更の前後を比べる--base)）。準備は[解析の準備](build-inputs.md)を見てください。`compile_commands.json`が要ります。
 
 ```sh
 lcm impact --db lcm.sqlite --variable src/net.c:net_state --format html > impact.html
@@ -19,6 +19,38 @@ lcm impact --db lcm.sqlite --function src/net.c:net_send --format html > impact-
 - `--function`: その関数を**呼ぶ**関数（`relation`が`caller`）と、その関数が書く変数を使うほかの関数（`relation`が`variable`）。呼び出しには現れないつながりが、後のほうで分かります。
 
 `FILE:`は、同じ名前が複数のファイルにあるときに要ります。パスは、`lcm variables`などの出力にあるものをそのまま書きます。
+
+## 変更の前後を比べる（`--base`）
+
+どの関数と変数が変わったかを自分で拾わなくても、変更の前と後を解析して比べれば、変わったものと、その影響先がまとめて出ます。プルリクエストのレビューに使えます。
+
+`--base`は、0.8.0より後の版で使えます。
+
+変更の前と後を**同じデータベース**に解析します。
+
+```sh
+git checkout main     && lcm analyze --db review.sqlite --compile-commands build/compile_commands.json --summary
+git checkout my-topic && lcm analyze --db review.sqlite --compile-commands build/compile_commands.json --summary
+lcm impact --db review.sqlite --base 1 --snapshot 2 --format html > impact.html
+```
+
+`--base`は変更前、`--snapshot`は変更後の`result.snapshot_id`です（`--snapshot`を省くと最後の解析）。ファイルを足したり消したりする変更では、解析の前に`compile_commands.json`も作り直してください。`git diff`の出力は渡せません。`lcm`が保存した事実どうしを比べるので、消した関数や、消した書き込みの影響も分かります。
+
+結果は、上から順に読みます。
+
+1. **変わったもの（`changes`）。** 関数と変数です。コメント、空白、行のずれだけの違いは出ません。
+   | `how` | 意味 |
+   |---|---|
+   | `added`・`removed` | 片方の版にしかない。改名、ほかのファイルへの移動、引数や戻り値の型の変更は、`removed`と`added`の組で出る |
+   | `written` | 書かれたコードが違う |
+   | `compiled` | コンパイラが受け取るコードが違う。`written`がなければ、マクロの定義、ビルドの指定、囲む`#if`などが変わったためで、**関数の差分を見ても分からない変更**です |
+
+   `written`だけで`build_profile_ids`が空なら、渡したどの構成もコンパイルしない所の変更です。影響先は出ないので、その所が有効になる構成を足してください。
+2. **影響先（`rows`）。** 上の`--function`・`--variable`と同じ行が、変わったものごとに出ます。`changed`が元になった変更です。`sides`は、そのつながりがある版です。`base`だけの行は、変更でなくなったつながりです。たとえば、変数への書き込みを消したとき、その値を読んでいた関数が出ます。
+3. **影響を調べられなかった変更（`unfollowed`）。** 関数と変数の定義の外の変更です。構造体と`enum`の定義、マクロの定義、`typedef`、宣言などが、ファイルと行で出ます。**影響がないという意味ではありません。** マクロを展開する関数は`changes`に`compiled`で出ますが、変わった構造体を使う関数の一覧は出ないので、名前で探してください。メンバーの位置やサイズの違いは[`lcm layout`](stored-data.md)で比べられます。
+4. **`limits`と`uncompiled`。** 下の「進め方」と同じです。`side`が、どちらの版のことかを示します。解析が失敗したファイルの変数や関数は、変わったとも変わらないとも言わず、`incomplete_translation_unit`に出ます。片方の版にしかない構成は比べません（`profile_in_one_snapshot`）。
+
+`--callers`を付けると、変わった関数を呼ぶ関数を上までたどります。影響があっても終了コードは0です。変更を止める判定には[`lcm gate`](ci-gate.md)を使ってください。
 
 ## 進め方
 
