@@ -13,8 +13,8 @@ use lcm_core::{
     CatalogStatus, ClangRecordLayout, ConfigSnapshot, Diagnostic, DiagnosticLocation,
     DiagnosticSeverity, EntityKind, EvidenceInput, FileProfile, FileSnapshot, FunctionOrigin,
     FunctionSnapshot, FunctionTranslationUnits, LayoutMember, MacroKind, MacroSnapshot,
-    MetricValue, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule, SOURCE_PATH_INVALID,
-    Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
+    MetricValue, OutsideText, ProfileSnapshot, RecordKind, RecordSnapshot, RegisterRule,
+    SOURCE_PATH_INVALID, Scope, SourceRange, ToolInfo, TranslationUnitValues, UnavailableReason,
     profiles_with_unusable_entries,
 };
 use lcm_cpp_bridge::{
@@ -35,6 +35,7 @@ use crate::coverage::CoverageEvidence;
 use crate::engine_process::{EngineCalls, EngineProcesses};
 use crate::failure::Failure;
 use crate::findings::{FileFindings, FindingLedger};
+use crate::fingerprints::CompiledUse;
 use crate::headers::{
     self, Agreement, HeaderProfile, HeaderUse, Headers, OnlyKey, RecordShape, RecordUse, Verdict,
 };
@@ -2168,6 +2169,7 @@ fn project_source_with(
             let mut translation_units = Vec::new();
             let mut accesses = Vec::new();
             let mut isr_evidence = Vec::new();
+            let mut compiled = Vec::new();
             for (run, preprocessed) in runs.iter().zip(&preprocessed) {
                 let mut judgement = isr::Judgement::None;
                 let effect = match &run.built {
@@ -2187,10 +2189,15 @@ fn project_source_with(
                             &relative,
                             &effect.effective,
                         ));
+                        compiled.extend(
+                            CompiledUse::of_unit(&effect.effective, &effect.compiled)
+                                .entry(run.id, None),
+                        );
                         Effect::Measured(effect.effective.clone())
                     }
                     Built::Header(header) => {
                         let function = &header.functions[index];
+                        compiled.extend(function.fingerprints.entry(run.id, None));
                         translation_units.extend(header_compiled(
                             run.id,
                             &function.compiled,
@@ -2303,8 +2310,8 @@ fn project_source_with(
                 effective_name: effective_name.map(str::to_owned),
                 origin: FunctionOrigin::Source,
                 source_range: range,
-                written_sha256: None,
-                compiled: Vec::new(),
+                written_sha256: Some(function.written_sha256),
+                compiled,
             })
         })
         .collect::<Result<Vec<_>, AnalyzeError>>()?;
@@ -2666,7 +2673,15 @@ fn project_source_with(
         uncompiled: Vec::new(),
         findings: Vec::new(),
         findings_availability: Vec::new(),
-        outside: Vec::new(),
+        outside: result
+            .outside
+            .into_iter()
+            .map(|one| OutsideText {
+                start_line: one.start_line,
+                end_line: one.end_line,
+                sha256: one.sha256,
+            })
+            .collect(),
     };
     Ok((snapshot, diagnostics, keys, probes, variable_states))
 }
@@ -3375,7 +3390,10 @@ fn effective_only_functions(
                         origin: FunctionOrigin::EffectiveOnly,
                         source_range: function.source_range,
                         written_sha256: None,
-                        compiled: Vec::new(),
+                        compiled: CompiledUse::of_unit(&function.effective, &function.compiled)
+                            .entry(profile_id, None)
+                            .into_iter()
+                            .collect(),
                     },
                     FunctionKey::Unit(u32::try_from(index).expect("fewer than 2^32 functions")),
                     vec![(profile_id.to_owned(), name.clone())],
@@ -3449,7 +3467,11 @@ fn effective_only_functions(
                         origin: FunctionOrigin::EffectiveOnly,
                         source_range: record.source_range,
                         written_sha256: None,
-                        compiled: Vec::new(),
+                        compiled: record
+                            .fingerprints
+                            .entry(profile_id, withheld)
+                            .into_iter()
+                            .collect(),
                     },
                     match &record.key {
                         OnlyKey::Written(braces) => FunctionKey::Written(*braces),
@@ -3477,6 +3499,7 @@ fn effective_only_functions(
                 let mut translation_units = Vec::new();
                 let mut accesses = Vec::new();
                 let mut isr_evidence = Vec::new();
+                let mut compiled = Vec::new();
                 for run in runs {
                     let mut judgement = isr::Judgement::None;
                     let effect = match &run.built {
@@ -3502,14 +3525,25 @@ fn effective_only_functions(
                                         relative,
                                         &function.effective,
                                     ));
+                                    compiled.extend(
+                                        CompiledUse::of_unit(
+                                            &function.effective,
+                                            &function.compiled,
+                                        )
+                                        .entry(run.id, None),
+                                    );
                                     function.effective.clone()
                                 }
                                 None => {
                                     function_linkage.push(Linkage::None);
-                                    EffectiveMeasurement::Unavailable {
+                                    let effective = EffectiveMeasurement::Unavailable {
                                         reason: withheld(profile)
                                             .unwrap_or(EffectiveUnavailableReason::NotApplicable),
-                                    }
+                                    };
+                                    compiled.extend(
+                                        CompiledUse::of_unit(&effective, &[]).entry(run.id, None),
+                                    );
+                                    effective
                                 }
                             },
                         ),
@@ -3519,6 +3553,7 @@ fn effective_only_functions(
                             .find(|record| record.key == OnlyKey::Written(braces))
                         {
                             Some(record) => {
+                                compiled.extend(record.fingerprints.entry(run.id, header.withheld));
                                 names.extend(
                                     record.names.iter().map(|name| (run.id, name.as_str())),
                                 );
@@ -3552,6 +3587,8 @@ fn effective_only_functions(
                             }
                             None => {
                                 function_linkage.push(Linkage::None);
+                                compiled
+                                    .extend(CompiledUse::default().entry(run.id, header.withheld));
                                 Effect::Measured(EffectiveMeasurement::Unavailable {
                                     reason: header.withheld.map_or(
                                         EffectiveUnavailableReason::NotApplicable,
@@ -3597,7 +3634,7 @@ fn effective_only_functions(
                         // As written in the first profile it appears in.
                         source_range,
                         written_sha256: None,
-                        compiled: Vec::new(),
+                        compiled,
                     },
                     FunctionKey::Written(braces),
                     names

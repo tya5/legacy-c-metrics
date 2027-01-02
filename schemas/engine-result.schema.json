@@ -51,6 +51,13 @@
         "$ref": "#/$defs/EngineMacro"
       }
     },
+    "outside": {
+      "description": "ADR-119: the written tokens outside functions, one element per outer\ndeclaration and one per directive line, in written order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/OutsideElement"
+      }
+    },
     "profile": {
       "anyOf": [
         {
@@ -74,7 +81,7 @@
     },
     "result_version": {
       "type": "integer",
-      "const": 63
+      "const": 64
     },
     "values": {
       "type": "array",
@@ -105,7 +112,8 @@
     "records",
     "diagnostics",
     "written_identifiers",
-    "macro_bodies"
+    "macro_bodies",
+    "outside"
   ],
   "$defs": {
     "Access": {
@@ -522,6 +530,13 @@
           "description": "ADR-046: what it calls.",
           "$ref": "#/$defs/FunctionCalls"
         },
+        "compiled": {
+          "description": "ADR-119: as for [`SourceEffect::compiled`]; at least one.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "definitions": {
           "description": "As for [`SourceEffect::definitions`]; at least one.",
           "type": "array",
@@ -561,7 +576,8 @@
         "calls",
         "effective",
         "macro_points",
-        "variable_references"
+        "variable_references",
+        "compiled"
       ]
     },
     "EffectiveUnavailableReason": {
@@ -736,6 +752,10 @@
         },
         "statement_count": {
           "$ref": "#/$defs/Measurement"
+        },
+        "written_sha256": {
+          "description": "ADR-119: the fingerprint of the range's written tokens, every arm and\nthe directives included.",
+          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -761,7 +781,8 @@
         "pp_elif_count",
         "pp_depth",
         "p_complexity",
-        "conditional_arms"
+        "conditional_arms",
+        "written_sha256"
       ]
     },
     "EngineMacro": {
@@ -1618,6 +1639,31 @@
         "spelling"
       ]
     },
+    "OutsideElement": {
+      "description": "ADR-119: the lines and the fingerprint (`sha256:<hex>`) of the written\ntokens of one outer declaration or one directive outside functions.",
+      "type": "object",
+      "properties": {
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "start_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start_line",
+        "end_line",
+        "sha256"
+      ]
+    },
     "Probe": {
       "description": "ADR-056: one path the engine asked about and the answer.",
       "type": "object",
@@ -2267,6 +2313,13 @@
             }
           ]
         },
+        "compiled": {
+          "description": "ADR-119: the fingerprints of the corresponding E functions' tokens\nafter preprocessing, sorted and distinct; empty when none corresponds.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "definitions": {
           "description": "What Clang says of the corresponding E functions, each distinct one in\nreading order: usually one; empty when no E function corresponds.",
           "type": "array",
@@ -2300,7 +2353,8 @@
         "definitions",
         "effective",
         "macro_points",
-        "variable_references"
+        "variable_references",
+        "compiled"
       ]
     },
     "SourceRange": {
@@ -2485,9 +2539,15 @@
       ]
     },
     "VariableDefinition": {
-      "description": "ADR-051, ADR-085: a file-scope variable definition: its name, the\n`[line, column]` where the name is written, whether its type (an array's\nelement type) is `const` and `volatile`, and whether an attribute `used`,\n`retain` or `weak` keeps it for users that do not name it. ADR-095: the\noutermost macro whose expansion the name comes from (an argument or made\nwith `##` too); null for a name no macro makes.",
+      "description": "ADR-051, ADR-085: a file-scope variable definition: its name, the\n`[line, column]` where the name is written, whether its type (an array's\nelement type) is `const` and `volatile`, and whether an attribute `used`,\n`retain` or `weak` keeps it for users that do not name it. ADR-095: the\noutermost macro whose expansion the name comes from (an argument or made\nwith `##` too); null for a name no macro makes. ADR-119: the fingerprints of\nthe defining declaration's tokens after preprocessing, one per distinct\nreading, sorted.",
       "type": "object",
       "properties": {
+        "compiled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "const": {
           "type": "boolean"
         },
@@ -2522,6 +2582,7 @@
       },
       "additionalProperties": false,
       "required": [
+        "compiled",
         "const",
         "internal_linkage",
         "kept",

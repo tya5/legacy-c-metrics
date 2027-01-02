@@ -23,7 +23,7 @@ const PROFILE_REQUEST_VERSION: u32 = 7;
 /// The engine's status code (`lcm_status.code`) for a source file it cannot read.
 pub const UNREADABLE_FILE: i32 = 2;
 /// `result_version` of the engine results this bridge reads.
-pub const RESULT_VERSION: u32 = 63;
+pub const RESULT_VERSION: u32 = 64;
 
 #[repr(C)]
 struct LcmStatus {
@@ -128,6 +128,9 @@ pub struct SourceOnlyResult {
     /// ADR-114: the `#define`s with such identifiers in their replacement list,
     /// in source order (all arms).
     pub macro_bodies: Vec<MacroBody>,
+    /// ADR-119: the written tokens outside functions, one element per outer
+    /// declaration and one per directive line, in written order.
+    pub outside: Vec<OutsideElement>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub profile: Option<ProfileResult>,
 }
@@ -147,6 +150,16 @@ pub struct WrittenIdentifier(pub String, pub u32, pub Option<u32>);
 /// `written_identifiers` in its replacement list, never empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MacroBody(pub String, pub u32, pub u32);
+
+/// ADR-119: the lines and the fingerprint (`sha256:<hex>`) of the written
+/// tokens of one outer declaration or one directive outside functions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutsideElement {
+    pub start_line: u32,
+    pub end_line: u32,
+    pub sha256: String,
+}
 
 /// ADR-026: one `#define` directive of the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -243,6 +256,9 @@ pub struct EngineFunction {
     /// ADR-027: the file's conditional arms that start in the function's
     /// range, as `[begin, end)` in source order.
     pub conditional_arms: [u32; 2],
+    /// ADR-119: the fingerprint of the range's written tokens, every arm and
+    /// the directives included.
+    pub written_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

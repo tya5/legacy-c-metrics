@@ -328,6 +328,8 @@ struct FunctionEffect {
   std::optional<FunctionCalls> calls; // ADR-046.
   // ADR-085: of every reading, whatever its E, sorted and distinct.
   std::vector<VariableReferenceRecord> variables;
+  // ADR-119: the fingerprints of every reading, sorted and distinct.
+  std::vector<std::string> compiled;
 };
 
 struct EffectiveOnlyFunction : FunctionEffect {
@@ -373,9 +375,8 @@ struct VariableDefinition {
   bool kept;
   // ADR-095: the outermost macro whose expansion the name comes from.
   std::optional<std::string> macro;
-  bool operator<(const VariableDefinition &other) const {
-    return std::tie(position, name) < std::tie(other.position, other.name);
-  }
+  // ADR-119: the fingerprints of every reading, sorted and distinct.
+  std::vector<std::string> compiled;
 };
 
 // ADR-105: a variable a file declares: its name and the analyzed file of this

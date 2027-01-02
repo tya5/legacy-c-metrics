@@ -25,7 +25,7 @@ namespace {
 
 constexpr int64_t kSourceOnlyRequestVersion = 2;
 constexpr int64_t kProfileRequestVersion = 7;
-constexpr int64_t kResultVersion = 63;
+constexpr int64_t kResultVersion = 64;
 
 // lcm_status.code values.
 constexpr int32_t kOk = 0;
@@ -499,6 +499,14 @@ void variableReferences(OStream &j,
   });
 }
 
+// ADR-119.
+void fingerprints(OStream &j, const std::vector<std::string> &compiled) {
+  j.attributeArray("compiled", [&] {
+    for (const auto &sha256 : compiled)
+      j.value(sha256);
+  });
+}
+
 // The fields "calls" to "macro_points" of one function.
 void functionEffect(OStream &j, const lcm::FunctionEffect &function) {
   j.attributeBegin("calls");
@@ -507,6 +515,7 @@ void functionEffect(OStream &j, const lcm::FunctionEffect &function) {
   else
     j.value(nullptr);
   j.attributeEnd();
+  fingerprints(j, function.compiled);
   j.attributeArray("definitions", [&] {
     for (const auto &definition : function.definitions)
       j.object([&] {
@@ -864,6 +873,7 @@ void effectRecordTail(OStream &j, const lcm::FileEffects &effects,
     j.array([&] {
       for (const auto &variable : *variables)
         j.object([&] {
+          fingerprints(j, variable.compiled);
           j.attribute("const", variable.isConst);
           j.attribute("internal_linkage", variable.internalLinkage);
           j.attribute("kept", variable.kept);
@@ -1056,6 +1066,7 @@ void sourceFunction(OStream &j, const lcm::SourceFunction &function) {
     j.attribute("signature", function.signature);
     rangeAttribute(j, "source_range", function.range);
     measurementAttribute(j, "statement_count", metric.statements, structure);
+    j.attribute("written_sha256", function.written);
   });
 }
 
@@ -1204,6 +1215,15 @@ lcm_status analyze(const char *requestJson, char **resultJson) {
             measurement(j, 0, "unproven_source_structure");
           j.attributeEnd();
           rangeAttribute(j, "source_range", macro.range);
+        });
+    });
+    // ADR-119.
+    j.attributeArray("outside", [&] {
+      for (const auto &element : source.outside)
+        j.object([&] {
+          j.attribute("end_line", static_cast<int64_t>(element.endLine));
+          j.attribute("sha256", element.sha256);
+          j.attribute("start_line", static_cast<int64_t>(element.startLine));
         });
     });
     j.attributeBegin("profile");

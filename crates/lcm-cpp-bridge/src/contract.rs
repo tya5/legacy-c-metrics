@@ -275,6 +275,7 @@ fn check_withheld(file: &FileEffects) -> Checked {
                 function.definitions.is_empty()
                     && function.calls.is_none()
                     && function.variable_references.is_empty()
+                    && function.compiled.is_empty()
                     && matches!(function.effective,
                         EffectiveMeasurement::Unavailable { reason } if of_the_unit(reason))
             }),
@@ -299,6 +300,10 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
         ensure(compiled || function.variable_references.is_empty(), || {
             format!("source function {index} uses variables only if compiled")
         })?;
+        ensure(function.compiled.is_empty() != compiled, || {
+            format!("source function {index} has fingerprints only if compiled")
+        })?;
+        distinct("compiled", &function.compiled)?;
         let holds = match function.effective {
             EffectiveMeasurement::Available { .. } => compiled,
             EffectiveMeasurement::Unavailable { reason } => match reason {
@@ -341,6 +346,10 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
                 range.start[0]
             )
         })?;
+        ensure(!function.compiled.is_empty(), || {
+            format!("effective_only function {name} has no fingerprint")
+        })?;
+        distinct("compiled", &function.compiled)?;
         check_function(
             files,
             at,
@@ -374,6 +383,12 @@ fn check_file(files: &[FileEffects], at: usize, macros: Option<usize>) -> Checke
     let variables = file.variable_definitions.unwrap_or_default();
     let names: Vec<_> = variables.iter().map(|variable| &variable.name).collect();
     distinct("variable_definitions", &names)?;
+    for variable in variables {
+        ensure(!variable.compiled.is_empty(), || {
+            format!("variable {} has no fingerprint", variable.name)
+        })?;
+        distinct("compiled", &variable.compiled)?;
+    }
     let declarations = file.variable_declarations.unwrap_or_default();
     distinct("variable_declarations", declarations)?;
     for definition in declarations.iter().filter_map(|one| one.definition) {
@@ -596,6 +611,7 @@ fn withheld(
                 },
                 macro_points: Vec::new(),
                 variable_references: Vec::new(),
+                compiled: Vec::new(),
             };
             count
         ]

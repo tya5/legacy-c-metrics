@@ -14,6 +14,7 @@ mod failure;
 mod findings;
 mod findings_command;
 mod findings_sarif;
+mod fingerprints;
 mod gate;
 mod gate_config;
 mod gate_sarif;

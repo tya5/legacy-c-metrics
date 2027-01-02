@@ -293,7 +293,7 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 
 `--compile-commands`のある解析は、ファイルスコープの変数の定義と、変数を名前で参照する場所を構成ごとに記録する。
 
-- `result.files[].variables`: そのファイルにある定義（仮定義と`static`を含む。関数の中の`static`は入らない）。`id`、`name`、定義の`position`、`profiles`（構成ごとの`internal_linkage`・`const`・`volatile`・`kept`・`macro`・`copied`）、`values`（`VARIABLE_FUNCTION_COUNT`・`VARIABLE_FILE_COUNT`・`VARIABLE_WRITER_FILE_COUNT`）。`kept`は`used`・`retain`・`weak`の属性があること、`copied`はヘッダーの`static`の変数を2つ以上の翻訳単位が読み、それぞれ別の実体になること。翻訳単位で違う性質はnullで、警告`translation_unit_dependent`が出る。`macro`（ADR-095）は、名前がマクロの展開から来る（引数として渡した名前、`##`で作った名前）とき、いちばん外側の展開のマクロ名で、そうでなければnull（`STATIC int x;`のように指定子だけがマクロのものもnull）。翻訳単位で違えばバイト順で最初のマクロ名とし、警告は出ない。
+- `result.files[].variables`: そのファイルにある定義（仮定義と`static`を含む。関数の中の`static`は入らない）。`id`、`name`、定義の`position`、`profiles`（構成ごとの`internal_linkage`・`const`・`volatile`・`kept`・`macro`・`copied`・`compiled_sha256`（2.5.14））、`values`（`VARIABLE_FUNCTION_COUNT`・`VARIABLE_FILE_COUNT`・`VARIABLE_WRITER_FILE_COUNT`）。`kept`は`used`・`retain`・`weak`の属性があること、`copied`はヘッダーの`static`の変数を2つ以上の翻訳単位が読み、それぞれ別の実体になること。翻訳単位で違う性質はnullで、警告`translation_unit_dependent`が出る。`macro`（ADR-095）は、名前がマクロの展開から来る（引数として渡した名前、`##`で作った名前）とき、いちばん外側の展開のマクロ名で、そうでなければnull（`STATIC int x;`のように指定子だけがマクロのものもnull）。翻訳単位で違えばバイト順で最初のマクロ名とし、警告は出ない。
 - `result.files[].variable_references`: そのファイルに書かれたコードの参照。`function_id`（ファイルスコープの初期化子ならnull）、変数の`name`、`target_kind`（`file`・`external`・`ambiguous`）、`target`（定義のあるファイル。`file`だけ）、`usage`の異なる組を1件とする。数は持たない。
   - `positions`（ADR-109）: その参照が書かれた所。`path`、`line`、`macro`の異なる組を1つとし、パス、行、マクロ名（nullが先）の順。空になることはない。ヘッダーの関数では、読んだ翻訳単位の和。
   - 変数の名前がファイルに書かれていれば（マクロに渡した引数の中を含む）、その行で、`macro`はnull。
@@ -338,6 +338,19 @@ gcov（`lcov`・`gcovr`）やLLVM（`llvm-cov export -format=lcov`）が書くLC
 **抜けた値の理由（ADR-115）。** 構成の翻訳単位が全部そろわないと決まらない値は、抜けた原因が、そのファイル自身を主ファイルとする翻訳単位の失敗なら、その単位の理由（`frontend_error`・`missing_header`など）を持つ。原因が別の翻訳単位だけ（使えないエントリ、読んだファイルが全部は分からない単位、そのファイルを読んで失敗した単位）なら`unknown/incomplete_translation_unit`。両方あれば自分の単位の理由。当てる値は、マクロ定義の構成ごとの値（`MACRO_TRACE_COVERAGE`を含む）、`M_UNUSED_COUNT`、`INCLUDE_FAN_IN`、`RECURSIVE_INCLUDE_COUNT`、`CIRCULAR_INCLUDE_COUNT`、`HEADER_COUPLING`。`INCLUDE_COUNT`・`INCLUDE_FAN_OUT`、ヘッダーの関数やrecordのEなど、読んだ翻訳単位の間で決まる値は、読んで失敗した単位の理由のままにする。呼び出し・依存・シンボルの値は`incomplete_call_graph`などを持つ。
 
 残る見落とし: 自分のエントリを持つ`.c`を、別の単位が`#include "x.c"`で取り込んでいて（unity build、テストの取り込み）、その単位が失敗した場合、`x.c`の値は読めた単位だけで決まる。
+
+### 2.5.14 変更を見つけるための指紋: `written_sha256`・`compiled`・`compiled_sha256`・`outside`（ADR-119）
+
+二つのスナップショットで変わった所を、ソースを持たずに見つけるための値。どれも字句の並び（種類と綴り）のSHA-256（`sha256:<hex>`）で、位置、空白、コメントを含まない。上に行を足しただけの関数では変わらない。同じ版の`lcm`の結果どうしで、等しいかどうかだけを比べる。指標ではない。
+
+- `functions[].written_sha256`: 頭から本体の終わりまでの、書かれた字句。全条件アームと、中の指示の行を含む。`effective_only`の関数ではnull。
+- `functions[].compiled`: 構成ごと（`build_profile_id`）の、同じ範囲のプリプロセスの後の字句の`compiled_sha256`。マクロの定義、ビルドの指定、囲む`#if`が変わると、`written_sha256`が同じでも変わる。
+  - その構成でコンパイルされない関数には、その構成の要素がない。翻訳単位がEを出せなかったなどで分からなければ、要素があり、`compiled_sha256`はnullで`unavailable_reason`に理由が入る。
+  - ヘッダーの関数で翻訳単位により違えば、異なる指紋を並べ替えたもののSHA-256。翻訳単位の順によらない。ヘッダーを読む翻訳単位のどれかがEを出せなければnull。
+  - `__LINE__`・`__COUNTER__`・`__DATE__`・`__TIME__`・`__TIMESTAMP__`・`__FILE__`・`__BASE_FILE__`・`__FILE_NAME__`から来た字句は、値でなくマクロの名前で数える。文字列化や連結を通った値は区別しないので、そこだけは行がずれても変わる。
+  - `#pragma`は種類だけが入る。中身の変更は`written_sha256`か`outside`に出る。
+- `variables[].profiles[].compiled_sha256`: 定義の宣言全体の、プリプロセスの後の字句。`int a = 1, b = 2;`の`a`と`b`は同じ値になる。ヘッダーを読む翻訳単位のどれかがEを出せなければnull。翻訳単位がどれもEを出せなければ、変数の記録そのものがないので、`files[].profiles[].analysis_status`で見分ける。
+- `files[].outside`: 関数の外の書かれた字句を、外側の宣言（`;`まで）と指示の行ごとに分けた一覧。`start_line`、`end_line`、`sha256`で、書かれた順。宣言の途中の指示は、それだけで一つの要素になり、宣言の要素には位置の印だけが入る。`#if`の群のアームは、どれも`#if`の直前の状態から始まる。
 
 ### 2.6 `compare --db PATH --base ID --head ID [--metric ID[,...]] [--allow-incompatible] [--format json|csv|html]`
 

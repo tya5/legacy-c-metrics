@@ -241,6 +241,22 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
             }),
         ),
         (
+            "has fingerprints only if compiled",
+            to(&format!("/profile/functions/{calls}/compiled"), json!([])),
+        ),
+        (
+            "compiled gives",
+            twice(&format!("/profile/functions/{calls}/compiled")),
+        ),
+        (
+            "effective_only function made has no fingerprint",
+            to("/profile/effective_only/0/compiled", json!([])),
+        ),
+        (
+            "has no fingerprint",
+            to("/profile/variable_definitions/0/compiled", json!([])),
+        ),
+        (
             "does not fit its definitions",
             Box::new(move |result| {
                 set(
@@ -257,6 +273,11 @@ fn a_broken_result_is_withheld_whole_and_says_what_broke() {
                     result,
                     &format!("/profile/functions/{calls}/calls"),
                     Value::Null,
+                );
+                set(
+                    result,
+                    &format!("/profile/functions/{calls}/compiled"),
+                    json!([]),
                 );
             }),
         ),

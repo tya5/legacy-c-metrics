@@ -1,4 +1,5 @@
 #include "source_index/source_index.h"
+#include "source_index/fingerprints.h"
 #include "source_index/function_boundaries.h"
 #include "source_index/halstead.h"
 #include "source_index/identifiers.h"
@@ -185,6 +186,7 @@ SourceIndex indexSource(llvm::StringRef text) {
   result.macros = collectMacroDefinitions(tokens);
   result.arms = collectConditionalArms(tokens, text.size());
   findFunctions(tokens, result);
+  fingerprintTokens(tokens, result);
   findRecords(tokens, langOptions, result);
   collectIdentifiers(tokens, langOptions, result);
   // ADR-052: the SLOC lines of a function's lines, from running counts.

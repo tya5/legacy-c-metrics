@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::analyze::AnalyzeError;
+use crate::fingerprints::CompiledUse;
 use crate::layouts::EnumUse;
 use crate::macros::{reason_code, reason_from_code};
 use crate::variables::VariableUse;
@@ -202,6 +203,8 @@ pub(crate) struct FunctionUse {
     /// it in an arm they did not skip.
     pub(crate) compiled: Vec<u32>,
     pub(crate) points: Points,
+    /// ADR-119.
+    pub(crate) fingerprints: CompiledUse,
 }
 
 /// ADR-026: the points per macro definition a header function got.
@@ -258,6 +261,8 @@ pub(crate) struct OnlyUse {
     pub(crate) points: Points,
     /// ADR-058: the units (input ordinals) that compiled it.
     pub(crate) compiled: Vec<u32>,
+    /// ADR-119.
+    pub(crate) fingerprints: CompiledUse,
 }
 
 /// What the translation units of one profile observed in one header.
@@ -327,6 +332,7 @@ struct FunctionView {
     definitions: Vec<ClangDefinition>,
     effective: EffectiveMeasurement,
     macro_points: Vec<Vec<MacroPoints>>,
+    compiled: Vec<String>,
 }
 
 /// What a unit observed of one `effective_only` definition.
@@ -337,6 +343,7 @@ struct OnlyView {
     source_range: SourceRange,
     effective: EffectiveMeasurement,
     macro_points: Vec<Vec<MacroPoints>>,
+    compiled: Vec<String>,
 }
 
 /// What one unit observed in one header: the parts of the engine's result
@@ -365,6 +372,7 @@ impl View {
                     definitions: effect.definitions,
                     effective: effect.effective,
                     macro_points: effect.macro_points,
+                    compiled: effect.compiled,
                 })
                 .collect(),
             effective_only: header
@@ -376,6 +384,7 @@ impl View {
                     source_range: function.source_range,
                     effective: function.effective,
                     macro_points: function.macro_points,
+                    compiled: function.compiled,
                 })
                 .collect(),
             unresolved_expansion_count: header.unresolved_expansion_count,
@@ -583,6 +592,9 @@ fn merge(
             function.compiled.push(unit_number(ordinal));
         }
         function.points.observe(&effect.macro_points);
+        function
+            .fingerprints
+            .observe(ordinal, &effect.effective, &effect.compiled);
     }
     for function in &view.effective_only {
         observe_only(&mut merged.effective_only, ordinal, function);
@@ -671,6 +683,7 @@ fn observe_only(records: &mut Vec<OnlyUse>, ordinal: usize, function: &OnlyView)
                 names: Vec::new(),
                 points: Points::default(),
                 compiled: Vec::new(),
+                fingerprints: CompiledUse::default(),
             });
             records.last_mut().expect("pushed above")
         }
@@ -687,6 +700,9 @@ fn observe_only(records: &mut Vec<OnlyUse>, ordinal: usize, function: &OnlyView)
         record.compiled.push(unit_number(ordinal));
     }
     record.points.observe(&function.macro_points);
+    record
+        .fingerprints
+        .observe(ordinal, &function.effective, &function.compiled);
 }
 
 /// The profile number as the work tables key it.

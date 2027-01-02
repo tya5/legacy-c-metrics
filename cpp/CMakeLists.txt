@@ -12,6 +12,7 @@ find_package(Clang 18.1.8 EXACT CONFIG REQUIRED)
 set(LCM_SOURCE_INDEX_SOURCES
   src/source_index/source_index.cpp
   src/source_index/directives.cpp
+  src/source_index/fingerprints.cpp
   src/source_index/function_boundaries.cpp
   src/source_index/halstead.cpp
   src/source_index/identifiers.cpp
@@ -61,6 +62,7 @@ add_library(lcm_engine STATIC
   src/profile/builtin_headers.cpp
   "${LCM_EMBEDDED_HEADERS}"
   src/profile/compile_invocation.cpp
+  src/profile/compiled_text.cpp
   src/profile/include_guard.cpp
   src/profile/profile_analysis.cpp
   src/profile/read_record.cpp

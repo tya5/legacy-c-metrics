@@ -136,6 +136,8 @@ struct SourceFunction {
   // ADR-025 R2: the node of the file's `pairConditions` that says which arms
   // make this pair a function.
   std::uint32_t condition = kNoCondition;
+  // ADR-119: the fingerprint of the range's written tokens.
+  std::string written;
 };
 // ADR-054: what the members of a struct/union definition show in the
 // unexpanded source.
@@ -237,6 +239,14 @@ struct MacroBody {
   uint32_t end;
 };
 
+// ADR-119: the written tokens of one outer declaration or one directive line
+// outside functions, by their lines and their fingerprint.
+struct OutsideElement {
+  uint32_t startLine;
+  uint32_t endLine;
+  std::string sha256;
+};
+
 struct SourceIndex {
   LineMetrics lines;
   ConditionalLines conditional;
@@ -252,6 +262,7 @@ struct SourceIndex {
   bool recordsUndetermined = false;
   std::vector<WrittenIdentifier> identifiers; // in source order
   std::vector<MacroBody> macroBodies; // in source order, none empty
+  std::vector<OutsideElement> outside; // in source order
   std::vector<SourceDiagnostic> diagnostics;
 };
 

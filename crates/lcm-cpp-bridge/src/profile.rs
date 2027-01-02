@@ -434,10 +434,13 @@ pub struct VariableDeclaration {
 /// element type) is `const` and `volatile`, and whether an attribute `used`,
 /// `retain` or `weak` keeps it for users that do not name it. ADR-095: the
 /// outermost macro whose expansion the name comes from (an argument or made
-/// with `##` too); null for a name no macro makes.
+/// with `##` too); null for a name no macro makes. ADR-119: the fingerprints of
+/// the defining declaration's tokens after preprocessing, one per distinct
+/// reading, sorted.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VariableDefinition {
+    pub compiled: Vec<String>,
     #[serde(rename = "const")]
     pub is_const: bool,
     pub internal_linkage: bool,
@@ -602,6 +605,9 @@ pub struct SourceEffect {
     /// ADR-085: how the corresponding E functions use file-scope variables,
     /// sorted and distinct; empty when no E function corresponds.
     pub variable_references: Vec<VariableReference>,
+    /// ADR-119: the fingerprints of the corresponding E functions' tokens
+    /// after preprocessing, sorted and distinct; empty when none corresponds.
+    pub compiled: Vec<String>,
 }
 
 /// What Clang says of one E definition of a function, whatever its E.
@@ -834,6 +840,8 @@ pub struct EffectiveOnlyFunction {
     pub macro_points: Vec<Vec<MacroPoints>>,
     /// ADR-085: as for [`SourceEffect::variable_references`].
     pub variable_references: Vec<VariableReference>,
+    /// ADR-119: as for [`SourceEffect::compiled`]; at least one.
+    pub compiled: Vec<String>,
 }
 
 /// ADR-022: the written positions (line, byte column) of the body braces,

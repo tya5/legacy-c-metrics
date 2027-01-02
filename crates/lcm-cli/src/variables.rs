@@ -2,7 +2,7 @@
 //! profile says of them. Their values are known once every unit has been
 //! analyzed ([`crate::symbol_deps`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lcm_core::{
     Availability, Diagnostic, SourceRange, UnavailableReason, VariableProfile, VariableSnapshot,
@@ -14,6 +14,7 @@ use crate::analyze::{
     AnalyzeError, Built, Dependent, ProfileRun, RECEIVED, UnitPaths, dependent, json_id,
     profile_unavailable, withheld,
 };
+use crate::fingerprints::combined;
 use crate::headers::{Agreement, Verdict};
 
 /// What the units of one profile gave one variable defined in a header.
@@ -27,6 +28,8 @@ pub(crate) struct VariableUse {
     kept: Agreement<bool>,
     /// ADR-095: the first by bytes of the macros that make its name.
     macro_name: Option<String>,
+    /// ADR-119: the distinct fingerprints the units gave it.
+    compiled: BTreeSet<String>,
 }
 
 impl VariableUse {
@@ -50,6 +53,7 @@ impl VariableUse {
             .into_iter()
             .chain(variable.macro_name.clone())
             .min();
+        found.compiled.extend(variable.compiled.iter().cloned());
     }
 }
 
@@ -99,7 +103,9 @@ pub(crate) fn variables(
                             kept: Some(one.kept),
                             macro_name: one.macro_name.clone(),
                             copied: Some(false),
-                            compiled_sha256: None,
+                            compiled_sha256: Some(combined(
+                                &one.compiled.iter().cloned().collect(),
+                            )),
                         },
                     );
                 }
@@ -142,7 +148,7 @@ pub(crate) fn variables(
                         macro_name: one.macro_name.clone(),
                         copied: internal_linkage
                             .map(|internal| internal && one.internal.given() >= 2),
-                        compiled_sha256: None,
+                        compiled_sha256: header.withheld.is_none().then(|| combined(&one.compiled)),
                     };
                     add(at, name, one.position, profile);
                 }

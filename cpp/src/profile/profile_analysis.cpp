@@ -5,6 +5,7 @@
 #include "function_correspondence/profile_evidence.h"
 #include "profile/builtin_headers.h"
 #include "profile/compile_invocation.h"
+#include "profile/compiled_text.h"
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -398,8 +399,10 @@ using SeenIdentifiers = llvm::DenseSet<SourceLocation>;
 class ExpansionCallbacks final : public PPCallbacks {
 public:
   ExpansionCallbacks(const Preprocessor &pp, Expansions &unresolved,
-                     ExpansionTree &tree, SeenIdentifiers &seen)
-      : pp(pp), unresolved(unresolved), tree(tree), seen(seen) {}
+                     ExpansionTree &tree, SeenIdentifiers &seen,
+                     CompiledText &compiled)
+      : pp(pp), unresolved(unresolved), tree(tree), seen(seen),
+        compiled(compiled) {}
 
   // Also called for expansions in #if/#elif expressions; `defined`, #ifdef,
   // #ifndef and #undef do not expand.
@@ -415,9 +418,11 @@ public:
         sm.getFileID(sm.getFileLoc(begin)) != sm.getFileID(sm.getFileLoc(end));
     if (lexer && unmapped)
       ++unresolved[lexer->getFileID()];
-    if (const auto *info = definition.getMacroInfo())
+    if (const auto *info = definition.getMacroInfo()) {
       tree.expanded(name, *info, args, unmapped,
                     pp.isParsingIfOrElifDirective());
+      compiled.expanded(name, *info);
+    }
   }
 
 private:
@@ -425,6 +430,7 @@ private:
   Expansions &unresolved;
   ExpansionTree &tree;
   SeenIdentifiers &seen;
+  CompiledText &compiled;
 };
 
 // ADR-032: the definitions that replaced a different active definition of
@@ -1179,7 +1185,17 @@ struct Observed {
   const std::vector<AttributeWarning> &attributeWarnings;
   DecidingAttributes &decidingAttributes;
   const SeenIdentifiers &seenIdentifiers;
+  // ADR-119: by the index of the definition in `evidence`.
+  const std::vector<std::string> &compiledFunctions;
+  const std::vector<std::string> &compiledVariables;
 };
+
+// Sorted and distinct.
+std::vector<std::string> distinct(std::vector<std::string> values) {
+  llvm::sort(values);
+  values.erase(std::unique(values.begin(), values.end()), values.end());
+  return values;
+}
 
 // ADR-065: the accesses of `fn`, a function of `file` (whose inclusions in the
 // unit are `inclusions`), merged by position, kind, flags and macro. The
@@ -1399,8 +1415,10 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
     std::vector<ClangDefinition> definitions;
     std::vector<EffectiveValue> values;
     std::vector<std::vector<MacroContribution>> macros;
+    std::vector<std::string> compiled;
     for (const auto i : readings) {
       const auto &fn = evidence.functions[i];
+      compiled.push_back(observed.compiledFunctions[i]);
       definitions.push_back(
           {fn.definition->getNameAsString(),
            !fn.definition->hasExternalFormalLinkage(),
@@ -1418,6 +1436,7 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
         sm, evidence.functions[readings.front()].definition->getLocation(),
         definitions, values, diagnostics);
     effect.macros = std::move(macros);
+    effect.compiled = distinct(std::move(compiled));
     return effect;
   };
   result.source.assign(functions.size(),
@@ -1493,24 +1512,36 @@ FileEffects fileEffects(const Observed &observed, const IndexedMain &file,
                                     written});
   }
   // ADR-051, ADR-085: where the definition's name is written in this file.
-  std::set<VariableDefinition> variables;
-  for (const auto *var : evidence.variables) {
+  std::map<std::pair<Position, std::string>, VariableDefinition> variables;
+  for (std::size_t i = 0; i < evidence.variables.size(); ++i) {
+    const auto *var = evidence.variables[i];
     const auto at = sm.getExpansionLoc(var->getLocation());
     if (!llvm::is_contained(inclusions, sm.getFileID(at)))
       continue;
     const auto type = observed.ctx.getBaseElementType(var->getType());
     // An attribute of a declaration is also one of those after it.
     const auto &last = *var->getMostRecentDecl();
-    variables.insert({var->getNameAsString(),
-                      position(file.bytes(), sm.getFileOffset(at)),
-                      !var->hasExternalFormalLinkage(), type.isConstQualified(),
-                      type.isVolatileQualified(),
-                      last.hasAttr<UsedAttr>() || last.hasAttr<RetainAttr>() ||
-                          last.hasAttr<WeakAttr>(),
-                      outermostMacro(sm, observed.ctx.getLangOpts(), inclusions,
-                                     var->getLocation())});
+    const auto written = position(file.bytes(), sm.getFileOffset(at));
+    const auto name = var->getNameAsString();
+    const auto [found, first] = variables.try_emplace({written, name});
+    if (first)
+      found->second = {name,
+                       written,
+                       !var->hasExternalFormalLinkage(),
+                       type.isConstQualified(),
+                       type.isVolatileQualified(),
+                       last.hasAttr<UsedAttr>() || last.hasAttr<RetainAttr>() ||
+                           last.hasAttr<WeakAttr>(),
+                       outermostMacro(sm, observed.ctx.getLangOpts(),
+                                      inclusions, var->getLocation()),
+                       {}};
+    found->second.compiled.push_back(observed.compiledVariables[i]);
   }
-  result.variables.emplace(variables.begin(), variables.end());
+  result.variables.emplace();
+  for (auto &[key, variable] : variables) {
+    variable.compiled = distinct(std::move(variable.compiled));
+    result.variables->push_back(std::move(variable));
+  }
   // ADR-059: where each definition's keyword is spelled in this file. One
   // spelled in a macro's replacement list is at a position the file's S index
   // has no entity for; the consumer leaves it out.
@@ -1771,13 +1802,15 @@ void analyzeTranslationUnit(
   Expansions expansions;
   ExpansionTree tree(sm);
   SeenIdentifiers seenIdentifiers;
+  CompiledText compiled(pp);
   pp.addPPCallbacks(std::make_unique<ExpansionCallbacks>(
-      pp, expansions, tree, seenIdentifiers));
+      pp, expansions, tree, seenIdentifiers, compiled));
   DefinitionEvents definitionEvents;
   pp.addPPCallbacks(
       std::make_unique<DefinitionCallbacks>(pp, definitionEvents));
   pp.setTokenWatcher([&](const Token &token) {
     tree.token(token.getLocation());
+    compiled.token(token);
     if (token.is(tok::identifier))
       seenIdentifiers.insert(sm.getSpellingLoc(token.getLocation()));
   });
@@ -1894,10 +1927,16 @@ void analyzeTranslationUnit(
   auto includes =
       includesOf(sm, includeEvents, analyzedIds, targets, indexes, root);
   DecidingAttributes decidingAttributes;
+  std::vector<const FunctionDecl *> definitions;
+  for (const auto &function : evidence.functions)
+    definitions.push_back(function.definition);
+  const auto compiledFunctions = compiled.functions(definitions);
+  const auto compiledVariables = compiled.variables(evidence.variables);
   const Observed observed{ctx,        evidence,          conditionals,
                           expansions, undefined,         analyzedAt,
                           includedAt, attributeWarnings, decidingAttributes,
-                          seenIdentifiers};
+                          seenIdentifiers, compiledFunctions,
+                          compiledVariables};
   std::vector<std::optional<CalleeRecord>> placed(evidence.functions.size());
   static_cast<FileEffects &>(result) =
       fileEffects(observed, main, mainInclusions, 0, placed,
